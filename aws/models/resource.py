@@ -1,0 +1,59 @@
+from collections.abc import Iterator
+from pydantic import BaseModel, ConfigDict, computed_field, Field
+from openfetch.sources.aws.graph import Node, NodeProperties, NodeTypes, Edge
+from openfetch.core.asset import BaseAsset
+from openfetch.sources.aws.main import app
+from dataclasses import dataclass
+from datetime import datetime
+
+
+@dataclass
+class ResourceNode(Node):
+    properties: NodeProperties
+
+
+class PropertiesData(BaseModel):
+    key: str = Field(alias="Key")
+    value: str = Field(alias="Value")
+
+
+class ResourceProperties(BaseModel):
+    name: str = Field(alias="Name")
+    last_reported_at: datetime = Field(alias="LastReportedAt")
+    data: list[PropertiesData] = Field(alias="Data")
+
+
+@app.asset(kind=NodeTypes.AWSResource, description="AWS generic resource node")
+class Resource(BaseAsset):
+    model_config = ConfigDict(extra="allow", populate_by_name=True)
+    arn: str = Field(alias="Arn")
+    owning_account_id: str = Field(alias="OwningAccountId")
+    region: str = Field(alias="Region")
+    resource_type: str = Field(alias="ResourceType")
+    service: str = Field(alias="Service")
+    properties: list[ResourceProperties] = Field(alias="Properties")
+
+    @computed_field
+    @property
+    def name(self) -> str:
+        return self.arn.split(":")[-1]
+
+    @property
+    def edges(self) -> Iterator[Edge]:
+        yield from ()
+
+    @property
+    def as_node(self) -> "ResourceNode":
+        node_properties = NodeProperties(
+            name=self.name,
+            displayname=self.name,
+            aws_account_id=self.owning_account_id,
+            aws_region=self.region,
+            arn=self.arn,
+            created_at=None,
+        )
+
+        # kind = Node.gen_node_type(self.resource_type)
+        node = ResourceNode(kinds=[NodeTypes.AWSResource], properties=node_properties)
+        # node.attach_context(self.owning_account_id)
+        return node
