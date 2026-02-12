@@ -1,9 +1,9 @@
 from collections.abc import Iterator
 
 from pydantic import BaseModel, ConfigDict, Field
-from openfetch.sources.aws.graph import NodeTypes, Node, Edge, EdgePath
+from openfetch_aws.graph import NodeTypes, Node, Edge, EdgePath
 from openfetch.core.asset import EdgeDef, BaseAsset
-from openfetch.sources.aws.main import app
+from openfetch_aws.main import app
 from dataclasses import dataclass
 
 

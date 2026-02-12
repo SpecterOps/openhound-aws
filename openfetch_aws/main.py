@@ -2,7 +2,8 @@ from openfetch.core.app import OpenFetch
 from openfetch.core.convert import ConvertContext
 from openfetch.core.collect import CollectContext
 from openfetch.core.preproc import PreProcContext
-from openfetch.sources.aws.lookup import AWSLookup
+from openfetch_aws.lookup import AWSLookup
+from openfetch_aws.transforms import transforms
 from dlt.extract.source import DltSource
 from typing import Tuple
 
@@ -26,13 +27,13 @@ def collect(ctx: CollectContext):
     Args:
         ctx (CollectContext): Returns DLT pipeline context.
     """
-    from openfetch.sources.aws.source import source as aws_source
+    from openfetch_aws.source import source as aws_source
 
     return aws_source()
 
 
-@app.preproc()
-def prepreoc(ctx: PreProcContext):
+@app.preproc(transformer=transforms)
+def preproc(ctx: PreProcContext):
     """Register a Typer CLI command that preprocesses AWS resources and builds lookup data.
 
     Args:
@@ -49,8 +50,6 @@ def prepreoc(ctx: PreProcContext):
     }
     return resources
 
-    # ctx.pipeline.run()
-
 
 @app.convert(lookup=AWSLookup)
 def convert(ctx: ConvertContext) -> Tuple[DltSource, dict]:
@@ -59,7 +58,7 @@ def convert(ctx: ConvertContext) -> Tuple[DltSource, dict]:
     Args:
         ctx (ConvertContext): Returns DLT pipeline context.
     """
-    from openfetch.sources.aws.source import source as aws_source
+    from openfetch_aws.source import source as aws_source
 
     extras = {}
 

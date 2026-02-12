@@ -1,11 +1,11 @@
 from collections.abc import Iterator
 
 from pydantic import ConfigDict, Field, PrivateAttr
-from openfetch.sources.aws.graph import Node, Edge, NodeTypes
+from openfetch_aws.graph import Node, Edge, NodeTypes
 from openfetch.sources.kubernetes.graph import NodeTypes as KubeNodeTypes
 from openfetch.core.models.entries import EdgePath
 from openfetch.core.asset import EdgeDef, BaseAsset
-from openfetch.sources.aws.main import app
+from openfetch_aws.main import app
 
 
 @app.asset(

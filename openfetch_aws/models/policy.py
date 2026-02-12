@@ -2,11 +2,11 @@ from collections.abc import Iterator
 from datetime import datetime
 
 from pydantic import ConfigDict, Field
-from openfetch.sources.aws.graph import NodeProperties, Node, NodeTypes, Edge, EdgePath
+from openfetch_aws.graph import NodeProperties, Node, NodeTypes, Edge, EdgePath
 from openfetch.core.asset import BaseAsset
 
 # from openfetch.core.models.entries import Edge, EdgePath
-from openfetch.sources.aws.main import app
+from openfetch_aws.main import app
 from dataclasses import dataclass
 
 ENTITY_NODE_TYPES = {
