@@ -1,0 +1,26 @@
+[project]
+name = "openfetch-aws"
+version = "0.0.1"
+description = "OpenGraph collector for AWS using OpenFetch"
+readme = "README.md"
+requires-python = ">=3.13"
+dependencies = [
+    "openfetch @ git+https://github.com/specterops/openfetch.git",
+    "boto3>=1.40.47",
+    "aioboto3>=15.5.0"
+]
+authors = [
+  {name = "jdreijer@specterops.io", email = "jdreijer@specterops.io"}
+]
+
+[dependency-groups]
+dev = [
+    "black>=25.9.0",
+    "flake8>=7.3.0",
+    "griffe>=1.15.0",
+    "pre-commit>=4.5.1",
+    "pytest>=9.0.1",
+]
+
+[project.entry-points."openfetch.sources"]
+aws = "openfetch_aws.main:app"

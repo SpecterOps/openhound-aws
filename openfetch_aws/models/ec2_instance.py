@@ -3,8 +3,8 @@ from datetime import datetime
 from typing import Optional
 
 from pydantic import BaseModel, ConfigDict, Field
-from openfetch.sources.aws.graph import Edge, Node, NodeProperties
-from openfetch.sources.aws.models.role import Role
+from openfetch_aws.graph import Edge, Node, NodeProperties
+from openfetch_aws.models.role import Role
 from openfetch.core.asset import BaseAsset
 
 

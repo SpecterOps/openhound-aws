@@ -4,8 +4,8 @@ from typing import Optional
 
 from pydantic import BaseModel, ConfigDict, Field
 from openfetch.core.asset import BaseAsset
-from openfetch.sources.aws.graph import Node, NodeProperties, NodeTypes, Edge
-from openfetch.sources.aws.main import app
+from openfetch_aws.graph import Node, NodeProperties, NodeTypes, Edge
+from openfetch_aws.main import app
 from dataclasses import dataclass
 
 

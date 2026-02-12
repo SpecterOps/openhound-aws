@@ -3,7 +3,7 @@ from datetime import datetime
 from typing import Optional
 
 from pydantic import BaseModel, ConfigDict, Field, PrivateAttr
-from openfetch.sources.aws.graph import Node, Edge, NodeTypes
+from openfetch_aws.graph import Node, Edge, NodeTypes
 from openfetch.sources.kubernetes.models.cluster import Cluster
 from openfetch.sources.kubernetes.models.identities import Group
 from openfetch.core.models.entries import EdgePath, NodeProperties

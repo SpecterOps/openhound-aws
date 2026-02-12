@@ -3,7 +3,7 @@ from datetime import datetime
 from typing import Literal, Optional
 
 from pydantic import BaseModel, ConfigDict, Field, PrivateAttr
-from openfetch.sources.aws.graph import (
+from openfetch_aws.graph import (
     NodeProperties,
     Node,
     NodeTypes,
@@ -12,9 +12,9 @@ from openfetch.sources.aws.graph import (
     EdgeProperties,
 )
 
-from openfetch.sources.aws.lookup import AWSLookup
+from openfetch_aws.lookup import AWSLookup
 from openfetch.core.asset import EdgeDef, BaseAsset
-from openfetch.sources.aws.main import app
+from openfetch_aws.main import app
 from dataclasses import dataclass
 
 ENTITY_NODE_TYPES = {

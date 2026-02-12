@@ -1,7 +1,0 @@
-default:
-  target: aws
-  outputs:
-    aws:
-      type: duckdb
-      path: ./lookup.duckdb
-      schema: main
