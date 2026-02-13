@@ -6,9 +6,9 @@
 
 <p align="center">
   <picture>
-    <source media="(prefers-color-scheme: dark)" srcset=".github/SO-FOSS-Light.svg">
-    <source media="(prefers-color-scheme: light)" srcset=".github/SO-FOSS-Dark.svg">
-    <img alt="Project logo" src=".github/SO-FOSS-Light.svg" width="25%" style="max-width: 100%;">
+    <source media="(prefers-color-scheme: dark)" srcset=".github/OpenFetchLight.svg">
+    <source media="(prefers-color-scheme: light)" srcset=".github/OpenFetchDark.svg">
+    <img alt="Project logo" src=".github/OpenFetchDark.svg" width="25%" style="max-width: 100%;">
   </picture>
 </p>
 
