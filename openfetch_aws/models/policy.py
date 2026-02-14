@@ -38,7 +38,9 @@ class PolicyNode(Node):
     properties: ExtendedPolicyProperties
 
 
-@app.asset(kind=NodeTypes.AWSPolicy, description="AWS IAM policy node")
+@app.asset(
+    kind=NodeTypes.AWSPolicy, description="AWS IAM policy node", icon="file-contract"
+)
 class Policy(BaseAsset):
     model_config = ConfigDict(extra="allow", populate_by_name=True)
 

@@ -22,7 +22,7 @@ class UserNode(Node):
     properties: ExtendedProperties
 
 
-@app.asset(kind=NodeTypes.AWSUser, description="AWS User node")
+@app.asset(kind=NodeTypes.AWSUser, description="AWS User node", icon="user")
 class User(BaseAsset):
 
     model_config = ConfigDict(extra="allow", populate_by_name=True)

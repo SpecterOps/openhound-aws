@@ -22,7 +22,7 @@ class RoleNode(Node):
     properties: ExtendedProperties
 
 
-@app.asset(kind=NodeTypes.AWSRole, description="AWS role")
+@app.asset(kind=NodeTypes.AWSRole, description="AWS role", icon="id-badge")
 class Role(BaseAsset):
     model_config = ConfigDict(extra="allow", populate_by_name=True)
 

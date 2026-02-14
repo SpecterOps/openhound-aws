@@ -23,7 +23,9 @@ class ResourceProperties(BaseModel):
     data: list[PropertiesData] = Field(alias="Data")
 
 
-@app.asset(kind=NodeTypes.AWSResource, description="AWS generic resource node")
+@app.asset(
+    kind=NodeTypes.AWSResource, description="AWS generic resource node", icon="cubes"
+)
 class Resource(BaseAsset):
     model_config = ConfigDict(extra="allow", populate_by_name=True)
     arn: str = Field(alias="Arn")
