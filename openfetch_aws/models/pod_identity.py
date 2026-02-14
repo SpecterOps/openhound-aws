@@ -9,7 +9,6 @@ from openfetch_aws.main import app
 
 
 @app.asset(
-    icon="cloud",
     edges=[
         EdgeDef(
             start=KubeNodeTypes.KubePod,
