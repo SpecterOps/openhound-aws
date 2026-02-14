@@ -8,6 +8,7 @@ from dataclasses import dataclass
 
 
 @app.asset(
+    icon="link",
     edges=[
         EdgeDef(
             start=NodeTypes.AWSUser,
@@ -15,7 +16,7 @@ from dataclasses import dataclass
             kind="AWSMemberOf",
             description="User to Group membership",
         )
-    ]
+    ],
 )
 class UserGroupMembership(BaseAsset):
     model_config = ConfigDict(extra="allow", populate_by_name=True)

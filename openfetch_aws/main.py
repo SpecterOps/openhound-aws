@@ -73,6 +73,10 @@ def icons():
         "AWSRole": "id-badge",
         "AWSInlinePolicy": "file-contract",
         "AWSPolicy": "file-contract",
+        "AWSResource": "cubes",
+        "UserGroupMembership": "link",
+        "EKSPodIdentity": "cloud",
+        "PolicyAttachment": "link",
     }
 
 

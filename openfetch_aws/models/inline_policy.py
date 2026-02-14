@@ -42,6 +42,7 @@ class InlinePolicyNode(Node):
 @app.asset(
     kind=NodeTypes.AWSInlinePolicy,
     description="AWS Inline policy as individual node",
+    icon="file-contract",
     edges=[
         EdgeDef(
             start=NodeTypes.AWSUser,

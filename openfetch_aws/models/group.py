@@ -20,7 +20,7 @@ class GroupNode(Node):
     properties: ExtendedProperties
 
 
-@app.asset(kind=NodeTypes.AWSGroup, description="AWS Group node")
+@app.asset(kind=NodeTypes.AWSGroup, description="AWS Group node", icon="user-group")
 class Group(BaseAsset):
     model_config = ConfigDict(extra="allow", populate_by_name=True)
 

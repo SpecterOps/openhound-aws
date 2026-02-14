@@ -35,6 +35,7 @@ class PolicyAttachmentEdges(BaseModel):
 
 
 @app.asset(
+    icon="link",
     edges=[
         EdgeDef(
             start=NodeTypes.AWSUser,
@@ -54,7 +55,7 @@ class PolicyAttachmentEdges(BaseModel):
             kind="AWSAttachesPolicy",
             description="Role attaches policy",
         ),
-    ]
+    ],
 )
 class PolicyAttachment(BaseAsset):
     model_config = ConfigDict(extra="allow", populate_by_name=True)

@@ -9,6 +9,7 @@ from openfetch_aws.main import app
 
 
 @app.asset(
+    icon="cloud",
     edges=[
         EdgeDef(
             start=KubeNodeTypes.KubePod,
@@ -22,7 +23,7 @@ from openfetch_aws.main import app
             kind="AWSAllowsAssume",
             description="Kube SA allowed to assume AWS IAM role",
         ),
-    ]
+    ],
 )
 class EKSPodIdentity(BaseAsset):
     model_config = ConfigDict(populate_by_name=True)
