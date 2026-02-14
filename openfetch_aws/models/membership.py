@@ -8,7 +8,6 @@ from dataclasses import dataclass
 
 
 @app.asset(
-    icon="link",
     edges=[
         EdgeDef(
             start=NodeTypes.AWSUser,

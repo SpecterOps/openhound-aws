@@ -35,7 +35,6 @@ class PolicyAttachmentEdges(BaseModel):
 
 
 @app.asset(
-    icon="link",
     edges=[
         EdgeDef(
             start=NodeTypes.AWSUser,
