@@ -5,7 +5,7 @@ description = "OpenGraph collector for AWS using OpenFetch"
 readme = "README.md"
 requires-python = ">=3.13"
 dependencies = [
-    "openfetch @ git+https://github.com/specterops/openfetch.git",
+    "openfetch @ git+ssh://git@github.com/SpecterOps/openfetch.git",
     "boto3>=1.40.47",
     "aioboto3>=15.5.0"
 ]
