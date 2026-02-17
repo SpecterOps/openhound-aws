@@ -65,21 +65,6 @@ def convert(ctx: ConvertContext) -> Tuple[DltSource, dict]:
     return aws_source(), extras
 
 
-@app.icons(color="#EE7D0C")
-def icons():
-    return {
-        "AWSUser": "user",
-        "AWSGroup": "user-group",
-        "AWSRole": "id-badge",
-        "AWSInlinePolicy": "file-contract",
-        "AWSPolicy": "file-contract",
-        "AWSResource": "cubes",
-        "UserGroupMembership": "link",
-        "EKSPodIdentity": "cloud",
-        "PolicyAttachment": "link",
-    }
-
-
 # @convert.command()
 # def eks(output_path: OutputPath = Path("./graph")):
 #     from openfetch.sources.kubernetes.collect import kubernetes_eks_opengraph
