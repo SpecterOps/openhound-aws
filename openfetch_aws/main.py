@@ -7,15 +7,6 @@ from openfetch_aws.transforms import transforms
 from dlt.extract.source import DltSource
 from typing import Tuple
 
-RESOURCES_LOOKUP = [
-    "resources",
-    "users",
-    "groups",
-    "roles",
-    "policies",
-    "policy_attachments",
-]
-
 
 app = OpenFetch("aws", help="OpenGraph collector for AWS")
 
