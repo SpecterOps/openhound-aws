@@ -3,7 +3,7 @@ from datetime import datetime
 
 from pydantic import ConfigDict, Field
 from openfetch_aws.graph import NodeProperties, Node, NodeTypes, Edge, EdgePath
-from openfetch.core.asset import BaseAsset
+from openfetch.core.asset import BaseAsset, NodeDef
 
 # from openfetch.core.models.entries import Edge, EdgePath
 from openfetch_aws.main import app
@@ -39,7 +39,12 @@ class PolicyNode(Node):
 
 
 @app.asset(
-    kind=NodeTypes.AWSPolicy, description="AWS IAM policy node", icon="file-contract"
+    description="AWS IAM policy asset, returns a node representing an AWS Managed or Customer Managed IAM Policy.",
+    node=NodeDef(
+        kind=NodeTypes.AWSPolicy,
+        description="AWS IAM policy node",
+        icon="file-contract",
+    ),
 )
 class Policy(BaseAsset):
     model_config = ConfigDict(extra="allow", populate_by_name=True)
@@ -101,5 +106,4 @@ class Policy(BaseAsset):
             is_aws_managed=self.is_aws_managed,
         )
         node = PolicyNode(kinds=[NodeTypes.AWSPolicy.value], properties=properties)
-        # node.attach_context(self.account_id)
         return node

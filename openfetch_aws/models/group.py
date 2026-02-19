@@ -3,7 +3,7 @@ from datetime import datetime
 from typing import Optional
 
 from pydantic import BaseModel, ConfigDict, Field
-from openfetch.core.asset import BaseAsset
+from openfetch.core.asset import BaseAsset, NodeDef
 from openfetch_aws.graph import Node, NodeProperties, NodeTypes, Edge
 from openfetch_aws.main import app
 from dataclasses import dataclass
@@ -20,7 +20,12 @@ class GroupNode(Node):
     properties: ExtendedProperties
 
 
-@app.asset(kind=NodeTypes.AWSGroup, description="AWS Group node", icon="user-group")
+@app.asset(
+    description="AWS Group asset, returns a node representing an AWS Group.",
+    node=NodeDef(
+        kind=NodeTypes.AWSGroup, icon="user-group", description="AWS Group node"
+    ),
+)
 class Group(BaseAsset):
     model_config = ConfigDict(extra="allow", populate_by_name=True)
 
@@ -44,7 +49,6 @@ class Group(BaseAsset):
             created_at=self.create_date,
         )
         node = GroupNode(kinds=[NodeTypes.AWSGroup.value], properties=properties)
-        # node.attach_context(self.account_id)
         return node
 
     @property

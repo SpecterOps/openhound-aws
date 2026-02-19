@@ -35,6 +35,7 @@ class PolicyAttachmentEdges(BaseModel):
 
 
 @app.asset(
+    description="AWS Policy Attachment asset, returns edges representing the attachment of AWS Managed and Customer Managed policies to IAM Users, Groups, and Roles.",
     edges=[
         EdgeDef(
             start=NodeTypes.AWSUser,
