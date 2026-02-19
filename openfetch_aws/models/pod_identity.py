@@ -9,6 +9,7 @@ from openfetch_aws.main import app
 
 
 @app.asset(
+    description="EKS Pod Identity asset, returns edges representing the relationship between EKS pods and the AWS IAM roles they assume for permissions.",
     edges=[
         EdgeDef(
             start=KubeNodeTypes.KubePod,

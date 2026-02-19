@@ -1,7 +1,7 @@
 from collections.abc import Iterator
 from pydantic import BaseModel, ConfigDict, computed_field, Field
 from openfetch_aws.graph import Node, NodeProperties, NodeTypes, Edge
-from openfetch.core.asset import BaseAsset
+from openfetch.core.asset import BaseAsset, NodeDef
 from openfetch_aws.main import app
 from dataclasses import dataclass
 from datetime import datetime
@@ -24,7 +24,12 @@ class ResourceProperties(BaseModel):
 
 
 @app.asset(
-    kind=NodeTypes.AWSResource, description="AWS generic resource node", icon="cubes"
+    description="AWS generic resource asset, returns a node representing an AWS resource with edges to the owning account and any attached policies.",
+    node=NodeDef(
+        kind=NodeTypes.AWSResource,
+        description="AWS generic resource node",
+        icon="cubes",
+    ),
 )
 class Resource(BaseAsset):
     model_config = ConfigDict(extra="allow", populate_by_name=True)

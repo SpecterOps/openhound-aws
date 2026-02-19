@@ -3,7 +3,7 @@ from typing import Literal
 
 from pydantic import ConfigDict, Field
 from openfetch_aws.graph import NodeProperties, Node, NodeTypes, Edge, EdgePath
-from openfetch.core.asset import EdgeDef, BaseAsset
+from openfetch.core.asset import EdgeDef, BaseAsset, NodeDef
 from openfetch_aws.main import app
 from dataclasses import dataclass
 import fnmatch
@@ -40,9 +40,12 @@ class InlinePolicyNode(Node):
 
 
 @app.asset(
-    kind=NodeTypes.AWSInlinePolicy,
-    description="AWS Inline policy as individual node",
-    icon="file-contract",
+    description="AWS Inline policy asset, returns a node representing an AWS Inline Policy and edges to the entity it is attached to and any roles it allows to assume.",
+    node=NodeDef(
+        kind=NodeTypes.AWSInlinePolicy,
+        icon="file-contract",
+        description="AWS Inline Policy node",
+    ),
     edges=[
         EdgeDef(
             start=NodeTypes.AWSUser,

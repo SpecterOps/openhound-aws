@@ -8,6 +8,7 @@ from dataclasses import dataclass
 
 
 @app.asset(
+    description="AWS User to Group membership asset, returns edges representing the membership relationship between AWS Users and Groups.",
     edges=[
         EdgeDef(
             start=NodeTypes.AWSUser,

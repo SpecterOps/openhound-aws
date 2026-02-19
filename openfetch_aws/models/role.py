@@ -4,7 +4,7 @@ from typing import Optional
 
 from pydantic import ConfigDict, Field
 from openfetch_aws.graph import Node, NodeProperties, NodeTypes, Edge
-from openfetch.core.asset import BaseAsset
+from openfetch.core.asset import BaseAsset, NodeDef
 from openfetch_aws.main import app
 from dataclasses import dataclass
 
@@ -22,7 +22,10 @@ class RoleNode(Node):
     properties: ExtendedProperties
 
 
-@app.asset(kind=NodeTypes.AWSRole, description="AWS role", icon="id-badge")
+@app.asset(
+    description="AWS Role asset, returns a node representing an AWS Role.",
+    node=NodeDef(kind=NodeTypes.AWSRole, description="AWS role", icon="id-badge"),
+)
 class Role(BaseAsset):
     model_config = ConfigDict(extra="allow", populate_by_name=True)
 
@@ -52,7 +55,6 @@ class Role(BaseAsset):
             created_at=self.create_date,
         )
         node = RoleNode(kinds=[NodeTypes.AWSRole.value], properties=properties)
-        # node.attach_context(self.account_id)
         return node
 
     @property

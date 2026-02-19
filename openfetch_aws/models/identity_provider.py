@@ -44,7 +44,6 @@ class IdentityProvider(BaseAsset):
         node = IdentityProviderNode(
             kinds=[NodeTypes.AWSIdentityProvider.value], properties=properties
         )
-        # node.attach_context(self.account_id)
         return node
 
     @property
