@@ -350,23 +350,23 @@ async def resources(ctx: SourceContext):
 #             yield _describe_pod_assoc(cluster, assoc)
 
 
-@app.transformer(name="ec2_instances", columns=EC2Instance)
-async def ec2_instances(resource: dict, ctx: SourceContext):
-    """DLT transformer, expands EC2 instance records from Resource Explorer hits.
+# @app.transformer(name="ec2_instances", columns=EC2Instance)
+# async def ec2_instances(resource: dict, ctx: SourceContext):
+#     """DLT transformer, expands EC2 instance records from Resource Explorer hits.
 
-    Args:
-        resource (dict): Resource Explorer record for an EC2 instance.
-    Yields:
-        (EC2Instance): EC2 instance details from DescribeInstances.
-    """
-    if resource["ResourceType"] == "ec2:instance":
-        async with ctx.session.client("ec2", region_name=ctx.region_name) as ec2:
-            instance_id = resource["Arn"].split("/")[-1]
-            instance_details = await ec2.describe_instances(InstanceIds=[instance_id])
+#     Args:
+#         resource (dict): Resource Explorer record for an EC2 instance.
+#     Yields:
+#         (EC2Instance): EC2 instance details from DescribeInstances.
+#     """
+#     if resource["ResourceType"] == "ec2:instance":
+#         async with ctx.session.client("ec2", region_name=ctx.region_name) as ec2:
+#             instance_id = resource["Arn"].split("/")[-1]
+#             instance_details = await ec2.describe_instances(InstanceIds=[instance_id])
 
-            for reservation in instance_details.get("Reservations", []):
-                for instance in reservation.get("Instances", []):
-                    yield instance
+#             for reservation in instance_details.get("Reservations", []):
+#                 for instance in reservation.get("Instances", []):
+#                     yield instance
 
 
 @app.transformer(name="policy_attachments", columns=PolicyAttachment)
@@ -457,7 +457,7 @@ def source(
 
     return (
         generic_resource,
-        generic_resource | ec2_instances(ctx),
+        # generic_resource | ec2_instances(ctx),
         users_resource,
         users_resource | user_inline_policies(ctx),
         users_resource | user_group_memberships(ctx),
