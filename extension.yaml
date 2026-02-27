@@ -1,0 +1,26 @@
+name: aws
+version: 0.3.4
+description: "AWS resource collector for OpenFetch"
+authors:
+  - name: Joey Dreijer
+    email: jdreijer@specterops.io
+
+type: local
+license: MIT
+homepage: https://github.com/specterops/openfetch-aws
+references:
+  - name: OpenFetch
+    url: https://github.com/specterops/openfetch
+
+credentials:
+  - name: example
+    description: Example credential, not actually used.
+    required: false
+
+parameters:
+  - name: size
+    description: The amount of assets to generate
+    required: false
+    default: 10000
+
+tags: ["aws", "source", "opengraph"]

@@ -1,11 +1,10 @@
 [project]
 name = "openfetch-aws"
-version = "0.0.1"
+version = "0.0.5"
 description = "OpenGraph collector for AWS using OpenFetch"
 readme = "README.md"
 requires-python = ">=3.13"
 dependencies = [
-    "openfetch @ git+ssh://git@github.com/SpecterOps/openfetch.git",
     "boto3>=1.40.47",
     "aioboto3>=15.5.0"
 ]
@@ -13,8 +12,16 @@ authors = [
   {name = "jdreijer@specterops.io", email = "jdreijer@specterops.io"}
 ]
 
+[build-system]
+requires = ['hatchling']
+build-backend = 'hatchling.build'
+
+[tool.hatch.build.targets.wheel.force-include]
+"extension.yaml" = "openfetch_aws/extension.yaml"
+
 [dependency-groups]
 dev = [
+    "openfetch @ git+ssh://git@github.com/SpecterOps/openfetch.git",
     "black>=25.9.0",
     "flake8>=7.3.0",
     "griffe>=1.15.0",

@@ -7,18 +7,51 @@ The diagram below shows the relationships between OpenGraph nodes and assets tha
 
 ```mermaid
 flowchart LR
+AWSInlinePolicy["fa:fa-file-contract"] 
+AWSUser["fa:fa-user"] 
+AWSPolicy["fa:fa-file-contract"] 
+AWSResource["fa:fa-cubes"] 
+AWSRole["fa:fa-id-badge"] 
+AWSGroup["fa:fa-user-group"] 
+
 
   AWSUser -- AWSAttachesPolicy --> AWSInlinePolicy
+
   AWSGroup -- AWSAttachesPolicy --> AWSInlinePolicy
+
   AWSRole -- AWSAttachesPolicy --> AWSInlinePolicy
+
   AWSUser -- AWSAttachesPolicy --> AWSPolicy
+
   AWSGroup -- AWSAttachesPolicy --> AWSPolicy
+
   AWSRole -- AWSAttachesPolicy --> AWSPolicy
+
   KubePod -- KubeRunsAs --> AWSUser
+
   KubeServiceAccount -- AWSAllowsAssume --> AWSRole
+
   AWSUser -- AWSMemberOf --> AWSGroup
 
+
 ```
+
+## Node Icons
+The following table shows the Font Awesome icon used for each node type in the visual diagram above:
+
+<div style="width: 100%;">
+
+| Node Type | Icon | Font Awesome Class |
+|------|-----------|-------------------|
+| AWSInlinePolicy | :fontawesome-solid-file-contract: | `fa-file-contract` |
+| AWSUser | :fontawesome-solid-user: | `fa-user` |
+| AWSPolicy | :fontawesome-solid-file-contract: | `fa-file-contract` |
+| AWSResource | :fontawesome-solid-cubes: | `fa-cubes` |
+| AWSRole | :fontawesome-solid-id-badge: | `fa-id-badge` |
+| AWSGroup | :fontawesome-solid-user-group: | `fa-user-group` |
+
+
+</div>
 
 ## Source definition
 This section includes the API reference for the source function, including  all parameters required to run the pipeline. The parameters may also include references to credentials or settings stored inside your DLT configuration, which can be loaded via environment variables or the .dlt/secrets.toml file.

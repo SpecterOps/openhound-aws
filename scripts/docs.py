@@ -24,6 +24,10 @@ class GraphResourceDecorator(griffe.Extension):
         return {"kind": arg.value.canonical_name}
 
     @staticmethod
+    def _icon(arg):
+        return {"icon": arg.value.replace("'", "")}
+
+    @staticmethod
     def _description(arg):
         return {"description": arg.value.replace("'", "")}
 
@@ -54,6 +58,7 @@ class GraphResourceDecorator(griffe.Extension):
             "kind": self._kind,
             "description": self._description,
             "edges": self._edges,
+            "icon": self._icon,
         }
 
         for decorator in cls.decorators:
@@ -78,6 +83,7 @@ class GraphResourceDecorator(griffe.Extension):
                             "class": cls.name,
                             "path": cls.path,
                         }
+
                 self.collectors[collector["name"]].append(resource_as_dict)
 
 
@@ -96,6 +102,8 @@ class CustomCollectorDocs:
     @property
     def collector(self) -> str:
         template = self.env.get_template("source.md.j2")
+        for res in self.graph_resources:
+            print(res["class"], res.get("icon"))
         result = template.render(name=self.name, graph_resources=self.graph_resources)
         return result
 

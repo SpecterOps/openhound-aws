@@ -8,12 +8,30 @@ The diagram below shows the relationships between OpenGraph nodes and assets tha
 ```mermaid
 flowchart LR
 {% for r in graph_resources -%}
-{% for e in r.edges %}
+{% if r.icon and r.kind -%}
+  {{ r.kind }}["fa:fa-{{ r.icon }}"] 
+{% endif -%}
+{% endfor %}
+{% for r in graph_resources -%}
+{% for e in r.get('edges', []) %}
   {{ e.start }} -- {{e.kind}} --> {{e.end}}
-{%- endfor %}
-{%- endfor %}
+{% endfor -%}
+{% endfor %}
 
 ```
+
+## Node Icons
+The following table shows the Font Awesome icon used for each node type in the visual diagram above:
+
+
+| Node Type | Icon | Font Awesome Class |
+|------|-----------|-------------------|
+{% for r in graph_resources -%}
+{% if r.icon and r.kind -%}
+| {{ r.kind }} | :fontawesome-solid-{{ r.icon }}: | `fa-{{ r.icon }}` |
+{% endif -%}
+{% endfor %}
+
 
 ## Source definition
 This section includes the API reference for the source function, including  all parameters required to run the pipeline. The parameters may also include references to credentials or settings stored inside your DLT configuration, which can be loaded via environment variables or the .dlt/secrets.toml file.
@@ -40,7 +58,7 @@ The following table lists all OpenGraph assets produced by the {{ name }} source
 | Class | Description | Node | Edges |
 |------|-------------|-------|-------|
 {% for r in graph_resources -%}
-|[{{ r.class }}](assets/{{ r.class }}.md) | {{ r.description }} | {{ r.kind }} | {{ r.edges | length }} |
+|[{{ r.class }}](assets/{{ r.class }}.md) | {{ r.description }} | {{ r.kind }} | {{ r.get('edges', []) | length }} |
 {% endfor %}
 
 
