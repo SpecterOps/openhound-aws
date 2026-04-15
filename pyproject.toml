@@ -29,5 +29,5 @@ dev = [
     "pytest>=9.0.1",
 ]
 
-[project.entry-points."openfetch.sources"]
-aws = "openfetch_aws.main:app"
+[project.entry-points."openhound.sources"]
+aws = "openhound_aws.main:app"
