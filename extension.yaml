@@ -1,16 +1,16 @@
 name: aws
 version: 0.3.4
-description: "AWS resource collector for OpenFetch"
+description: "AWS resource collector for OpenHound"
 authors:
   - name: Joey Dreijer
     email: jdreijer@specterops.io
 
 type: local
 license: MIT
-homepage: https://github.com/specterops/openfetch-aws
+homepage: https://github.com/specterops/openhound-aws
 references:
-  - name: OpenFetch
-    url: https://github.com/specterops/openfetch
+  - name: OpenHound
+    url: https://github.com/specterops/openhound
 
 credentials:
   - name: example

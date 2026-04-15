@@ -67,7 +67,7 @@ This section includes the API reference for the source function, including  all 
     See the [DLT credentials documentation](https://dlthub.com/docs/walkthroughs/add_credentials) for details on managing credentials.
 
 
-::: openfetch.sources.aws.source.source
+::: openhound.sources.aws.source.source
 
 
 ## Exported OpenGraph assets

@@ -6,15 +6,15 @@ collect +args:
 
 convert +args:
     @echo "Converting data"
-    uv run openfetch convert {{args}}
+    uv run openhound convert {{args}}
 
 lock:
     @echo "Locking dependencies"
     uv lock
 
 service:
-    @echo "Starting openfetch as a service"
-    uv run openfetch service start
+    @echo "Starting openhound as a service"
+    uv run openhound service start
 
 bump +args:
     uv version --bump {{args}}
@@ -29,7 +29,7 @@ lint:
 
 typecheck:
     @echo "Running type checks"
-    uv run mypy openfetch
+    uv run mypy openhound
 
 build:
     @echo "Building the package"

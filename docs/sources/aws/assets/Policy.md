@@ -4,7 +4,7 @@
 This section describes the exported OpenGraph asset(s) for the Policy class. Each resource wrapped with the @app.asset decorator will export an OpenGraph node, multiple edges or a combination of both for automated documentation.
 
 ### Node Properties
-::: openfetch_aws.models.policy
+::: openhound_aws.models.policy
     options:
       members:
           - PolicyNode
@@ -17,4 +17,4 @@ This section describes the exported OpenGraph asset(s) for the Policy class. Eac
 ## Raw resource properties
 This section describes the raw resource fields as present in the exported jsonl/parquet files.
 
-::: openfetch_aws.models.policy.Policy
+::: openhound_aws.models.policy.Policy

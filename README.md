@@ -6,14 +6,14 @@
 
 <p align="center">
   <picture>
-    <source media="(prefers-color-scheme: dark)" srcset=".github/OpenFetchLight.svg">
-    <source media="(prefers-color-scheme: light)" srcset=".github/OpenFetchDark.svg">
-    <img alt="Project logo" src=".github/OpenFetchDark.svg" width="25%" style="max-width: 100%;">
+    <source media="(prefers-color-scheme: dark)" srcset=".github/OpenHoundLight.svg">
+    <source media="(prefers-color-scheme: light)" srcset=".github/OpenHoundDark.svg">
+    <img alt="Project logo" src=".github/OpenHoundDark.svg" width="25%" style="max-width: 100%;">
   </picture>
 </p>
 
 <h4 align="center">
-  A BloodHound OpenFetch extension for AWS
+  A BloodHound OpenHound extension for AWS
 </h4>
 
 <!-- Standard shields, please do not remove -->
@@ -34,7 +34,7 @@
 ---
 
 ## About
-OpenFetch is a standardized framework for building OpenGraph collectors and converters. Built on [DLT](https://dlthub.com/docs/intro) (Data Load Tool) and [Typer](https://typer.tiangolo.com/), it provides a consistent workflow for collecting, processing, and converting data from any source into BloodHound-compatible graphs. The OpenFetch-aws extension collects AWS IAM resources transforms these into useable nodes and edges for BloodHound.
+OpenHound is a standardized framework for building OpenGraph collectors and converters. Built on [DLT](https://dlthub.com/docs/intro) (Data Load Tool) and [Typer](https://typer.tiangolo.com/), it provides a consistent workflow for collecting, processing, and converting data from any source into BloodHound-compatible graphs. The OpenHound-aws extension collects AWS IAM resources transforms these into useable nodes and edges for BloodHound.
 
 [![Python Version](https://img.shields.io/badge/Python-3.13-brightgreen.svg)](#about)
 

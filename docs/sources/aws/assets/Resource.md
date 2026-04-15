@@ -4,7 +4,7 @@
 This section describes the exported OpenGraph asset(s) for the Resource class. Each resource wrapped with the @app.asset decorator will export an OpenGraph node, multiple edges or a combination of both for automated documentation.
 
 ### Node Properties
-::: openfetch_aws.models.resource
+::: openhound_aws.models.resource
     options:
       members:
           - ResourceNode
@@ -17,4 +17,4 @@ This section describes the exported OpenGraph asset(s) for the Resource class. E
 ## Raw resource properties
 This section describes the raw resource fields as present in the exported jsonl/parquet files.
 
-::: openfetch_aws.models.resource.Resource
+::: openhound_aws.models.resource.Resource
