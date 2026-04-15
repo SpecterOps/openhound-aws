@@ -3,9 +3,9 @@ from datetime import datetime
 from typing import Optional
 
 from pydantic import BaseModel, ConfigDict, Field
-from openfetch_aws.graph import Edge, Node, NodeProperties
-from openfetch_aws.models.role import Role
-from openfetch.core.asset import BaseAsset
+from openhound_aws.graph import Edge, Node, NodeProperties
+from openhound_aws.models.role import Role
+from openhound.core.asset import BaseAsset
 
 
 class EC2InstanceRole(Role):

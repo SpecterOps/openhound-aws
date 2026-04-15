@@ -2,7 +2,7 @@ from dataclasses import dataclass, field
 from datetime import datetime
 from typing import Optional
 from enum import Enum
-from openfetch.core.models.entries_dataclass import (
+from openhound.core.models.entries_dataclass import (
     Node as BaseNode,
     NodeProperties as BaseProperties,
     Edge,
