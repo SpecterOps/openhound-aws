@@ -16,4 +16,4 @@ This section describes the exported OpenGraph asset(s) for the UserGroupMembersh
 ## Raw resource properties
 This section describes the raw resource fields as present in the exported jsonl/parquet files.
 
-::: openfetch_aws.models.membership.UserGroupMembership
+::: openhound_aws.models.membership.UserGroupMembership

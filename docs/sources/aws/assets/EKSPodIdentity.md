@@ -17,4 +17,4 @@ This section describes the exported OpenGraph asset(s) for the EKSPodIdentity cl
 ## Raw resource properties
 This section describes the raw resource fields as present in the exported jsonl/parquet files.
 
-::: openfetch_aws.models.pod_identity.EKSPodIdentity
+::: openhound_aws.models.pod_identity.EKSPodIdentity

@@ -152,7 +152,7 @@ class CustomCollectorDocs:
 ext = GraphResourceDecorator()
 extensions = griffe.load_extensions(ext)
 griffe.load(
-    "openfetch_aws",
+    "openhound_aws",
     extensions=extensions,
     resolve_aliases=True,
     resolve_external=True,

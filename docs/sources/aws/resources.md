@@ -4,7 +4,7 @@ This page describes all DLT resources that are included as part the aws collecto
 
 ## About Resources
 
-Resources are the individual extraction functions which are part of a DLT pipeline. Within the context of OpenFetch, resources are functions that call individual API endpoints to fetch users, computers, roles etc. Each `@app.resource` represents a specific data item that can be extracted, transformed and loaded.
+Resources are the individual extraction functions which are part of a DLT pipeline. Within the context of OpenHound, resources are functions that call individual API endpoints to fetch users, computers, roles etc. Each `@app.resource` represents a specific data item that can be extracted, transformed and loaded.
 
 **As part of this collector:**
 
@@ -13,4 +13,4 @@ Resources are the individual extraction functions which are part of a DLT pipeli
 
 Browse the resources below to understand what data is exported.
 
-::: openfetch.sources.aws.source
+::: openhound.sources.aws.source
