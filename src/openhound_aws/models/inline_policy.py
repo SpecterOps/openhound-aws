@@ -2,9 +2,9 @@ from collections.abc import Iterator
 from typing import Literal
 
 from pydantic import ConfigDict, Field
-from openfetch_aws.graph import NodeProperties, Node, NodeTypes, Edge, EdgePath
-from openfetch.core.asset import EdgeDef, BaseAsset, NodeDef
-from openfetch_aws.main import app
+from openhound_aws.graph import NodeProperties, Node, NodeTypes, Edge, EdgePath
+from openhound.core.asset import EdgeDef, BaseAsset, NodeDef
+from openhound_aws.main import app
 from dataclasses import dataclass
 import fnmatch
 

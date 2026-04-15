@@ -3,10 +3,10 @@ from datetime import datetime
 from typing import Optional
 
 from pydantic import BaseModel, ConfigDict, Field, PrivateAttr
-from openfetch_aws.graph import Node, Edge, NodeTypes
-from openfetch.sources.kubernetes.models.cluster import Cluster
-from openfetch.sources.kubernetes.models.identities import Group
-from openfetch.core.models.entries import EdgePath, NodeProperties
+from openhound_aws.graph import Node, Edge, NodeTypes
+from openhound.sources.kubernetes.models.cluster import Cluster
+from openhound.sources.kubernetes.models.identities import Group
+from openhound.core.models.entries import EdgePath, NodeProperties
 
 
 AWS_EKS_ACCESS_POLICY_GROUPS = {

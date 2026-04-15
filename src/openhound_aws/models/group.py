@@ -3,9 +3,9 @@ from datetime import datetime
 from typing import Optional
 
 from pydantic import BaseModel, ConfigDict, Field
-from openfetch.core.asset import BaseAsset, NodeDef
-from openfetch_aws.graph import Node, NodeProperties, NodeTypes, Edge
-from openfetch_aws.main import app
+from openhound.core.asset import BaseAsset, NodeDef
+from openhound_aws.graph import Node, NodeProperties, NodeTypes, Edge
+from openhound_aws.main import app
 from dataclasses import dataclass
 
 

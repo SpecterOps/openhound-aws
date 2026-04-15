@@ -1,5 +1,5 @@
 from duckdb import DuckDBPyConnection
-from openfetch.core.lookup import LookupManager
+from openhound.core.lookup import LookupManager
 from functools import lru_cache
 
 

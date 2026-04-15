@@ -1,14 +1,14 @@
-from openfetch.core.app import OpenFetch
-from openfetch.core.convert import ConvertContext
-from openfetch.core.collect import CollectContext
-from openfetch.core.preproc import PreProcContext
-from openfetch_aws.lookup import AWSLookup
-from openfetch_aws.transforms import transforms
+from openhound.core.app import OpenHound
+from openhound.core.convert import ConvertContext
+from openhound.core.collect import CollectContext
+from openhound.core.preproc import PreProcContext
+from openhound_aws.lookup import AWSLookup
+from openhound_aws.transforms import transforms
 from dlt.extract.source import DltSource
 from typing import Tuple
 
 
-app = OpenFetch("aws", help="OpenGraph collector for AWS")
+app = OpenHound("aws", help="OpenGraph collector for AWS")
 
 
 @app.collect()
@@ -18,7 +18,7 @@ def collect(ctx: CollectContext):
     Args:
         ctx (CollectContext): Returns DLT pipeline context.
     """
-    from openfetch_aws.source import source as aws_source
+    from openhound_aws.source import source as aws_source
 
     return aws_source()
 
@@ -49,7 +49,7 @@ def convert(ctx: ConvertContext) -> Tuple[DltSource, dict]:
     Args:
         ctx (ConvertContext): Returns DLT pipeline context.
     """
-    from openfetch_aws.source import source as aws_source
+    from openhound_aws.source import source as aws_source
 
     extras = {}
 
@@ -58,8 +58,8 @@ def convert(ctx: ConvertContext) -> Tuple[DltSource, dict]:
 
 # @convert.command()
 # def eks(output_path: OutputPath = Path("./graph")):
-#     from openfetch.sources.kubernetes.collect import kubernetes_eks_opengraph
-#     from openfetch.sources.kubernetes.lookup import KubernetesLookup
+#     from openhound.sources.kubernetes.collect import kubernetes_eks_opengraph
+#     from openhound.sources.kubernetes.lookup import KubernetesLookup
 
 #     contexts, active = config.list_kube_config_contexts()
 #     cluster_name = active["context"]["cluster"]

@@ -1,8 +1,8 @@
 from collections.abc import Iterator
 from pydantic import BaseModel, ConfigDict, computed_field, Field
-from openfetch_aws.graph import Node, NodeProperties, NodeTypes, Edge
-from openfetch.core.asset import BaseAsset, NodeDef
-from openfetch_aws.main import app
+from openhound_aws.graph import Node, NodeProperties, NodeTypes, Edge
+from openhound.core.asset import BaseAsset, NodeDef
+from openhound_aws.main import app
 from dataclasses import dataclass
 from datetime import datetime
 
