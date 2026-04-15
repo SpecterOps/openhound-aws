@@ -8,7 +8,7 @@ from dlt.extract.source import DltSource
 from typing import Tuple
 
 
-app = OpenHound("aws", help="OpenGraph collector for AWS")
+app = OpenHound("aws", source_kind="aws", help="OpenGraph collector for AWS")
 
 
 @app.collect()
