@@ -75,7 +75,7 @@ class EKSClusterNode(Node):
         props = NodeProperties(
             name=model.name, displayname=model.name, **extra_properties
         )
-        node = cls(kinds=[nk.AWS_EKS_CLUSTER], properties=props)
+        node = cls(kinds=[nk.EKS_CLUSTER], properties=props)
         node.attach_context(model.account_id, scope=model.region)
         return node
 
@@ -107,9 +107,9 @@ class EKSAccessEntryEdges(BaseModel):
     _access_entry: EKSAccesssEntry = PrivateAttr()
 
     _ENTITY_NODE_TYPES = {
-        "user": nk.AWS_USER,
-        "role": nk.AWS_ROLE,
-        "group": nk.AWS_GROUP,
+        "user": nk.USER,
+        "role": nk.ROLE,
+        "group": nk.GROUP,
     }
 
     @property

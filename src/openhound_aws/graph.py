@@ -12,12 +12,12 @@ from openhound_aws.kinds import nodes as nk
 
 def account_node_id(account_id: str | None) -> str:
     account_id = account_id or "unknown"
-    return BaseNode.guid(account_id, nk.AWS_ACCOUNT, account_id, "global")
+    return BaseNode.guid(account_id, nk.ACCOUNT, account_id, "global")
 
 
 def account_contains(node: "AWSNode") -> Edge:
     return Edge(
-        kind=ek.AWS_CONTAINS,
+        kind=ek.CONTAINS,
         start=EdgePath(value=node.properties.environmentid, match_by="id"),
         end=EdgePath(value=node.id, match_by="id"),
     )
