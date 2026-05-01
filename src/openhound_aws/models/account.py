@@ -2,7 +2,7 @@ from collections.abc import Iterator
 from dataclasses import dataclass
 
 from openhound.core.asset import BaseAsset, NodeDef
-from openhound_aws.graph import Edge, Node, NodeProperties, account_node_id
+from openhound_aws.graph import AWSNode, Edge, NodeProperties, account_node_id
 from openhound_aws.kinds import nodes as nk
 from openhound_aws.main import app
 from pydantic import ConfigDict, Field
@@ -11,11 +11,6 @@ from pydantic import ConfigDict, Field
 @dataclass
 class AccountProperties(NodeProperties):
     account_id: str
-
-
-@dataclass
-class AccountNode(Node):
-    properties: AccountProperties
 
 
 @app.asset(
@@ -33,7 +28,7 @@ class Account(BaseAsset):
     account_id: str = Field(alias="AccountId")
 
     @property
-    def as_node(self) -> AccountNode:
+    def as_node(self) -> AWSNode:
         properties = AccountProperties(
             name=self.account_id,
             displayname=self.account_id,
@@ -44,7 +39,7 @@ class Account(BaseAsset):
             created_at=None,
             account_id=self.account_id,
         )
-        return AccountNode(kinds=[nk.AWS_ACCOUNT], properties=properties)
+        return AWSNode(kinds=[nk.AWS_ACCOUNT], properties=properties)
 
     @property
     def edges(self) -> Iterator[Edge]:

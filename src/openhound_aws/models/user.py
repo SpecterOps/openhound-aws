@@ -4,8 +4,8 @@ from typing import Optional
 
 from pydantic import ConfigDict, Field
 from openhound_aws.graph import (
+    AWSNode,
     Edge,
-    Node,
     NodeProperties,
     account_contains,
     account_node_id,
@@ -22,11 +22,6 @@ class UserProperties(NodeProperties):
     user_id: str
     path: str
     password_last_used: Optional[datetime] = None
-
-
-@dataclass
-class UserNode(Node):
-    properties: UserProperties
 
 
 @app.asset(
@@ -61,7 +56,7 @@ class User(BaseAsset):
     account_id: Optional[str] = Field(alias="AccountId", default=None)
 
     @property
-    def as_node(self) -> "UserNode":
+    def as_node(self) -> AWSNode:
         properties = UserProperties(
             name=self.user_name,
             displayname=self.user_name,
@@ -74,7 +69,7 @@ class User(BaseAsset):
             environmentid=account_node_id(self.account_id),
             created_at=self.create_date,
         )
-        node = UserNode(kinds=[nk.AWS_USER], properties=properties)
+        node = AWSNode(kinds=[nk.AWS_USER], properties=properties)
         return node
 
     @property

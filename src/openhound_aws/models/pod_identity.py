@@ -1,7 +1,7 @@
 from collections.abc import Iterator
 
 from pydantic import ConfigDict, Field, PrivateAttr
-from openhound_aws.graph import Node, Edge
+from openhound_aws.graph import AWSNode, Edge
 from openhound_aws.kinds import edges as ek
 from openhound_aws.kinds import nodes as nk
 from openhound.core.models.entries import EdgePath
@@ -44,12 +44,12 @@ class EKSPodIdentity(BaseAsset):
     @property
     def _aws_to_kube(self):
         start_account_id = self.role_arn.split(":")[4]
-        start_guid = Node.guid(
+        start_guid = AWSNode.guid(
             self.role_arn, nk.AWS_ROLE, start_account_id, scope="eu-east-1"
         )
         start_path = EdgePath(value=start_guid, match_by="id")
 
-        end_id = Node.guid(
+        end_id = AWSNode.guid(
             self.service_account,
             nk.KUBE_SERVICE_ACCOUNT,
             self.cluster_name,
@@ -60,7 +60,7 @@ class EKSPodIdentity(BaseAsset):
 
     @property
     def _kube_to_aws(self):
-        start_id = Node.guid(
+        start_id = AWSNode.guid(
             self.service_account,
             nk.KUBE_SERVICE_ACCOUNT,
             self.cluster_name,
@@ -69,7 +69,7 @@ class EKSPodIdentity(BaseAsset):
         start_path = EdgePath(value=start_id, match_by="id")
 
         end_account_id = self.role_arn.split(":")[4]
-        end_guid = Node.guid(
+        end_guid = AWSNode.guid(
             self.role_arn, nk.AWS_ROLE, end_account_id, scope="us-east-1"
         )
         end_path = EdgePath(value=end_guid, match_by="id")

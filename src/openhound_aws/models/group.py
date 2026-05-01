@@ -5,8 +5,8 @@ from typing import Optional
 from pydantic import BaseModel, ConfigDict, Field
 from openhound.core.asset import BaseAsset, EdgeDef, NodeDef
 from openhound_aws.graph import (
+    AWSNode,
     Edge,
-    Node,
     NodeProperties,
     account_contains,
     account_node_id,
@@ -21,11 +21,6 @@ from dataclasses import dataclass
 class GroupProperties(NodeProperties):
     group_id: str
     path: str
-
-
-@dataclass
-class GroupNode(Node):
-    properties: GroupProperties
 
 
 @app.asset(
@@ -56,7 +51,7 @@ class Group(BaseAsset):
     account_id: Optional[str] = Field(alias="AccountId", default=None)
 
     @property
-    def as_node(self) -> "GroupNode":
+    def as_node(self) -> AWSNode:
         properties = GroupProperties(
             name=self.group_name,
             displayname=self.group_name,
@@ -68,7 +63,7 @@ class Group(BaseAsset):
             environmentid=account_node_id(self.account_id),
             created_at=self.create_date,
         )
-        node = GroupNode(kinds=[nk.AWS_GROUP], properties=properties)
+        node = AWSNode(kinds=[nk.AWS_GROUP], properties=properties)
         return node
 
     @property

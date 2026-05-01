@@ -15,7 +15,7 @@ def account_node_id(account_id: str | None) -> str:
     return BaseNode.guid(account_id, nk.AWS_ACCOUNT, account_id, "global")
 
 
-def account_contains(node: "Node") -> Edge:
+def account_contains(node: "AWSNode") -> Edge:
     return Edge(
         kind=ek.AWS_CONTAINS,
         start=EdgePath(value=node.properties.environmentid, match_by="id"),
@@ -33,7 +33,7 @@ class NodeProperties(BaseProperties):
 
 
 @dataclass
-class Node(BaseNode):
+class AWSNode(BaseNode):
     properties: NodeProperties
     id: str = field(init=False)
 

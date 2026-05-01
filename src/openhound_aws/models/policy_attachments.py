@@ -4,8 +4,8 @@ from typing import Literal, Optional
 
 from pydantic import BaseModel, ConfigDict, Field, PrivateAttr
 from openhound_aws.graph import (
+    AWSNode,
     NodeProperties,
-    Node,
     Edge,
     EdgePath,
     EdgeProperties,
@@ -70,7 +70,7 @@ class PolicyAttachment(BaseAsset):
 
     @property
     def _policy_guid(self) -> str:
-        return Node.guid(
+        return AWSNode.guid(
             name=self.policy_arn,
             node_type=nk.AWS_POLICY,
             account_id=self.account_id,
@@ -86,7 +86,7 @@ class PolicyAttachment(BaseAsset):
         }
         node_type = ENTITY_NODE_TYPES[self.entity_type]
         source_key = lookup_arn[self.entity_type](self.entity_name)
-        return Node.guid(
+        return AWSNode.guid(
             name=source_key,
             node_type=node_type,
             account_id=self.account_id,
