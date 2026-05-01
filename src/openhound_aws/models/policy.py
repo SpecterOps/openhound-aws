@@ -2,8 +2,15 @@ from collections.abc import Iterator
 from datetime import datetime
 
 from pydantic import ConfigDict, Field
-from openhound_aws.graph import NodeProperties, Node, Edge, EdgePath
-from openhound.core.asset import BaseAsset, NodeDef
+from openhound_aws.graph import (
+    Edge,
+    EdgePath,
+    Node,
+    NodeProperties,
+    account_contains,
+    account_node_id,
+)
+from openhound.core.asset import BaseAsset, EdgeDef, NodeDef
 from openhound_aws.kinds import edges as ek
 from openhound_aws.kinds import nodes as nk
 
@@ -31,22 +38,31 @@ def flatten_principals(principal_obj: dict) -> list[str]:
 
 
 @dataclass
-class ExtendedPolicyProperties(NodeProperties):
+class PolicyProperties(NodeProperties):
     is_aws_managed: bool
 
 
 @dataclass
 class PolicyNode(Node):
-    properties: ExtendedPolicyProperties
+    properties: PolicyProperties
 
 
 @app.asset(
     description="AWS IAM policy asset, returns a node representing an AWS Managed or Customer Managed IAM Policy.",
     node=NodeDef(
         kind=nk.AWS_POLICY,
+        properties=PolicyProperties,
         description="AWS IAM policy node",
         icon="file-contract",
     ),
+    edges=[
+        EdgeDef(
+            start=nk.AWS_ACCOUNT,
+            end=nk.AWS_POLICY,
+            kind=ek.AWS_CONTAINS,
+            description="AWS account contains IAM policy",
+        )
+    ],
 )
 class Policy(BaseAsset):
     model_config = ConfigDict(extra="allow", populate_by_name=True)
@@ -94,16 +110,17 @@ class Policy(BaseAsset):
 
     @property
     def edges(self) -> Iterator[Edge]:
-        yield from ()
+        yield account_contains(self.as_node)
 
     @property
     def as_node(self) -> "PolicyNode":
-        properties = ExtendedPolicyProperties(
+        properties = PolicyProperties(
             name=self.policy_name,
             displayname=self.policy_name,
             aws_account_id=self.account_id,
             aws_region="global",
             arn=self.arn,
+            environmentid=account_node_id(self.account_id),
             created_at=self.create_date,
             is_aws_managed=self.is_aws_managed,
         )

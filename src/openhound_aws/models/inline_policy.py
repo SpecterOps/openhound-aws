@@ -2,13 +2,21 @@ from collections.abc import Iterator
 from typing import Literal
 
 from pydantic import ConfigDict, Field
-from openhound_aws.graph import NodeProperties, Node, Edge, EdgePath
+from openhound_aws.graph import (
+    Edge,
+    EdgePath,
+    Node,
+    NodeProperties,
+    account_contains,
+    account_node_id,
+)
 from openhound.core.asset import EdgeDef, BaseAsset, NodeDef
 from openhound_aws.kinds import edges as ek
 from openhound_aws.kinds import nodes as nk
 from openhound_aws.main import app
 from dataclasses import dataclass
 import fnmatch
+import json
 
 
 ENTITY_NODE_TYPES = {
@@ -18,11 +26,26 @@ ENTITY_NODE_TYPES = {
 }
 
 
-def flatten_principals(principal_obj: dict) -> list[str]:
+def flatten_principals(principal_obj: dict | list | str | None) -> list[str]:
     principals: list[str] = []
-    for key, value in principal_obj.items():
+
+    if principal_obj is None:
+        return principals
+
+    if isinstance(principal_obj, str):
+        try:
+            principal_obj = json.loads(principal_obj)
+        except json.JSONDecodeError:
+            return [principal_obj]
+
+    if isinstance(principal_obj, list):
+        for value in principal_obj:
+            principals.extend(flatten_principals(value))
+        return principals
+
+    for value in principal_obj.values():
         if isinstance(value, list):
-            principals.extend(value)
+            principals.extend(flatten_principals(value))
         elif isinstance(value, str):
             principals.append(value)
         elif isinstance(value, dict):
@@ -31,24 +54,31 @@ def flatten_principals(principal_obj: dict) -> list[str]:
 
 
 @dataclass
-class ExtendedProperties(NodeProperties):
+class InlinePolicyProperties(NodeProperties):
     source_entity: str
     source_entity_type: str
 
 
 @dataclass
 class InlinePolicyNode(Node):
-    properties: ExtendedProperties
+    properties: InlinePolicyProperties
 
 
 @app.asset(
     description="AWS Inline policy asset, returns a node representing an AWS Inline Policy and edges to the entity it is attached to and any roles it allows to assume.",
     node=NodeDef(
         kind=nk.AWS_INLINE_POLICY,
+        properties=InlinePolicyProperties,
         icon="file-contract",
         description="AWS Inline Policy node",
     ),
     edges=[
+        EdgeDef(
+            start=nk.AWS_ACCOUNT,
+            end=nk.AWS_INLINE_POLICY,
+            kind=ek.AWS_CONTAINS,
+            description="AWS account contains IAM inline policy",
+        ),
         EdgeDef(
             start=nk.AWS_USER,
             end=nk.AWS_INLINE_POLICY,
@@ -130,18 +160,20 @@ class InlinePolicy(BaseAsset):
 
     @property
     def edges(self) -> Iterator[Edge]:
+        yield account_contains(self.as_node)
         yield self._attaches_policy
         yield from self._assume_roles
 
     @property
     def as_node(self) -> "InlinePolicyNode":
-        properties = ExtendedProperties(
+        properties = InlinePolicyProperties(
             arn=None,
             created_at=None,
             name=f"{self.entity_name}_{self.policy_name}",
             displayname=f"{self.entity_name}_{self.policy_name}",
             aws_account_id=self.account_id,
             aws_region="global",
+            environmentid=account_node_id(self.account_id),
             source_entity=self.entity_arn,
             source_entity_type=self.entity_type,
         )
