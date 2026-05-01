@@ -26,16 +26,16 @@ class GroupProperties(NodeProperties):
 @app.asset(
     description="AWS Group asset, returns a node representing an AWS Group.",
     node=NodeDef(
-        kind=nk.AWS_GROUP,
+        kind=nk.GROUP,
         properties=GroupProperties,
         icon="user-group",
         description="AWS Group node",
     ),
     edges=[
         EdgeDef(
-            start=nk.AWS_ACCOUNT,
-            end=nk.AWS_GROUP,
-            kind=ek.AWS_CONTAINS,
+            start=nk.ACCOUNT,
+            end=nk.GROUP,
+            kind=ek.CONTAINS,
             description="AWS account contains IAM group",
         )
     ],
@@ -63,7 +63,7 @@ class Group(BaseAsset):
             environmentid=account_node_id(self.account_id),
             created_at=self.create_date,
         )
-        node = AWSNode(kinds=[nk.AWS_GROUP], properties=properties)
+        node = AWSNode(kinds=[nk.GROUP], properties=properties)
         return node
 
     @property

@@ -16,7 +16,7 @@ class AccountProperties(NodeProperties):
 @app.asset(
     description="AWS Account asset, returns a node representing the collected AWS account.",
     node=NodeDef(
-        kind=nk.AWS_ACCOUNT,
+        kind=nk.ACCOUNT,
         properties=AccountProperties,
         description="AWS account node",
         icon="cloud",
@@ -39,7 +39,7 @@ class Account(BaseAsset):
             created_at=None,
             account_id=self.account_id,
         )
-        return AWSNode(kinds=[nk.AWS_ACCOUNT], properties=properties)
+        return AWSNode(kinds=[nk.ACCOUNT], properties=properties)
 
     @property
     def edges(self) -> Iterator[Edge]:
