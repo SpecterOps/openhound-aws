@@ -1,8 +1,10 @@
 from collections.abc import Iterator
 
 from pydantic import BaseModel, ConfigDict, Field
-from openhound_aws.graph import NodeTypes, Node, Edge, EdgePath
+from openhound_aws.graph import Node, Edge, EdgePath
 from openhound.core.asset import EdgeDef, BaseAsset
+from openhound_aws.kinds import edges as ek
+from openhound_aws.kinds import nodes as nk
 from openhound_aws.main import app
 from dataclasses import dataclass
 
@@ -11,9 +13,9 @@ from dataclasses import dataclass
     description="AWS User to Group membership asset, returns edges representing the membership relationship between AWS Users and Groups.",
     edges=[
         EdgeDef(
-            start=NodeTypes.AWSUser,
-            end=NodeTypes.AWSGroup,
-            kind="AWSMemberOf",
+            start=nk.AWS_USER,
+            end=nk.AWS_GROUP,
+            kind=ek.AWS_MEMBER_OF,
             description="User to Group membership",
         )
     ],
@@ -36,7 +38,7 @@ class UserGroupMembership(BaseAsset):
     def _user_id(self) -> str:
         return Node.guid(
             name=self.user_arn,
-            node_type=NodeTypes.AWSUser,
+            node_type=nk.AWS_USER,
             account_id=self.account_id,
             scope="us-east-1",
         )
@@ -45,7 +47,7 @@ class UserGroupMembership(BaseAsset):
     def _group_id(self) -> str:
         return Node.guid(
             name=self.group_arn,
-            node_type=NodeTypes.AWSGroup,
+            node_type=nk.AWS_GROUP,
             account_id=self.account_id,
             scope="us-east-1",
         )
@@ -54,4 +56,4 @@ class UserGroupMembership(BaseAsset):
     def edges(self) -> Iterator[Edge]:
         start = EdgePath(value=self._user_id, match_by="id")
         end = EdgePath(value=self._group_id, match_by="id")
-        yield Edge(kind="AWSMemberOf", start=start, end=end)
+        yield Edge(kind=ek.AWS_MEMBER_OF, start=start, end=end)

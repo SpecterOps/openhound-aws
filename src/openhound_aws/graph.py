@@ -1,7 +1,4 @@
 from dataclasses import dataclass, field
-from datetime import datetime
-from typing import Optional
-from enum import Enum
 from openhound.core.models.entries_dataclass import (
     Node as BaseNode,
     NodeProperties as BaseProperties,
@@ -9,18 +6,6 @@ from openhound.core.models.entries_dataclass import (
     EdgePath,
     EdgeProperties,
 )
-
-
-class NodeTypes(str, Enum):
-    AWSUser = "AWSUser"
-    AWSGroup = "AWSGroup"
-    AWSRole = "AWSRole"
-    AWSIdentityProvider = "AWSIdentityProvider"
-    AWSEC2Instance = "AWSEC2Instance"
-    AWSPolicy = "AWSPolicy"
-    AWSInlinePolicy = "AWSInlinePolicy"
-    AWSEKSCluster = "AWSEKSCluster"
-    AWSResource = "AWSResource"
 
 
 @dataclass
@@ -38,7 +23,7 @@ class Node(BaseNode):
     id: str = field(init=False)
 
     @staticmethod
-    def guid(name: str, node_type: NodeTypes | str, account_id: str, scope: str) -> str:
+    def guid(name: str, node_type: str, account_id: str, scope: str) -> str:
         return BaseNode.guid(name, node_type, account_id, scope)
 
     def __post_init__(self):

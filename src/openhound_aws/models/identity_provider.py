@@ -3,7 +3,8 @@ from datetime import datetime
 from typing import Optional
 
 from pydantic import BaseModel, ConfigDict, Field
-from openhound_aws.graph import Node, NodeProperties, NodeTypes, Edge
+from openhound_aws.graph import Node, NodeProperties, Edge
+from openhound_aws.kinds import nodes as nk
 from openhound.core.asset import BaseAsset
 from dataclasses import dataclass
 
@@ -42,7 +43,7 @@ class IdentityProvider(BaseAsset):
             created_at=self.create_date,
         )
         node = IdentityProviderNode(
-            kinds=[NodeTypes.AWSIdentityProvider.value], properties=properties
+            kinds=[nk.AWS_IDENTITY_PROVIDER], properties=properties
         )
         return node
 
@@ -63,6 +64,6 @@ class IdentityProvider(BaseAsset):
     #         url=model.url,
     #         created_at=model.create_date,
     #     )
-    #     node = cls(kinds=[NodeTypes.AWSIdentityProvider.value], properties=properties)
+    #     node = cls(kinds=[nk.AWS_IDENTITY_PROVIDER], properties=properties)
     #     node.attach_context(model.account_id)
     #     return node

@@ -3,8 +3,9 @@ from datetime import datetime
 from typing import Optional
 
 from pydantic import ConfigDict, Field
-from openhound_aws.graph import Node, NodeProperties, NodeTypes, Edge
+from openhound_aws.graph import Node, NodeProperties, Edge
 from openhound.core.asset import BaseAsset, NodeDef
+from openhound_aws.kinds import nodes as nk
 from openhound_aws.main import app
 from dataclasses import dataclass
 
@@ -24,7 +25,7 @@ class RoleNode(Node):
 
 @app.asset(
     description="AWS Role asset, returns a node representing an AWS Role.",
-    node=NodeDef(kind=NodeTypes.AWSRole, description="AWS role", icon="id-badge"),
+    node=NodeDef(kind=nk.AWS_ROLE, description="AWS role", icon="id-badge"),
 )
 class Role(BaseAsset):
     model_config = ConfigDict(extra="allow", populate_by_name=True)
@@ -54,7 +55,7 @@ class Role(BaseAsset):
             description=self.description,
             created_at=self.create_date,
         )
-        node = RoleNode(kinds=[NodeTypes.AWSRole.value], properties=properties)
+        node = RoleNode(kinds=[nk.AWS_ROLE], properties=properties)
         return node
 
     @property

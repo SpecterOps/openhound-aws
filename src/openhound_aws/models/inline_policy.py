@@ -2,17 +2,19 @@ from collections.abc import Iterator
 from typing import Literal
 
 from pydantic import ConfigDict, Field
-from openhound_aws.graph import NodeProperties, Node, NodeTypes, Edge, EdgePath
+from openhound_aws.graph import NodeProperties, Node, Edge, EdgePath
 from openhound.core.asset import EdgeDef, BaseAsset, NodeDef
+from openhound_aws.kinds import edges as ek
+from openhound_aws.kinds import nodes as nk
 from openhound_aws.main import app
 from dataclasses import dataclass
 import fnmatch
 
 
 ENTITY_NODE_TYPES = {
-    "User": NodeTypes.AWSUser.value,
-    "Group": NodeTypes.AWSGroup.value,
-    "Role": NodeTypes.AWSRole.value,
+    "User": nk.AWS_USER,
+    "Group": nk.AWS_GROUP,
+    "Role": nk.AWS_ROLE,
 }
 
 
@@ -42,27 +44,27 @@ class InlinePolicyNode(Node):
 @app.asset(
     description="AWS Inline policy asset, returns a node representing an AWS Inline Policy and edges to the entity it is attached to and any roles it allows to assume.",
     node=NodeDef(
-        kind=NodeTypes.AWSInlinePolicy,
+        kind=nk.AWS_INLINE_POLICY,
         icon="file-contract",
         description="AWS Inline Policy node",
     ),
     edges=[
         EdgeDef(
-            start=NodeTypes.AWSUser,
-            end=NodeTypes.AWSInlinePolicy,
-            kind="AWSAttachesPolicy",
+            start=nk.AWS_USER,
+            end=nk.AWS_INLINE_POLICY,
+            kind=ek.AWS_ATTACHES_POLICY,
             description="IAM user uses inline policy",
         ),
         EdgeDef(
-            start=NodeTypes.AWSGroup,
-            end=NodeTypes.AWSInlinePolicy,
-            kind="AWSAttachesPolicy",
+            start=nk.AWS_GROUP,
+            end=nk.AWS_INLINE_POLICY,
+            kind=ek.AWS_ATTACHES_POLICY,
             description="IAM group uses inline policy",
         ),
         EdgeDef(
-            start=NodeTypes.AWSRole,
-            end=NodeTypes.AWSInlinePolicy,
-            kind="AWSAttachesPolicy",
+            start=nk.AWS_ROLE,
+            end=nk.AWS_INLINE_POLICY,
+            kind=ek.AWS_ATTACHES_POLICY,
             description="IAM role uses inline policy",
         ),
     ],
@@ -92,13 +94,13 @@ class InlinePolicy(BaseAsset):
             if match_principal:
                 role_id = Node.guid(
                     name=role_arn,
-                    node_type=NodeTypes.AWSRole,
+                    node_type=nk.AWS_ROLE,
                     account_id=self.account_id,
                     scope="us-east-1",
                 )
                 end = EdgePath(value=role_id, match_by="id")
                 start_policy = EdgePath(value=self.as_node.id, match_by="id")
-                yield Edge(kind="AWSAllowsAssume", start=start_policy, end=end)
+                yield Edge(kind=ek.AWS_ALLOWS_ASSUME, start=start_policy, end=end)
 
     @property
     def _assume_roles(self) -> Iterator[Edge]:
@@ -124,7 +126,7 @@ class InlinePolicy(BaseAsset):
     def _attaches_policy(self) -> Edge:
         start = EdgePath(value=self._principal_guid, match_by="id")
         end = EdgePath(value=self.as_node.id, match_by="id")
-        return Edge(kind="AWSAttachesPolicy", start=start, end=end)
+        return Edge(kind=ek.AWS_ATTACHES_POLICY, start=start, end=end)
 
     @property
     def edges(self) -> Iterator[Edge]:
@@ -143,7 +145,5 @@ class InlinePolicy(BaseAsset):
             source_entity=self.entity_arn,
             source_entity_type=self.entity_type,
         )
-        node = InlinePolicyNode(
-            kinds=[NodeTypes.AWSInlinePolicy.value], properties=properties
-        )
+        node = InlinePolicyNode(kinds=[nk.AWS_INLINE_POLICY], properties=properties)
         return node

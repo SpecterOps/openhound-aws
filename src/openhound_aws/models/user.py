@@ -3,8 +3,9 @@ from datetime import datetime
 from typing import Optional
 
 from pydantic import ConfigDict, Field
-from openhound_aws.graph import Node, NodeProperties, NodeTypes, Edge
+from openhound_aws.graph import Node, NodeProperties, Edge
 from openhound.core.asset import EdgeDef, BaseAsset, NodeDef
+from openhound_aws.kinds import nodes as nk
 from openhound_aws.main import app
 from dataclasses import dataclass
 
@@ -23,7 +24,7 @@ class UserNode(Node):
 
 @app.asset(
     description="AWS User asset, returns a node representing an AWS User.",
-    node=NodeDef(kind=NodeTypes.AWSUser, description="AWS User node", icon="user"),
+    node=NodeDef(kind=nk.AWS_USER, description="AWS User node", icon="user"),
 )
 class User(BaseAsset):
 
@@ -52,7 +53,7 @@ class User(BaseAsset):
             password_last_used=self.password_last_used,
             created_at=self.create_date,
         )
-        node = UserNode(kinds=[NodeTypes.AWSUser.value], properties=properties)
+        node = UserNode(kinds=[nk.AWS_USER], properties=properties)
         return node
 
     @property

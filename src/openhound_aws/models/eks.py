@@ -3,7 +3,9 @@ from datetime import datetime
 from typing import Optional
 
 from pydantic import BaseModel, ConfigDict, Field, PrivateAttr
-from openhound_aws.graph import Node, Edge, NodeTypes
+from openhound_aws.graph import Node, Edge
+from openhound_aws.kinds import edges as ek
+from openhound_aws.kinds import nodes as nk
 from openhound.sources.kubernetes.models.cluster import Cluster
 from openhound.sources.kubernetes.models.identities import Group
 from openhound.core.models.entries import EdgePath, NodeProperties
@@ -43,7 +45,7 @@ class EKSClusterNode(Node):
         k8s_cluster = Cluster(name=self.properties.name)
         start = EdgePath(value=k8s_cluster.uid, match_by="id")
         end = EdgePath(value=self.id, match_by="id")
-        yield Edge(start=start, end=end, kind="K8sManagedBy")
+        yield Edge(start=start, end=end, kind=ek.K8S_MANAGED_BY)
 
     @property
     def edges(self) -> Iterator[Edge]:
@@ -65,7 +67,7 @@ class EKSClusterNode(Node):
         props = NodeProperties(
             name=model.name, displayname=model.name, **extra_properties
         )
-        node = cls(kinds=[NodeTypes.AWSEKSCluster.value], properties=props)
+        node = cls(kinds=[nk.AWS_EKS_CLUSTER], properties=props)
         node.attach_context(model.account_id, scope=model.region)
         return node
 
@@ -97,9 +99,9 @@ class EKSAccessEntryEdges(BaseModel):
     _access_entry: EKSAccesssEntry = PrivateAttr()
 
     _ENTITY_NODE_TYPES = {
-        "user": "AWSUser",
-        "role": "AWSRole",
-        "group": "AWSGroup",
+        "user": nk.AWS_USER,
+        "role": nk.AWS_ROLE,
+        "group": nk.AWS_GROUP,
     }
 
     @property
@@ -131,7 +133,7 @@ class EKSAccessEntryEdges(BaseModel):
                 group_node = group_model.as_node
                 group_node._cluster = self._access_entry.cluster_name
                 end = EdgePath(value=group_node.id, match_by="id")
-                yield Edge(start=start, end=end, kind="K8sMemberOf")
+                yield Edge(start=start, end=end, kind=ek.K8S_MEMBER_OF)
 
     @property
     def edges(self) -> Iterator[Edge]:

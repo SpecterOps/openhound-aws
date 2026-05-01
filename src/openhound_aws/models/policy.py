@@ -2,17 +2,19 @@ from collections.abc import Iterator
 from datetime import datetime
 
 from pydantic import ConfigDict, Field
-from openhound_aws.graph import NodeProperties, Node, NodeTypes, Edge, EdgePath
+from openhound_aws.graph import NodeProperties, Node, Edge, EdgePath
 from openhound.core.asset import BaseAsset, NodeDef
+from openhound_aws.kinds import edges as ek
+from openhound_aws.kinds import nodes as nk
 
 # from openhound.core.models.entries import Edge, EdgePath
 from openhound_aws.main import app
 from dataclasses import dataclass
 
 ENTITY_NODE_TYPES = {
-    "User": "AWSUser",
-    "Group": "AWSGroup",
-    "Role": "AWSRole",
+    "User": nk.AWS_USER,
+    "Group": nk.AWS_GROUP,
+    "Role": nk.AWS_ROLE,
 }
 
 
@@ -41,7 +43,7 @@ class PolicyNode(Node):
 @app.asset(
     description="AWS IAM policy asset, returns a node representing an AWS Managed or Customer Managed IAM Policy.",
     node=NodeDef(
-        kind=NodeTypes.AWSPolicy,
+        kind=nk.AWS_POLICY,
         description="AWS IAM policy node",
         icon="file-contract",
     ),
@@ -85,10 +87,10 @@ class Policy(BaseAsset):
             impacted_resources = self._impacted_resources(resources)
             for rec in impacted_resources:
                 end_id = Node.guid(
-                    rec["arn"], NodeTypes.AWSResource, rec["account"], rec["region"]
+                    rec["arn"], nk.AWS_RESOURCE, rec["account"], rec["region"]
                 )
                 end_path = EdgePath(value=end_id, match_by="id")
-                yield Edge(kind="AWSCanAction", start=start_path, end=end_path)
+                yield Edge(kind=ek.AWS_CAN_ACTION, start=start_path, end=end_path)
 
     @property
     def edges(self) -> Iterator[Edge]:
@@ -105,5 +107,5 @@ class Policy(BaseAsset):
             created_at=self.create_date,
             is_aws_managed=self.is_aws_managed,
         )
-        node = PolicyNode(kinds=[NodeTypes.AWSPolicy.value], properties=properties)
+        node = PolicyNode(kinds=[nk.AWS_POLICY], properties=properties)
         return node

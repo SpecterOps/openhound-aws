@@ -1,7 +1,8 @@
 from collections.abc import Iterator
 from pydantic import BaseModel, ConfigDict, computed_field, Field
-from openhound_aws.graph import Node, NodeProperties, NodeTypes, Edge
+from openhound_aws.graph import Node, NodeProperties, Edge
 from openhound.core.asset import BaseAsset, NodeDef
+from openhound_aws.kinds import nodes as nk
 from openhound_aws.main import app
 from dataclasses import dataclass
 from datetime import datetime
@@ -26,7 +27,7 @@ class ResourceProperties(BaseModel):
 @app.asset(
     description="AWS generic resource asset, returns a node representing an AWS resource with edges to the owning account and any attached policies.",
     node=NodeDef(
-        kind=NodeTypes.AWSResource,
+        kind=nk.AWS_RESOURCE,
         description="AWS generic resource node",
         icon="cubes",
     ),
@@ -61,6 +62,6 @@ class Resource(BaseAsset):
         )
 
         # kind = Node.gen_node_type(self.resource_type)
-        node = ResourceNode(kinds=[NodeTypes.AWSResource], properties=node_properties)
+        node = ResourceNode(kinds=[nk.AWS_RESOURCE], properties=node_properties)
         # node.attach_context(self.owning_account_id)
         return node
