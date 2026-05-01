@@ -6,11 +6,12 @@ from pydantic import BaseModel, ConfigDict, Field, PrivateAttr
 from openhound_aws.graph import (
     NodeProperties,
     Node,
-    NodeTypes,
     Edge,
     EdgePath,
     EdgeProperties,
 )
+from openhound_aws.kinds import edges as ek
+from openhound_aws.kinds import nodes as nk
 
 from openhound_aws.lookup import AWSLookup
 from openhound.core.asset import EdgeDef, BaseAsset
@@ -18,9 +19,9 @@ from openhound_aws.main import app
 from dataclasses import dataclass
 
 ENTITY_NODE_TYPES = {
-    "User": "AWSUser",
-    "Group": "AWSGroup",
-    "Role": "AWSRole",
+    "User": nk.AWS_USER,
+    "Group": nk.AWS_GROUP,
+    "Role": nk.AWS_ROLE,
 }
 
 
@@ -38,21 +39,21 @@ class PolicyAttachmentEdges(BaseModel):
     description="AWS Policy Attachment asset, returns edges representing the attachment of AWS Managed and Customer Managed policies to IAM Users, Groups, and Roles.",
     edges=[
         EdgeDef(
-            start=NodeTypes.AWSUser,
-            end=NodeTypes.AWSPolicy,
-            kind="AWSAttachesPolicy",
+            start=nk.AWS_USER,
+            end=nk.AWS_POLICY,
+            kind=ek.AWS_ATTACHES_POLICY,
             description="User attaches policy",
         ),
         EdgeDef(
-            start=NodeTypes.AWSGroup,
-            end=NodeTypes.AWSPolicy,
-            kind="AWSAttachesPolicy",
+            start=nk.AWS_GROUP,
+            end=nk.AWS_POLICY,
+            kind=ek.AWS_ATTACHES_POLICY,
             description="Group attaches policy",
         ),
         EdgeDef(
-            start=NodeTypes.AWSRole,
-            end=NodeTypes.AWSPolicy,
-            kind="AWSAttachesPolicy",
+            start=nk.AWS_ROLE,
+            end=nk.AWS_POLICY,
+            kind=ek.AWS_ATTACHES_POLICY,
             description="Role attaches policy",
         ),
     ],
@@ -71,7 +72,7 @@ class PolicyAttachment(BaseAsset):
     def _policy_guid(self) -> str:
         return Node.guid(
             name=self.policy_arn,
-            node_type=NodeTypes.AWSPolicy,
+            node_type=nk.AWS_POLICY,
             account_id=self.account_id,
             scope="us-east-1",
         )
@@ -102,5 +103,5 @@ class PolicyAttachment(BaseAsset):
         end = EdgePath(value=self._policy_guid, match_by="id")
         properties = ExtendedAttachmentProperties(entity_type=self.entity_type)
         yield Edge(
-            kind="AWSAttachesPolicy", start=start, end=end, properties=properties
+            kind=ek.AWS_ATTACHES_POLICY, start=start, end=end, properties=properties
         )

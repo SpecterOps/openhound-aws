@@ -1,33 +1,38 @@
 [project]
 name = "openhound-aws"
-version = "0.0.6"
+dynamic = ["version"]
 description = "OpenGraph collector for AWS using OpenHound"
 readme = "README.md"
 requires-python = ">=3.13"
 dependencies = [
     "boto3>=1.40.47",
     "aioboto3>=15.5.0",
-    "ibis-framework",
 ]
 authors = [
   {name = "jdreijer@specterops.io", email = "jdreijer@specterops.io"}
 ]
 
 [build-system]
-requires = ['hatchling']
+requires = ['hatchling', 'hatch-vcs']
 build-backend = 'hatchling.build'
+
+[tool.hatch.version]
+source = "vcs"
+
+[tool.hatch.version.raw-options]
+local_scheme = "no-local-version"
 
 [tool.hatch.build.targets.wheel.force-include]
 "extension.yaml" = "openhound_aws/extension.yaml"
 
 [dependency-groups]
 dev = [
-    "openhound @ git+ssh://git@github.com/SpecterOps/openhound.git",
-    "black>=25.9.0",
-    "flake8>=7.3.0",
-    "griffe>=1.15.0",
+    "openhound",
     "pre-commit>=4.5.1",
     "pytest>=9.0.1",
+    "ruff>=0.15.5",
+    "mypy>=1.19.1",
+    "zensical>=0.0.27",
 ]
 
 [project.entry-points."openhound.sources"]
