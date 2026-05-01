@@ -1,0 +1,9 @@
+AWS_CONTAINS = "AWS_Contains"
+AWS_ALLOWS_ASSUME = "AWS_AllowsAssume"
+AWS_ATTACHES_POLICY = "AWS_AttachesPolicy"
+AWS_CAN_ACTION = "AWS_CanAction"
+AWS_MEMBER_OF = "AWS_MemberOf"
+
+K8S_MANAGED_BY = "K8s_ManagedBy"
+K8S_MEMBER_OF = "K8s_MemberOf"
+KUBE_RUNS_AS = "K8s_RunsAs"
