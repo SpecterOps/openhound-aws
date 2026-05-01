@@ -28,16 +28,16 @@ class RoleProperties(NodeProperties):
 @app.asset(
     description="AWS Role asset, returns a node representing an AWS Role.",
     node=NodeDef(
-        kind=nk.AWS_ROLE,
+        kind=nk.ROLE,
         properties=RoleProperties,
         description="AWS role",
         icon="id-badge",
     ),
     edges=[
         EdgeDef(
-            start=nk.AWS_ACCOUNT,
-            end=nk.AWS_ROLE,
-            kind=ek.AWS_CONTAINS,
+            start=nk.ACCOUNT,
+            end=nk.ROLE,
+            kind=ek.CONTAINS,
             description="AWS account contains IAM role",
         )
     ],
@@ -71,7 +71,7 @@ class Role(BaseAsset):
             environmentid=account_node_id(self.account_id),
             created_at=self.create_date,
         )
-        node = AWSNode(kinds=[nk.AWS_ROLE], properties=properties)
+        node = AWSNode(kinds=[nk.ROLE], properties=properties)
         return node
 
     @property
