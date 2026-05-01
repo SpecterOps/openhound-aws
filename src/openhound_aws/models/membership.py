@@ -13,9 +13,9 @@ from dataclasses import dataclass
     description="AWS User to Group membership asset, returns edges representing the membership relationship between AWS Users and Groups.",
     edges=[
         EdgeDef(
-            start=nk.AWS_USER,
-            end=nk.AWS_GROUP,
-            kind=ek.AWS_MEMBER_OF,
+            start=nk.USER,
+            end=nk.GROUP,
+            kind=ek.MEMBER_OF,
             description="User to Group membership",
         )
     ],
@@ -38,7 +38,7 @@ class UserGroupMembership(BaseAsset):
     def _user_id(self) -> str:
         return AWSNode.guid(
             name=self.user_arn,
-            node_type=nk.AWS_USER,
+            node_type=nk.USER,
             account_id=self.account_id,
             scope="us-east-1",
         )
@@ -47,7 +47,7 @@ class UserGroupMembership(BaseAsset):
     def _group_id(self) -> str:
         return AWSNode.guid(
             name=self.group_arn,
-            node_type=nk.AWS_GROUP,
+            node_type=nk.GROUP,
             account_id=self.account_id,
             scope="us-east-1",
         )
@@ -56,4 +56,4 @@ class UserGroupMembership(BaseAsset):
     def edges(self) -> Iterator[Edge]:
         start = EdgePath(value=self._user_id, match_by="id")
         end = EdgePath(value=self._group_id, match_by="id")
-        yield Edge(kind=ek.AWS_MEMBER_OF, start=start, end=end)
+        yield Edge(kind=ek.MEMBER_OF, start=start, end=end)

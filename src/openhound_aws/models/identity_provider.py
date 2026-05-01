@@ -45,7 +45,7 @@ class IdentityProvider(BaseAsset):
             created_at=self.create_date,
         )
         node = AWSNode(
-            kinds=[nk.AWS_IDENTITY_PROVIDER], properties=properties
+            kinds=[nk.IDENTITY_PROVIDER], properties=properties
         )
         return node
 
@@ -66,6 +66,6 @@ class IdentityProvider(BaseAsset):
     #         url=model.url,
     #         created_at=model.create_date,
     #     )
-    #     node = cls(kinds=[nk.AWS_IDENTITY_PROVIDER], properties=properties)
+    #     node = cls(kinds=[nk.IDENTITY_PROVIDER], properties=properties)
     #     node.attach_context(model.account_id)
     #     return node

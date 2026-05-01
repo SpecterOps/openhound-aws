@@ -14,14 +14,14 @@ from openhound_aws.main import app
     edges=[
         EdgeDef(
             start=nk.KUBE_POD,
-            end=nk.AWS_USER,
+            end=nk.USER,
             kind=ek.KUBE_RUNS_AS,
             description="Pod runs as AWS user edge",
         ),
         EdgeDef(
             start=nk.KUBE_SERVICE_ACCOUNT,
-            end=nk.AWS_ROLE,
-            kind=ek.AWS_ALLOWS_ASSUME,
+            end=nk.ROLE,
+            kind=ek.ALLOWS_ASSUME,
             description="Kube SA allowed to assume AWS IAM role",
         ),
     ],
@@ -45,7 +45,7 @@ class EKSPodIdentity(BaseAsset):
     def _aws_to_kube(self):
         start_account_id = self.role_arn.split(":")[4]
         start_guid = AWSNode.guid(
-            self.role_arn, nk.AWS_ROLE, start_account_id, scope="eu-east-1"
+            self.role_arn, nk.ROLE, start_account_id, scope="eu-east-1"
         )
         start_path = EdgePath(value=start_guid, match_by="id")
 
@@ -70,11 +70,11 @@ class EKSPodIdentity(BaseAsset):
 
         end_account_id = self.role_arn.split(":")[4]
         end_guid = AWSNode.guid(
-            self.role_arn, nk.AWS_ROLE, end_account_id, scope="us-east-1"
+            self.role_arn, nk.ROLE, end_account_id, scope="us-east-1"
         )
         end_path = EdgePath(value=end_guid, match_by="id")
 
-        return Edge(kind=ek.AWS_ALLOWS_ASSUME, start=start_path, end=end_path)
+        return Edge(kind=ek.ALLOWS_ASSUME, start=start_path, end=end_path)
 
     @property
     def edges(self) -> Iterator[Edge]:
