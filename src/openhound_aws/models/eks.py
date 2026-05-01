@@ -3,12 +3,18 @@ from datetime import datetime
 from typing import Optional
 
 from pydantic import BaseModel, ConfigDict, Field, PrivateAttr
-from openhound_aws.graph import Node, Edge
+from openhound_aws.graph import (
+    Edge,
+    Node,
+    NodeProperties,
+    account_contains,
+    account_node_id,
+)
 from openhound_aws.kinds import edges as ek
 from openhound_aws.kinds import nodes as nk
 from openhound.sources.kubernetes.models.cluster import Cluster
 from openhound.sources.kubernetes.models.identities import Group
-from openhound.core.models.entries import EdgePath, NodeProperties
+from openhound.core.models.entries import EdgePath
 
 
 AWS_EKS_ACCESS_POLICY_GROUPS = {
@@ -49,6 +55,7 @@ class EKSClusterNode(Node):
 
     @property
     def edges(self) -> Iterator[Edge]:
+        yield account_contains(self)
         yield from self._managed_by
 
     @classmethod
@@ -62,6 +69,7 @@ class EKSClusterNode(Node):
             "endpoint": model.endpoint,
             "role_arn": model.role_arn,
             "aws_region": model.region,
+            "environmentid": account_node_id(model.account_id),
             "created_at": model.created_at,
         }
         props = NodeProperties(

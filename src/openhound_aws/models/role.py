@@ -3,15 +3,22 @@ from datetime import datetime
 from typing import Optional
 
 from pydantic import ConfigDict, Field
-from openhound_aws.graph import Node, NodeProperties, Edge
-from openhound.core.asset import BaseAsset, NodeDef
+from openhound_aws.graph import (
+    Edge,
+    Node,
+    NodeProperties,
+    account_contains,
+    account_node_id,
+)
+from openhound.core.asset import BaseAsset, EdgeDef, NodeDef
+from openhound_aws.kinds import edges as ek
 from openhound_aws.kinds import nodes as nk
 from openhound_aws.main import app
 from dataclasses import dataclass
 
 
 @dataclass
-class ExtendedProperties(NodeProperties):
+class RoleProperties(NodeProperties):
     role_id: str
     path: str
     description: Optional[str] = None
@@ -20,12 +27,25 @@ class ExtendedProperties(NodeProperties):
 
 @dataclass
 class RoleNode(Node):
-    properties: ExtendedProperties
+    properties: RoleProperties
 
 
 @app.asset(
     description="AWS Role asset, returns a node representing an AWS Role.",
-    node=NodeDef(kind=nk.AWS_ROLE, description="AWS role", icon="id-badge"),
+    node=NodeDef(
+        kind=nk.AWS_ROLE,
+        properties=RoleProperties,
+        description="AWS role",
+        icon="id-badge",
+    ),
+    edges=[
+        EdgeDef(
+            start=nk.AWS_ACCOUNT,
+            end=nk.AWS_ROLE,
+            kind=ek.AWS_CONTAINS,
+            description="AWS account contains IAM role",
+        )
+    ],
 )
 class Role(BaseAsset):
     model_config = ConfigDict(extra="allow", populate_by_name=True)
@@ -43,7 +63,7 @@ class Role(BaseAsset):
 
     @property
     def as_node(self) -> "RoleNode":
-        properties = ExtendedProperties(
+        properties = RoleProperties(
             name=self.role_name,
             displayname=self.role_name,
             aws_account_id=self.account_id,
@@ -53,6 +73,7 @@ class Role(BaseAsset):
             path=self.path,
             assume_role_policy=self.assume_role_policy_document,
             description=self.description,
+            environmentid=account_node_id(self.account_id),
             created_at=self.create_date,
         )
         node = RoleNode(kinds=[nk.AWS_ROLE], properties=properties)
@@ -60,4 +81,4 @@ class Role(BaseAsset):
 
     @property
     def edges(self) -> Iterator[Edge]:
-        yield from ()
+        yield account_contains(self.as_node)

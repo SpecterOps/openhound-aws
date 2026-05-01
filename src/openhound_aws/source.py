@@ -1,4 +1,5 @@
 from dataclasses import dataclass
+from .models.account import Account
 from .models.group import Group
 from .models.membership import UserGroupMembership
 from .models.role import Role
@@ -32,6 +33,12 @@ class SourceContext:
 def _with_account(record: dict, ctx: SourceContext) -> dict:
     record["AccountId"] = ctx.account_id
     return record
+
+
+@app.resource(name="accounts", columns=Account, primary_key="AccountId")
+async def accounts(ctx: SourceContext):
+    """DLT resource, emits the current AWS account as the graph environment."""
+    yield {"AccountId": ctx.account_id}
 
 
 @app.resource(name="users", columns=User, primary_key="UserId")
@@ -220,9 +227,10 @@ async def policies(ctx: SourceContext):
                 PolicyArn=policy_data["Arn"],
                 VersionId=policy_data["DefaultVersionId"],
             )
+            policy_account_id = policy_data.get("Arn", "").split(":")[4]
             policy_data["AccountId"] = (
-                policy_data.get("Arn", "").split(":")[4] or ctx.account_id
-            )
+                policy_account_id if policy_account_id != "aws" else ctx.account_id
+            ) or ctx.account_id
             policy_data["IsAWSManaged"] = policy_data["Arn"].startswith(
                 "arn:aws:iam::aws:policy/"
             )
@@ -449,6 +457,7 @@ def source(
     )
 
     users_resource = users(ctx)
+    accounts_resource = accounts(ctx)
     groups_resource = groups(ctx)
     roles_resource = roles(ctx)
     policies_resource = policies(ctx)
@@ -456,6 +465,7 @@ def source(
     # eks_resource = eks(ctx)
 
     return (
+        accounts_resource,
         generic_resource,
         # generic_resource | ec2_instances(ctx),
         users_resource,

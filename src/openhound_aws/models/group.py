@@ -3,29 +3,47 @@ from datetime import datetime
 from typing import Optional
 
 from pydantic import BaseModel, ConfigDict, Field
-from openhound.core.asset import BaseAsset, NodeDef
-from openhound_aws.graph import Node, NodeProperties, Edge
+from openhound.core.asset import BaseAsset, EdgeDef, NodeDef
+from openhound_aws.graph import (
+    Edge,
+    Node,
+    NodeProperties,
+    account_contains,
+    account_node_id,
+)
+from openhound_aws.kinds import edges as ek
 from openhound_aws.kinds import nodes as nk
 from openhound_aws.main import app
 from dataclasses import dataclass
 
 
 @dataclass
-class ExtendedProperties(NodeProperties):
+class GroupProperties(NodeProperties):
     group_id: str
     path: str
 
 
 @dataclass
 class GroupNode(Node):
-    properties: ExtendedProperties
+    properties: GroupProperties
 
 
 @app.asset(
     description="AWS Group asset, returns a node representing an AWS Group.",
     node=NodeDef(
-        kind=nk.AWS_GROUP, icon="user-group", description="AWS Group node"
+        kind=nk.AWS_GROUP,
+        properties=GroupProperties,
+        icon="user-group",
+        description="AWS Group node",
     ),
+    edges=[
+        EdgeDef(
+            start=nk.AWS_ACCOUNT,
+            end=nk.AWS_GROUP,
+            kind=ek.AWS_CONTAINS,
+            description="AWS account contains IAM group",
+        )
+    ],
 )
 class Group(BaseAsset):
     model_config = ConfigDict(extra="allow", populate_by_name=True)
@@ -39,7 +57,7 @@ class Group(BaseAsset):
 
     @property
     def as_node(self) -> "GroupNode":
-        properties = ExtendedProperties(
+        properties = GroupProperties(
             name=self.group_name,
             displayname=self.group_name,
             aws_account_id=self.account_id,
@@ -47,6 +65,7 @@ class Group(BaseAsset):
             group_id=self.group_id,
             arn=self.arn,
             path=self.path,
+            environmentid=account_node_id(self.account_id),
             created_at=self.create_date,
         )
         node = GroupNode(kinds=[nk.AWS_GROUP], properties=properties)
@@ -54,4 +73,4 @@ class Group(BaseAsset):
 
     @property
     def edges(self) -> Iterator[Edge]:
-        yield from ()
+        yield account_contains(self.as_node)
