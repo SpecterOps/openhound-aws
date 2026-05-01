@@ -19,9 +19,9 @@ from openhound_aws.main import app
 from dataclasses import dataclass
 
 ENTITY_NODE_TYPES = {
-    "User": nk.AWS_USER,
-    "Group": nk.AWS_GROUP,
-    "Role": nk.AWS_ROLE,
+    "User": nk.USER,
+    "Group": nk.GROUP,
+    "Role": nk.ROLE,
 }
 
 
@@ -39,21 +39,21 @@ class PolicyAttachmentEdges(BaseModel):
     description="AWS Policy Attachment asset, returns edges representing the attachment of AWS Managed and Customer Managed policies to IAM Users, Groups, and Roles.",
     edges=[
         EdgeDef(
-            start=nk.AWS_USER,
-            end=nk.AWS_POLICY,
-            kind=ek.AWS_ATTACHES_POLICY,
+            start=nk.USER,
+            end=nk.POLICY,
+            kind=ek.ATTACHES_POLICY,
             description="User attaches policy",
         ),
         EdgeDef(
-            start=nk.AWS_GROUP,
-            end=nk.AWS_POLICY,
-            kind=ek.AWS_ATTACHES_POLICY,
+            start=nk.GROUP,
+            end=nk.POLICY,
+            kind=ek.ATTACHES_POLICY,
             description="Group attaches policy",
         ),
         EdgeDef(
-            start=nk.AWS_ROLE,
-            end=nk.AWS_POLICY,
-            kind=ek.AWS_ATTACHES_POLICY,
+            start=nk.ROLE,
+            end=nk.POLICY,
+            kind=ek.ATTACHES_POLICY,
             description="Role attaches policy",
         ),
     ],
@@ -72,7 +72,7 @@ class PolicyAttachment(BaseAsset):
     def _policy_guid(self) -> str:
         return AWSNode.guid(
             name=self.policy_arn,
-            node_type=nk.AWS_POLICY,
+            node_type=nk.POLICY,
             account_id=self.account_id,
             scope="us-east-1",
         )
@@ -103,5 +103,5 @@ class PolicyAttachment(BaseAsset):
         end = EdgePath(value=self._policy_guid, match_by="id")
         properties = ExtendedAttachmentProperties(entity_type=self.entity_type)
         yield Edge(
-            kind=ek.AWS_ATTACHES_POLICY, start=start, end=end, properties=properties
+            kind=ek.ATTACHES_POLICY, start=start, end=end, properties=properties
         )

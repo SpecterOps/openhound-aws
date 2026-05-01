@@ -34,16 +34,16 @@ class ResourceProperties(BaseModel):
 @app.asset(
     description="AWS generic resource asset, returns a node representing an AWS resource with edges to the owning account and any attached policies.",
     node=NodeDef(
-        kind=nk.AWS_RESOURCE,
+        kind=nk.RESOURCE,
         properties=ResourceNodeProperties,
         description="AWS generic resource node",
         icon="cubes",
     ),
     edges=[
         EdgeDef(
-            start=nk.AWS_ACCOUNT,
-            end=nk.AWS_RESOURCE,
-            kind=ek.AWS_CONTAINS,
+            start=nk.ACCOUNT,
+            end=nk.RESOURCE,
+            kind=ek.CONTAINS,
             description="AWS account contains resource",
         )
     ],
@@ -78,6 +78,6 @@ class Resource(BaseAsset):
             created_at=None,
         )
 
-        node = AWSNode(kinds=[nk.AWS_RESOURCE], properties=node_properties)
+        node = AWSNode(kinds=[nk.RESOURCE], properties=node_properties)
         # node.attach_context(self.owning_account_id)
         return node

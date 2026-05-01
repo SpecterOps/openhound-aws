@@ -27,16 +27,16 @@ class UserProperties(NodeProperties):
 @app.asset(
     description="AWS User asset, returns a node representing an AWS User.",
     node=NodeDef(
-        kind=nk.AWS_USER,
+        kind=nk.USER,
         properties=UserProperties,
         description="AWS User node",
         icon="user",
     ),
     edges=[
         EdgeDef(
-            start=nk.AWS_ACCOUNT,
-            end=nk.AWS_USER,
-            kind=ek.AWS_CONTAINS,
+            start=nk.ACCOUNT,
+            end=nk.USER,
+            kind=ek.CONTAINS,
             description="AWS account contains IAM user",
         )
     ],
@@ -69,7 +69,7 @@ class User(BaseAsset):
             environmentid=account_node_id(self.account_id),
             created_at=self.create_date,
         )
-        node = AWSNode(kinds=[nk.AWS_USER], properties=properties)
+        node = AWSNode(kinds=[nk.USER], properties=properties)
         return node
 
     @property
