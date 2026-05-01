@@ -20,9 +20,9 @@ import json
 
 
 ENTITY_NODE_TYPES = {
-    "User": nk.AWS_USER,
-    "Group": nk.AWS_GROUP,
-    "Role": nk.AWS_ROLE,
+    "User": nk.USER,
+    "Group": nk.GROUP,
+    "Role": nk.ROLE,
 }
 
 
@@ -62,34 +62,34 @@ class InlinePolicyProperties(NodeProperties):
 @app.asset(
     description="AWS Inline policy asset, returns a node representing an AWS Inline Policy and edges to the entity it is attached to and any roles it allows to assume.",
     node=NodeDef(
-        kind=nk.AWS_INLINE_POLICY,
+        kind=nk.INLINE_POLICY,
         properties=InlinePolicyProperties,
         icon="file-contract",
         description="AWS Inline Policy node",
     ),
     edges=[
         EdgeDef(
-            start=nk.AWS_ACCOUNT,
-            end=nk.AWS_INLINE_POLICY,
-            kind=ek.AWS_CONTAINS,
+            start=nk.ACCOUNT,
+            end=nk.INLINE_POLICY,
+            kind=ek.CONTAINS,
             description="AWS account contains IAM inline policy",
         ),
         EdgeDef(
-            start=nk.AWS_USER,
-            end=nk.AWS_INLINE_POLICY,
-            kind=ek.AWS_ATTACHES_POLICY,
+            start=nk.USER,
+            end=nk.INLINE_POLICY,
+            kind=ek.ATTACHES_POLICY,
             description="IAM user uses inline policy",
         ),
         EdgeDef(
-            start=nk.AWS_GROUP,
-            end=nk.AWS_INLINE_POLICY,
-            kind=ek.AWS_ATTACHES_POLICY,
+            start=nk.GROUP,
+            end=nk.INLINE_POLICY,
+            kind=ek.ATTACHES_POLICY,
             description="IAM group uses inline policy",
         ),
         EdgeDef(
-            start=nk.AWS_ROLE,
-            end=nk.AWS_INLINE_POLICY,
-            kind=ek.AWS_ATTACHES_POLICY,
+            start=nk.ROLE,
+            end=nk.INLINE_POLICY,
+            kind=ek.ATTACHES_POLICY,
             description="IAM role uses inline policy",
         ),
     ],
@@ -119,13 +119,13 @@ class InlinePolicy(BaseAsset):
             if match_principal:
                 role_id = AWSNode.guid(
                     name=role_arn,
-                    node_type=nk.AWS_ROLE,
+                    node_type=nk.ROLE,
                     account_id=self.account_id,
                     scope="us-east-1",
                 )
                 end = EdgePath(value=role_id, match_by="id")
                 start_policy = EdgePath(value=self.as_node.id, match_by="id")
-                yield Edge(kind=ek.AWS_ALLOWS_ASSUME, start=start_policy, end=end)
+                yield Edge(kind=ek.ALLOWS_ASSUME, start=start_policy, end=end)
 
     @property
     def _assume_roles(self) -> Iterator[Edge]:
@@ -151,7 +151,7 @@ class InlinePolicy(BaseAsset):
     def _attaches_policy(self) -> Edge:
         start = EdgePath(value=self._principal_guid, match_by="id")
         end = EdgePath(value=self.as_node.id, match_by="id")
-        return Edge(kind=ek.AWS_ATTACHES_POLICY, start=start, end=end)
+        return Edge(kind=ek.ATTACHES_POLICY, start=start, end=end)
 
     @property
     def edges(self) -> Iterator[Edge]:
@@ -172,5 +172,5 @@ class InlinePolicy(BaseAsset):
             source_entity=self.entity_arn,
             source_entity_type=self.entity_type,
         )
-        node = AWSNode(kinds=[nk.AWS_INLINE_POLICY], properties=properties)
+        node = AWSNode(kinds=[nk.INLINE_POLICY], properties=properties)
         return node

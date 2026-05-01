@@ -19,9 +19,9 @@ from openhound_aws.main import app
 from dataclasses import dataclass
 
 ENTITY_NODE_TYPES = {
-    "User": nk.AWS_USER,
-    "Group": nk.AWS_GROUP,
-    "Role": nk.AWS_ROLE,
+    "User": nk.USER,
+    "Group": nk.GROUP,
+    "Role": nk.ROLE,
 }
 
 
@@ -45,16 +45,16 @@ class PolicyProperties(NodeProperties):
 @app.asset(
     description="AWS IAM policy asset, returns a node representing an AWS Managed or Customer Managed IAM Policy.",
     node=NodeDef(
-        kind=nk.AWS_POLICY,
+        kind=nk.POLICY,
         properties=PolicyProperties,
         description="AWS IAM policy node",
         icon="file-contract",
     ),
     edges=[
         EdgeDef(
-            start=nk.AWS_ACCOUNT,
-            end=nk.AWS_POLICY,
-            kind=ek.AWS_CONTAINS,
+            start=nk.ACCOUNT,
+            end=nk.POLICY,
+            kind=ek.CONTAINS,
             description="AWS account contains IAM policy",
         )
     ],
@@ -98,10 +98,10 @@ class Policy(BaseAsset):
             impacted_resources = self._impacted_resources(resources)
             for rec in impacted_resources:
                 end_id = AWSNode.guid(
-                    rec["arn"], nk.AWS_RESOURCE, rec["account"], rec["region"]
+                    rec["arn"], nk.RESOURCE, rec["account"], rec["region"]
                 )
                 end_path = EdgePath(value=end_id, match_by="id")
-                yield Edge(kind=ek.AWS_CAN_ACTION, start=start_path, end=end_path)
+                yield Edge(kind=ek.CAN_ACTION, start=start_path, end=end_path)
 
     @property
     def edges(self) -> Iterator[Edge]:
@@ -119,5 +119,5 @@ class Policy(BaseAsset):
             created_at=self.create_date,
             is_aws_managed=self.is_aws_managed,
         )
-        node = AWSNode(kinds=[nk.AWS_POLICY], properties=properties)
+        node = AWSNode(kinds=[nk.POLICY], properties=properties)
         return node
