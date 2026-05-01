@@ -1,0 +1,13 @@
+AWS_ACCOUNT = "AWS_Account"
+AWS_USER = "AWS_User"
+AWS_GROUP = "AWS_Group"
+AWS_ROLE = "AWS_Role"
+AWS_IDENTITY_PROVIDER = "AWS_IdentityProvider"
+AWS_EC2_INSTANCE = "AWSEC2_Instance"
+AWS_POLICY = "AWS_Policy"
+AWS_INLINE_POLICY = "AWS_InlinePolicy"
+AWS_EKS_CLUSTER = "AWS_EKSCluster"
+AWS_RESOURCE = "AWS_Resource"
+
+KUBE_POD = "K8s_Pod"
+KUBE_SERVICE_ACCOUNT = "K8s_ServiceAccount"
