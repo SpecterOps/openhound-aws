@@ -4,8 +4,8 @@ from typing import Optional
 
 from pydantic import ConfigDict, Field
 from openhound_aws.graph import (
+    AWSNode,
     Edge,
-    Node,
     NodeProperties,
     account_contains,
     account_node_id,
@@ -23,11 +23,6 @@ class RoleProperties(NodeProperties):
     path: str
     description: Optional[str] = None
     assume_role_policy: Optional[dict] = None
-
-
-@dataclass
-class RoleNode(Node):
-    properties: RoleProperties
 
 
 @app.asset(
@@ -62,7 +57,7 @@ class Role(BaseAsset):
     account_id: Optional[str] = Field(alias="AccountId", default=None)
 
     @property
-    def as_node(self) -> "RoleNode":
+    def as_node(self) -> AWSNode:
         properties = RoleProperties(
             name=self.role_name,
             displayname=self.role_name,
@@ -76,7 +71,7 @@ class Role(BaseAsset):
             environmentid=account_node_id(self.account_id),
             created_at=self.create_date,
         )
-        node = RoleNode(kinds=[nk.AWS_ROLE], properties=properties)
+        node = AWSNode(kinds=[nk.AWS_ROLE], properties=properties)
         return node
 
     @property

@@ -1,8 +1,8 @@
 from collections.abc import Iterator
 from pydantic import BaseModel, ConfigDict, computed_field, Field
 from openhound_aws.graph import (
+    AWSNode,
     Edge,
-    Node,
     NodeProperties,
     account_contains,
     account_node_id,
@@ -18,11 +18,6 @@ from datetime import datetime
 @dataclass
 class ResourceNodeProperties(NodeProperties):
     pass
-
-
-@dataclass
-class ResourceNode(Node):
-    properties: ResourceNodeProperties
 
 
 class PropertiesData(BaseModel):
@@ -72,7 +67,7 @@ class Resource(BaseAsset):
         yield account_contains(self.as_node)
 
     @property
-    def as_node(self) -> "ResourceNode":
+    def as_node(self) -> AWSNode:
         node_properties = ResourceNodeProperties(
             name=self.name,
             displayname=self.name,
@@ -83,7 +78,6 @@ class Resource(BaseAsset):
             created_at=None,
         )
 
-        # kind = Node.gen_node_type(self.resource_type)
-        node = ResourceNode(kinds=[nk.AWS_RESOURCE], properties=node_properties)
+        node = AWSNode(kinds=[nk.AWS_RESOURCE], properties=node_properties)
         # node.attach_context(self.owning_account_id)
         return node

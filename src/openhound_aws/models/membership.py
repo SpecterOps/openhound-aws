@@ -1,7 +1,7 @@
 from collections.abc import Iterator
 
 from pydantic import BaseModel, ConfigDict, Field
-from openhound_aws.graph import Node, Edge, EdgePath
+from openhound_aws.graph import AWSNode, Edge, EdgePath
 from openhound.core.asset import EdgeDef, BaseAsset
 from openhound_aws.kinds import edges as ek
 from openhound_aws.kinds import nodes as nk
@@ -36,7 +36,7 @@ class UserGroupMembership(BaseAsset):
 
     @property
     def _user_id(self) -> str:
-        return Node.guid(
+        return AWSNode.guid(
             name=self.user_arn,
             node_type=nk.AWS_USER,
             account_id=self.account_id,
@@ -45,7 +45,7 @@ class UserGroupMembership(BaseAsset):
 
     @property
     def _group_id(self) -> str:
-        return Node.guid(
+        return AWSNode.guid(
             name=self.group_arn,
             node_type=nk.AWS_GROUP,
             account_id=self.account_id,

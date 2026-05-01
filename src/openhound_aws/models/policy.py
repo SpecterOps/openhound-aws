@@ -3,9 +3,9 @@ from datetime import datetime
 
 from pydantic import ConfigDict, Field
 from openhound_aws.graph import (
+    AWSNode,
     Edge,
     EdgePath,
-    Node,
     NodeProperties,
     account_contains,
     account_node_id,
@@ -40,11 +40,6 @@ def flatten_principals(principal_obj: dict) -> list[str]:
 @dataclass
 class PolicyProperties(NodeProperties):
     is_aws_managed: bool
-
-
-@dataclass
-class PolicyNode(Node):
-    properties: PolicyProperties
 
 
 @app.asset(
@@ -102,7 +97,7 @@ class Policy(BaseAsset):
             resources = resources if isinstance(resources, list) else [resources]
             impacted_resources = self._impacted_resources(resources)
             for rec in impacted_resources:
-                end_id = Node.guid(
+                end_id = AWSNode.guid(
                     rec["arn"], nk.AWS_RESOURCE, rec["account"], rec["region"]
                 )
                 end_path = EdgePath(value=end_id, match_by="id")
@@ -113,7 +108,7 @@ class Policy(BaseAsset):
         yield account_contains(self.as_node)
 
     @property
-    def as_node(self) -> "PolicyNode":
+    def as_node(self) -> AWSNode:
         properties = PolicyProperties(
             name=self.policy_name,
             displayname=self.policy_name,
@@ -124,5 +119,5 @@ class Policy(BaseAsset):
             created_at=self.create_date,
             is_aws_managed=self.is_aws_managed,
         )
-        node = PolicyNode(kinds=[nk.AWS_POLICY], properties=properties)
+        node = AWSNode(kinds=[nk.AWS_POLICY], properties=properties)
         return node

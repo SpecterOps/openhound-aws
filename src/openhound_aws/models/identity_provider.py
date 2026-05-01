@@ -4,8 +4,8 @@ from typing import Optional
 
 from pydantic import BaseModel, ConfigDict, Field
 from openhound_aws.graph import (
+    AWSNode,
     Edge,
-    Node,
     NodeProperties,
     account_contains,
     account_node_id,
@@ -21,11 +21,6 @@ class ExtendedProperties(NodeProperties):
     url: Optional[str] = None
 
 
-@dataclass
-class IdentityProviderNode(Node):
-    properties: ExtendedProperties
-
-
 class IdentityProvider(BaseAsset):
     model_config = ConfigDict(extra="allow", populate_by_name=True)
 
@@ -36,7 +31,7 @@ class IdentityProvider(BaseAsset):
     url: Optional[str] = Field(alias="Url", default=None)
 
     @property
-    def as_node(self):
+    def as_node(self) -> AWSNode:
         display_name = self.provider_arn.split("/")[-1]
         properties = ExtendedProperties(
             name=self.provider_arn,
@@ -49,7 +44,7 @@ class IdentityProvider(BaseAsset):
             environmentid=account_node_id(self.account_id),
             created_at=self.create_date,
         )
-        node = IdentityProviderNode(
+        node = AWSNode(
             kinds=[nk.AWS_IDENTITY_PROVIDER], properties=properties
         )
         return node
@@ -59,7 +54,7 @@ class IdentityProvider(BaseAsset):
         yield account_contains(self.as_node)
 
     # @classmethod
-    # def from_input(cls, **kwargs) -> "IdentityProviderNode":
+    # def from_input(cls, **kwargs) -> AWSNode:
     #     model = IdentityProvider(**kwargs)
     #     display_name = model.provider_arn.split("/")[-1]
     #     properties = IdentityProviderProperties(

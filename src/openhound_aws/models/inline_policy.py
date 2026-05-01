@@ -3,9 +3,9 @@ from typing import Literal
 
 from pydantic import ConfigDict, Field
 from openhound_aws.graph import (
+    AWSNode,
     Edge,
     EdgePath,
-    Node,
     NodeProperties,
     account_contains,
     account_node_id,
@@ -57,11 +57,6 @@ def flatten_principals(principal_obj: dict | list | str | None) -> list[str]:
 class InlinePolicyProperties(NodeProperties):
     source_entity: str
     source_entity_type: str
-
-
-@dataclass
-class InlinePolicyNode(Node):
-    properties: InlinePolicyProperties
 
 
 @app.asset(
@@ -122,7 +117,7 @@ class InlinePolicy(BaseAsset):
         for role_arn, role_name, condition, principal in roles:
             match_principal = self.does_role_match(flatten_principals(principal))
             if match_principal:
-                role_id = Node.guid(
+                role_id = AWSNode.guid(
                     name=role_arn,
                     node_type=nk.AWS_ROLE,
                     account_id=self.account_id,
@@ -145,7 +140,7 @@ class InlinePolicy(BaseAsset):
     @property
     def _principal_guid(self) -> str:
         node_type = ENTITY_NODE_TYPES[self.entity_type]
-        return Node.guid(
+        return AWSNode.guid(
             name=self.entity_arn,
             node_type=node_type,
             account_id=self.account_id,
@@ -165,7 +160,7 @@ class InlinePolicy(BaseAsset):
         yield from self._assume_roles
 
     @property
-    def as_node(self) -> "InlinePolicyNode":
+    def as_node(self) -> AWSNode:
         properties = InlinePolicyProperties(
             arn=None,
             created_at=None,
@@ -177,5 +172,5 @@ class InlinePolicy(BaseAsset):
             source_entity=self.entity_arn,
             source_entity_type=self.entity_type,
         )
-        node = InlinePolicyNode(kinds=[nk.AWS_INLINE_POLICY], properties=properties)
+        node = AWSNode(kinds=[nk.AWS_INLINE_POLICY], properties=properties)
         return node
