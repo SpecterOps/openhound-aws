@@ -14,11 +14,9 @@ from .models.user import User
 from .models.policy import Policy
 from .models.policy_attachments import PolicyAttachment
 from .models.inline_policy import InlinePolicy
-from .models.ec2_instance import EC2Instance
 from .models.resource import Resource
 from .main import app
 import boto3
-import aioboto3
 import dlt
 
 
@@ -27,7 +25,7 @@ class SourceContext:
     account_id: str
     endpoint_url: str
     region_name: str
-    session: aioboto3.session.Session  # type: ignore
+    session: boto3.session.Session  # type: ignore
 
 
 def _with_account(record: dict, ctx: SourceContext) -> dict:
@@ -35,58 +33,63 @@ def _with_account(record: dict, ctx: SourceContext) -> dict:
     return record
 
 
-@app.resource(name="accounts", columns=Account, primary_key="AccountId")
-async def accounts(ctx: SourceContext):
+@app.resource(
+    name="accounts", parallelized=True, columns=Account, primary_key="AccountId"
+)
+def accounts(ctx: SourceContext):
     """DLT resource, emits the current AWS account as the graph environment."""
     yield {"AccountId": ctx.account_id}
 
 
-@app.resource(name="users", columns=User, primary_key="UserId")
-async def users(ctx: SourceContext):
+@app.resource(name="users", parallelized=True, columns=User, primary_key="UserId")
+def users(ctx: SourceContext):
     """DLT resource, fetches AWS IAM users via ListUsers.
 
     Yields:
         (User): IAM user records with account ID attached.
     """
-    async with ctx.session.client("iam", endpoint_url=ctx.endpoint_url) as iam:
-        paginator = iam.get_paginator("list_users")
-        async for page in paginator.paginate():
-            for user in page.get("Users", []):
-                yield _with_account(user, ctx)
+    iam = ctx.session.client("iam", endpoint_url=ctx.endpoint_url)
+    paginator = iam.get_paginator("list_users")
+    for page in paginator.paginate():
+        for user in page.get("Users", []):
+            yield _with_account(user, ctx)
 
 
-@app.resource(name="groups", columns=Group, primary_key="GroupId")
-async def groups(ctx: SourceContext):
+@app.resource(name="groups", parallelized=True, columns=Group, primary_key="GroupId")
+def groups(ctx: SourceContext):
     """DLT resource, fetches AWS IAM groups via ListGroups.
 
     Yields:
         (Group): IAM group records with account ID attached.
     """
-    async with ctx.session.client("iam", endpoint_url=ctx.endpoint_url) as iam:
-        paginator = iam.get_paginator("list_groups")
-        async for page in paginator.paginate():
-            for group in page.get("Groups", []):
-                yield _with_account(group, ctx)
+    iam = ctx.session.client("iam", endpoint_url=ctx.endpoint_url)
+    paginator = iam.get_paginator("list_groups")
+    for page in paginator.paginate():
+        for group in page.get("Groups", []):
+            yield _with_account(group, ctx)
 
 
-@app.resource(name="roles", columns=Role, primary_key="RoleId")
-async def roles(ctx: SourceContext):
+@app.resource(name="roles", parallelized=True, columns=Role, primary_key="RoleId")
+def roles(ctx: SourceContext):
     """DLT resource, fetches AWS IAM roles via ListRoles.
 
     Yields:
         (Role): IAM role records with account ID attached.
     """
-    async with ctx.session.client("iam", endpoint_url=ctx.endpoint_url) as iam:
-        paginator = iam.get_paginator("list_roles")
-        async for page in paginator.paginate():
-            for role in page.get("Roles", []):
-                yield _with_account(role, ctx)
+    iam = ctx.session.client("iam", endpoint_url=ctx.endpoint_url)
+    paginator = iam.get_paginator("list_roles")
+    for page in paginator.paginate():
+        for role in page.get("Roles", []):
+            yield _with_account(role, ctx)
 
 
 @app.transformer(
-    name="user_inline_policies", columns=InlinePolicy, table_name="inline_policies"
+    name="user_inline_policies",
+    parallelized=True,
+    columns=InlinePolicy,
+    table_name="inline_policies",
 )
-async def user_inline_policies(user: dict, ctx: SourceContext):
+def user_inline_policies(user: dict, ctx: SourceContext):
     """DLT transformer, fetches inline policies attached to IAM users.
 
     Args:
@@ -96,31 +99,34 @@ async def user_inline_policies(user: dict, ctx: SourceContext):
     """
 
     @dlt.defer
-    async def _get_user_policy(user_name, policy, user_id, user_arn):
-        async with ctx.session.client("iam", endpoint_url=ctx.endpoint_url) as iam:
-            document = await iam.get_user_policy(UserName=user_name, PolicyName=policy)
-            return {
-                "EntityType": "User",
-                "EntityName": user_name,
-                "EntityId": user_id,
-                "EntityArn": user_arn,
-                "PolicyName": policy,
-                "PolicyDocument": document.get("PolicyDocument"),
-                "AccountId": ctx.account_id,
-            }
+    def _get_user_policy(user_name, policy, user_id, user_arn):
+        iam = ctx.session.client("iam", endpoint_url=ctx.endpoint_url)
+        document = iam.get_user_policy(UserName=user_name, PolicyName=policy)
+        return {
+            "EntityType": "User",
+            "EntityName": user_name,
+            "EntityId": user_id,
+            "EntityArn": user_arn,
+            "PolicyName": policy,
+            "PolicyDocument": document.get("PolicyDocument"),
+            "AccountId": ctx.account_id,
+        }
 
-    async with ctx.session.client("iam", endpoint_url=ctx.endpoint_url) as iam:
-        paginator = iam.get_paginator("list_user_policies")
-        user_name = user["UserName"]
-        async for page in paginator.paginate(UserName=user_name):
-            for policy in page.get("PolicyNames", []):
-                yield _get_user_policy(user_name, policy, user["UserId"], user["Arn"])
+    iam = ctx.session.client("iam", endpoint_url=ctx.endpoint_url)
+    paginator = iam.get_paginator("list_user_policies")
+    user_name = user["UserName"]
+    for page in paginator.paginate(UserName=user_name):
+        for policy in page.get("PolicyNames", []):
+            yield _get_user_policy(user_name, policy, user["UserId"], user["Arn"])
 
 
 @app.transformer(
-    name="group_inline_policies", columns=InlinePolicy, table_name="inline_policies"
+    name="group_inline_policies",
+    parallelized=True,
+    columns=InlinePolicy,
+    table_name="inline_policies",
 )
-async def group_inline_policies(group: dict, ctx: SourceContext):
+def group_inline_policies(group: dict, ctx: SourceContext):
     """DLT transformer, fetches inline policies attached to IAM groups.
 
     Args:
@@ -130,35 +136,34 @@ async def group_inline_policies(group: dict, ctx: SourceContext):
     """
 
     @dlt.defer
-    async def _get_group_policy(group_name, policy, group_id, group_arn):
-        async with ctx.session.client("iam", endpoint_url=ctx.endpoint_url) as iam:
-            document = await iam.get_group_policy(
-                GroupName=group_name, PolicyName=policy
-            )
-            return {
-                "EntityType": "Group",
-                "EntityName": group_name,
-                "EntityId": group_id,
-                "EntityArn": group_arn,
-                "PolicyName": policy,
-                "PolicyDocument": document.get("PolicyDocument"),
-                "AccountId": ctx.account_id,
-            }
+    def _get_group_policy(group_name, policy, group_id, group_arn):
+        iam = ctx.session.client("iam", endpoint_url=ctx.endpoint_url)
+        document = iam.get_group_policy(GroupName=group_name, PolicyName=policy)
+        return {
+            "EntityType": "Group",
+            "EntityName": group_name,
+            "EntityId": group_id,
+            "EntityArn": group_arn,
+            "PolicyName": policy,
+            "PolicyDocument": document.get("PolicyDocument"),
+            "AccountId": ctx.account_id,
+        }
 
-    async with ctx.session.client("iam", endpoint_url=ctx.endpoint_url) as iam:
-        paginator = iam.get_paginator("list_group_policies")
-        group_name = group["GroupName"]
-        async for page in paginator.paginate(GroupName=group_name):
-            for policy in page.get("PolicyNames", []):
-                yield _get_group_policy(
-                    group_name, policy, group["GroupId"], group["Arn"]
-                )
+    iam = ctx.session.client("iam", endpoint_url=ctx.endpoint_url)
+    paginator = iam.get_paginator("list_group_policies")
+    group_name = group["GroupName"]
+    for page in paginator.paginate(GroupName=group_name):
+        for policy in page.get("PolicyNames", []):
+            yield _get_group_policy(group_name, policy, group["GroupId"], group["Arn"])
 
 
 @app.transformer(
-    name="role_inline_policies", columns=InlinePolicy, table_name="inline_policies"
+    name="role_inline_policies",
+    parallelized=True,
+    columns=InlinePolicy,
+    table_name="inline_policies",
 )
-async def role_inline_policies(role: dict, ctx: SourceContext):
+def role_inline_policies(role: dict, ctx: SourceContext):
     """DLT transformer, fetches inline policies attached to IAM roles.
 
     Args:
@@ -168,29 +173,31 @@ async def role_inline_policies(role: dict, ctx: SourceContext):
     """
 
     @dlt.defer
-    async def _get_role_policy(role_name, policy, role_id, role_arn):
-        async with ctx.session.client("iam", endpoint_url=ctx.endpoint_url) as iam:
-            document = await iam.get_role_policy(RoleName=role_name, PolicyName=policy)
-            return {
-                "EntityType": "Role",
-                "EntityName": role_name,
-                "EntityId": role_id,
-                "EntityArn": role_arn,
-                "PolicyName": policy,
-                "PolicyDocument": document.get("PolicyDocument"),
-                "AccountId": ctx.account_id,
-            }
+    def _get_role_policy(role_name, policy, role_id, role_arn):
+        iam = ctx.session.client("iam", endpoint_url=ctx.endpoint_url)
+        document = iam.get_role_policy(RoleName=role_name, PolicyName=policy)
+        return {
+            "EntityType": "Role",
+            "EntityName": role_name,
+            "EntityId": role_id,
+            "EntityArn": role_arn,
+            "PolicyName": policy,
+            "PolicyDocument": document.get("PolicyDocument"),
+            "AccountId": ctx.account_id,
+        }
 
-    async with ctx.session.client("iam", endpoint_url=ctx.endpoint_url) as iam:
-        paginator = iam.get_paginator("list_role_policies")
-        role_name = role["RoleName"]
-        async for page in paginator.paginate(RoleName=role_name):
-            for policy in page.get("PolicyNames", []):
-                yield _get_role_policy(role_name, policy, role["RoleId"], role["Arn"])
+    iam = ctx.session.client("iam", endpoint_url=ctx.endpoint_url)
+    paginator = iam.get_paginator("list_role_policies")
+    role_name = role["RoleName"]
+    for page in paginator.paginate(RoleName=role_name):
+        for policy in page.get("PolicyNames", []):
+            yield _get_role_policy(role_name, policy, role["RoleId"], role["Arn"])
 
 
-@app.transformer(name="user_group_memberships", columns=UserGroupMembership)
-async def user_group_memberships(user: dict, ctx: SourceContext):
+@app.transformer(
+    name="user_group_memberships", parallelized=True, columns=UserGroupMembership
+)
+def user_group_memberships(user: dict, ctx: SourceContext):
     """DLT transformer, fetches IAM user group memberships.
 
     Args:
@@ -198,22 +205,22 @@ async def user_group_memberships(user: dict, ctx: SourceContext):
     Yields:
         (UserGroupMembership): Group membership records for the user.
     """
-    async with ctx.session.client("iam", endpoint_url=ctx.endpoint_url) as iam:
-        username = user["UserName"]
-        groups_response = await iam.list_groups_for_user(UserName=username)
-        for group in groups_response.get("Groups", []):
-            yield {
-                "UserName": username,
-                "UserArn": user["Arn"],
-                "GroupName": group["GroupName"],
-                "GroupId": group["GroupId"],
-                "GroupArn": group["Arn"],
-                "AccountId": ctx.account_id,
-            }
+    iam = ctx.session.client("iam", endpoint_url=ctx.endpoint_url)
+    username = user["UserName"]
+    groups_response = iam.list_groups_for_user(UserName=username)
+    for group in groups_response.get("Groups", []):
+        yield {
+            "UserName": username,
+            "UserArn": user["Arn"],
+            "GroupName": group["GroupName"],
+            "GroupId": group["GroupId"],
+            "GroupArn": group["Arn"],
+            "AccountId": ctx.account_id,
+        }
 
 
-@app.resource(name="policies", columns=Policy)
-async def policies(ctx: SourceContext):
+@app.resource(name="policies", parallelized=True, columns=Policy)
+def policies(ctx: SourceContext):
     """DLT resource, fetches IAM managed policies and resolves policy documents.
 
     Yields:
@@ -221,53 +228,51 @@ async def policies(ctx: SourceContext):
     """
 
     @dlt.defer
-    async def _get_policy_version(policy_data):
-        async with ctx.session.client("iam", endpoint_url=ctx.endpoint_url) as iam:
-            version = await iam.get_policy_version(
-                PolicyArn=policy_data["Arn"],
-                VersionId=policy_data["DefaultVersionId"],
-            )
-            policy_account_id = policy_data.get("Arn", "").split(":")[4]
-            policy_data["AccountId"] = (
-                policy_account_id if policy_account_id != "aws" else ctx.account_id
-            ) or ctx.account_id
-            policy_data["IsAWSManaged"] = policy_data["Arn"].startswith(
-                "arn:aws:iam::aws:policy/"
-            )
-            policy_data["PolicyDocument"] = version["PolicyVersion"]["Document"]
-            return policy_data
+    def _get_policy_version(policy_data):
+        iam = ctx.session.client("iam", endpoint_url=ctx.endpoint_url)
+        version = iam.get_policy_version(
+            PolicyArn=policy_data["Arn"],
+            VersionId=policy_data["DefaultVersionId"],
+        )
+        policy_account_id = policy_data.get("Arn", "").split(":")[4]
+        policy_data["AccountId"] = (
+            policy_account_id if policy_account_id != "aws" else ctx.account_id
+        ) or ctx.account_id
+        policy_data["IsAWSManaged"] = policy_data["Arn"].startswith(
+            "arn:aws:iam::aws:policy/"
+        )
+        policy_data["PolicyDocument"] = version["PolicyVersion"]["Document"]
+        return policy_data
 
-    async with ctx.session.client("iam", endpoint_url=ctx.endpoint_url) as iam:
-        paginator = iam.get_paginator("list_policies")
-        async for page in paginator.paginate(
-            Scope="All", OnlyAttached=True, PaginationConfig={"PageSize": 1000}
-        ):
-            for policy in page.get("Policies", []):
-                yield _get_policy_version(policy)
+    iam = ctx.session.client("iam", endpoint_url=ctx.endpoint_url)
+    paginator = iam.get_paginator("list_policies")
+    for page in paginator.paginate(
+        Scope="All", OnlyAttached=True, PaginationConfig={"PageSize": 1000}
+    ):
+        for policy in page.get("Policies", []):
+            yield _get_policy_version(policy)
 
 
-@app.resource(name="resources", columns=Resource)
-async def resources(ctx: SourceContext):
+@app.resource(name="resources", parallelized=True, columns=Resource)
+def resources(ctx: SourceContext):
     """DLT resource, fetches AWS resources via Resource Explorer 2 search.
 
     Yields:
         (Resource): Resource Explorer records.
     """
-    async with ctx.session.client(
-        "resource-explorer-2", region_name=ctx.region_name
-    ) as re:
-        views = await re.list_views()
-        if views["Views"]:
-            view_arn = views["Views"][0]
+    re = ctx.session.client("resource-explorer-2", region_name=ctx.region_name)
+    views = re.list_views()
+    if views["Views"]:
+        view_arn = views["Views"][0]
 
-            paginator = re.get_paginator("search")
-            async for page in paginator.paginate(
-                ViewArn=view_arn,
-                QueryString="arn",
-                MaxResults=1000,
-            ):
-                for resource in page.get("Resources", []):
-                    yield resource
+        paginator = re.get_paginator("search")
+        for page in paginator.paginate(
+            ViewArn=view_arn,
+            QueryString="arn",
+            MaxResults=1000,
+        ):
+            for resource in page.get("Resources", []):
+                yield resource
 
 
 # @app.resource(name="eks", columns=EKSCluster)
@@ -377,8 +382,10 @@ async def resources(ctx: SourceContext):
 #                     yield instance
 
 
-@app.transformer(name="policy_attachments", columns=PolicyAttachment)
-async def policy_attachments(policy: dict, ctx: SourceContext):
+@app.transformer(
+    name="policy_attachments", parallelized=True, columns=PolicyAttachment
+)
+def policy_attachments(policy: dict, ctx: SourceContext):
     """DLT transformer, fetches IAM entities attached to a policy.
 
     Args:
@@ -386,40 +393,40 @@ async def policy_attachments(policy: dict, ctx: SourceContext):
     Yields:
         (PolicyAttachment): Policy attachment records for users, groups, and roles.
     """
-    async with ctx.session.client("iam", endpoint_url=ctx.endpoint_url) as iam:
-        arn = policy["Arn"]
-        account = policy.get("AccountId") or ctx.account_id
-        entities = await iam.list_entities_for_policy(PolicyArn=arn)
+    iam = ctx.session.client("iam", endpoint_url=ctx.endpoint_url)
+    arn = policy["Arn"]
+    account = policy.get("AccountId") or ctx.account_id
+    entities = iam.list_entities_for_policy(PolicyArn=arn)
 
-        policy_attachments_map = {
-            "PolicyUsers": {
-                "EntityId": "UserId",
-                "EntityType": "User",
-                "EntityName": "UserName",
-            },
-            "PolicyGroups": {
-                "EntityId": "GroupId",
-                "EntityType": "Group",
-                "EntityName": "GroupName",
-            },
-            "PolicyRoles": {
-                "EntityId": "RoleId",
-                "EntityType": "Role",
-                "EntityName": "RoleName",
-            },
-        }
+    policy_attachments_map = {
+        "PolicyUsers": {
+            "EntityId": "UserId",
+            "EntityType": "User",
+            "EntityName": "UserName",
+        },
+        "PolicyGroups": {
+            "EntityId": "GroupId",
+            "EntityType": "Group",
+            "EntityName": "GroupName",
+        },
+        "PolicyRoles": {
+            "EntityId": "RoleId",
+            "EntityType": "Role",
+            "EntityName": "RoleName",
+        },
+    }
 
-        for target, fields in policy_attachments_map.items():
-            for entity in entities.get(target, []):
-                yield {
-                    "PolicyArn": arn,
-                    "EntityType": fields["EntityType"],
-                    "EntityName": entity.get(fields["EntityName"]),
-                    "EntityId": entity.get(fields["EntityId"]),
-                    "EntityArn": entity.get("Arn"),
-                    "AccountId": account,
-                    "PolicyDocument": policy["PolicyDocument"],
-                }
+    for target, fields in policy_attachments_map.items():
+        for entity in entities.get(target, []):
+            yield {
+                "PolicyArn": arn,
+                "EntityType": fields["EntityType"],
+                "EntityName": entity.get(fields["EntityName"]),
+                "EntityId": entity.get(fields["EntityId"]),
+                "EntityArn": entity.get("Arn"),
+                "AccountId": account,
+                "PolicyDocument": policy["PolicyDocument"],
+            }
 
 
 @app.source(name="aws")
@@ -439,14 +446,10 @@ def source(
     Returns:
         (tuple[resources, users, user_inline_policies, user_group_memberships, groups, group_inline_policies, roles, role_inline_policies, policies, policy_attachments, ec2_instances, eks, eks_cluster_access_entries, eks_pod_identity_associations]): A tuple of DLT resources/transformers registered for AWS.
     """
-    session = aioboto3.session.Session(  # type: ignore
+    session = boto3.session.Session(  # type: ignore
         profile_name=profile_name, region_name=region_name
     )
-
-    sync_session = boto3.session.Session(  # type: ignore
-        profile_name=profile_name, region_name=region_name
-    )
-    sts = sync_session.client("sts", endpoint_url=endpoint_url)
+    sts = session.client("sts", endpoint_url=endpoint_url)
     account_id = sts.get_caller_identity()["Account"]
 
     ctx = SourceContext(
