@@ -1,25 +1,30 @@
 from collections.abc import Iterator
 
-from pydantic import ConfigDict, Field, PrivateAttr
-from openhound_aws.graph import AWSNode, Edge
+from openhound.core.asset import BaseAsset, EdgeDef
+from openhound_aws.graph import (
+    AWSNode,
+    ConditionalEdgePath,
+    Edge,
+    EdgePath,
+    PropertyMatch,
+)
+from openhound_aws.main import app
 from openhound_aws.kinds import edges as ek
 from openhound_aws.kinds import nodes as nk
-from openhound.core.models.entries import EdgePath
-from openhound.core.asset import EdgeDef, BaseAsset
-from openhound_aws.main import app
+from pydantic import ConfigDict, Field
 
 
 @app.asset(
     description="EKS Pod Identity asset, returns edges representing the relationship between EKS pods and the AWS IAM roles they assume for permissions.",
     edges=[
         EdgeDef(
-            start=nk.KUBE_POD,
-            end=nk.USER,
+            start=nk.ROLE,
+            end=nk.K8S_SERVICE_ACCOUNT,
             kind=ek.KUBE_RUNS_AS,
-            description="Pod runs as AWS user edge",
+            description="AWS IAM role runs as Kubernetes service account",
         ),
         EdgeDef(
-            start=nk.KUBE_SERVICE_ACCOUNT,
+            start=nk.K8S_SERVICE_ACCOUNT,
             end=nk.ROLE,
             kind=ek.ALLOWS_ASSUME,
             description="Kube SA allowed to assume AWS IAM role",
@@ -42,39 +47,38 @@ class EKSPodIdentity(BaseAsset):
         return None
 
     @property
+    def _service_account_path(self) -> ConditionalEdgePath:
+        return ConditionalEdgePath(
+            kind=nk.K8S_SERVICE_ACCOUNT,
+            property_matchers=[
+                PropertyMatch(key="name", value=self.service_account),
+                PropertyMatch(key="namespace", value=self.namespace),
+                PropertyMatch(key="cluster", value=self.cluster_name),
+            ],
+        )
+
+    @property
     def _aws_to_kube(self):
         start_account_id = self.role_arn.split(":")[4]
         start_guid = AWSNode.guid(
-            self.role_arn, nk.ROLE, start_account_id, scope="eu-east-1"
+            self.role_arn, nk.ROLE, start_account_id, scope="global"
         )
         start_path = EdgePath(value=start_guid, match_by="id")
-
-        end_id = AWSNode.guid(
-            self.service_account,
-            nk.KUBE_SERVICE_ACCOUNT,
-            self.cluster_name,
-            self.namespace,
+        return Edge(
+            kind=ek.KUBE_RUNS_AS, start=start_path, end=self._service_account_path
         )
-        end_path = EdgePath(value=end_id, match_by="id")
-        return Edge(kind=ek.KUBE_RUNS_AS, start=start_path, end=end_path)
 
     @property
     def _kube_to_aws(self):
-        start_id = AWSNode.guid(
-            self.service_account,
-            nk.KUBE_SERVICE_ACCOUNT,
-            self.cluster_name,
-            self.namespace,
-        )
-        start_path = EdgePath(value=start_id, match_by="id")
-
         end_account_id = self.role_arn.split(":")[4]
         end_guid = AWSNode.guid(
-            self.role_arn, nk.ROLE, end_account_id, scope="us-east-1"
+            self.role_arn, nk.ROLE, end_account_id, scope="global"
         )
         end_path = EdgePath(value=end_guid, match_by="id")
 
-        return Edge(kind=ek.ALLOWS_ASSUME, start=start_path, end=end_path)
+        return Edge(
+            kind=ek.ALLOWS_ASSUME, start=self._service_account_path, end=end_path
+        )
 
     @property
     def edges(self) -> Iterator[Edge]:
