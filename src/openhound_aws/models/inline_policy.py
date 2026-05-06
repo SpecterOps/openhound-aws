@@ -1,23 +1,25 @@
+import fnmatch
+import json
 from collections.abc import Iterator
+from dataclasses import dataclass
 from typing import Literal
 
+from openhound.core.asset import BaseAsset, EdgeDef, NodeDef
 from pydantic import ConfigDict, Field
+
 from openhound_aws.graph import (
     AWSNode,
+    ConditionalEdgePath,
     Edge,
     EdgePath,
     NodeProperties,
+    PropertyMatch,
     account_contains,
     account_node_id,
 )
-from openhound.core.asset import EdgeDef, BaseAsset, NodeDef
 from openhound_aws.kinds import edges as ek
 from openhound_aws.kinds import nodes as nk
 from openhound_aws.main import app
-from dataclasses import dataclass
-import fnmatch
-import json
-
 
 ENTITY_NODE_TYPES = {
     "User": nk.USER,
@@ -120,45 +122,74 @@ class InlinePolicy(BaseAsset):
                 return True
         return False
 
+    @staticmethod
+    def _statement_values(statement: dict, key: str) -> list[str]:
+        value = statement.get(key)
+        if value is None:
+            return []
+        if isinstance(value, list):
+            return [str(item) for item in value]
+        return [str(value)]
+
+    @property
+    def _statements(self) -> list[dict]:
+        statements = self.policy_document["Statement"]
+        if isinstance(statements, list):
+            return statements
+        return [statements]
+
+    @staticmethod
+    def _allows_action(statement: dict, action: str) -> bool:
+        return any(
+            fnmatch.fnmatch(action.lower(), statement_action.lower())
+            for statement_action in InlinePolicy._statement_values(statement, "Action")
+        )
+
     def verify_roles(self, roles: list) -> Iterator[Edge]:
         for role_arn, role_name, condition, principal in roles:
             match_principal = self.does_role_match(flatten_principals(principal))
             if match_principal:
-                role_id = AWSNode.guid(
-                    name=role_arn,
-                    node_type=nk.ROLE,
-                    account_id=self.account_id,
-                    scope="us-east-1",
+                end = ConditionalEdgePath(
+                    kind=nk.ROLE,
+                    property_matchers=[PropertyMatch(key="arn", value=role_arn)],
                 )
-                end = EdgePath(value=role_id, match_by="id")
                 start_policy = EdgePath(value=self.as_node.id, match_by="id")
                 yield Edge(kind=ek.ALLOWS_ASSUME, start=start_policy, end=end)
 
     @property
     def _assume_roles(self) -> Iterator[Edge]:
-        for statement in self.policy_document["Statement"]:
-            if (
-                statement["Action"] == "sts:AssumeRole"
-                and statement["Effect"] == "Allow"
+        for statement in self._statements:
+            if statement.get("Effect") != "Allow" or not self._allows_action(
+                statement, "sts:AssumeRole"
             ):
-                get_roles = self._lookup.role_trusts(statement["Resource"])
+                continue
+
+            for resource in self._statement_values(statement, "Resource"):
+                get_roles = self._lookup.role_trusts(resource)
                 yield from self.verify_roles(get_roles)
 
     @property
-    def _principal_guid(self) -> str:
+    def _principal_path(self) -> ConditionalEdgePath:
         node_type = ENTITY_NODE_TYPES[self.entity_type]
-        return AWSNode.guid(
-            name=self.entity_arn,
-            node_type=node_type,
-            account_id=self.account_id,
-            scope="us-east-1",
+        return ConditionalEdgePath(
+            kind=node_type,
+            property_matchers=[PropertyMatch(key="arn", value=self.entity_arn)],
+        )
+
+    @property
+    def _policy_path(self) -> ConditionalEdgePath:
+        return ConditionalEdgePath(
+            kind=nk.INLINE_POLICY,
+            property_matchers=[
+                PropertyMatch(key="name", value=f"{self.entity_name}_{self.policy_name}"),
+                PropertyMatch(key="aws_account_id", value=self.account_id),
+            ],
         )
 
     @property
     def _attaches_policy(self) -> Edge:
-        start = EdgePath(value=self._principal_guid, match_by="id")
         end = EdgePath(value=self.as_node.id, match_by="id")
-        return Edge(kind=ek.ATTACHES_POLICY, start=start, end=end)
+        return Edge(kind=ek.ATTACHES_POLICY, start=self._principal_path, end=end)
 
     @property
     def edges(self) -> Iterator[Edge]:
@@ -179,5 +210,5 @@ class InlinePolicy(BaseAsset):
             source_entity=self.entity_arn,
             source_entity_type=self.entity_type,
         )
-        node = AWSNode(kinds=[nk.INLINE_POLICY], properties=properties)
+        node = AWSNode(kinds=[nk.INLINE_POLICY, nk.POLICY], properties=properties)
         return node
