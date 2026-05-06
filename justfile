@@ -1,23 +1,16 @@
 set dotenv-load := true
 
-collect +args:
+collect +args='aws /tmp/output/raw/':
     @echo "Collecting data"
     uv run src/main.py collect {{args}}
 
-convert +args:
+preprocess +args='aws /tmp/output/raw/aws':
+    @echo "Preprocessing data"
+    uv run openhound preprocess {{args}}
+
+convert +args='aws /tmp/output/raw/aws /tmp/output/graph/aws':
     @echo "Converting data"
     uv run openhound convert {{args}}
-
-lock:
-    @echo "Locking dependencies"
-    uv lock
-
-service:
-    @echo "Starting openhound as a service"
-    uv run openhound service start
-
-bump +args:
-    uv version --bump {{args}}
 
 sync:
     @echo "Syncing dependencies"
@@ -29,17 +22,4 @@ lint:
 
 typecheck:
     @echo "Running type checks"
-    uv run mypy openhound
-
-build:
-    @echo "Building the package"
-    uv build
-
-publish +args: (build)
-    @echo "Publishing package"
-    uv publish {{args}}
-
-
-docs:
-    @echo "Starting documentation server"
-    mkdocs serve
+    uv run mypy src
