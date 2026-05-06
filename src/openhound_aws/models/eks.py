@@ -1,21 +1,24 @@
 from collections.abc import Iterator
+from dataclasses import dataclass
 from datetime import datetime
-from typing import Optional
+from typing import ClassVar, Optional
 
-from pydantic import BaseModel, ConfigDict, Field, PrivateAttr
+from openhound.core.asset import BaseAsset, EdgeDef, NodeDef
+from pydantic import BaseModel, ConfigDict, Field
+
 from openhound_aws.graph import (
+    AWSNode,
+    ConditionalEdgePath,
     Edge,
-    Node,
+    EdgePath,
     NodeProperties,
+    PropertyMatch,
     account_contains,
     account_node_id,
 )
 from openhound_aws.kinds import edges as ek
 from openhound_aws.kinds import nodes as nk
-from openhound.sources.kubernetes.models.cluster import Cluster
-from openhound.sources.kubernetes.models.identities import Group
-from openhound.core.models.entries import EdgePath
-
+from openhound_aws.main import app
 
 AWS_EKS_ACCESS_POLICY_GROUPS = {
     "AmazonEKSClusterAdminPolicy": ["system:masters", "system:authenticated"],
@@ -29,7 +32,47 @@ AWS_EKS_ACCESS_POLICY_GROUPS = {
 }
 
 
-class EKSCluster(BaseModel):
+@dataclass
+class EKSClusterProperties(NodeProperties):
+    """Properties for the EKS cluster node.
+
+    Attributes:
+        version: Kubernetes version running on the EKS cluster.
+        status: Current EKS cluster status.
+        endpoint: Kubernetes API server endpoint.
+        role_arn: IAM role ARN used by the EKS control plane.
+    """
+
+    version: str | None = None
+    status: str | None = None
+    endpoint: str | None = None
+    role_arn: str | None = None
+
+
+@app.asset(
+    description="AWS EKS cluster asset, returns a node representing an EKS cluster.",
+    node=NodeDef(
+        kind=nk.EKS_CLUSTER,
+        properties=EKSClusterProperties,
+        description="AWS EKS cluster node",
+        icon="kubernetes",
+    ),
+    edges=[
+        EdgeDef(
+            start=nk.ACCOUNT,
+            end=nk.EKS_CLUSTER,
+            kind=ek.CONTAINS,
+            description="AWS account contains EKS cluster",
+        ),
+        EdgeDef(
+            start=nk.K8S_CLUSTER,
+            end=nk.EKS_CLUSTER,
+            kind=ek.K8S_MANAGED_BY,
+            description="Kubernetes cluster is managed by AWS EKS cluster",
+        ),
+    ],
+)
+class EKSCluster(BaseAsset):
     model_config = ConfigDict(extra="allow", populate_by_name=True)
 
     name: str = Field(alias="name")
@@ -42,42 +85,36 @@ class EKSCluster(BaseModel):
     account_id: Optional[str] = Field(alias="accountId", default=None)
     region: Optional[str] = Field(alias="region", default=None)
 
-
-class EKSClusterNode(Node):
-    properties: NodeProperties
+    @property
+    def as_node(self) -> AWSNode:
+        properties = EKSClusterProperties(
+            name=self.name,
+            displayname=self.name,
+            aws_account_id=self.account_id,
+            aws_region=self.region,
+            arn=self.arn,
+            version=self.version,
+            status=self.status,
+            endpoint=self.endpoint,
+            role_arn=self.role_arn,
+            environmentid=account_node_id(self.account_id),
+            created_at=self.created_at.isoformat() if self.created_at else None,
+        )
+        return AWSNode(kinds=[nk.EKS_CLUSTER], properties=properties)
 
     @property
     def _managed_by(self) -> Iterator[Edge]:
-        k8s_cluster = Cluster(name=self.properties.name)
-        start = EdgePath(value=k8s_cluster.uid, match_by="id")
-        end = EdgePath(value=self.id, match_by="id")
+        start = ConditionalEdgePath(
+            kind=nk.K8S_CLUSTER,
+            property_matchers=[PropertyMatch(key="name", value=self.name)],
+        )
+        end = EdgePath(value=self.as_node.id, match_by="id")
         yield Edge(start=start, end=end, kind=ek.K8S_MANAGED_BY)
 
     @property
     def edges(self) -> Iterator[Edge]:
-        yield account_contains(self)
+        yield account_contains(self.as_node)
         yield from self._managed_by
-
-    @classmethod
-    def from_input(cls, **kwargs) -> "EKSClusterNode":
-        model = EKSCluster(**kwargs)
-        extra_properties = {
-            "aws_account_id": model.account_id,
-            "arn": model.arn,
-            "version": model.version,
-            "status": model.status,
-            "endpoint": model.endpoint,
-            "role_arn": model.role_arn,
-            "aws_region": model.region,
-            "environmentid": account_node_id(model.account_id),
-            "created_at": model.created_at,
-        }
-        props = NodeProperties(
-            name=model.name, displayname=model.name, **extra_properties
-        )
-        node = cls(kinds=[nk.EKS_CLUSTER], properties=props)
-        node.attach_context(model.account_id, scope=model.region)
-        return node
 
 
 class AccessScope(BaseModel):
@@ -90,7 +127,30 @@ class AccessPolicy(BaseModel):
     access_scope: AccessScope = Field(alias="accessScope")
 
 
-class EKSAccesssEntry(BaseModel):
+@app.asset(
+    description="AWS EKS access entry asset, returns edges from IAM principals to Kubernetes groups granted by EKS access policies.",
+    edges=[
+        EdgeDef(
+            start=nk.USER,
+            end=nk.K8S_GROUP,
+            kind=ek.K8S_MEMBER_OF,
+            description="IAM user is mapped to Kubernetes group by EKS access policy",
+        ),
+        EdgeDef(
+            start=nk.ROLE,
+            end=nk.K8S_GROUP,
+            kind=ek.K8S_MEMBER_OF,
+            description="IAM role is mapped to Kubernetes group by EKS access policy",
+        ),
+        EdgeDef(
+            start=nk.GROUP,
+            end=nk.K8S_GROUP,
+            kind=ek.K8S_MEMBER_OF,
+            description="IAM group is mapped to Kubernetes group by EKS access policy",
+        ),
+    ],
+)
+class EKSAccessEntry(BaseAsset):
     model_config = ConfigDict(populate_by_name=True)
 
     cluster_name: str = Field(alias="clusterName")
@@ -102,11 +162,7 @@ class EKSAccesssEntry(BaseModel):
     region: str
     username: str
 
-
-class EKSAccessEntryEdges(BaseModel):
-    _access_entry: EKSAccesssEntry = PrivateAttr()
-
-    _ENTITY_NODE_TYPES = {
+    _ENTITY_NODE_TYPES: ClassVar[dict[str, str]] = {
         "user": nk.USER,
         "role": nk.ROLE,
         "group": nk.GROUP,
@@ -114,7 +170,7 @@ class EKSAccessEntryEdges(BaseModel):
 
     @property
     def entity_type(self):
-        parts = self._access_entry.principal_arn.split(":", 5)
+        parts = self.principal_arn.split(":", 5)
         resource = parts[5]
         prefix = resource.split("/", 1)[0]
         return prefix
@@ -122,25 +178,32 @@ class EKSAccessEntryEdges(BaseModel):
     @property
     def principal_guid(self) -> str:
         node_type = self._ENTITY_NODE_TYPES[self.entity_type]
-        return Node.guid(
-            name=self._access_entry.principal_arn,
+        return AWSNode.guid(
+            name=self.principal_arn,
             node_type=node_type,
-            account_id=self._access_entry.account_id,
-            scope="us-east-1",
+            account_id=self.account_id,
+            scope="global",
         )
 
     @property
+    def as_node(self) -> None:
+        return None
+
+    @property
     def access_policies(self) -> Iterator[Edge]:
-        for policy in self._access_entry.policies:
+        for policy in self.policies:
             eks_groups = AWS_EKS_ACCESS_POLICY_GROUPS.get(
                 policy.policy_arn.split("/")[-1], ["system:authenticated"]
             )
             start = EdgePath(value=self.principal_guid, match_by="id")
             for group_name in eks_groups:
-                group_model = Group(name=group_name, api_group="")
-                group_node = group_model.as_node
-                group_node._cluster = self._access_entry.cluster_name
-                end = EdgePath(value=group_node.id, match_by="id")
+                end = ConditionalEdgePath(
+                    kind=nk.K8S_GROUP,
+                    property_matchers=[
+                        PropertyMatch(key="name", value=group_name),
+                        PropertyMatch(key="cluster", value=self.cluster_name),
+                    ],
+                )
                 yield Edge(start=start, end=end, kind=ek.K8S_MEMBER_OF)
 
     @property
