@@ -1,6 +1,6 @@
 from .account import Account
 from .eks import (
-    EKSAccesssEntry,
+    EKSAccessEntry,
     EKSCluster,
 )
 from .group import Group
@@ -25,5 +25,5 @@ __all__ = [
     "Resource",
     "EKSPodIdentity",
     "EKSCluster",
-    "EKSAccesssEntry",
+    "EKSAccessEntry",
 ]
