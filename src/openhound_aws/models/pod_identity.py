@@ -1,6 +1,8 @@
 from collections.abc import Iterator
 
 from openhound.core.asset import BaseAsset, EdgeDef
+from pydantic import ConfigDict, Field
+
 from openhound_aws.graph import (
     AWSNode,
     ConditionalEdgePath,
@@ -8,10 +10,9 @@ from openhound_aws.graph import (
     EdgePath,
     PropertyMatch,
 )
-from openhound_aws.main import app
 from openhound_aws.kinds import edges as ek
 from openhound_aws.kinds import nodes as nk
-from pydantic import ConfigDict, Field
+from openhound_aws.main import app
 
 
 @app.asset(
@@ -51,7 +52,7 @@ class EKSPodIdentity(BaseAsset):
         return ConditionalEdgePath(
             kind=nk.K8S_SERVICE_ACCOUNT,
             property_matchers=[
-                PropertyMatch(key="name", value=self.service_account),
+                PropertyMatch(key="name", value=self.service_account.upper()),
                 PropertyMatch(key="namespace", value=self.namespace),
                 PropertyMatch(key="cluster", value=self.cluster_name),
             ],
