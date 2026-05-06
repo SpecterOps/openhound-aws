@@ -4,10 +4,8 @@ from openhound.core.asset import BaseAsset, EdgeDef
 from pydantic import ConfigDict, Field
 
 from openhound_aws.graph import (
-    AWSNode,
     ConditionalEdgePath,
     Edge,
-    EdgePath,
     PropertyMatch,
 )
 from openhound_aws.kinds import edges as ek
@@ -59,26 +57,22 @@ class EKSPodIdentity(BaseAsset):
         )
 
     @property
-    def _aws_to_kube(self):
-        start_account_id = self.role_arn.split(":")[4]
-        start_guid = AWSNode.guid(
-            self.role_arn, nk.ROLE, start_account_id, scope="global"
+    def _role_path(self) -> ConditionalEdgePath:
+        return ConditionalEdgePath(
+            kind=nk.ROLE,
+            property_matchers=[PropertyMatch(key="arn", value=self.role_arn)],
         )
-        start_path = EdgePath(value=start_guid, match_by="id")
+
+    @property
+    def _aws_to_kube(self):
         return Edge(
-            kind=ek.KUBE_RUNS_AS, start=start_path, end=self._service_account_path
+            kind=ek.KUBE_RUNS_AS, start=self._role_path, end=self._service_account_path
         )
 
     @property
     def _kube_to_aws(self):
-        end_account_id = self.role_arn.split(":")[4]
-        end_guid = AWSNode.guid(
-            self.role_arn, nk.ROLE, end_account_id, scope="global"
-        )
-        end_path = EdgePath(value=end_guid, match_by="id")
-
         return Edge(
-            kind=ek.ALLOWS_ASSUME, start=self._service_account_path, end=end_path
+            kind=ek.ALLOWS_ASSUME, start=self._service_account_path, end=self._role_path
         )
 
     @property
