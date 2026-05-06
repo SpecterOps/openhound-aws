@@ -1,12 +1,12 @@
 from collections.abc import Iterator
 
-from pydantic import BaseModel, ConfigDict, Field
-from openhound_aws.graph import AWSNode, Edge, EdgePath
-from openhound.core.asset import EdgeDef, BaseAsset
+from openhound.core.asset import BaseAsset, EdgeDef
+from pydantic import ConfigDict, Field
+
+from openhound_aws.graph import ConditionalEdgePath, Edge, PropertyMatch
 from openhound_aws.kinds import edges as ek
 from openhound_aws.kinds import nodes as nk
 from openhound_aws.main import app
-from dataclasses import dataclass
 
 
 @app.asset(
@@ -35,25 +35,13 @@ class UserGroupMembership(BaseAsset):
         return None
 
     @property
-    def _user_id(self) -> str:
-        return AWSNode.guid(
-            name=self.user_arn,
-            node_type=nk.USER,
-            account_id=self.account_id,
-            scope="us-east-1",
-        )
-
-    @property
-    def _group_id(self) -> str:
-        return AWSNode.guid(
-            name=self.group_arn,
-            node_type=nk.GROUP,
-            account_id=self.account_id,
-            scope="us-east-1",
-        )
-
-    @property
     def edges(self) -> Iterator[Edge]:
-        start = EdgePath(value=self._user_id, match_by="id")
-        end = EdgePath(value=self._group_id, match_by="id")
+        start = ConditionalEdgePath(
+            kind=nk.USER,
+            property_matchers=[PropertyMatch(key="arn", value=self.user_arn)],
+        )
+        end = ConditionalEdgePath(
+            kind=nk.GROUP,
+            property_matchers=[PropertyMatch(key="arn", value=self.group_arn)],
+        )
         yield Edge(kind=ek.MEMBER_OF, start=start, end=end)
