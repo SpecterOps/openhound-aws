@@ -1,0 +1,135 @@
+{
+  "schema": {
+    "name": "SOAWS",
+    "display_name": "AWS Extension (by d3vzer0)",
+    "version": "v0.0.1",
+    "namespace": "AWS"
+  },
+  "node_kinds": [
+    {
+      "name": "AWS_Account",
+      "display_name": "AWS Account",
+      "description": "An AWS account that contains IAM identities, policies, resources, and EKS clusters",
+      "is_display_kind": true,
+      "icon": "cloud",
+      "color": "#FF9900"
+    },
+    {
+      "name": "AWS_EKSCluster",
+      "display_name": "AWS EKS Cluster",
+      "description": "An Amazon EKS cluster managed by AWS",
+      "is_display_kind": true,
+      "icon": "kubernetes",
+      "color": "#7DD3FC"
+    },
+    {
+      "name": "AWS_Group",
+      "display_name": "AWS Group",
+      "description": "An AWS IAM group",
+      "is_display_kind": true,
+      "icon": "user-group",
+      "color": "#A78BFA"
+    },
+    {
+      "name": "AWS_IdentityProvider",
+      "display_name": "AWS Identity Provider",
+      "description": "An AWS IAM identity provider",
+      "is_display_kind": true,
+      "icon": "id-badge",
+      "color": "#22D3EE"
+    },
+    {
+      "name": "AWS_InlinePolicy",
+      "display_name": "AWS Inline Policy",
+      "description": "An inline IAM policy attached to an AWS IAM user, group, or role",
+      "is_display_kind": true,
+      "icon": "file-contract",
+      "color": "#FB923C"
+    },
+    {
+      "name": "AWS_Policy",
+      "display_name": "AWS Policy",
+      "description": "An AWS managed or customer managed IAM policy",
+      "is_display_kind": true,
+      "icon": "file-contract",
+      "color": "#FACC15"
+    },
+    {
+      "name": "AWS_Resource",
+      "display_name": "AWS Resource",
+      "description": "A generic AWS resource discovered through AWS Resource Explorer",
+      "is_display_kind": true,
+      "icon": "cubes",
+      "color": "#94A3B8"
+    },
+    {
+      "name": "AWS_Role",
+      "display_name": "AWS Role",
+      "description": "An AWS IAM role",
+      "is_display_kind": true,
+      "icon": "id-badge",
+      "color": "#F472B6"
+    },
+    {
+      "name": "AWS_User",
+      "display_name": "AWS User",
+      "description": "An AWS IAM user",
+      "is_display_kind": true,
+      "icon": "user",
+      "color": "#38BDF8"
+    }
+  ],
+  "relationship_kinds": [
+    {
+      "name": "AWS_Contains",
+      "description": "AWS account contains an AWS identity, policy, resource, identity provider, or EKS cluster",
+      "is_traversable": false
+    },
+    {
+      "name": "AWS_AllowsAssume",
+      "description": "An AWS policy or Kubernetes service account allows assuming an AWS IAM role",
+      "is_traversable": false
+    },
+    {
+      "name": "AWS_AttachesPolicy",
+      "description": "An AWS IAM user, group, or role has an IAM policy attached",
+      "is_traversable": false
+    },
+    {
+      "name": "AWS_CanAction",
+      "description": "An AWS IAM policy grants actions on an AWS resource",
+      "is_traversable": false
+    },
+    {
+      "name": "AWS_MemberOf",
+      "description": "An AWS IAM user is a member of an AWS IAM group",
+      "is_traversable": false
+    },
+    {
+      "name": "K8s_ManagedBy",
+      "description": "A Kubernetes cluster is managed by an AWS EKS cluster",
+      "is_traversable": false
+    },
+    {
+      "name": "K8s_MemberOf",
+      "description": "An AWS IAM principal is mapped to a Kubernetes group by an EKS access policy",
+      "is_traversable": false
+    },
+    {
+      "name": "K8s_RunsAs",
+      "description": "An AWS IAM role runs as a Kubernetes service account through EKS pod identity",
+      "is_traversable": false
+    }
+  ],
+  "environments": [
+    {
+      "environment_kind": "AWS_Account",
+      "source_kind": "AWS",
+      "principal_kinds": [
+        "AWS_User",
+        "AWS_Group"
+      ]
+    }
+  ],
+  "relationship_findings": []
+}
