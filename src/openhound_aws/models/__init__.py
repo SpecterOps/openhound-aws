@@ -4,6 +4,7 @@ from .eks import (
     EKSCluster,
 )
 from .group import Group
+from .identity_provider import IdentityProvider
 from .inline_policy import InlinePolicy
 from .membership import UserGroupMembership
 from .pod_identity import EKSPodIdentity
@@ -21,6 +22,7 @@ __all__ = [
     "User",
     "Policy",
     "PolicyAttachment",
+    "IdentityProvider",
     "InlinePolicy",
     "Resource",
     "EKSPodIdentity",
