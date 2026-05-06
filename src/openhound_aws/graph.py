@@ -1,13 +1,33 @@
 from dataclasses import dataclass, field
+
 from openhound.core.models.entries_dataclass import (
-    Node as BaseNode,
-    NodeProperties as BaseProperties,
+    ConditionalEdgePath,
     Edge,
     EdgePath,
     EdgeProperties,
+    PropertyMatch,
 )
+from openhound.core.models.entries_dataclass import (
+    Node as BaseNode,
+)
+from openhound.core.models.entries_dataclass import (
+    NodeProperties as BaseProperties,
+)
+
 from openhound_aws.kinds import edges as ek
 from openhound_aws.kinds import nodes as nk
+
+__all__ = [
+    "AWSNode",
+    "ConditionalEdgePath",
+    "Edge",
+    "EdgePath",
+    "EdgeProperties",
+    "NodeProperties",
+    "PropertyMatch",
+    "account_contains",
+    "account_node_id",
+]
 
 
 def account_node_id(account_id: str | None) -> str:
@@ -18,7 +38,12 @@ def account_node_id(account_id: str | None) -> str:
 def account_contains(node: "AWSNode") -> Edge:
     return Edge(
         kind=ek.CONTAINS,
-        start=EdgePath(value=node.properties.environmentid, match_by="id"),
+        start=ConditionalEdgePath(
+            kind=nk.ACCOUNT,
+            property_matchers=[
+                PropertyMatch(key="account_id", value=node.properties.aws_account_id)
+            ],
+        ),
         end=EdgePath(value=node.id, match_by="id"),
     )
 
