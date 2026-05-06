@@ -1,8 +1,11 @@
 from collections.abc import Iterator
+from dataclasses import dataclass
 from datetime import datetime
 from typing import Optional
 
+from openhound.core.asset import BaseAsset, EdgeDef, NodeDef
 from pydantic import ConfigDict, Field
+
 from openhound_aws.graph import (
     AWSNode,
     Edge,
@@ -10,11 +13,9 @@ from openhound_aws.graph import (
     account_contains,
     account_node_id,
 )
-from openhound.core.asset import BaseAsset, EdgeDef, NodeDef
 from openhound_aws.kinds import edges as ek
 from openhound_aws.kinds import nodes as nk
 from openhound_aws.main import app
-from dataclasses import dataclass
 
 
 @dataclass
@@ -66,7 +67,7 @@ class Role(BaseAsset):
             aws_region="global",
             arn=self.arn,
             path=self.path,
-            assume_role_policy=self.assume_role_policy_document,
+            # assume_role_policy=self.assume_role_policy_document,
             description=self.description,
             environmentid=account_node_id(self.account_id),
             created_at=self.create_date,
