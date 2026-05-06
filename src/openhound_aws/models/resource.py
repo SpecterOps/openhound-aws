@@ -38,6 +38,7 @@ class ResourceProperties(BaseModel):
         properties=ResourceNodeProperties,
         description="AWS generic resource node",
         icon="cubes",
+        color="#94A3B8",
     ),
     edges=[
         EdgeDef(
