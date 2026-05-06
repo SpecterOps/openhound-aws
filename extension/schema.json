@@ -104,21 +104,6 @@
       "name": "AWS_MemberOf",
       "description": "An AWS IAM user is a member of an AWS IAM group",
       "is_traversable": false
-    },
-    {
-      "name": "K8s_ManagedBy",
-      "description": "A Kubernetes cluster is managed by an AWS EKS cluster",
-      "is_traversable": false
-    },
-    {
-      "name": "K8s_MemberOf",
-      "description": "An AWS IAM principal is mapped to a Kubernetes group by an EKS access policy",
-      "is_traversable": false
-    },
-    {
-      "name": "K8s_RunsAs",
-      "description": "An AWS IAM role runs as a Kubernetes service account through EKS pod identity",
-      "is_traversable": false
     }
   ],
   "environments": [
