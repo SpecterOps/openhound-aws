@@ -177,13 +177,11 @@ class EKSAccessEntry(BaseAsset):
         return prefix
 
     @property
-    def principal_guid(self) -> str:
+    def principal_path(self) -> ConditionalEdgePath:
         node_type = self._ENTITY_NODE_TYPES[self.entity_type]
-        return AWSNode.guid(
-            name=self.principal_arn,
-            node_type=node_type,
-            account_id=self.account_id,
-            scope="global",
+        return ConditionalEdgePath(
+            kind=node_type,
+            property_matchers=[PropertyMatch(key="arn", value=self.principal_arn)],
         )
 
     @property
@@ -196,7 +194,6 @@ class EKSAccessEntry(BaseAsset):
             eks_groups = AWS_EKS_ACCESS_POLICY_GROUPS.get(
                 policy.policy_arn.split("/")[-1], ["system:authenticated"]
             )
-            start = EdgePath(value=self.principal_guid, match_by="id")
             for group_name in eks_groups:
                 end = ConditionalEdgePath(
                     kind=nk.K8S_GROUP,
@@ -205,7 +202,7 @@ class EKSAccessEntry(BaseAsset):
                         PropertyMatch(key="cluster", value=self.cluster_name),
                     ],
                 )
-                yield Edge(start=start, end=end, kind=ek.K8S_MEMBER_OF)
+                yield Edge(start=self.principal_path, end=end, kind=ek.K8S_MEMBER_OF)
 
     @property
     def edges(self) -> Iterator[Edge]:
