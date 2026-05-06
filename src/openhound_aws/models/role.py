@@ -33,6 +33,7 @@ class RoleProperties(NodeProperties):
         properties=RoleProperties,
         description="AWS role",
         icon="id-badge",
+        color="#F472B6",
     ),
     edges=[
         EdgeDef(

@@ -2,7 +2,9 @@ from collections.abc import Iterator
 from datetime import datetime
 from typing import Optional
 
-from pydantic import BaseModel, ConfigDict, Field
+from openhound.core.asset import BaseAsset, EdgeDef, NodeDef
+from pydantic import ConfigDict, Field
+
 from openhound_aws.graph import (
     AWSNode,
     Edge,
@@ -10,8 +12,9 @@ from openhound_aws.graph import (
     account_contains,
     account_node_id,
 )
+from openhound_aws.kinds import edges as ek
 from openhound_aws.kinds import nodes as nk
-from openhound.core.asset import BaseAsset
+from openhound_aws.main import app
 from dataclasses import dataclass
 
 
@@ -21,6 +24,24 @@ class ExtendedProperties(NodeProperties):
     url: Optional[str] = None
 
 
+@app.asset(
+    description="AWS Identity Provider asset, returns a node representing an IAM identity provider.",
+    node=NodeDef(
+        kind=nk.IDENTITY_PROVIDER,
+        properties=ExtendedProperties,
+        description="AWS identity provider node",
+        icon="id-badge",
+        color="#22D3EE",
+    ),
+    edges=[
+        EdgeDef(
+            start=nk.ACCOUNT,
+            end=nk.IDENTITY_PROVIDER,
+            kind=ek.CONTAINS,
+            description="AWS account contains IAM identity provider",
+        )
+    ],
+)
 class IdentityProvider(BaseAsset):
     model_config = ConfigDict(extra="allow", populate_by_name=True)
 
@@ -44,9 +65,7 @@ class IdentityProvider(BaseAsset):
             environmentid=account_node_id(self.account_id),
             created_at=self.create_date,
         )
-        node = AWSNode(
-            kinds=[nk.IDENTITY_PROVIDER], properties=properties
-        )
+        node = AWSNode(kinds=[nk.IDENTITY_PROVIDER], properties=properties)
         return node
 
     @property
