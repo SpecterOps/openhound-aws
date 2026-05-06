@@ -20,6 +20,7 @@ class AccountProperties(NodeProperties):
         properties=AccountProperties,
         description="AWS account node",
         icon="cloud",
+        color="#FF9900",
     ),
 )
 class Account(BaseAsset):

@@ -66,6 +66,7 @@ class InlinePolicyProperties(NodeProperties):
         properties=InlinePolicyProperties,
         icon="file-contract",
         description="AWS Inline Policy node",
+        color="#FB923C",
     ),
     edges=[
         EdgeDef(
@@ -91,6 +92,12 @@ class InlinePolicyProperties(NodeProperties):
             end=nk.INLINE_POLICY,
             kind=ek.ATTACHES_POLICY,
             description="IAM role uses inline policy",
+        ),
+        EdgeDef(
+            start=nk.INLINE_POLICY,
+            end=nk.ROLE,
+            kind=ek.ALLOWS_ASSUME,
+            description="Inline policy allows assuming IAM role",
         ),
     ],
 )

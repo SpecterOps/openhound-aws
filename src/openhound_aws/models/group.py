@@ -2,7 +2,7 @@ from collections.abc import Iterator
 from datetime import datetime
 from typing import Optional
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import ConfigDict, Field
 from openhound.core.asset import BaseAsset, EdgeDef, NodeDef
 from openhound_aws.graph import (
     AWSNode,
@@ -30,6 +30,7 @@ class GroupProperties(NodeProperties):
         properties=GroupProperties,
         icon="user-group",
         description="AWS Group node",
+        color="#A78BFA",
     ),
     edges=[
         EdgeDef(

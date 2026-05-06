@@ -31,6 +31,7 @@ class UserProperties(NodeProperties):
         properties=UserProperties,
         description="AWS User node",
         icon="user",
+        color="#38BDF8",
     ),
     edges=[
         EdgeDef(

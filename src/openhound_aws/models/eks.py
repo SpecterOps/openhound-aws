@@ -56,6 +56,7 @@ class EKSClusterProperties(NodeProperties):
         properties=EKSClusterProperties,
         description="AWS EKS cluster node",
         icon="kubernetes",
+        color="#7DD3FC",
     ),
     edges=[
         EdgeDef(
