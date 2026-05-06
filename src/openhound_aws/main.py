@@ -1,12 +1,13 @@
-from openhound.core.app import OpenHound
-from openhound.core.convert import ConvertContext
-from openhound.core.collect import CollectContext
-from openhound.core.preproc import PreProcContext
-from openhound_aws.lookup import AWSLookup
-from openhound_aws.transforms import transforms
-from dlt.extract.source import DltSource
 from typing import Tuple
 
+from dlt.extract.source import DltSource
+from openhound.core.app import OpenHound
+from openhound.core.collect import CollectContext
+from openhound.core.convert import ConvertContext
+from openhound.core.preproc import PreProcContext
+
+from openhound_aws.lookup import AWSLookup
+from openhound_aws.transforms import transforms
 
 app = OpenHound("aws", source_kind="AWS", help="OpenGraph collector for AWS")
 
@@ -55,22 +56,3 @@ def convert(ctx: ConvertContext) -> Tuple[DltSource, dict]:
 
     return aws_source(), extras
 
-
-# @convert.command()
-# def eks(output_path: OutputPath = Path("./graph")):
-#     from openhound.sources.kubernetes.collect import kubernetes_eks_opengraph
-#     from openhound.sources.kubernetes.lookup import KubernetesLookup
-
-#     contexts, active = config.list_kube_config_contexts()
-#     cluster_name = active["context"]["cluster"]
-
-#     client = duckdb.connect("lookup.duckdb", read_only=True)
-#     lookup = KubernetesLookup(client)
-
-#     pipeline = dlt.pipeline(
-#         pipeline_name="k8s_opengraph_eks_convert",
-#         destination=opengraph_file(output_path=str(output_path)),
-#         progress="enlighten",
-#     )
-
-#     pipeline.run(kubernetes_eks_opengraph(cluster=cluster_name, lookup=lookup))
