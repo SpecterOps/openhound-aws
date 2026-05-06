@@ -1,15 +1,18 @@
 from collections.abc import Iterator
 from dataclasses import dataclass
 from datetime import datetime
+import fnmatch
 
 from openhound.core.asset import BaseAsset, EdgeDef, NodeDef
 from pydantic import ConfigDict, Field
 
 from openhound_aws.graph import (
     AWSNode,
+    ConditionalEdgePath,
     Edge,
     EdgePath,
     NodeProperties,
+    PropertyMatch,
     account_contains,
     account_node_id,
 )
@@ -23,6 +26,13 @@ ENTITY_NODE_TYPES = {
     "User": nk.USER,
     "Group": nk.GROUP,
     "Role": nk.ROLE,
+}
+
+RESOURCE_NODE_TYPES = {
+    "iam:group": nk.GROUP,
+    "iam:policy": nk.POLICY,
+    "iam:role": nk.ROLE,
+    "iam:user": nk.USER,
 }
 
 
@@ -64,7 +74,37 @@ class PolicyProperties(NodeProperties):
             end=nk.RESOURCE,
             kind=ek.CAN_ACTION,
             description="IAM policy grants actions on AWS resource",
-        )
+        ),
+        EdgeDef(
+            start=nk.POLICY,
+            end=nk.ROLE,
+            kind=ek.CAN_ACTION,
+            description="IAM policy grants actions on AWS role",
+        ),
+        EdgeDef(
+            start=nk.POLICY,
+            end=nk.USER,
+            kind=ek.CAN_ACTION,
+            description="IAM policy grants actions on AWS user",
+        ),
+        EdgeDef(
+            start=nk.POLICY,
+            end=nk.GROUP,
+            kind=ek.CAN_ACTION,
+            description="IAM policy grants actions on AWS group",
+        ),
+        EdgeDef(
+            start=nk.POLICY,
+            end=nk.POLICY,
+            kind=ek.CAN_ACTION,
+            description="IAM policy grants actions on AWS policy",
+        ),
+        EdgeDef(
+            start=nk.POLICY,
+            end=nk.ROLE,
+            kind=ek.ALLOWS_ASSUME,
+            description="IAM policy allows assuming IAM role",
+        ),
     ],
 )
 class Policy(BaseAsset):
@@ -97,24 +137,69 @@ class Policy(BaseAsset):
                 )
         return all_resources
 
+    @staticmethod
+    def _statement_values(statement: dict, key: str) -> list[str]:
+        value = statement.get(key)
+        if value is None:
+            return []
+        if isinstance(value, list):
+            return [str(item) for item in value]
+        return [str(value)]
+
+    @property
+    def _statements(self) -> list[dict]:
+        statements = self.policy_document["Statement"]
+        if isinstance(statements, list):
+            return statements
+        return [statements]
+
+    @staticmethod
+    def _allows_action(statement: dict, action: str) -> bool:
+        return any(
+            fnmatch.fnmatch(action.lower(), statement_action.lower())
+            for statement_action in Policy._statement_values(statement, "Action")
+        )
+
     @property
     def _has_permissions(self) -> Iterator[Edge]:
         start_path = EdgePath(value=self.as_node.id, match_by="id")
-        for statement in self.policy_document["Statement"]:
-            resources = statement.get("Resource")
-            resources = resources if isinstance(resources, list) else [resources]
-            impacted_resources = self._impacted_resources(resources)
+        for statement in self._statements:
+            impacted_resources = self._impacted_resources(
+                self._statement_values(statement, "Resource")
+            )
             for rec in impacted_resources:
-                end_id = AWSNode.guid(
-                    rec["arn"], nk.RESOURCE, rec["account"], rec["region"]
+                end_path = ConditionalEdgePath(
+                    kind=RESOURCE_NODE_TYPES.get(rec["resource_type"], nk.RESOURCE),
+                    property_matchers=[PropertyMatch(key="arn", value=rec["arn"])],
                 )
-                end_path = EdgePath(value=end_id, match_by="id")
                 yield Edge(kind=ek.CAN_ACTION, start=start_path, end=end_path)
+
+    @property
+    def _assume_roles(self) -> Iterator[Edge]:
+        start_path = EdgePath(value=self.as_node.id, match_by="id")
+        for statement in self._statements:
+            if statement.get("Effect") != "Allow" or not self._allows_action(
+                statement, "sts:AssumeRole"
+            ):
+                continue
+
+            for rec in self._impacted_resources(
+                self._statement_values(statement, "Resource")
+            ):
+                if rec["resource_type"] != "iam:role":
+                    continue
+
+                end_path = ConditionalEdgePath(
+                    kind=nk.ROLE,
+                    property_matchers=[PropertyMatch(key="arn", value=rec["arn"])],
+                )
+                yield Edge(kind=ek.ALLOWS_ASSUME, start=start_path, end=end_path)
 
     @property
     def edges(self) -> Iterator[Edge]:
         yield account_contains(self.as_node)
         yield from self._has_permissions
+        yield from self._assume_roles
 
     @property
     def as_node(self) -> AWSNode:
