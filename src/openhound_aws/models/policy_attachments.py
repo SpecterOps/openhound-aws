@@ -1,20 +1,17 @@
 from collections.abc import Iterator
-from datetime import datetime
-from typing import Literal, Optional
+from typing import Literal
 
-from pydantic import BaseModel, ConfigDict, Field, PrivateAttr
+from openhound.core.asset import BaseAsset, EdgeDef
+from pydantic import BaseModel, ConfigDict, Field
+
 from openhound_aws.graph import (
-    AWSNode,
-    NodeProperties,
+    ConditionalEdgePath,
     Edge,
-    EdgePath,
     EdgeProperties,
+    PropertyMatch,
 )
 from openhound_aws.kinds import edges as ek
 from openhound_aws.kinds import nodes as nk
-
-from openhound_aws.lookup import AWSLookup
-from openhound.core.asset import EdgeDef, BaseAsset
 from openhound_aws.main import app
 from dataclasses import dataclass
 
@@ -69,29 +66,13 @@ class PolicyAttachment(BaseAsset):
     policy_document: dict = Field(alias="PolicyDocument")
 
     @property
-    def _policy_guid(self) -> str:
-        return AWSNode.guid(
-            name=self.policy_arn,
-            node_type=nk.POLICY,
-            account_id=self.account_id,
-            scope="us-east-1",
-        )
-
-    @property
-    def _principal_guid(self) -> str:
+    def _principal_arn(self) -> str | None:
         lookup_arn = {
             "User": self._lookup.user,
             "Group": self._lookup.group,
             "Role": self._lookup.role,
         }
-        node_type = ENTITY_NODE_TYPES[self.entity_type]
-        source_key = lookup_arn[self.entity_type](self.entity_name)
-        return AWSNode.guid(
-            name=source_key,
-            node_type=node_type,
-            account_id=self.account_id,
-            scope="us-east-1",
-        )
+        return self.entity_arn or lookup_arn[self.entity_type](self.entity_name)
 
     @property
     def as_node(self) -> None:
@@ -99,8 +80,18 @@ class PolicyAttachment(BaseAsset):
 
     @property
     def edges(self) -> Iterator[Edge]:
-        start = EdgePath(value=self._principal_guid, match_by="id")
-        end = EdgePath(value=self._policy_guid, match_by="id")
+        principal_arn = self._principal_arn
+        if principal_arn is None:
+            return
+
+        start = ConditionalEdgePath(
+            kind=ENTITY_NODE_TYPES[self.entity_type],
+            property_matchers=[PropertyMatch(key="arn", value=principal_arn)],
+        )
+        end = ConditionalEdgePath(
+            kind=nk.POLICY,
+            property_matchers=[PropertyMatch(key="arn", value=self.policy_arn)],
+        )
         properties = ExtendedAttachmentProperties(entity_type=self.entity_type)
         yield Edge(
             kind=ek.ATTACHES_POLICY, start=start, end=end, properties=properties
