@@ -2,7 +2,7 @@
   "schema": {
     "name": "SOAWS",
     "display_name": "AWS Extension (by d3vzer0)",
-    "version": "v0.0.1",
+    "version": "v0.0.2",
     "namespace": "AWS"
   },
   "node_kinds": [
@@ -97,7 +97,7 @@
     },
     {
       "name": "AWS_CanAction",
-      "description": "An AWS IAM policy grants actions on an AWS resource",
+      "description": "An AWS IAM policy grants actions on an AWS resource, identity, or policy",
       "is_traversable": false
     },
     {
@@ -112,7 +112,8 @@
       "source_kind": "AWS",
       "principal_kinds": [
         "AWS_User",
-        "AWS_Group"
+        "AWS_Group",
+        "AWS_Role"
       ]
     }
   ],
