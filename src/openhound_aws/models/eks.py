@@ -106,7 +106,7 @@ class EKSCluster(BaseAsset):
     def _managed_by(self) -> Iterator[Edge]:
         start = ConditionalEdgePath(
             kind=nk.K8S_CLUSTER,
-            property_matchers=[PropertyMatch(key="name", value=self.name)],
+            property_matchers=[PropertyMatch(key="name", value=self.name.upper())],
         )
         end = EdgePath(value=self.as_node.id, match_by="id")
         yield Edge(start=start, end=end, kind=ek.K8S_MANAGED_BY)
@@ -200,7 +200,7 @@ class EKSAccessEntry(BaseAsset):
                 end = ConditionalEdgePath(
                     kind=nk.K8S_GROUP,
                     property_matchers=[
-                        PropertyMatch(key="name", value=group_name),
+                        PropertyMatch(key="name", value=group_name.upper()),
                         PropertyMatch(key="cluster", value=self.cluster_name),
                     ],
                 )
