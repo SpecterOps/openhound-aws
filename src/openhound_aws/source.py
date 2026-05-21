@@ -76,7 +76,7 @@ def regions(ctx: SourceContext):
     if not region_records:
         return {"RegionName": default_region}
 
-    for region in response.get("Regions", []):
+    for region in region_records:
         yield region
 
 
