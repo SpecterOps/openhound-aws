@@ -236,6 +236,7 @@ def has_permissions(con: duckdb.DuckDBPyConnection, schema: str = "aws"):
 
 def distinct_permissions(con: duckdb.DuckDBPyConnection, schema: str = "aws"):
     con.execute(f"""
+        CREATE OR REPLACE TABLE {schema}.distinct_permissions AS
         SELECT 
             entity_id,
             arn,
