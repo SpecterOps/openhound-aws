@@ -39,6 +39,7 @@ def preproc(ctx: PreProcContext):
         "roles": "roles",
         "policies": "policies",
         "policy_attachments": "policy_attachments",
+        "organizations": "organizations",
     }
     return resources
 
@@ -55,4 +56,3 @@ def convert(ctx: ConvertContext) -> Tuple[DltSource, dict]:
     extras = {}
 
     return aws_source(), extras
-

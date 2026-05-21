@@ -1,0 +1,202 @@
+import json
+from collections.abc import Iterator
+from dataclasses import dataclass
+from typing import Any
+
+from openhound.core.asset import BaseAsset, EdgeDef, NodeDef
+from pydantic import BaseModel, ConfigDict, Field
+
+from openhound_aws.graph import (
+    AWSNode,
+    ConditionalEdgePath,
+    Edge,
+    EdgePath,
+    NodeProperties,
+    PropertyMatch,
+    account_contains,
+    account_node_id,
+)
+from openhound_aws.kinds import edges as ek
+from openhound_aws.kinds import nodes as nk
+from openhound_aws.main import app
+
+
+class LambdaFunctionConfiguration(BaseModel):
+    model_config = ConfigDict(extra="allow", populate_by_name=True)
+
+    function_name: str = Field(alias="FunctionName")
+    function_arn: str = Field(alias="FunctionArn")
+    runtime: str | None = Field(alias="Runtime", default=None)
+    handler: str | None = Field(alias="Handler", default=None)
+    role_arn: str | None = Field(alias="Role", default=None)
+    code_size: int | None = Field(alias="CodeSize", default=None)
+    memory_size: int | None = Field(alias="MemorySize", default=None)
+    timeout: int | None = Field(alias="Timeout", default=None)
+    last_modified: str | None = Field(alias="LastModified", default=None)
+    description: str | None = Field(alias="Description", default=None)
+    kms_key_arn: str | None = Field(alias="KMSKeyArn", default=None)
+    layers: list[dict[str, Any]] | None = Field(alias="Layers", default=None)
+
+
+@dataclass
+class LambdaFunctionProperties(NodeProperties):
+    """Properties for the Lambda function node.
+
+    Attributes:
+        runtime: Lambda runtime identifier.
+        handler: Function handler.
+        role_arn: IAM execution role ARN.
+        code_size: Deployment package size in bytes.
+        memory_size: Configured memory size in MB.
+        timeout: Function timeout in seconds.
+        last_modified: Last modified timestamp from Lambda.
+        description: Function description.
+        has_function_url: Whether a function URL configuration exists.
+        is_publicly_accessible: Whether the function URL uses no auth.
+        function_url: Function URL, when configured.
+        function_url_auth_type: Function URL auth type, when configured.
+        kms_key_arn: KMS key ARN used by the function, when configured.
+        layers: Lambda layer metadata.
+        resource_policy: Resource-based Lambda policy, when available.
+    """
+
+    runtime: str | None = None
+    handler: str | None = None
+    role_arn: str | None = None
+    code_size: int | None = None
+    memory_size: int | None = None
+    timeout: int | None = None
+    last_modified: str | None = None
+    description: str | None = None
+    has_function_url: bool = False
+    is_publicly_accessible: bool = False
+    function_url: str | None = None
+    function_url_auth_type: str | None = None
+    kms_key_arn: str | None = None
+    layers: list[dict[str, Any]] | None = None
+    resource_policy: dict[str, Any] | str | None = None
+
+
+@app.asset(
+    description="AWS Lambda function asset, returns a node representing a Lambda function.",
+    node=NodeDef(
+        kind=nk.LAMBDA_FUNCTION,
+        properties=LambdaFunctionProperties,
+        description="AWS Lambda function node",
+        icon="bolt",
+        color="#F59E0B",
+    ),
+    edges=[
+        EdgeDef(
+            start=nk.ACCOUNT,
+            end=nk.LAMBDA_FUNCTION,
+            kind=ek.CONTAINS,
+            description="AWS account contains Lambda function",
+        ),
+        EdgeDef(
+            start=nk.LAMBDA_FUNCTION,
+            end=nk.ROLE,
+            kind=ek.RUNS_AS,
+            description="Lambda function runs as IAM role",
+        ),
+        EdgeDef(
+            start=nk.LAMBDA_FUNCTION,
+            end=nk.KMS_KEY,
+            kind=ek.USES_KEY,
+            description="Lambda function uses KMS key",
+        ),
+    ],
+)
+class LambdaFunction(BaseAsset):
+    model_config = ConfigDict(extra="allow", populate_by_name=True)
+
+    account_id: str = Field(alias="AccountId")
+    region: str = Field(alias="Region")
+    record_function_arn: str | None = Field(alias="FunctionArn", default=None)
+    function: LambdaFunctionConfiguration = Field(alias="Function")
+    policy_response: dict[str, Any] | None = Field(alias="Policy", default=None)
+    function_url_config: dict[str, Any] | None = Field(
+        alias="FunctionUrlConfig", default=None
+    )
+
+    @property
+    def function_arn(self) -> str:
+        return self.function.function_arn or self.record_function_arn or ""
+
+    @property
+    def function_url(self) -> str | None:
+        if self.function_url_config:
+            return self.function_url_config.get("FunctionUrl")
+        return None
+
+    @property
+    def function_url_auth_type(self) -> str | None:
+        if self.function_url_config:
+            return self.function_url_config.get("AuthType")
+        return None
+
+    @property
+    def parsed_resource_policy(self) -> dict[str, Any] | str | None:
+        if not self.policy_response:
+            return None
+        policy = self.policy_response.get("Policy")
+        if isinstance(policy, str):
+            try:
+                return json.loads(policy)
+            except json.JSONDecodeError:
+                return policy
+        return policy
+
+    @property
+    def as_node(self) -> AWSNode:
+        properties = LambdaFunctionProperties(
+            name=self.function.function_name,
+            displayname=self.function.function_name,
+            aws_account_id=self.account_id,
+            aws_region=self.region,
+            arn=self.function_arn,
+            environmentid=account_node_id(self.account_id),
+            created_at=None,
+            runtime=self.function.runtime,
+            handler=self.function.handler,
+            role_arn=self.function.role_arn,
+            code_size=self.function.code_size,
+            memory_size=self.function.memory_size,
+            timeout=self.function.timeout,
+            last_modified=self.function.last_modified,
+            description=self.function.description,
+            has_function_url=self.function_url_config is not None,
+            is_publicly_accessible=self.function_url_auth_type == "NONE",
+            function_url=self.function_url,
+            function_url_auth_type=self.function_url_auth_type,
+            kms_key_arn=self.function.kms_key_arn,
+            layers=self.function.layers,
+            resource_policy=self.parsed_resource_policy,
+        )
+        return AWSNode(kinds=[nk.LAMBDA_FUNCTION], properties=properties)
+
+    @property
+    def edges(self) -> Iterator[Edge]:
+        yield account_contains(self.as_node)
+        if self.function.role_arn:
+            yield Edge(
+                kind=ek.RUNS_AS,
+                start=EdgePath(value=self.as_node.id, match_by="id"),
+                end=ConditionalEdgePath(
+                    kind=nk.ROLE,
+                    property_matchers=[
+                        PropertyMatch(key="arn", value=self.function.role_arn)
+                    ],
+                ),
+            )
+        if self.function.kms_key_arn:
+            yield Edge(
+                kind=ek.USES_KEY,
+                start=EdgePath(value=self.as_node.id, match_by="id"),
+                end=ConditionalEdgePath(
+                    kind=nk.KMS_KEY,
+                    property_matchers=[
+                        PropertyMatch(key="arn", value=self.function.kms_key_arn)
+                    ],
+                ),
+            )
