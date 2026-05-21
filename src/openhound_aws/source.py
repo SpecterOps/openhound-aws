@@ -26,10 +26,6 @@ from .models import (
     KMSKeyTag,
     LambdaFunction,
     Organization,
-    OrganizationAccount,
-    OrganizationalUnit,
-    OrganizationPolicy,
-    OrganizationPolicyTarget,
     Policy,
     PolicyAttachment,
     Resource,
@@ -968,6 +964,28 @@ def cloudformation_stack_resources(stack: CloudFormationStack, ctx: SourceContex
             }
 
 
+@app.resource(name="organizations", parallelized=True, columns=Organization)
+def organizations(ctx: SourceContext):
+    """DLT resource, fetches AWS Organizations metadata and roots."""
+    organizations_client = ctx.session.client(
+        "organizations", endpoint_url=ctx.endpoint_url
+    )
+    try:
+        organization = organizations_client.describe_organization().get("Organization")
+        roots = organizations_client.list_roots().get("Roots", [])
+        yield {
+            "AccountId": ctx.account_id,
+            "Organization": organization,
+            "Roots": roots,
+        }
+
+    except (
+        organizations_client.exceptions.AWSOrganizationsNotInUseException,
+        organizations_client.exceptions.AccessDeniedException,
+    ):
+        return
+
+
 @app.source(name="aws")
 def source(
     *,
@@ -1013,6 +1031,9 @@ def source(
     cloudformation_stacks_resource = regions_resource | cloudformation_stacks(ctx)
 
     users_resource = users(ctx)
+
+    organizations_resource = organizations(ctx)
+
     return (
         accounts_resource,
         regions_resource,
@@ -1048,4 +1069,5 @@ def source(
         eks_resource | eks_pod_identity_associations(ctx),
         cloudformation_stacks_resource,
         cloudformation_stacks_resource | cloudformation_stack_resources(ctx),
+        organizations_resource,
     )

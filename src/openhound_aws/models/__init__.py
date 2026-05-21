@@ -11,6 +11,7 @@ from .inline_policy import InlinePolicy
 from .kms import KMSKey, KMSKeyGrant, KMSKeyPolicy, KMSKeyRotationStatus, KMSKeyTag
 from .lambda_function import LambdaFunction
 from .membership import UserGroupMembership
+from .organizations import Organization
 from .pod_identity import EKSPodIdentity
 from .policy import Policy
 from .policy_attachments import PolicyAttachment
@@ -44,6 +45,7 @@ __all__ = [
     "AWSRegion",
     "IdentityProvider",
     "InlinePolicy",
+    "Organization",
     "KMSKey",
     "KMSKeyGrant",
     "KMSKeyPolicy",

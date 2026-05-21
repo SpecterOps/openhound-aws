@@ -1,4 +1,6 @@
 ACCOUNT = "AWS_Account"
+ORGANIZATION = "AWS_Organization"
+ORGANIZATIONAL_UNIT = "AWS_OrganizationalUnit"
 USER = "AWS_User"
 GROUP = "AWS_Group"
 ROLE = "AWS_Role"
