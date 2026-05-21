@@ -1,54 +1,154 @@
 from collections.abc import Iterator
+from dataclasses import dataclass
 from datetime import datetime
-from typing import Optional
+from typing import Any
 
+from openhound.core.asset import BaseAsset, EdgeDef, NodeDef
 from pydantic import BaseModel, ConfigDict, Field
-from openhound_aws.graph import Edge, Node, NodeProperties
-from openhound_aws.models.role import Role
-from openhound.core.asset import BaseAsset
+
+from openhound_aws.graph import (
+    AWSNode,
+    Edge,
+    NodeProperties,
+    account_contains,
+    account_node_id,
+)
+from openhound_aws.kinds import edges as ek
+from openhound_aws.kinds import nodes as nk
+from openhound_aws.main import app
 
 
-class EC2InstanceRole(Role):
+class EC2InstanceData(BaseModel):
     model_config = ConfigDict(extra="allow", populate_by_name=True)
 
     instance_id: str = Field(alias="InstanceId")
-    instance_region: Optional[str] = Field(alias="InstanceRegion", default=None)
-    instance_arn: Optional[str] = Field(alias="InstanceArn", default=None)
+    instance_type: str | None = Field(alias="InstanceType", default=None)
+    launch_time: datetime | None = Field(alias="LaunchTime", default=None)
+    private_ip_address: str | None = Field(alias="PrivateIpAddress", default=None)
+    public_ip_address: str | None = Field(alias="PublicIpAddress", default=None)
+    vpc_id: str | None = Field(alias="VpcId", default=None)
+    subnet_id: str | None = Field(alias="SubnetId", default=None)
+    image_id: str | None = Field(alias="ImageId", default=None)
+    state: dict[str, Any] | None = Field(alias="State", default=None)
+    iam_instance_profile: dict[str, Any] | None = Field(
+        alias="IamInstanceProfile", default=None
+    )
+    tags: list[dict[str, Any]] | None = Field(alias="Tags", default=None)
+    security_groups: list[dict[str, Any]] | None = Field(
+        alias="SecurityGroups", default=None
+    )
+    block_device_mappings: list[dict[str, Any]] | None = Field(
+        alias="BlockDeviceMappings", default=None
+    )
 
 
-class EC2Instance(BaseModel):
+@dataclass
+class EC2InstanceProperties(NodeProperties):
+    """Properties for the EC2 instance node.
+
+    Attributes:
+        instance_id: Native EC2 instance identifier.
+        instance_type: EC2 instance type.
+        state: Current EC2 instance state name.
+        vpc_id: VPC identifier containing the instance.
+        subnet_id: Subnet identifier containing the instance.
+        image_id: AMI identifier used to launch the instance.
+        private_ip: Primary private IPv4 address.
+        public_ip: Public IPv4 address, when assigned.
+        iam_instance_profile_arn: Attached IAM instance profile ARN, when present.
+        tags: EC2 tags attached to the instance.
+        security_groups: Security groups attached to the instance.
+        block_device_mappings: Block device mappings for the instance.
+    """
+
+    instance_id: str
+    instance_type: str | None = None
+    state: str | None = None
+    vpc_id: str | None = None
+    subnet_id: str | None = None
+    image_id: str | None = None
+    private_ip: str | None = None
+    public_ip: str | None = None
+    iam_instance_profile_arn: str | None = None
+    tags: list[dict[str, Any]] | None = None
+    security_groups: list[dict[str, Any]] | None = None
+    block_device_mappings: list[dict[str, Any]] | None = None
+
+
+@app.asset(
+    description="AWS EC2 instance asset, returns a node representing an EC2 instance.",
+    node=NodeDef(
+        kind=nk.EC2_INSTANCE,
+        properties=EC2InstanceProperties,
+        description="AWS EC2 instance node",
+        icon="server",
+        color="#F97316",
+    ),
+    edges=[
+        EdgeDef(
+            start=nk.ACCOUNT,
+            end=nk.EC2_INSTANCE,
+            kind=ek.CONTAINS,
+            description="AWS account contains EC2 instance",
+        )
+    ],
+)
+class EC2Instance(BaseAsset):
     model_config = ConfigDict(extra="allow", populate_by_name=True)
-    instance_id: str = Field(alias="InstanceId")
-    instance_type: str = Field(alias="InstanceType")
-    arn: Optional[str] = Field(alias="Arn", default=None)
-    launch_time: Optional[datetime] = Field(alias="LaunchTime", default=None)
-    private_ip_address: Optional[str] = Field(alias="PrivateIpAddress", default=None)
-    public_ip_address: Optional[str] = Field(alias="PublicIpAddress", default=None)
-    account_id: Optional[str] = Field(alias="AccountId", default=None)
-    region: Optional[str] = Field(alias="Region", default=None)
 
+    account_id: str = Field(alias="AccountId")
+    region: str = Field(alias="Region")
+    arn: str = Field(alias="Arn")
+    instance: EC2InstanceData = Field(alias="Instance")
 
-class ExtendedProperties(NodeProperties):
-    model_config = ConfigDict(extra="allow")
-    instance_type: str
-    state: Optional[str] = None
-    private_ip: Optional[str] = None
-    public_ip: Optional[str] = None
-    instance_profile_arn: Optional[str] = None
-    region: Optional[str] = None
-    launch_time: Optional[datetime] = None
+    @property
+    def display_name(self) -> str:
+        for tag in self.instance.tags or []:
+            if tag.get("Key") == "Name" and tag.get("Value"):
+                return tag["Value"]
+        return self.instance.instance_id
 
+    @property
+    def state_name(self) -> str | None:
+        if self.instance.state:
+            return self.instance.state.get("Name")
+        return None
 
-class EC2InstanceNode(Node):
-    properties: ExtendedProperties
+    @property
+    def iam_instance_profile_arn(self) -> str | None:
+        if self.instance.iam_instance_profile:
+            return self.instance.iam_instance_profile.get("Arn")
+        return None
+
+    @property
+    def as_node(self) -> AWSNode:
+        properties = EC2InstanceProperties(
+            name=self.display_name,
+            displayname=self.display_name,
+            aws_account_id=self.account_id,
+            aws_region=self.region,
+            arn=self.arn,
+            environmentid=account_node_id(self.account_id),
+            created_at=(
+                self.instance.launch_time.isoformat()
+                if self.instance.launch_time
+                else None
+            ),
+            instance_id=self.instance.instance_id,
+            instance_type=self.instance.instance_type,
+            state=self.state_name,
+            vpc_id=self.instance.vpc_id,
+            subnet_id=self.instance.subnet_id,
+            image_id=self.instance.image_id,
+            private_ip=self.instance.private_ip_address,
+            public_ip=self.instance.public_ip_address,
+            iam_instance_profile_arn=self.iam_instance_profile_arn,
+            tags=self.instance.tags,
+            security_groups=self.instance.security_groups,
+            block_device_mappings=self.instance.block_device_mappings,
+        )
+        return AWSNode(kinds=[nk.EC2_INSTANCE], properties=properties)
 
     @property
     def edges(self) -> Iterator[Edge]:
-        yield from ()
-
-    # @classmethod
-    # def from_input(cls, **kwargs) -> "EC2InstanceNode":
-
-    #     node = cls(kinds=[...], properties=properties)
-    #     node.attach_context(model.AccountId, scope=model.Region)
-    #     return node
+        yield account_contains(self.as_node)

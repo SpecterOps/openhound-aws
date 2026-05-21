@@ -1,20 +1,45 @@
+# import json
 from dataclasses import dataclass
+from typing import Any
 
 import boto3
 import dlt
+from botocore.exceptions import ClientError
+from dlt.common.json import json
 
 from .main import app
 from .models import (
     Account,
+    AWSRegion,
+    CloudFormationStack,
+    CloudFormationStackResource,
+    EC2Instance,
     EKSAccessEntry,
     EKSCluster,
     EKSPodIdentity,
     Group,
     InlinePolicy,
+    KMSKey,
+    KMSKeyGrant,
+    KMSKeyPolicy,
+    KMSKeyRotationStatus,
+    KMSKeyTag,
+    LambdaFunction,
+    Organization,
     Policy,
     PolicyAttachment,
     Resource,
     Role,
+    S3AccountPublicAccessBlock,
+    S3Bucket,
+    S3BucketAcl,
+    S3BucketOwnershipControls,
+    S3BucketPolicy,
+    S3BucketPublicAccessBlock,
+    S3BucketTag,
+    S3Object,
+    SSMManagedInstance,
+    SSMParameter,
     User,
     UserGroupMembership,
 )
@@ -23,8 +48,8 @@ from .models import (
 @dataclass
 class SourceContext:
     account_id: str
-    endpoint_url: str
-    region_name: str
+    endpoint_url: str | None
+    region_name: str | None
     session: boto3.session.Session  # type: ignore
 
 
@@ -39,6 +64,36 @@ def _with_account(record: dict, ctx: SourceContext) -> dict:
 def accounts(ctx: SourceContext):
     """DLT resource, emits the current AWS account as the graph environment."""
     yield {"AccountId": ctx.account_id}
+
+
+@app.resource(
+    name="regions", parallelized=True, columns=AWSRegion, primary_key="RegionName"
+)
+def regions(ctx: SourceContext):
+    """DLT resource, fetches AWS regions used to seed regional collection."""
+    default_region = ctx.session.region_name or "us-east-1"
+    if ctx.region_name:
+        yield {"RegionName": ctx.region_name}
+        return
+
+    ec2 = ctx.session.client(
+        "ec2", region_name=default_region, endpoint_url=ctx.endpoint_url
+    )
+    response = ec2.describe_regions(
+        Filters=[
+            {
+                "Name": "opt-in-status",
+                "Values": ["opt-in-not-required", "opted-in"],
+            }
+        ]
+    )
+    region_records = response.get("Regions", [])
+    if not region_records:
+        yield {"RegionName": default_region}
+        return
+
+    for region in region_records:
+        yield region
 
 
 @app.resource(name="users", parallelized=True, columns=User, primary_key="UserId")
@@ -275,6 +330,437 @@ def resources(ctx: SourceContext):
                 yield resource
 
 
+@app.transformer(
+    name="ec2_instances", parallelized=True, columns=EC2Instance, primary_key="Arn"
+)
+def ec2_instances(region: AWSRegion, ctx: SourceContext):
+    """DLT transformer, fetches EC2 instances for a region.
+
+    Yields:
+        (EC2Instance): EC2 instance records enriched with account, region, and ARN.
+    """
+    region_name = region.region_name
+    ec2 = ctx.session.client(
+        "ec2", region_name=region_name, endpoint_url=ctx.endpoint_url
+    )
+    paginator = ec2.get_paginator("describe_instances")
+    for page in paginator.paginate():
+        for reservation in page.get("Reservations", []):
+            for instance in reservation.get("Instances", []):
+                instance_id = instance.get("InstanceId")
+                if not instance_id:
+                    continue
+                yield {
+                    "AccountId": ctx.account_id,
+                    "Region": region_name,
+                    "Arn": (
+                        f"arn:aws:ec2:{region_name}:{ctx.account_id}:"
+                        f"instance/{instance_id}"
+                    ),
+                    "Instance": instance,
+                }
+
+
+@app.transformer(name="kms_keys", parallelized=True, columns=KMSKey, primary_key="Arn")
+def kms_keys(region: AWSRegion, ctx: SourceContext):
+    """DLT transformer, fetches KMS keys for a region.
+
+    Yields:
+        (KMSKey): KMS key records enriched with metadata and optional policy data.
+    """
+    region_name = region.region_name
+    kms = ctx.session.client(
+        "kms", region_name=region_name, endpoint_url=ctx.endpoint_url
+    )
+    aliases_by_key_id: dict[str, list[dict]] = {}
+    try:
+        alias_paginator = kms.get_paginator("list_aliases")
+        for alias_page in alias_paginator.paginate():
+            for alias in alias_page.get("Aliases", []):
+                target_key_id = alias.get("TargetKeyId")
+                if target_key_id:
+                    aliases_by_key_id.setdefault(target_key_id, []).append(alias)
+    except ClientError:
+        aliases_by_key_id = {}
+
+    paginator = kms.get_paginator("list_keys")
+    for page in paginator.paginate():
+        for key_entry in page.get("Keys", []):
+            key_id = key_entry.get("KeyId")
+            if not key_id:
+                continue
+            try:
+                metadata = kms.describe_key(KeyId=key_id)["KeyMetadata"]
+            except ClientError:
+                continue
+            yield {
+                "AccountId": ctx.account_id,
+                "Region": region_name,
+                "Arn": metadata["Arn"],
+                "KeyMetadata": metadata,
+                "Aliases": aliases_by_key_id.get(key_id, []),
+            }
+
+
+@app.transformer(name="kms_key_policies", columns=KMSKeyPolicy, parallelized=True)
+def kms_key_policies(kms_key: KMSKey, ctx: SourceContext):
+    """DLT transformer, fetches KMS key policy responses for a KMS key."""
+    kms = ctx.session.client(
+        "kms", region_name=kms_key.region, endpoint_url=ctx.endpoint_url
+    )
+    key_id = kms_key.key_metadata.key_id
+    try:
+        key_policy = kms.get_key_policy(KeyId=key_id, PolicyName="default")
+    except ClientError:
+        key_policy = None
+    yield {
+        "AccountId": ctx.account_id,
+        "Region": kms_key.region,
+        "KeyArn": kms_key.arn,
+        "KeyId": key_id,
+        "KeyPolicy": key_policy,
+    }
+
+
+@app.transformer(name="kms_key_grants", columns=KMSKeyGrant, parallelized=True)
+def kms_key_grants(kms_key: KMSKey, ctx: SourceContext):
+    """DLT transformer, fetches KMS grants for a KMS key."""
+    kms = ctx.session.client(
+        "kms", region_name=kms_key.region, endpoint_url=ctx.endpoint_url
+    )
+    key_id = kms_key.key_metadata.key_id
+    paginator = kms.get_paginator("list_grants")
+    for page in paginator.paginate(KeyId=key_id):
+        for grant in page.get("Grants", []):
+            yield {
+                "AccountId": ctx.account_id,
+                "Region": kms_key.region,
+                "KeyArn": kms_key.arn,
+                "KeyId": key_id,
+                "Grant": grant,
+            }
+
+
+@app.transformer(name="kms_key_tags", columns=KMSKeyTag, parallelized=True)
+def kms_key_tags(kms_key: KMSKey, ctx: SourceContext):
+    """DLT transformer, fetches KMS tags for a KMS key."""
+    kms = ctx.session.client(
+        "kms", region_name=kms_key.region, endpoint_url=ctx.endpoint_url
+    )
+    key_id = kms_key.key_metadata.key_id
+    paginator = kms.get_paginator("list_resource_tags")
+    for page in paginator.paginate(KeyId=key_id):
+        for tag in page.get("Tags", []):
+            yield {
+                "AccountId": ctx.account_id,
+                "Region": kms_key.region,
+                "KeyArn": kms_key.arn,
+                "KeyId": key_id,
+                "Tag": tag,
+            }
+
+
+@app.transformer(
+    name="kms_key_rotation_status",
+    columns=KMSKeyRotationStatus,
+    parallelized=True,
+)
+def kms_key_rotation_status(kms_key: KMSKey, ctx: SourceContext):
+    """DLT transformer, fetches KMS key rotation status for a KMS key."""
+    kms = ctx.session.client(
+        "kms", region_name=kms_key.region, endpoint_url=ctx.endpoint_url
+    )
+    key_id = kms_key.key_metadata.key_id
+    try:
+        key_rotation_status = kms.get_key_rotation_status(KeyId=key_id)
+    except ClientError:
+        key_rotation_status = None
+    yield {
+        "AccountId": ctx.account_id,
+        "Region": kms_key.region,
+        "KeyArn": kms_key.arn,
+        "KeyId": key_id,
+        "KeyRotationStatus": key_rotation_status,
+    }
+
+
+@app.transformer(
+    name="lambda_functions",
+    parallelized=True,
+    columns=LambdaFunction,
+)
+def lambda_functions(region: AWSRegion, ctx: SourceContext):
+    """DLT transformer, fetches Lambda functions for a region.
+
+    Yields:
+        (LambdaFunction): Lambda function records with optional policy and URL data.
+    """
+    region_name = region.region_name
+    lambda_client = ctx.session.client(
+        "lambda", region_name=region_name, endpoint_url=ctx.endpoint_url
+    )
+    paginator = lambda_client.get_paginator("list_functions")
+
+    @dlt.defer
+    def _get_function_url(function: dict):
+        function_arn = function.get("FunctionArn")
+        try:
+            url_config = lambda_client.get_function_url_config(
+                FunctionName=function_arn
+            )
+        except ClientError:
+            url_config = None
+
+        function_with_config = {**function, "FunctionUrlConfig": url_config}
+        return function_with_config
+
+    @dlt.defer
+    def _get_policy(function: dict):
+        function_arn = function.get("FunctionArn")
+        try:
+            policy = lambda_client.get_policy(FunctionName=function_arn)
+        except ClientError:
+            policy = None
+
+        function_with_policy = {**function, "Policy": policy}
+        yield _get_function_url(function_with_policy)
+
+    for page in paginator.paginate():
+        for function in page.get("Functions", []):
+            function = dict(function)
+            function_arn = function.get("FunctionArn")
+            if not function_arn:
+                continue
+
+            yield _get_policy(
+                {
+                    "AccountId": ctx.account_id,
+                    "Region": region_name,
+                    "FunctionArn": function_arn,
+                    "Function": function,
+                }
+            )
+
+
+@app.transformer(name="ssm_parameters", parallelized=True, columns=SSMParameter)
+def ssm_parameters(region: AWSRegion, ctx: SourceContext):
+    """DLT transformer, fetches SSM Parameter Store metadata for a region.
+
+    Yields:
+        (SSMParameter): SSM parameter metadata records.
+    """
+    region_name = region.region_name
+    ssm = ctx.session.client(
+        "ssm", region_name=region_name, endpoint_url=ctx.endpoint_url
+    )
+    paginator = ssm.get_paginator("describe_parameters")
+    for page in paginator.paginate():
+        for parameter in page.get("Parameters", []):
+            if not parameter.get("Name"):
+                continue
+            yield {
+                "AccountId": ctx.account_id,
+                "Region": region_name,
+                "Parameter": parameter,
+            }
+
+
+@app.transformer(
+    name="ssm_managed_instances",
+    parallelized=True,
+    columns=SSMManagedInstance,
+)
+def ssm_managed_instances(region: AWSRegion, ctx: SourceContext):
+    """DLT transformer, fetches SSM managed instance metadata for a region.
+
+    Yields:
+        (SSMManagedInstance): SSM managed instance support records.
+    """
+    region_name = region.region_name
+    ssm = ctx.session.client(
+        "ssm", region_name=region_name, endpoint_url=ctx.endpoint_url
+    )
+    paginator = ssm.get_paginator("describe_instance_information")
+    for page in paginator.paginate():
+        for instance in page.get("InstanceInformationList", []):
+            yield {
+                "AccountId": ctx.account_id,
+                "Region": region_name,
+                "InstanceInformation": instance,
+            }
+
+
+@app.resource(name="s3_buckets", parallelized=True, columns=S3Bucket)
+def s3_buckets(ctx: SourceContext):
+    """DLT resource, fetches S3 buckets and their region context."""
+    s3 = ctx.session.client("s3", endpoint_url=ctx.endpoint_url)
+    response = s3.list_buckets()
+    for bucket in response.get("Buckets", []):
+        bucket_name = bucket.get("Name")
+        if not bucket_name:
+            continue
+
+        location = s3.get_bucket_location(Bucket=bucket_name)
+        region_name = location.get("LocationConstraint") or "us-east-1"
+        yield {
+            "AccountId": ctx.account_id,
+            "Arn": f"arn:aws:s3:::{bucket_name}",
+            "Region": region_name,
+            "Bucket": bucket,
+        }
+
+
+@app.transformer(name="s3_bucket_policies", parallelized=True, columns=S3BucketPolicy)
+def s3_bucket_policies(bucket: S3Bucket, ctx: SourceContext):
+    """DLT transformer, fetches the optional S3 bucket policy."""
+    s3 = ctx.session.client(
+        "s3", region_name=bucket.region, endpoint_url=ctx.endpoint_url
+    )
+    try:
+        policy_response = s3.get_bucket_policy(Bucket=bucket.bucket.name)
+        policy_content = policy_response.get("Policy")
+        yield {
+            "AccountId": ctx.account_id,
+            "Region": bucket.region,
+            "BucketName": bucket.bucket.name,
+            "BucketArn": bucket.arn,
+            "Policy": json.loads(policy_content) if policy_content else None,
+        }
+    except ClientError as e:
+        if e.response["Error"]["Code"] == "NoSuchBucketPolicy":
+            return
+        else:
+            raise e
+
+
+@app.transformer(name="s3_bucket_acls", parallelized=True, columns=S3BucketAcl)
+def s3_bucket_acls(bucket: S3Bucket, ctx: SourceContext):
+    """DLT transformer, fetches the optional S3 bucket ACL."""
+    s3 = ctx.session.client(
+        "s3", region_name=bucket.region, endpoint_url=ctx.endpoint_url
+    )
+    acl = s3.get_bucket_acl(Bucket=bucket.bucket.name)
+    acl.pop("ResponseMetadata", None)
+    yield {
+        "AccountId": ctx.account_id,
+        "Region": bucket.region,
+        "BucketName": bucket.bucket.name,
+        "BucketArn": bucket.arn,
+        "Acl": acl,
+    }
+
+
+@app.transformer(
+    name="s3_bucket_public_access_blocks",
+    parallelized=True,
+    columns=S3BucketPublicAccessBlock,
+)
+def s3_bucket_public_access_blocks(bucket: S3Bucket, ctx: SourceContext):
+    """DLT transformer, fetches bucket-level public access block settings."""
+    s3 = ctx.session.client(
+        "s3", region_name=bucket.region, endpoint_url=ctx.endpoint_url
+    )
+    response = s3.get_public_access_block(Bucket=bucket.bucket.name)
+    config_content = response.get("PublicAccessBlockConfiguration")
+    yield {
+        "AccountId": ctx.account_id,
+        "Region": bucket.region,
+        "BucketName": bucket.bucket.name,
+        "BucketArn": bucket.arn,
+        "PublicAccessBlockConfiguration": config_content if config_content else None,
+    }
+
+
+@app.transformer(
+    name="s3_bucket_ownership_controls",
+    parallelized=True,
+    columns=S3BucketOwnershipControls,
+)
+def s3_bucket_ownership_controls(bucket: S3Bucket, ctx: SourceContext):
+    """DLT transformer, fetches S3 bucket ownership controls."""
+    s3 = ctx.session.client(
+        "s3", region_name=bucket.region, endpoint_url=ctx.endpoint_url
+    )
+    response = s3.get_bucket_ownership_controls(Bucket=bucket.bucket.name)
+    ownership_controls = response.get("OwnershipControls")
+    yield {
+        "AccountId": ctx.account_id,
+        "Region": bucket.region,
+        "BucketName": bucket.bucket.name,
+        "BucketArn": bucket.arn,
+        "OwnershipControls": ownership_controls if ownership_controls else None,
+    }
+
+
+@app.transformer(name="s3_bucket_tags", parallelized=True, columns=S3BucketTag)
+def s3_bucket_tags(bucket: S3Bucket, ctx: SourceContext):
+    """DLT transformer, fetches S3 bucket tags as one row per tag."""
+    s3 = ctx.session.client(
+        "s3", region_name=bucket.region, endpoint_url=ctx.endpoint_url
+    )
+    response = s3.get_bucket_ownership_controls(Bucket=bucket.bucket.name)
+    for tag in response.get("TagSet", []):
+        yield {
+            "AccountId": ctx.account_id,
+            "Region": bucket.region,
+            "BucketName": bucket.bucket.name,
+            "BucketArn": bucket.arn,
+            "Tag": tag,
+        }
+
+
+@app.transformer(name="s3_objects", parallelized=True, columns=S3Object)
+def s3_objects(bucket: S3Bucket, ctx: SourceContext, max_objects_per_bucket: int):
+    """DLT transformer, fetches a bounded S3 object inventory."""
+    if max_objects_per_bucket <= 0:
+        return
+    s3 = ctx.session.client(
+        "s3", region_name=bucket.region, endpoint_url=ctx.endpoint_url
+    )
+    seen = 0
+    paginator = s3.get_paginator("list_objects_v2")
+    pages = paginator.paginate(
+        Bucket=bucket.bucket.name,
+        PaginationConfig={"MaxItems": max_objects_per_bucket},
+    )
+    for page in pages:
+        for obj in page.get("Contents", []):
+            yield {
+                "AccountId": ctx.account_id,
+                "Region": bucket.region,
+                "BucketName": bucket.bucket.name,
+                "BucketArn": bucket.arn,
+                "Object": obj,
+            }
+            seen += 1
+            if seen >= max_objects_per_bucket:
+                return
+
+
+@app.resource(
+    name="s3_account_public_access_blocks",
+    parallelized=True,
+    columns=S3AccountPublicAccessBlock,
+)
+def s3_account_public_access_blocks(ctx: SourceContext):
+    """DLT resource, fetches account-level S3 public access block settings."""
+    region_name = ctx.region_name or ctx.session.region_name or "us-east-1"
+    s3control = ctx.session.client(
+        "s3control", region_name=region_name, endpoint_url=ctx.endpoint_url
+    )
+    config = None
+    try:
+        response = s3control.get_public_access_block(AccountId=ctx.account_id)
+        config = response.get("PublicAccessBlockConfiguration")
+    except ClientError:
+        pass
+    yield {
+        "AccountId": ctx.account_id,
+        "Region": region_name,
+        "PublicAccessBlockConfiguration": config,
+    }
+
+
 @app.resource(name="eks", columns=EKSCluster, parallelized=True)
 def eks(ctx: SourceContext):
     """DLT resource, fetches EKS clusters via ListClusters/DescribeCluster.
@@ -309,6 +795,7 @@ def eks_cluster_access_entries(cluster: dict, ctx: SourceContext):
     Yields:
         (EKSAccessEntry): Access entries and associated policies.
     """
+    # CONFIG_MAP based authentication is not supported yet.
     if cluster["accessConfig"]["authenticationMode"] == "CONFIG_MAP":
         return
 
@@ -431,12 +918,81 @@ def policy_attachments(policy: dict, ctx: SourceContext):
             }
 
 
+@app.transformer(
+    name="cloudformation_stacks",
+    parallelized=True,
+    columns=CloudFormationStack,
+)
+def cloudformation_stacks(region: AWSRegion, ctx: SourceContext):
+    """DLT transformer, fetches CloudFormation stacks for a region."""
+    region_name = region.region_name
+    cloudformation = ctx.session.client(
+        "cloudformation", region_name=region_name, endpoint_url=ctx.endpoint_url
+    )
+    paginator = cloudformation.get_paginator("describe_stacks")
+    for page in paginator.paginate():
+        for stack in page.get("Stacks", []):
+            yield {
+                "AccountId": ctx.account_id,
+                "Region": region_name,
+                "Stack": stack,
+            }
+
+
+@app.transformer(
+    name="cloudformation_stack_resources",
+    parallelized=True,
+    columns=CloudFormationStackResource,
+)
+def cloudformation_stack_resources(stack: CloudFormationStack, ctx: SourceContext):
+    """DLT transformer, fetches CloudFormation stack resource summaries."""
+    cloudformation = ctx.session.client(
+        "cloudformation", region_name=stack.region, endpoint_url=ctx.endpoint_url
+    )
+    paginator = cloudformation.get_paginator("list_stack_resources")
+    for page in paginator.paginate(
+        StackName=stack.stack.stack_id or stack.stack.stack_name
+    ):
+        for resource in page.get("StackResourceSummaries", []):
+            yield {
+                "AccountId": ctx.account_id,
+                "Region": stack.region,
+                "StackId": stack.stack.stack_id,
+                "StackName": stack.stack.stack_name,
+                "StackArn": stack.stack.stack_id,
+                "Resource": resource,
+            }
+
+
+@app.resource(name="organizations", parallelized=True, columns=Organization)
+def organizations(ctx: SourceContext):
+    """DLT resource, fetches AWS Organizations metadata and roots."""
+    organizations_client = ctx.session.client(
+        "organizations", endpoint_url=ctx.endpoint_url
+    )
+    try:
+        organization = organizations_client.describe_organization().get("Organization")
+        roots = organizations_client.list_roots().get("Roots", [])
+        yield {
+            "AccountId": ctx.account_id,
+            "Organization": organization,
+            "Roots": roots,
+        }
+
+    except (
+        organizations_client.exceptions.AWSOrganizationsNotInUseException,
+        organizations_client.exceptions.AccessDeniedException,
+    ):
+        return
+
+
 @app.source(name="aws")
 def source(
     *,
     profile_name: str | None = None,
     region_name: str | None = None,
     endpoint_url: str | None = None,
+    s3_max_objects_per_bucket: int = 0,
 ):
     """DLT source, defines AWS collection resources and transformers.
 
@@ -444,9 +1000,10 @@ def source(
         profile_name (str | None): AWS profile name to use for credentials.
         region_name (str | None): AWS region name for service calls.
         endpoint_url (str | None): Optional endpoint URL override for AWS APIs.
+        s3_max_objects_per_bucket (int): Maximum S3 objects to collect per bucket.
 
     Returns:
-        (tuple[resources, users, user_inline_policies, user_group_memberships, groups, group_inline_policies, roles, role_inline_policies, policies, policy_attachments, ec2_instances, eks, eks_cluster_access_entries, eks_pod_identity_associations]): A tuple of DLT resources/transformers registered for AWS.
+        A tuple of DLT resources/transformers registered for AWS.
     """
     session = boto3.session.Session(  # type: ignore
         profile_name=profile_name, region_name=region_name
@@ -460,7 +1017,6 @@ def source(
         endpoint_url=endpoint_url,
         region_name=region_name,
     )
-
     users_resource = users(ctx)
     accounts_resource = accounts(ctx)
     groups_resource = groups(ctx)
@@ -469,10 +1025,36 @@ def source(
     generic_resource = resources(ctx)
     eks_resource = eks(ctx)
 
+    regions_resource = regions(ctx)
+    kms_keys_resource = regions_resource | kms_keys(ctx)
+    s3_buckets_resource = s3_buckets(ctx)
+    cloudformation_stacks_resource = regions_resource | cloudformation_stacks(ctx)
+
+    users_resource = users(ctx)
+
+    organizations_resource = organizations(ctx)
+
     return (
         accounts_resource,
+        regions_resource,
         generic_resource,
-        # generic_resource | ec2_instances(ctx),
+        regions_resource | ec2_instances(ctx),
+        kms_keys_resource,
+        kms_keys_resource | kms_key_policies(ctx),
+        kms_keys_resource | kms_key_grants(ctx),
+        kms_keys_resource | kms_key_tags(ctx),
+        kms_keys_resource | kms_key_rotation_status(ctx),
+        regions_resource | lambda_functions(ctx),
+        regions_resource | ssm_parameters(ctx),
+        regions_resource | ssm_managed_instances(ctx),
+        s3_buckets_resource,
+        s3_buckets_resource | s3_bucket_policies(ctx),
+        s3_buckets_resource | s3_bucket_acls(ctx),
+        s3_buckets_resource | s3_bucket_public_access_blocks(ctx),
+        s3_buckets_resource | s3_bucket_ownership_controls(ctx),
+        s3_buckets_resource | s3_bucket_tags(ctx),
+        s3_buckets_resource | s3_objects(ctx, s3_max_objects_per_bucket),
+        s3_account_public_access_blocks(ctx),
         users_resource,
         users_resource | user_inline_policies(ctx),
         users_resource | user_group_memberships(ctx),
@@ -485,4 +1067,7 @@ def source(
         eks_resource,
         eks_resource | eks_cluster_access_entries(ctx),
         eks_resource | eks_pod_identity_associations(ctx),
+        cloudformation_stacks_resource,
+        cloudformation_stacks_resource | cloudformation_stack_resources(ctx),
+        organizations_resource,
     )

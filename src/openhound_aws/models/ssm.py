@@ -1,0 +1,144 @@
+from collections.abc import Iterator
+from dataclasses import dataclass
+from datetime import datetime
+
+from openhound.core.asset import BaseAsset, EdgeDef, NodeDef
+from pydantic import BaseModel, ConfigDict, Field
+
+from openhound_aws.graph import (
+    AWSNode,
+    Edge,
+    NodeProperties,
+    account_contains,
+    account_node_id,
+)
+from openhound_aws.kinds import edges as ek
+from openhound_aws.kinds import nodes as nk
+from openhound_aws.main import app
+
+
+class SSMParameterMetadata(BaseModel):
+    model_config = ConfigDict(extra="allow", populate_by_name=True)
+
+    name: str = Field(alias="Name")
+    arn: str | None = Field(alias="ARN", default=None)
+    parameter_type: str | None = Field(alias="Type", default=None)
+    tier: str | None = Field(alias="Tier", default=None)
+    version: int | None = Field(alias="Version", default=None)
+    last_modified_date: datetime | None = Field(alias="LastModifiedDate", default=None)
+    description: str | None = Field(alias="Description", default=None)
+    data_type: str | None = Field(alias="DataType", default=None)
+
+
+class SSMManagedInstanceInformation(BaseModel):
+    model_config = ConfigDict(extra="allow", populate_by_name=True)
+
+    instance_id: str = Field(alias="InstanceId")
+    platform_type: str | None = Field(alias="PlatformType", default=None)
+    ping_status: str | None = Field(alias="PingStatus", default=None)
+
+
+@dataclass
+class SSMParameterProperties(NodeProperties):
+    """Properties for the SSM parameter node.
+
+    Attributes:
+        parameter_type: Parameter type metadata only, such as String or SecureString.
+        tier: Parameter tier.
+        version: Parameter metadata version.
+        last_modified_date: Last modified timestamp.
+        description: Parameter description.
+        data_type: Parameter data type metadata.
+    """
+
+    parameter_type: str | None = None
+    tier: str | None = None
+    version: int | None = None
+    last_modified_date: str | None = None
+    description: str | None = None
+    data_type: str | None = None
+
+
+@app.asset(
+    description="AWS SSM parameter asset, returns a node representing SSM Parameter Store metadata without parameter values.",
+    node=NodeDef(
+        kind=nk.SSM_PARAMETER,
+        properties=SSMParameterProperties,
+        description="AWS SSM parameter node",
+        icon="sliders",
+        color="#38BDF8",
+    ),
+    edges=[
+        EdgeDef(
+            start=nk.ACCOUNT,
+            end=nk.SSM_PARAMETER,
+            kind=ek.CONTAINS,
+            description="AWS account contains SSM parameter",
+        )
+    ],
+)
+class SSMParameter(BaseAsset):
+    model_config = ConfigDict(extra="allow", populate_by_name=True)
+
+    account_id: str = Field(alias="AccountId")
+    region: str = Field(alias="Region")
+    parameter: SSMParameterMetadata = Field(alias="Parameter")
+
+    @property
+    def arn(self) -> str:
+        if self.parameter.arn:
+            return self.parameter.arn
+        parameter_path = (
+            self.parameter.name
+            if self.parameter.name.startswith("/")
+            else f"/{self.parameter.name}"
+        )
+        return f"arn:aws:ssm:{self.region}:{self.account_id}:parameter{parameter_path}"
+
+    @property
+    def as_node(self) -> AWSNode:
+        properties = SSMParameterProperties(
+            name=self.parameter.name,
+            displayname=self.parameter.name,
+            aws_account_id=self.account_id,
+            aws_region=self.region,
+            arn=self.arn,
+            environmentid=account_node_id(self.account_id),
+            created_at=None,
+            parameter_type=self.parameter.parameter_type,
+            tier=self.parameter.tier,
+            version=self.parameter.version,
+            last_modified_date=(
+                self.parameter.last_modified_date.isoformat()
+                if self.parameter.last_modified_date
+                else None
+            ),
+            description=self.parameter.description,
+            data_type=self.parameter.data_type,
+        )
+        return AWSNode(kinds=[nk.SSM_PARAMETER], properties=properties)
+
+    @property
+    def edges(self) -> Iterator[Edge]:
+        yield account_contains(self.as_node)
+
+
+@app.asset(
+    description="AWS SSM managed instance metadata asset, collected as support data for future SSM relationship edges.",
+)
+class SSMManagedInstance(BaseAsset):
+    model_config = ConfigDict(extra="allow", populate_by_name=True)
+
+    account_id: str = Field(alias="AccountId")
+    region: str = Field(alias="Region")
+    instance_information: SSMManagedInstanceInformation = Field(
+        alias="InstanceInformation"
+    )
+
+    @property
+    def as_node(self) -> None:
+        return None
+
+    @property
+    def edges(self) -> Iterator[Edge]:
+        yield from ()
