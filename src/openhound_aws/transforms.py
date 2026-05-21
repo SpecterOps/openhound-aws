@@ -1,8 +1,4 @@
-from collections.abc import Iterable
-
 import duckdb
-
-from openhound_aws.kinds import nodes as nk
 
 POLICY_EVAL_ACTIONS = [
     "sts:AssumeRole",
@@ -57,6 +53,7 @@ def unested_policies(con, schema: str = "aws"):
         policy_statements AS (
             SELECT
                 principal_policies.*,
+                CAST(statement.key AS INTEGER) AS statement_index,
                 statement.value AS statement_json
             FROM principal_policies,
                  json_each(
@@ -126,6 +123,9 @@ def unested_policies(con, schema: str = "aws"):
             entity_id,
             policy_name,
             policy_arn,
+            statement_index,
+            policy_source || ':' || entity_type || ':' || entity_id || ':' ||
+                COALESCE(policy_arn, policy_name) || ':' || statement_index AS statement_id,
             account_id,
             statement_json->>'$.Effect' AS effect,
             statement_json->>'$.Condition' AS condition,
@@ -218,7 +218,7 @@ def create_resources_with_identities(
 
 # (pl.entity_type,)
 # (pl.entity_name,)
-def has_permissions(con: duckdb.DuckDBPyConnection, schema: str = "aws"):
+def has_permissions_old(con: duckdb.DuckDBPyConnection, schema: str = "aws"):
     con.execute(f"""
         CREATE OR REPLACE TABLE {schema}.has_permissions AS
         SELECT
@@ -234,17 +234,90 @@ def has_permissions(con: duckdb.DuckDBPyConnection, schema: str = "aws"):
     """)
 
 
-def distinct_permissions(con: duckdb.DuckDBPyConnection, schema: str = "aws"):
+def has_permissions(con: duckdb.DuckDBPyConnection, schema: str = "aws"):
     con.execute(f"""
-        CREATE OR REPLACE TABLE {schema}.distinct_permissions AS
-        SELECT 
+        CREATE OR REPLACE TABLE {schema}.has_permissions AS
+        SELECT
+            pl.statement_id,
+            pl.policy_source,
+            pl.entity_type,
+            pl.entity_name,
+            pl.entity_id,
+            pl.effect,
+            pl.condition,
+            pl.action,
+            pl.not_action,
+            pl.action_permission,
+            pl.resource,
+            pl.not_resource,
+            rr.arn,
+            rr.owning_account_id
+        FROM aws.resources_with_identities as rr
+        JOIN 
+            aws.unnested_policies pl 
+            ON rr.service GLOB pl.action_service
+            AND (
+                rr.arn GLOB pl.resource
+                OR (pl.resource IS NULL AND pl.not_resource IS NOT NULL)
+            )
+        WHERE NOT EXISTS (
+            SELECT 1
+            FROM aws.unnested_policies nr
+            WHERE nr.statement_id = pl.statement_id
+              AND nr.not_resource IS NOT NULL
+              AND rr.arn GLOB nr.not_resource
+        )
+    """)
+
+
+def effective_permissions(con: duckdb.DuckDBPyConnection, schema: str = "aws"):
+    con.execute(f"""
+        CREATE OR REPLACE TABLE {schema}.effective_permissions AS
+        WITH allow_permissions AS (
+            SELECT *
+            FROM {schema}.has_permissions
+            WHERE effect = 'Allow'
+        ),
+        deny_permissions AS (
+            SELECT *
+            FROM {schema}.has_permissions
+            WHERE effect = 'Deny'
+        ),
+        surviving_allow_permissions AS (
+            SELECT allow_row.*
+            FROM allow_permissions allow_row
+            WHERE NOT EXISTS (
+                SELECT 1
+                FROM deny_permissions deny_row
+                WHERE deny_row.entity_id = allow_row.entity_id
+                  AND deny_row.arn = allow_row.arn
+                  AND (
+                      deny_row.action = allow_row.action
+                      OR deny_row.action = '*'
+                      OR lower(allow_row.action) GLOB lower(deny_row.action)
+                  )
+            )
+        )
+        SELECT
             entity_id,
             arn,
-            list(DISTINCT action_permission) AS action_permission,
-        FROM
-            {schema}.has_permissions 
-        GROUP BY 
-            entity_id, arn;
+            owning_account_id,
+            list_sort(
+                list(DISTINCT action) FILTER (WHERE action IS NOT NULL)
+            ) AS allowed_actions,
+            list_sort(
+                list(DISTINCT action_permission) FILTER (
+                    WHERE action_permission IS NOT NULL
+                )
+            ) AS allowed_action_permissions,
+            list_sort(
+                list(DISTINCT not_action) FILTER (WHERE not_action IS NOT NULL)
+            ) AS not_actions,
+        FROM surviving_allow_permissions
+        GROUP BY
+            entity_id,
+            arn,
+            owning_account_id
     """)
 
 
@@ -289,3 +362,5 @@ def transforms(con: duckdb.DuckDBPyConnection, schema: str = "aws") -> None:
     create_used_policies(con, schema)
     unested_policies(con, schema)
     has_permissions(con, schema)
+    effective_permissions(con, schema)
+    # distinct_permissions(con, schema)
