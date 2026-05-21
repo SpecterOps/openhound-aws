@@ -922,6 +922,52 @@ def policy_attachments(policy: dict, ctx: SourceContext):
             }
 
 
+@app.transformer(
+    name="cloudformation_stacks",
+    parallelized=True,
+    columns=CloudFormationStack,
+)
+def cloudformation_stacks(region: AWSRegion, ctx: SourceContext):
+    """DLT transformer, fetches CloudFormation stacks for a region."""
+    region_name = region.region_name
+    cloudformation = ctx.session.client(
+        "cloudformation", region_name=region_name, endpoint_url=ctx.endpoint_url
+    )
+    paginator = cloudformation.get_paginator("describe_stacks")
+    for page in paginator.paginate():
+        for stack in page.get("Stacks", []):
+            yield {
+                "AccountId": ctx.account_id,
+                "Region": region_name,
+                "Stack": stack,
+            }
+
+
+@app.transformer(
+    name="cloudformation_stack_resources",
+    parallelized=True,
+    columns=CloudFormationStackResource,
+)
+def cloudformation_stack_resources(stack: CloudFormationStack, ctx: SourceContext):
+    """DLT transformer, fetches CloudFormation stack resource summaries."""
+    cloudformation = ctx.session.client(
+        "cloudformation", region_name=stack.region, endpoint_url=ctx.endpoint_url
+    )
+    paginator = cloudformation.get_paginator("list_stack_resources")
+    for page in paginator.paginate(
+        StackName=stack.stack.stack_id or stack.stack.stack_name
+    ):
+        for resource in page.get("StackResourceSummaries", []):
+            yield {
+                "AccountId": ctx.account_id,
+                "Region": stack.region,
+                "StackId": stack.stack.stack_id,
+                "StackName": stack.stack.stack_name,
+                "StackArn": stack.stack.stack_id,
+                "Resource": resource,
+            }
+
+
 @app.source(name="aws")
 def source(
     *,
@@ -964,6 +1010,7 @@ def source(
     regions_resource = regions(ctx)
     kms_keys_resource = regions_resource | kms_keys(ctx)
     s3_buckets_resource = s3_buckets(ctx)
+    cloudformation_stacks_resource = regions_resource | cloudformation_stacks(ctx)
 
     users_resource = users(ctx)
     return (
@@ -999,4 +1046,6 @@ def source(
         eks_resource,
         eks_resource | eks_cluster_access_entries(ctx),
         eks_resource | eks_pod_identity_associations(ctx),
+        cloudformation_stacks_resource,
+        cloudformation_stacks_resource | cloudformation_stack_resources(ctx),
     )
