@@ -1,13 +1,18 @@
+# import json
 from dataclasses import dataclass
+from typing import Any
 
 import boto3
 import dlt
 from botocore.exceptions import ClientError
+from dlt.common.json import json
 
 from .main import app
 from .models import (
     Account,
     AWSRegion,
+    CloudFormationStack,
+    CloudFormationStackResource,
     EC2Instance,
     EKSAccessEntry,
     EKSCluster,
@@ -20,10 +25,23 @@ from .models import (
     KMSKeyRotationStatus,
     KMSKeyTag,
     LambdaFunction,
+    Organization,
+    OrganizationAccount,
+    OrganizationalUnit,
+    OrganizationPolicy,
+    OrganizationPolicyTarget,
     Policy,
     PolicyAttachment,
     Resource,
     Role,
+    S3AccountPublicAccessBlock,
+    S3Bucket,
+    S3BucketAcl,
+    S3BucketOwnershipControls,
+    S3BucketPolicy,
+    S3BucketPublicAccessBlock,
+    S3BucketTag,
+    S3Object,
     SSMManagedInstance,
     SSMParameter,
     User,
@@ -59,7 +77,8 @@ def regions(ctx: SourceContext):
     """DLT resource, fetches AWS regions used to seed regional collection."""
     default_region = ctx.session.region_name or "us-east-1"
     if ctx.region_name:
-        return {"RegionName": ctx.region_name}
+        yield {"RegionName": ctx.region_name}
+        return
 
     ec2 = ctx.session.client(
         "ec2", region_name=default_region, endpoint_url=ctx.endpoint_url
@@ -74,7 +93,8 @@ def regions(ctx: SourceContext):
     )
     region_records = response.get("Regions", [])
     if not region_records:
-        return {"RegionName": default_region}
+        yield {"RegionName": default_region}
+        return
 
     for region in region_records:
         yield region
@@ -418,7 +438,7 @@ def kms_key_grants(kms_key: KMSKey, ctx: SourceContext):
         for grant in page.get("Grants", []):
             yield {
                 "AccountId": ctx.account_id,
-                "Region": kms_key.region_name,
+                "Region": kms_key.region,
                 "KeyArn": kms_key.arn,
                 "KeyId": key_id,
                 "Grant": grant,
@@ -572,6 +592,177 @@ def ssm_managed_instances(region: AWSRegion, ctx: SourceContext):
                 "Region": region_name,
                 "InstanceInformation": instance,
             }
+
+
+@app.resource(name="s3_buckets", parallelized=True, columns=S3Bucket)
+def s3_buckets(ctx: SourceContext):
+    """DLT resource, fetches S3 buckets and their region context."""
+    s3 = ctx.session.client("s3", endpoint_url=ctx.endpoint_url)
+    response = s3.list_buckets()
+    for bucket in response.get("Buckets", []):
+        bucket_name = bucket.get("Name")
+        if not bucket_name:
+            continue
+
+        location = s3.get_bucket_location(Bucket=bucket_name)
+        region_name = location.get("LocationConstraint") or "us-east-1"
+        yield {
+            "AccountId": ctx.account_id,
+            "Arn": f"arn:aws:s3:::{bucket_name}",
+            "Region": region_name,
+            "Bucket": bucket,
+        }
+
+
+@app.transformer(name="s3_bucket_policies", parallelized=True, columns=S3BucketPolicy)
+def s3_bucket_policies(bucket: S3Bucket, ctx: SourceContext):
+    """DLT transformer, fetches the optional S3 bucket policy."""
+    s3 = ctx.session.client(
+        "s3", region_name=bucket.region, endpoint_url=ctx.endpoint_url
+    )
+    try:
+        policy_response = s3.get_bucket_policy(Bucket=bucket.bucket.name)
+        policy_content = policy_response.get("Policy")
+        yield {
+            "AccountId": ctx.account_id,
+            "Region": bucket.region,
+            "BucketName": bucket.bucket.name,
+            "BucketArn": bucket.arn,
+            "Policy": json.loads(policy_content) if policy_content else None,
+        }
+    except ClientError as e:
+        if e.response["Error"]["Code"] == "NoSuchBucketPolicy":
+            return
+        else:
+            raise e
+
+
+@app.transformer(name="s3_bucket_acls", parallelized=True, columns=S3BucketAcl)
+def s3_bucket_acls(bucket: S3Bucket, ctx: SourceContext):
+    """DLT transformer, fetches the optional S3 bucket ACL."""
+    s3 = ctx.session.client(
+        "s3", region_name=bucket.region, endpoint_url=ctx.endpoint_url
+    )
+    acl = s3.get_bucket_acl(Bucket=bucket.bucket.name)
+    acl.pop("ResponseMetadata", None)
+    yield {
+        "AccountId": ctx.account_id,
+        "Region": bucket.region,
+        "BucketName": bucket.bucket.name,
+        "BucketArn": bucket.arn,
+        "Acl": acl,
+    }
+
+
+@app.transformer(
+    name="s3_bucket_public_access_blocks",
+    parallelized=True,
+    columns=S3BucketPublicAccessBlock,
+)
+def s3_bucket_public_access_blocks(bucket: S3Bucket, ctx: SourceContext):
+    """DLT transformer, fetches bucket-level public access block settings."""
+    s3 = ctx.session.client(
+        "s3", region_name=bucket.region, endpoint_url=ctx.endpoint_url
+    )
+    response = s3.get_public_access_block(Bucket=bucket.bucket.name)
+    config_content = response.get("PublicAccessBlockConfiguration")
+    yield {
+        "AccountId": ctx.account_id,
+        "Region": bucket.region,
+        "BucketName": bucket.bucket.name,
+        "BucketArn": bucket.arn,
+        "PublicAccessBlockConfiguration": config_content if config_content else None,
+    }
+
+
+@app.transformer(
+    name="s3_bucket_ownership_controls",
+    parallelized=True,
+    columns=S3BucketOwnershipControls,
+)
+def s3_bucket_ownership_controls(bucket: S3Bucket, ctx: SourceContext):
+    """DLT transformer, fetches S3 bucket ownership controls."""
+    s3 = ctx.session.client(
+        "s3", region_name=bucket.region, endpoint_url=ctx.endpoint_url
+    )
+    response = s3.get_bucket_ownership_controls(Bucket=bucket.bucket.name)
+    ownership_controls = response.get("OwnershipControls")
+    yield {
+        "AccountId": ctx.account_id,
+        "Region": bucket.region,
+        "BucketName": bucket.bucket.name,
+        "BucketArn": bucket.arn,
+        "OwnershipControls": ownership_controls if ownership_controls else None,
+    }
+
+
+@app.transformer(name="s3_bucket_tags", parallelized=True, columns=S3BucketTag)
+def s3_bucket_tags(bucket: S3Bucket, ctx: SourceContext):
+    """DLT transformer, fetches S3 bucket tags as one row per tag."""
+    s3 = ctx.session.client(
+        "s3", region_name=bucket.region, endpoint_url=ctx.endpoint_url
+    )
+    response = s3.get_bucket_ownership_controls(Bucket=bucket.bucket.name)
+    for tag in response.get("TagSet", []):
+        yield {
+            "AccountId": ctx.account_id,
+            "Region": bucket.region,
+            "BucketName": bucket.bucket.name,
+            "BucketArn": bucket.arn,
+            "Tag": tag,
+        }
+
+
+@app.transformer(name="s3_objects", parallelized=True, columns=S3Object)
+def s3_objects(bucket: S3Bucket, ctx: SourceContext, max_objects_per_bucket: int):
+    """DLT transformer, fetches a bounded S3 object inventory."""
+    if max_objects_per_bucket <= 0:
+        return
+    s3 = ctx.session.client(
+        "s3", region_name=bucket.region, endpoint_url=ctx.endpoint_url
+    )
+    seen = 0
+    paginator = s3.get_paginator("list_objects_v2")
+    pages = paginator.paginate(
+        Bucket=bucket.bucket.name,
+        PaginationConfig={"MaxItems": max_objects_per_bucket},
+    )
+    for page in pages:
+        for obj in page.get("Contents", []):
+            yield {
+                "AccountId": ctx.account_id,
+                "Region": bucket.region,
+                "BucketName": bucket.bucket.name,
+                "BucketArn": bucket.arn,
+                "Object": obj,
+            }
+            seen += 1
+            if seen >= max_objects_per_bucket:
+                return
+
+
+@app.resource(
+    name="s3_account_public_access_blocks",
+    parallelized=True,
+    columns=S3AccountPublicAccessBlock,
+)
+def s3_account_public_access_blocks(ctx: SourceContext):
+    """DLT resource, fetches account-level S3 public access block settings."""
+    region_name = ctx.region_name or ctx.session.region_name or "us-east-1"
+    s3control = ctx.session.client(
+        "s3control", region_name=region_name, endpoint_url=ctx.endpoint_url
+    )
+    config = None
+    try:
+        response = s3control.get_public_access_block(AccountId=ctx.account_id)
+        config = response.get("PublicAccessBlockConfiguration")
+    except ClientError:
+        pass
+    yield {
+        "AccountId": ctx.account_id,
+        "Region": region_name,
+        "PublicAccessBlockConfiguration": config,
+    }
 
 
 @app.resource(name="eks", columns=EKSCluster, parallelized=True)
@@ -737,6 +928,7 @@ def source(
     profile_name: str | None = None,
     region_name: str | None = None,
     endpoint_url: str | None = None,
+    s3_max_objects_per_bucket: int = 0,
 ):
     """DLT source, defines AWS collection resources and transformers.
 
@@ -744,6 +936,7 @@ def source(
         profile_name (str | None): AWS profile name to use for credentials.
         region_name (str | None): AWS region name for service calls.
         endpoint_url (str | None): Optional endpoint URL override for AWS APIs.
+        s3_max_objects_per_bucket (int): Maximum S3 objects to collect per bucket.
 
     Returns:
         A tuple of DLT resources/transformers registered for AWS.
@@ -760,17 +953,19 @@ def source(
         endpoint_url=endpoint_url,
         region_name=region_name,
     )
-
     users_resource = users(ctx)
     accounts_resource = accounts(ctx)
-    regions_resource = regions(ctx)
     groups_resource = groups(ctx)
     roles_resource = roles(ctx)
     policies_resource = policies(ctx)
     generic_resource = resources(ctx)
     eks_resource = eks(ctx)
-    kms_keys_resource = regions_resource | kms_keys(ctx)
 
+    regions_resource = regions(ctx)
+    kms_keys_resource = regions_resource | kms_keys(ctx)
+    s3_buckets_resource = s3_buckets(ctx)
+
+    users_resource = users(ctx)
     return (
         accounts_resource,
         regions_resource,
@@ -784,16 +979,24 @@ def source(
         regions_resource | lambda_functions(ctx),
         regions_resource | ssm_parameters(ctx),
         regions_resource | ssm_managed_instances(ctx),
-        # users_resource,
-        # users_resource | user_inline_policies(ctx),
-        # users_resource | user_group_memberships(ctx),
-        # groups_resource,
-        # groups_resource | group_inline_policies(ctx),
-        # roles_resource,
-        # roles_resource | role_inline_policies(ctx),
-        # policies_resource,
-        # policies_resource | policy_attachments(ctx),
-        # eks_resource,
-        # eks_resource | eks_cluster_access_entries(ctx),
-        # eks_resource | eks_pod_identity_associations(ctx),
+        s3_buckets_resource,
+        s3_buckets_resource | s3_bucket_policies(ctx),
+        s3_buckets_resource | s3_bucket_acls(ctx),
+        s3_buckets_resource | s3_bucket_public_access_blocks(ctx),
+        s3_buckets_resource | s3_bucket_ownership_controls(ctx),
+        s3_buckets_resource | s3_bucket_tags(ctx),
+        s3_buckets_resource | s3_objects(ctx, s3_max_objects_per_bucket),
+        s3_account_public_access_blocks(ctx),
+        users_resource,
+        users_resource | user_inline_policies(ctx),
+        users_resource | user_group_memberships(ctx),
+        groups_resource,
+        groups_resource | group_inline_policies(ctx),
+        roles_resource,
+        roles_resource | role_inline_policies(ctx),
+        policies_resource,
+        policies_resource | policy_attachments(ctx),
+        eks_resource,
+        eks_resource | eks_cluster_access_entries(ctx),
+        eks_resource | eks_pod_identity_associations(ctx),
     )
