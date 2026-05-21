@@ -387,67 +387,61 @@ def kms_keys(region: AWSRegion, ctx: SourceContext):
 
 
 @app.transformer(name="kms_key_policies", columns=KMSKeyPolicy, parallelized=True)
-def kms_key_policies(kms_key: dict, ctx: SourceContext):
+def kms_key_policies(kms_key: KMSKey, ctx: SourceContext):
     """DLT transformer, fetches KMS key policy responses for a KMS key."""
     kms = ctx.session.client(
-        "kms", region_name=kms_key["Region"], endpoint_url=ctx.endpoint_url
+        "kms", region_name=kms_key.region, endpoint_url=ctx.endpoint_url
     )
-    key_id = kms_key["KeyMetadata"]["KeyId"]
+    key_id = kms_key.key_metadata.key_id
     try:
         key_policy = kms.get_key_policy(KeyId=key_id, PolicyName="default")
     except ClientError:
         key_policy = None
     yield {
         "AccountId": ctx.account_id,
-        "Region": kms_key["Region"],
-        "KeyArn": kms_key["Arn"],
+        "Region": kms_key.region,
+        "KeyArn": kms_key.arn,
         "KeyId": key_id,
         "KeyPolicy": key_policy,
     }
 
 
 @app.transformer(name="kms_key_grants", columns=KMSKeyGrant, parallelized=True)
-def kms_key_grants(kms_key: dict, ctx: SourceContext):
+def kms_key_grants(kms_key: KMSKey, ctx: SourceContext):
     """DLT transformer, fetches KMS grants for a KMS key."""
     kms = ctx.session.client(
-        "kms", region_name=kms_key["Region"], endpoint_url=ctx.endpoint_url
+        "kms", region_name=kms_key.region, endpoint_url=ctx.endpoint_url
     )
-    key_id = kms_key["KeyMetadata"]["KeyId"]
-    try:
-        paginator = kms.get_paginator("list_grants")
-        for page in paginator.paginate(KeyId=key_id):
-            for grant in page.get("Grants", []):
-                yield {
-                    "AccountId": ctx.account_id,
-                    "Region": kms_key["Region"],
-                    "KeyArn": kms_key["Arn"],
-                    "KeyId": key_id,
-                    "Grant": grant,
-                }
-    except ClientError:
-        return
+    key_id = kms_key.key_metadata.key_id
+    paginator = kms.get_paginator("list_grants")
+    for page in paginator.paginate(KeyId=key_id):
+        for grant in page.get("Grants", []):
+            yield {
+                "AccountId": ctx.account_id,
+                "Region": kms_key.region_name,
+                "KeyArn": kms_key.arn,
+                "KeyId": key_id,
+                "Grant": grant,
+            }
 
 
 @app.transformer(name="kms_key_tags", columns=KMSKeyTag, parallelized=True)
-def kms_key_tags(kms_key: dict, ctx: SourceContext):
+def kms_key_tags(kms_key: KMSKey, ctx: SourceContext):
     """DLT transformer, fetches KMS tags for a KMS key."""
     kms = ctx.session.client(
-        "kms", region_name=kms_key["Region"], endpoint_url=ctx.endpoint_url
+        "kms", region_name=kms_key.region, endpoint_url=ctx.endpoint_url
     )
-    key_id = kms_key["KeyMetadata"]["KeyId"]
-    try:
-        paginator = kms.get_paginator("list_resource_tags")
-        for page in paginator.paginate(KeyId=key_id):
-            for tag in page.get("Tags", []):
-                yield {
-                    "AccountId": ctx.account_id,
-                    "Region": kms_key["Region"],
-                    "KeyArn": kms_key["Arn"],
-                    "KeyId": key_id,
-                    "Tag": tag,
-                }
-    except ClientError:
-        return
+    key_id = kms_key.key_metadata.key_id
+    paginator = kms.get_paginator("list_resource_tags")
+    for page in paginator.paginate(KeyId=key_id):
+        for tag in page.get("Tags", []):
+            yield {
+                "AccountId": ctx.account_id,
+                "Region": kms_key.region,
+                "KeyArn": kms_key.arn,
+                "KeyId": key_id,
+                "Tag": tag,
+            }
 
 
 @app.transformer(
@@ -455,20 +449,20 @@ def kms_key_tags(kms_key: dict, ctx: SourceContext):
     columns=KMSKeyRotationStatus,
     parallelized=True,
 )
-def kms_key_rotation_status(kms_key: dict, ctx: SourceContext):
+def kms_key_rotation_status(kms_key: KMSKey, ctx: SourceContext):
     """DLT transformer, fetches KMS key rotation status for a KMS key."""
     kms = ctx.session.client(
-        "kms", region_name=kms_key["Region"], endpoint_url=ctx.endpoint_url
+        "kms", region_name=kms_key.region, endpoint_url=ctx.endpoint_url
     )
-    key_id = kms_key["KeyMetadata"]["KeyId"]
+    key_id = kms_key.key_metadata.key_id
     try:
         key_rotation_status = kms.get_key_rotation_status(KeyId=key_id)
     except ClientError:
         key_rotation_status = None
     yield {
         "AccountId": ctx.account_id,
-        "Region": kms_key["Region"],
-        "KeyArn": kms_key["Arn"],
+        "Region": kms_key.region,
+        "KeyArn": kms_key.arn,
         "KeyId": key_id,
         "KeyRotationStatus": key_rotation_status,
     }
