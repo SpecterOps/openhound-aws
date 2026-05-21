@@ -1,4 +1,5 @@
 from .account import Account
+from .cloudformation import CloudFormationStack, CloudFormationStackResource
 from .ec2_instance import EC2Instance
 from .eks import (
     EKSAccessEntry,
@@ -16,11 +17,23 @@ from .policy_attachments import PolicyAttachment
 from .region import AWSRegion
 from .resource import Resource
 from .role import Role
+from .s3 import (
+    S3AccountPublicAccessBlock,
+    S3Bucket,
+    S3BucketAcl,
+    S3BucketOwnershipControls,
+    S3BucketPolicy,
+    S3BucketPublicAccessBlock,
+    S3BucketTag,
+    S3Object,
+)
 from .ssm import SSMManagedInstance, SSMParameter
 from .user import User
 
 __all__ = [
     "Account",
+    "CloudFormationStack",
+    "CloudFormationStackResource",
     "EC2Instance",
     "Group",
     "UserGroupMembership",
@@ -38,6 +51,14 @@ __all__ = [
     "KMSKeyTag",
     "LambdaFunction",
     "Resource",
+    "S3AccountPublicAccessBlock",
+    "S3Bucket",
+    "S3BucketAcl",
+    "S3BucketOwnershipControls",
+    "S3BucketPolicy",
+    "S3BucketPublicAccessBlock",
+    "S3BucketTag",
+    "S3Object",
     "SSMManagedInstance",
     "SSMParameter",
     "EKSPodIdentity",
