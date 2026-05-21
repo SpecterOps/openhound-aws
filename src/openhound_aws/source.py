@@ -2,19 +2,26 @@ from dataclasses import dataclass
 
 import boto3
 import dlt
+from botocore.exceptions import ClientError
 
 from .main import app
 from .models import (
     Account,
+    AWSRegion,
+    EC2Instance,
     EKSAccessEntry,
     EKSCluster,
     EKSPodIdentity,
     Group,
     InlinePolicy,
+    KMSKey,
+    LambdaFunction,
     Policy,
     PolicyAttachment,
     Resource,
     Role,
+    SSMManagedInstance,
+    SSMParameter,
     User,
     UserGroupMembership,
 )
@@ -23,8 +30,8 @@ from .models import (
 @dataclass
 class SourceContext:
     account_id: str
-    endpoint_url: str
-    region_name: str
+    endpoint_url: str | None
+    region_name: str | None
     session: boto3.session.Session  # type: ignore
 
 
@@ -39,6 +46,40 @@ def _with_account(record: dict, ctx: SourceContext) -> dict:
 def accounts(ctx: SourceContext):
     """DLT resource, emits the current AWS account as the graph environment."""
     yield {"AccountId": ctx.account_id}
+
+
+@app.resource(
+    name="regions", parallelized=True, columns=AWSRegion, primary_key="RegionName"
+)
+def regions(ctx: SourceContext):
+    """DLT resource, fetches AWS regions used to seed regional collection."""
+    if ctx.region_name:
+        yield {"RegionName": ctx.region_name}
+        return
+
+    default_region = ctx.session.region_name or "us-east-1"
+    ec2 = ctx.session.client(
+        "ec2", region_name=default_region, endpoint_url=ctx.endpoint_url
+    )
+    try:
+        response = ec2.describe_regions(
+            Filters=[
+                {
+                    "Name": "opt-in-status",
+                    "Values": ["opt-in-not-required", "opted-in"],
+                }
+            ]
+        )
+    except Exception:
+        yield {"RegionName": default_region}
+        return
+
+    region_records = response.get("Regions", [])
+    if not region_records:
+        yield {"RegionName": default_region}
+        return
+
+    yield from region_records
 
 
 @app.resource(name="users", parallelized=True, columns=User, primary_key="UserId")
@@ -275,6 +316,143 @@ def resources(ctx: SourceContext):
                 yield resource
 
 
+@app.transformer(
+    name="ec2_instances", parallelized=True, columns=EC2Instance, primary_key="Arn"
+)
+def ec2_instances(region: AWSRegion, ctx: SourceContext):
+    """DLT transformer, fetches EC2 instances for a region.
+
+    Yields:
+        (EC2Instance): EC2 instance records enriched with account, region, and ARN.
+    """
+    region_name = region.region_name
+    ec2 = ctx.session.client(
+        "ec2", region_name=region_name, endpoint_url=ctx.endpoint_url
+    )
+    paginator = ec2.get_paginator("describe_instances")
+    for page in paginator.paginate():
+        for reservation in page.get("Reservations", []):
+            for instance in reservation.get("Instances", []):
+                instance_id = instance.get("InstanceId")
+                if not instance_id:
+                    continue
+                yield {
+                    "AccountId": ctx.account_id,
+                    "Region": region_name,
+                    "Arn": (
+                        f"arn:aws:ec2:{region_name}:{ctx.account_id}:"
+                        f"instance/{instance_id}"
+                    ),
+                    "Instance": instance,
+                }
+
+
+@app.transformer(
+    name="lambda_functions",
+    parallelized=True,
+    columns=LambdaFunction,
+)
+def lambda_functions(region: AWSRegion, ctx: SourceContext):
+    """DLT transformer, fetches Lambda functions for a region.
+
+    Yields:
+        (LambdaFunction): Lambda function records with optional policy and URL data.
+    """
+    region_name = region.region_name
+    lambda_client = ctx.session.client(
+        "lambda", region_name=region_name, endpoint_url=ctx.endpoint_url
+    )
+    paginator = lambda_client.get_paginator("list_functions")
+
+    @dlt.defer
+    def _get_function_url(function: dict):
+        function_arn = function.get("FunctionArn")
+        try:
+            url_config = lambda_client.get_function_url_config(
+                FunctionName=function_arn
+            )
+        except ClientError:
+            url_config = None
+
+        function_with_config = {**function, "FunctionUrlConfig": url_config}
+        return function_with_config
+
+    @dlt.defer
+    def _get_policy(function: dict):
+        function_arn = function.get("FunctionArn")
+        try:
+            policy = lambda_client.get_policy(FunctionName=function_arn)
+        except ClientError:
+            policy = None
+
+        function_with_policy = {**function, "Policy": policy}
+        yield _get_function_url(function_with_policy)
+
+    for page in paginator.paginate():
+        for function in page.get("Functions", []):
+            function = dict(function)
+            function_arn = function.get("FunctionArn")
+            if not function_arn:
+                continue
+
+            yield _get_function_url(
+                {
+                    "AccountId": ctx.account_id,
+                    "Region": region_name,
+                    "FunctionArn": function_arn,
+                    "Function": function,
+                }
+            )
+
+
+@app.transformer(name="ssm_parameters", parallelized=True, columns=SSMParameter)
+def ssm_parameters(region: AWSRegion, ctx: SourceContext):
+    """DLT transformer, fetches SSM Parameter Store metadata for a region.
+
+    Yields:
+        (SSMParameter): SSM parameter metadata records.
+    """
+    region_name = region.region_name
+    ssm = ctx.session.client(
+        "ssm", region_name=region_name, endpoint_url=ctx.endpoint_url
+    )
+    paginator = ssm.get_paginator("describe_parameters")
+    for page in paginator.paginate():
+        for parameter in page.get("Parameters", []):
+            if not parameter.get("Name"):
+                continue
+            yield {
+                "AccountId": ctx.account_id,
+                "Region": region_name,
+                "Parameter": parameter,
+            }
+
+
+@app.transformer(
+    name="ssm_managed_instances",
+    parallelized=True,
+    columns=SSMManagedInstance,
+)
+def ssm_managed_instances(region: AWSRegion, ctx: SourceContext):
+    """DLT transformer, fetches SSM managed instance metadata for a region.
+
+    Yields:
+        (SSMManagedInstance): SSM managed instance support records.
+    """
+    region_name = region.get("RegionName")
+    ssm = ctx.session.client(
+        "ssm", region_name=region_name, endpoint_url=ctx.endpoint_url
+    )
+    paginator = ssm.get_paginator("describe_instance_information")
+    for page in paginator.paginate():
+        for instance in page.get("InstanceInformationList", []):
+            yield {
+                "AccountId": ctx.account_id,
+                "Region": region_name,
+                "InstanceInformation": instance,
+            }
+
+
 @app.resource(name="eks", columns=EKSCluster, parallelized=True)
 def eks(ctx: SourceContext):
     """DLT resource, fetches EKS clusters via ListClusters/DescribeCluster.
@@ -446,7 +624,7 @@ def source(
         endpoint_url (str | None): Optional endpoint URL override for AWS APIs.
 
     Returns:
-        (tuple[resources, users, user_inline_policies, user_group_memberships, groups, group_inline_policies, roles, role_inline_policies, policies, policy_attachments, ec2_instances, eks, eks_cluster_access_entries, eks_pod_identity_associations]): A tuple of DLT resources/transformers registered for AWS.
+        A tuple of DLT resources/transformers registered for AWS.
     """
     session = boto3.session.Session(  # type: ignore
         profile_name=profile_name, region_name=region_name
@@ -463,6 +641,7 @@ def source(
 
     users_resource = users(ctx)
     accounts_resource = accounts(ctx)
+    regions_resource = regions(ctx)
     groups_resource = groups(ctx)
     roles_resource = roles(ctx)
     policies_resource = policies(ctx)
@@ -471,18 +650,23 @@ def source(
 
     return (
         accounts_resource,
+        regions_resource,
         generic_resource,
-        # generic_resource | ec2_instances(ctx),
-        users_resource,
-        users_resource | user_inline_policies(ctx),
-        users_resource | user_group_memberships(ctx),
-        groups_resource,
-        groups_resource | group_inline_policies(ctx),
-        roles_resource,
-        roles_resource | role_inline_policies(ctx),
-        policies_resource,
-        policies_resource | policy_attachments(ctx),
-        eks_resource,
-        eks_resource | eks_cluster_access_entries(ctx),
-        eks_resource | eks_pod_identity_associations(ctx),
+        # regions_resource | ec2_instances(ctx),
+        # regions_resource | kms_keys(ctx),
+        regions_resource | lambda_functions(ctx),
+        # regions_resource | ssm_parameters(ctx),
+        # regions_resource | ssm_managed_instances(ctx),
+        # users_resource,
+        # users_resource | user_inline_policies(ctx),
+        # users_resource | user_group_memberships(ctx),
+        # groups_resource,
+        # groups_resource | group_inline_policies(ctx),
+        # roles_resource,
+        # roles_resource | role_inline_policies(ctx),
+        # policies_resource,
+        # policies_resource | policy_attachments(ctx),
+        # eks_resource,
+        # eks_resource | eks_cluster_access_entries(ctx),
+        # eks_resource | eks_pod_identity_associations(ctx),
     )
