@@ -174,7 +174,7 @@ class S3Object(BaseAsset):
         return AWSNode(kinds=[nk.S3_OBJECT], properties=properties)
 
     @property
-    def edges(self) -> Iterator[Edge]:
+    def _contains_edge(self):
         yield Edge(
             kind=ek.CONTAINS,
             start=ConditionalEdgePath(
@@ -183,6 +183,10 @@ class S3Object(BaseAsset):
             ),
             end=EdgePath(value=self.as_node.id, match_by="id"),
         )
+
+    @property
+    def edges(self) -> Iterator[Edge]:
+        yield from self._contains_edge
 
 
 class S3BucketSupportAsset(BaseAsset):
