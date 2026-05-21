@@ -15,6 +15,10 @@ from .models import (
     Group,
     InlinePolicy,
     KMSKey,
+    KMSKeyGrant,
+    KMSKeyPolicy,
+    KMSKeyRotationStatus,
+    KMSKeyTag,
     LambdaFunction,
     Policy,
     PolicyAttachment,
@@ -53,33 +57,27 @@ def accounts(ctx: SourceContext):
 )
 def regions(ctx: SourceContext):
     """DLT resource, fetches AWS regions used to seed regional collection."""
-    if ctx.region_name:
-        yield {"RegionName": ctx.region_name}
-        return
-
     default_region = ctx.session.region_name or "us-east-1"
+    if ctx.region_name:
+        return {"RegionName": ctx.region_name}
+
     ec2 = ctx.session.client(
         "ec2", region_name=default_region, endpoint_url=ctx.endpoint_url
     )
-    try:
-        response = ec2.describe_regions(
-            Filters=[
-                {
-                    "Name": "opt-in-status",
-                    "Values": ["opt-in-not-required", "opted-in"],
-                }
-            ]
-        )
-    except Exception:
-        yield {"RegionName": default_region}
-        return
-
+    response = ec2.describe_regions(
+        Filters=[
+            {
+                "Name": "opt-in-status",
+                "Values": ["opt-in-not-required", "opted-in"],
+            }
+        ]
+    )
     region_records = response.get("Regions", [])
     if not region_records:
-        yield {"RegionName": default_region}
-        return
+        return {"RegionName": default_region}
 
-    yield from region_records
+    for region in response.get("Regions", []):
+        yield region
 
 
 @app.resource(name="users", parallelized=True, columns=User, primary_key="UserId")
@@ -347,6 +345,135 @@ def ec2_instances(region: AWSRegion, ctx: SourceContext):
                 }
 
 
+@app.transformer(name="kms_keys", parallelized=True, columns=KMSKey, primary_key="Arn")
+def kms_keys(region: AWSRegion, ctx: SourceContext):
+    """DLT transformer, fetches KMS keys for a region.
+
+    Yields:
+        (KMSKey): KMS key records enriched with metadata and optional policy data.
+    """
+    region_name = region.region_name
+    kms = ctx.session.client(
+        "kms", region_name=region_name, endpoint_url=ctx.endpoint_url
+    )
+    aliases_by_key_id: dict[str, list[dict]] = {}
+    try:
+        alias_paginator = kms.get_paginator("list_aliases")
+        for alias_page in alias_paginator.paginate():
+            for alias in alias_page.get("Aliases", []):
+                target_key_id = alias.get("TargetKeyId")
+                if target_key_id:
+                    aliases_by_key_id.setdefault(target_key_id, []).append(alias)
+    except ClientError:
+        aliases_by_key_id = {}
+
+    paginator = kms.get_paginator("list_keys")
+    for page in paginator.paginate():
+        for key_entry in page.get("Keys", []):
+            key_id = key_entry.get("KeyId")
+            if not key_id:
+                continue
+            try:
+                metadata = kms.describe_key(KeyId=key_id)["KeyMetadata"]
+            except ClientError:
+                continue
+            yield {
+                "AccountId": ctx.account_id,
+                "Region": region_name,
+                "Arn": metadata["Arn"],
+                "KeyMetadata": metadata,
+                "Aliases": aliases_by_key_id.get(key_id, []),
+            }
+
+
+@app.transformer(name="kms_key_policies", columns=KMSKeyPolicy, parallelized=True)
+def kms_key_policies(kms_key: dict, ctx: SourceContext):
+    """DLT transformer, fetches KMS key policy responses for a KMS key."""
+    kms = ctx.session.client(
+        "kms", region_name=kms_key["Region"], endpoint_url=ctx.endpoint_url
+    )
+    key_id = kms_key["KeyMetadata"]["KeyId"]
+    try:
+        key_policy = kms.get_key_policy(KeyId=key_id, PolicyName="default")
+    except ClientError:
+        key_policy = None
+    yield {
+        "AccountId": ctx.account_id,
+        "Region": kms_key["Region"],
+        "KeyArn": kms_key["Arn"],
+        "KeyId": key_id,
+        "KeyPolicy": key_policy,
+    }
+
+
+@app.transformer(name="kms_key_grants", columns=KMSKeyGrant, parallelized=True)
+def kms_key_grants(kms_key: dict, ctx: SourceContext):
+    """DLT transformer, fetches KMS grants for a KMS key."""
+    kms = ctx.session.client(
+        "kms", region_name=kms_key["Region"], endpoint_url=ctx.endpoint_url
+    )
+    key_id = kms_key["KeyMetadata"]["KeyId"]
+    try:
+        paginator = kms.get_paginator("list_grants")
+        for page in paginator.paginate(KeyId=key_id):
+            for grant in page.get("Grants", []):
+                yield {
+                    "AccountId": ctx.account_id,
+                    "Region": kms_key["Region"],
+                    "KeyArn": kms_key["Arn"],
+                    "KeyId": key_id,
+                    "Grant": grant,
+                }
+    except ClientError:
+        return
+
+
+@app.transformer(name="kms_key_tags", columns=KMSKeyTag, parallelized=True)
+def kms_key_tags(kms_key: dict, ctx: SourceContext):
+    """DLT transformer, fetches KMS tags for a KMS key."""
+    kms = ctx.session.client(
+        "kms", region_name=kms_key["Region"], endpoint_url=ctx.endpoint_url
+    )
+    key_id = kms_key["KeyMetadata"]["KeyId"]
+    try:
+        paginator = kms.get_paginator("list_resource_tags")
+        for page in paginator.paginate(KeyId=key_id):
+            for tag in page.get("Tags", []):
+                yield {
+                    "AccountId": ctx.account_id,
+                    "Region": kms_key["Region"],
+                    "KeyArn": kms_key["Arn"],
+                    "KeyId": key_id,
+                    "Tag": tag,
+                }
+    except ClientError:
+        return
+
+
+@app.transformer(
+    name="kms_key_rotation_status",
+    columns=KMSKeyRotationStatus,
+    parallelized=True,
+)
+def kms_key_rotation_status(kms_key: dict, ctx: SourceContext):
+    """DLT transformer, fetches KMS key rotation status for a KMS key."""
+    kms = ctx.session.client(
+        "kms", region_name=kms_key["Region"], endpoint_url=ctx.endpoint_url
+    )
+    key_id = kms_key["KeyMetadata"]["KeyId"]
+    try:
+        key_rotation_status = kms.get_key_rotation_status(KeyId=key_id)
+    except ClientError:
+        key_rotation_status = None
+    yield {
+        "AccountId": ctx.account_id,
+        "Region": kms_key["Region"],
+        "KeyArn": kms_key["Arn"],
+        "KeyId": key_id,
+        "KeyRotationStatus": key_rotation_status,
+    }
+
+
 @app.transformer(
     name="lambda_functions",
     parallelized=True,
@@ -395,7 +522,7 @@ def lambda_functions(region: AWSRegion, ctx: SourceContext):
             if not function_arn:
                 continue
 
-            yield _get_function_url(
+            yield _get_policy(
                 {
                     "AccountId": ctx.account_id,
                     "Region": region_name,
@@ -439,7 +566,7 @@ def ssm_managed_instances(region: AWSRegion, ctx: SourceContext):
     Yields:
         (SSMManagedInstance): SSM managed instance support records.
     """
-    region_name = region.get("RegionName")
+    region_name = region.region_name
     ssm = ctx.session.client(
         "ssm", region_name=region_name, endpoint_url=ctx.endpoint_url
     )
@@ -487,6 +614,7 @@ def eks_cluster_access_entries(cluster: dict, ctx: SourceContext):
     Yields:
         (EKSAccessEntry): Access entries and associated policies.
     """
+    # CONFIG_MAP based authentication is not supported yet.
     if cluster["accessConfig"]["authenticationMode"] == "CONFIG_MAP":
         return
 
@@ -647,16 +775,21 @@ def source(
     policies_resource = policies(ctx)
     generic_resource = resources(ctx)
     eks_resource = eks(ctx)
+    kms_keys_resource = regions_resource | kms_keys(ctx)
 
     return (
         accounts_resource,
         regions_resource,
         generic_resource,
-        # regions_resource | ec2_instances(ctx),
-        # regions_resource | kms_keys(ctx),
+        regions_resource | ec2_instances(ctx),
+        kms_keys_resource,
+        kms_keys_resource | kms_key_policies(ctx),
+        kms_keys_resource | kms_key_grants(ctx),
+        kms_keys_resource | kms_key_tags(ctx),
+        kms_keys_resource | kms_key_rotation_status(ctx),
         regions_resource | lambda_functions(ctx),
-        # regions_resource | ssm_parameters(ctx),
-        # regions_resource | ssm_managed_instances(ctx),
+        regions_resource | ssm_parameters(ctx),
+        regions_resource | ssm_managed_instances(ctx),
         # users_resource,
         # users_resource | user_inline_policies(ctx),
         # users_resource | user_group_memberships(ctx),
