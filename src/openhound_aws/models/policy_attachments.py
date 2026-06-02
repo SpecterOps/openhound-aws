@@ -1,4 +1,5 @@
 from collections.abc import Iterator
+from dataclasses import dataclass
 from typing import Literal
 
 from openhound.core.asset import BaseAsset, EdgeDef
@@ -13,7 +14,6 @@ from openhound_aws.graph import (
 from openhound_aws.kinds import edges as ek
 from openhound_aws.kinds import nodes as nk
 from openhound_aws.main import app
-from dataclasses import dataclass
 
 ENTITY_NODE_TYPES = {
     "User": nk.USER,
@@ -63,6 +63,7 @@ class PolicyAttachment(BaseAsset):
     entity_id: str = Field(alias="EntityId")
     entity_arn: str | None = Field(alias="EntityArn", default=None)
     account_id: str | None = Field(alias="AccountId", default=None)
+    policy_name: str | None = Field(alias="PolicyName", default=None)
     policy_document: dict = Field(alias="PolicyDocument")
 
     @property

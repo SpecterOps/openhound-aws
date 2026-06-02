@@ -1,6 +1,5 @@
 # import json
 from dataclasses import dataclass
-from typing import Any
 
 import boto3
 import dlt
@@ -373,6 +372,7 @@ def kms_keys(region: AWSRegion, ctx: SourceContext):
         "kms", region_name=region_name, endpoint_url=ctx.endpoint_url
     )
     aliases_by_key_id: dict[str, list[dict]] = {}
+
     try:
         alias_paginator = kms.get_paginator("list_aliases")
         for alias_page in alias_paginator.paginate():
@@ -389,10 +389,8 @@ def kms_keys(region: AWSRegion, ctx: SourceContext):
             key_id = key_entry.get("KeyId")
             if not key_id:
                 continue
-            try:
-                metadata = kms.describe_key(KeyId=key_id)["KeyMetadata"]
-            except ClientError:
-                continue
+
+            metadata = kms.describe_key(KeyId=key_id)["KeyMetadata"]
             yield {
                 "AccountId": ctx.account_id,
                 "Region": region_name,
@@ -914,6 +912,7 @@ def policy_attachments(policy: dict, ctx: SourceContext):
                 "EntityId": entity.get(fields["EntityId"]),
                 "EntityArn": entity.get("Arn"),
                 "AccountId": account,
+                "PolicyName": policy["PolicyName"],
                 "PolicyDocument": policy["PolicyDocument"],
             }
 
