@@ -12,7 +12,6 @@ from openhound_aws.graph import (
     NodeProperties,
     account_node_id,
 )
-from openhound_aws.kinds import edges as ek
 from openhound_aws.kinds import nodes as nk
 from openhound_aws.main import app
 
