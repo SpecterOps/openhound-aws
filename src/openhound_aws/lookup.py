@@ -1,82 +1,38 @@
+"""Lookup helpers over the preprocessed DuckDB.
+
+Convert no longer needs a lookup — the graph is fully precomputed by the
+awshound engine during preprocess — so this manager is not registered on
+``@app.convert``. It remains as a convenience for inspecting the lookup
+database (raw collected tables plus the mirrored ``graph_nodes`` /
+``graph_edges`` engine output).
+"""
+
 from duckdb import DuckDBPyConnection
 from openhound.core.lookup import LookupManager
-from functools import lru_cache
 
 
 class AWSLookup(LookupManager):
-
     def __init__(self, client: DuckDBPyConnection, schema: str = "aws"):
         super().__init__(client, schema)
         self.schema = schema
         self.client = client
 
-    @lru_cache
-    def group(self, group_name: str) -> str | None:
-        return self._find_single_object(
-            f"""SELECT
-                arn
-            FROM {self.schema}.groups
-            WHERE group_name = ?;
-            """,
-            [group_name],
+    def node_count(self) -> int:
+        result = self._find_single_object(
+            f"SELECT COUNT(*) FROM {self.schema}.graph_nodes"
         )
+        return int(result) if result is not None else 0
 
-    @lru_cache
-    def user(self, user_name: str) -> str | None:
-        return self._find_single_object(
-            f"""SELECT
-                arn
-            FROM {self.schema}.users
-            WHERE user_name = ?;
-            """,
-            [user_name],
+    def edge_count(self) -> int:
+        result = self._find_single_object(
+            f"SELECT COUNT(*) FROM {self.schema}.graph_edges"
         )
+        return int(result) if result is not None else 0
 
-    @lru_cache
-    def role(self, role_name: str) -> str | None:
-        return self._find_single_object(
-            f"""SELECT
-                arn
-            FROM {self.schema}.roles
-            WHERE role_name = ?;
-            """,
-            [role_name],
-        )
-
-    @lru_cache
-    def role_trusts(self, role_arn: str) -> list:
+    def nodes_of_kind(self, kind: str) -> list:
         return self._find_all_objects(
-            f"""SELECT
-            arn,
-            role_name,
-            condition,
-            principal
-            FROM {self.schema}.role_trust_statements
-            WHERE arn = ? and effect = 'Allow' and action = 'sts:AssumeRole'
-            """,
-            [role_arn],
-        )
-
-    @lru_cache
-    def used_policy(self, policy_arn: str) -> str | None:
-        return self._find_single_object(
-            f"""SELECT
-            policy_arn
-            FROM {self.schema}.used_policies
-            WHERE policy_arn = ?
-            """,
-            [policy_arn],
-        )
-
-    @lru_cache
-    def allowed_resources(self, target: str) -> list[tuple]:
-        return self._find_all_objects(
-            f"""SELECT
-                arn,
-                region,
-                resource_type,
-                owning_account_id
-            FROM {self.schema}.resources_with_identities
-            WHERE arn GLOB ?;""",
-            [target],
+            f"""SELECT id
+            FROM {self.schema}.graph_nodes
+            WHERE list_contains(CAST(kinds AS VARCHAR[]), ?)""",
+            [kind],
         )

@@ -34,9 +34,51 @@
 ---
 
 ## About
-OpenHound is a standardized framework for building OpenGraph collectors and converters. Built on [DLT](https://dlthub.com/docs/intro) (Data Load Tool) and [Typer](https://typer.tiangolo.com/), it provides a consistent workflow for collecting, processing, and converting data from any source into BloodHound-compatible graphs. The OpenHound-aws extension collects AWS IAM resources transforms these into useable nodes and edges for BloodHound.
+OpenHound is a standardized framework for building OpenGraph collectors and converters. Built on [DLT](https://dlthub.com/docs/intro) (Data Load Tool) and [Typer](https://typer.tiangolo.com/), it provides a consistent workflow for collecting, processing, and converting data from any source into BloodHound-compatible graphs. The OpenHound-aws extension collects AWS identity and authorization data and transforms it into attack-path nodes and edges for BloodHound.
 
 [![Python Version](https://img.shields.io/badge/Python-3.13-brightgreen.svg)](#about)
+
+## Architecture
+
+openhound-aws merges the former AWSHound project into the OpenHound pipeline:
+
+1. **Collect** (`openhound collect aws <raw-dir>`) — DLT resources gather raw
+   AWS data per account: IAM `GetAccountAuthorizationDetails` (users, groups,
+   roles, managed policies with documents, boundaries, tags), S3 (buckets,
+   policies, ACLs, public-access blocks, ownership controls, tags, objects),
+   KMS, Lambda, SSM, EC2, EKS (clusters, node groups, access entries, pod
+   identities), CloudFormation, and Organizations (SCPs/RCPs/OU paths).
+   Multi-account graphs are produced by running collect once per
+   account/profile into per-account directories and merging the table
+   directories.
+2. **Preprocess** (`openhound preprocess aws <raw-dir>/aws lookup.duckdb`) —
+   loads the raw tables into DuckDB, then runs the vendored **awshound
+   engine** (`src/awshound`): the IAM policy-evaluation library (identity
+   policies, boundaries, SCPs/RCPs, resource policies, trust policies,
+   condition resolution), node parsers, ~150 edge processors, and meta-edge
+   consolidation. The resulting graph is written back into the collection
+   directory as the `graph_nodes` / `graph_edges` tables.
+3. **Convert** (`openhound convert aws <raw-dir>/aws <graph-dir>`) — streams
+   the precomputed graph tables out as BloodHound OpenGraph JSON. Node ids
+   are colon-encoded ARNs (`arn_aws_iam__<account>_user/<name>`).
+
+The `justfile` wraps the three phases. AWS credentials/parameters are passed
+via DLT config, e.g. `SOURCES__SOURCE__AWS__PROFILE_NAME=myprofile` and
+`SOURCES__SOURCE__AWS__S3_MAX_OBJECTS_PER_BUCKET=100`.
+
+## Integration tests
+
+`integration/` contains the end-to-end harness (migrated from AWSHound):
+it deploys CloudFormation stacks of IAM/S3/KMS/SSM/EC2/Lambda/EKS test
+fixtures, runs the full collect → preprocess → convert pipeline against the
+live accounts, and validates the produced graph against
+`integration/expected_graph.py` (policy-evaluation benchmark dimensions,
+per-service attack paths, kind-registry coverage, and cross-account
+invariants):
+
+```bash
+uv run python integration/runner.py --config integration/config.json --all -v
+```
 
 ## Getting Started
 
@@ -46,4 +88,5 @@ OpenHound is a standardized framework for building OpenGraph collectors and conv
 
 
 ## Acknowledgments
-TODO
+openhound-aws incorporates the AWSHound engine — its IAM policy evaluation
+library, graph builders, and integration test suite.

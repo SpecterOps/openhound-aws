@@ -1,0 +1,204 @@
+{
+  "custom_nodes": [
+    {
+      "kindName": "AWS_Organization",
+      "config": {
+        "icon": {
+          "type": "font-awesome",
+          "name": "building",
+          "color": "#FF9900"
+        }
+      }
+    },
+    {
+      "kindName": "AWS_Account",
+      "config": {
+        "icon": {
+          "type": "font-awesome",
+          "name": "cloud",
+          "color": "#232F3E"
+        }
+      }
+    },
+    {
+      "kindName": "AWS_User",
+      "config": {
+        "icon": {
+          "type": "font-awesome",
+          "name": "user",
+          "color": "#4CAF50"
+        }
+      }
+    },
+    {
+      "kindName": "AWS_Group",
+      "config": {
+        "icon": {
+          "type": "font-awesome",
+          "name": "user-group",
+          "color": "#2196F3"
+        }
+      }
+    },
+    {
+      "kindName": "AWS_Role",
+      "config": {
+        "icon": {
+          "type": "font-awesome",
+          "name": "user-tie",
+          "color": "#E91E63"
+        }
+      }
+    },
+    {
+      "kindName": "AWS_Policy",
+      "config": {
+        "icon": {
+          "type": "font-awesome",
+          "name": "file-shield",
+          "color": "#9C27B0"
+        }
+      }
+    },
+    {
+      "kindName": "AWS_InlinePolicy",
+      "config": {
+        "icon": {
+          "type": "font-awesome",
+          "name": "file-lines",
+          "color": "#BA68C8"
+        }
+      }
+    },
+    {
+      "kindName": "AWS_ServiceControlPolicy",
+      "config": {
+        "icon": {
+          "type": "font-awesome",
+          "name": "shield",
+          "color": "#FF5722"
+        }
+      }
+    },
+    {
+      "kindName": "AWS_ResourceControlPolicy",
+      "config": {
+        "icon": {
+          "type": "font-awesome",
+          "name": "shield-halved",
+          "color": "#FF7043"
+        }
+      }
+    },
+    {
+      "kindName": "AWS_S3Bucket",
+      "config": {
+        "icon": {
+          "type": "font-awesome",
+          "name": "bucket",
+          "color": "#569A31"
+        }
+      }
+    },
+    {
+      "kindName": "AWS_S3Object",
+      "config": {
+        "icon": {
+          "type": "font-awesome",
+          "name": "file",
+          "color": "#7CB342"
+        }
+      }
+    },
+    {
+      "kindName": "AWS_SAMLProvider",
+      "config": {
+        "icon": {
+          "type": "font-awesome",
+          "name": "id-badge",
+          "color": "#3F51B5"
+        }
+      }
+    },
+    {
+      "kindName": "AWS_OIDCProvider",
+      "config": {
+        "icon": {
+          "type": "font-awesome",
+          "name": "arrows-left-right",
+          "color": "#5C6BC0"
+        }
+      }
+    },
+    {
+      "kindName": "AWS_EC2Instance",
+      "config": {
+        "icon": {
+          "type": "font-awesome",
+          "name": "server",
+          "color": "#F48120"
+        }
+      }
+    },
+    {
+      "kindName": "AWS_KMSKey",
+      "config": {
+        "icon": {
+          "type": "font-awesome",
+          "name": "lock",
+          "color": "#DD3522"
+        }
+      }
+    },
+    {
+      "kindName": "AWS_SSMParameter",
+      "config": {
+        "icon": {
+          "type": "font-awesome",
+          "name": "database",
+          "color": "#D45B07"
+        }
+      }
+    },
+    {
+      "kindName": "AWS_CloudFormationStack",
+      "config": {
+        "icon": {
+          "type": "font-awesome",
+          "name": "layer-group",
+          "color": "#E7157B"
+        }
+      }
+    },
+    {
+      "kindName": "AWS_LambdaFunction",
+      "config": {
+        "icon": {
+          "type": "font-awesome",
+          "name": "bolt",
+          "color": "#F68D11"
+        }
+      }
+    },
+    {
+      "kindName": "AWS_EKSCluster",
+      "config": {
+        "icon": {
+          "type": "font-awesome",
+          "name": "circle-nodes",
+          "color": "#F68D11"
+        }
+      }
+    },
+    {
+      "kindName": "AWS_EKSNodeGroup",
+      "config": {
+        "icon": {
+          "type": "font-awesome",
+          "name": "cubes",
+          "color": "#F68D11"
+        }
+      }
+    }
+  ]
+}

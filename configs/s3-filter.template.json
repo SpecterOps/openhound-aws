@@ -1,0 +1,49 @@
+{
+  "version": 1,
+  "default": "exclude",
+  "max_objects_per_bucket": 100,
+  "rules": [
+    {
+      "_comment": "Include buckets whose name starts with 'data-'",
+      "action": "include",
+      "target": "bucket",
+      "match": {"name": {"glob": "data-*"}}
+    },
+    {
+      "_comment": "Exclude CloudTrail buckets (high object count, rarely interesting)",
+      "action": "exclude",
+      "target": "bucket",
+      "match": {"name": {"contains": "cloudtrail"}}
+    },
+    {
+      "_comment": "Include a specific bucket by exact name",
+      "action": "include",
+      "target": "bucket",
+      "match": {"name": {"exact": "my-important-bucket"}}
+    },
+    {
+      "_comment": "Include objects under a specific prefix",
+      "action": "include",
+      "target": "object",
+      "match": {"key": {"startswith": "sensitive/"}}
+    },
+    {
+      "_comment": "Include objects ending with a specific suffix",
+      "action": "include",
+      "target": "object",
+      "match": {"key": {"endswith": ".pem"}}
+    },
+    {
+      "_comment": "Include objects containing 'prod' anywhere in the key",
+      "action": "include",
+      "target": "object",
+      "match": {"key": {"contains": "prod"}}
+    },
+    {
+      "_comment": "Include objects matching a glob pattern",
+      "action": "include",
+      "target": "object",
+      "match": {"key": {"glob": "config/*.yaml"}}
+    }
+  ]
+}

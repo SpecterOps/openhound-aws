@@ -232,7 +232,7 @@ class S3BucketOwnershipControls(S3BucketSupportAsset):
 
 @app.asset(description="AWS S3 bucket tag support asset.")
 class S3BucketTag(S3BucketSupportAsset):
-    tag: dict[str, Any] = Field(alias="Tag")
+    tag_set: list[dict[str, Any]] = Field(alias="TagSet", default_factory=list)
 
 
 @app.asset(description="AWS S3 account public access block support asset.")

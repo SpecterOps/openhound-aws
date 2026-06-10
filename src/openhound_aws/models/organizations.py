@@ -56,7 +56,11 @@ class Organization(BaseAsset):
 
     account_id: str = Field(alias="AccountId")
     organization: OrganizationData = Field(alias="Organization")
-    roots: list[dict[str, Any]] = Field(alias="Roots", default_factory=list)
+    scp_policies: list[dict[str, Any]] = Field(alias="SCPPolicies", default_factory=list)
+    rcp_policies: list[dict[str, Any]] = Field(alias="RCPPolicies", default_factory=list)
+    account_org_paths: dict[str, Any] = Field(
+        alias="AccountOrgPaths", default_factory=dict
+    )
 
     @property
     def as_node(self) -> AWSNode:
