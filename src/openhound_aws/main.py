@@ -20,6 +20,7 @@ def collect(ctx: CollectContext):
         ctx (CollectContext): Returns DLT pipeline context.
     """
     from openhound_aws.source import source as aws_source
+    from openhound_aws.source_aad import source as aws_source
 
     return aws_source()
 
