@@ -8,7 +8,9 @@ from dlt.common.json import json
 
 from .main import app
 from .models import (
+    AADPolicy,
     Account,
+    AccountAuthorizationDetails,
     AWSRegion,
     CloudFormationStack,
     CloudFormationStackResource,
@@ -52,6 +54,26 @@ class SourceContext:
     session: boto3.session.Session  # type: ignore
 
 
+def _policy_document(policy: AADPolicy):
+    if policy.policy_document is not None:
+        return policy.policy_document
+
+    for version in policy.policy_version_list:
+        if (
+            version.is_default_version
+            or version.version_id == policy.default_version_id
+        ):
+            return version.document or {}
+
+    return {}
+
+
+def _policy_account_id(policy_arn: str, ctx: SourceContext) -> str:
+    parts = policy_arn.split(":")
+    account_id = parts[4] if len(parts) > 4 else ""
+    return account_id if account_id and account_id != "aws" else ctx.account_id
+
+
 def _with_account(record: dict, ctx: SourceContext) -> dict:
     record["AccountId"] = ctx.account_id
     return record
@@ -63,6 +85,145 @@ def _with_account(record: dict, ctx: SourceContext) -> dict:
 def accounts(ctx: SourceContext):
     """DLT resource, emits the current AWS account as the graph environment."""
     yield {"AccountId": ctx.account_id}
+
+
+@app.resource(
+    name="gaad",
+    parallelized=True,
+    columns=AccountAuthorizationDetails,
+    primary_key="AccountId",
+)
+def gaad(ctx: SourceContext):
+    """DLT resource, fetches IAM GetAccountAuthorizationDetails.
+
+    GAAD is collected once per account and then exploded into the existing
+    OpenHound IAM tables by downstream transformers.
+    """
+    iam = ctx.session.client("iam", endpoint_url=ctx.endpoint_url)
+    paginator = iam.get_paginator("get_account_authorization_details")
+    for page in paginator.paginate():
+        yield _with_account(page, ctx)
+
+
+@app.transformer(name="users", parallelized=True, columns=User, primary_key="UserId")
+def users(gaad_row: AccountAuthorizationDetails, ctx: SourceContext):
+    """DLT transformer, emits IAM users from GAAD."""
+
+    for user in gaad_row.user_detail_list:
+        yield _with_account(user.model_dump(by_alias=True), ctx)
+
+
+@app.transformer(name="groups", parallelized=True, columns=Group, primary_key="GroupId")
+def groups(gaad_row: AccountAuthorizationDetails, ctx: SourceContext):
+    """DLT transformer, emits IAM groups from GAAD."""
+    for group in gaad_row.group_detail_list:
+        yield _with_account(group.model_dump(by_alias=True), ctx)
+
+
+@app.transformer(name="roles", parallelized=True, columns=Role, primary_key="RoleId")
+def roles(gaad_row: AccountAuthorizationDetails, ctx: SourceContext):
+    """DLT transformer, emits IAM roles from GAAD."""
+    for role in gaad_row.role_detail_list:
+        yield _with_account(role.model_dump(by_alias=True), ctx)
+
+
+@app.transformer(name="policies", parallelized=True, columns=Policy)
+def policies(gaad_row: AccountAuthorizationDetails, ctx: SourceContext):
+    """DLT transformer, emits managed IAM policies from GAAD."""
+    for policy in gaad_row.policies:
+        record = policy.model_dump(by_alias=True)
+        record["AccountId"] = _policy_account_id(policy.arn, ctx)
+        record["IsAWSManaged"] = policy.arn.startswith("arn:aws:iam::aws:policy/")
+        record["PolicyDocument"] = _policy_document(policy)
+        yield record
+
+
+@app.transformer(name="inline_policies", parallelized=True, columns=InlinePolicy)
+def inline_policies(gaad_row: AccountAuthorizationDetails, ctx: SourceContext):
+    """DLT transformer, emits user, group, and role inline policies from GAAD."""
+    for user in gaad_row.user_detail_list:
+        for policy in user.user_policy_list:
+            yield {
+                "EntityType": "User",
+                "EntityName": user.user_name,
+                "EntityId": user.user_id,
+                "EntityArn": user.arn,
+                "PolicyName": policy.policy_name,
+                "PolicyDocument": policy.policy_document,
+                "AccountId": ctx.account_id,
+            }
+
+    for group in gaad_row.group_detail_list:
+        for policy in group.group_policy_list:
+            yield {
+                "EntityType": "Group",
+                "EntityName": group.group_name,
+                "EntityId": group.group_id,
+                "EntityArn": group.arn,
+                "PolicyName": policy.policy_name,
+                "PolicyDocument": policy.policy_document,
+                "AccountId": ctx.account_id,
+            }
+
+    for role in gaad_row.role_detail_list:
+        for policy in role.role_policy_list:
+            yield {
+                "EntityType": "Role",
+                "EntityName": role.role_name,
+                "EntityId": role.role_id,
+                "EntityArn": role.arn,
+                "PolicyName": policy.policy_name,
+                "PolicyDocument": policy.policy_document,
+                "AccountId": ctx.account_id,
+            }
+
+
+@app.transformer(name="policy_attachments", parallelized=True, columns=PolicyAttachment)
+def policy_attachments(gaad_row: AccountAuthorizationDetails, ctx: SourceContext):
+    """DLT transformer, emits managed policy attachments from GAAD.
+
+    This table remains as policy-evaluation/preproc input. Direct attachment
+    graph edges are emitted by the User, Group, and Role models.
+    """
+
+    for user in gaad_row.user_detail_list:
+        for policy in user.attached_managed_policies:
+            yield {
+                "PolicyArn": policy.policy_arn,
+                "EntityType": "User",
+                "EntityName": user.user_name,
+                "EntityId": user.user_id,
+                "EntityArn": user.arn,
+                "AccountId": ctx.account_id,
+                "PolicyName": policy.policy_name,
+                # "PolicyDocument": policies_by_arn.get(policy.policy_arn) or {},
+            }
+
+    for group in gaad_row.group_detail_list:
+        for policy in group.attached_managed_policies:
+            yield {
+                "PolicyArn": policy.policy_arn,
+                "EntityType": "Group",
+                "EntityName": group.group_name,
+                "EntityId": group.group_id,
+                "EntityArn": group.arn,
+                "AccountId": ctx.account_id,
+                "PolicyName": policy.policy_name,
+                # "PolicyDocument": policies_by_arn.get(policy.policy_arn) or {},
+            }
+
+    for role in gaad_row.role_detail_list:
+        for policy in role.attached_managed_policies:
+            yield {
+                "PolicyArn": policy.policy_arn,
+                "EntityType": "Role",
+                "EntityName": role.role_name,
+                "EntityId": role.role_id,
+                "EntityArn": role.arn,
+                "AccountId": ctx.account_id,
+                "PolicyName": policy.policy_name,
+                # "PolicyDocument": policies_by_arn.get(policy.policy_arn) or {},
+            }
 
 
 @app.resource(
@@ -95,157 +256,157 @@ def regions(ctx: SourceContext):
         yield region
 
 
-@app.resource(name="users", parallelized=True, columns=User, primary_key="UserId")
-def users(ctx: SourceContext):
-    """DLT resource, fetches AWS IAM users via ListUsers.
-
-    Yields:
-        (User): IAM user records with account ID attached.
-    """
-    iam = ctx.session.client("iam", endpoint_url=ctx.endpoint_url)
-    paginator = iam.get_paginator("list_users")
-    for page in paginator.paginate():
-        for user in page.get("Users", []):
-            yield _with_account(user, ctx)
-
-
-@app.resource(name="groups", parallelized=True, columns=Group, primary_key="GroupId")
-def groups(ctx: SourceContext):
-    """DLT resource, fetches AWS IAM groups via ListGroups.
-
-    Yields:
-        (Group): IAM group records with account ID attached.
-    """
-    iam = ctx.session.client("iam", endpoint_url=ctx.endpoint_url)
-    paginator = iam.get_paginator("list_groups")
-    for page in paginator.paginate():
-        for group in page.get("Groups", []):
-            yield _with_account(group, ctx)
+# @app.resource(name="users", parallelized=True, columns=User, primary_key="UserId")
+# def users(ctx: SourceContext):
+#     """DLT resource, fetches AWS IAM users via ListUsers.
+#
+#     Yields:
+#         (User): IAM user records with account ID attached.
+#     """
+#     iam = ctx.session.client("iam", endpoint_url=ctx.endpoint_url)
+#     paginator = iam.get_paginator("list_users")
+#     for page in paginator.paginate():
+#         for user in page.get("Users", []):
+#             yield _with_account(user, ctx)
 
 
-@app.resource(name="roles", parallelized=True, columns=Role, primary_key="RoleId")
-def roles(ctx: SourceContext):
-    """DLT resource, fetches AWS IAM roles via ListRoles.
-
-    Yields:
-        (Role): IAM role records with account ID attached.
-    """
-    iam = ctx.session.client("iam", endpoint_url=ctx.endpoint_url)
-    paginator = iam.get_paginator("list_roles")
-    for page in paginator.paginate():
-        for role in page.get("Roles", []):
-            yield _with_account(role, ctx)
-
-
-@app.transformer(
-    name="user_inline_policies",
-    parallelized=True,
-    columns=InlinePolicy,
-    table_name="inline_policies",
-)
-def user_inline_policies(user: dict, ctx: SourceContext):
-    """DLT transformer, fetches inline policies attached to IAM users.
-
-    Args:
-        user (dict): IAM user record from the users resource.
-    Yields:
-        (InlinePolicy): User inline policy documents.
-    """
-
-    @dlt.defer
-    def _get_user_policy(user_name, policy, user_id, user_arn):
-        iam = ctx.session.client("iam", endpoint_url=ctx.endpoint_url)
-        document = iam.get_user_policy(UserName=user_name, PolicyName=policy)
-        return {
-            "EntityType": "User",
-            "EntityName": user_name,
-            "EntityId": user_id,
-            "EntityArn": user_arn,
-            "PolicyName": policy,
-            "PolicyDocument": document.get("PolicyDocument"),
-            "AccountId": ctx.account_id,
-        }
-
-    iam = ctx.session.client("iam", endpoint_url=ctx.endpoint_url)
-    paginator = iam.get_paginator("list_user_policies")
-    user_name = user["UserName"]
-    for page in paginator.paginate(UserName=user_name):
-        for policy in page.get("PolicyNames", []):
-            yield _get_user_policy(user_name, policy, user["UserId"], user["Arn"])
+# @app.resource(name="groups", parallelized=True, columns=Group, primary_key="GroupId")
+# def groups(ctx: SourceContext):
+#     """DLT resource, fetches AWS IAM groups via ListGroups.
+#
+#     Yields:
+#         (Group): IAM group records with account ID attached.
+#     """
+#     iam = ctx.session.client("iam", endpoint_url=ctx.endpoint_url)
+#     paginator = iam.get_paginator("list_groups")
+#     for page in paginator.paginate():
+#         for group in page.get("Groups", []):
+#             yield _with_account(group, ctx)
 
 
-@app.transformer(
-    name="group_inline_policies",
-    parallelized=True,
-    columns=InlinePolicy,
-    table_name="inline_policies",
-)
-def group_inline_policies(group: dict, ctx: SourceContext):
-    """DLT transformer, fetches inline policies attached to IAM groups.
-
-    Args:
-        group (dict): IAM group record from the groups resource.
-    Yields:
-        (InlinePolicy): Group inline policy documents.
-    """
-
-    @dlt.defer
-    def _get_group_policy(group_name, policy, group_id, group_arn):
-        iam = ctx.session.client("iam", endpoint_url=ctx.endpoint_url)
-        document = iam.get_group_policy(GroupName=group_name, PolicyName=policy)
-        return {
-            "EntityType": "Group",
-            "EntityName": group_name,
-            "EntityId": group_id,
-            "EntityArn": group_arn,
-            "PolicyName": policy,
-            "PolicyDocument": document.get("PolicyDocument"),
-            "AccountId": ctx.account_id,
-        }
-
-    iam = ctx.session.client("iam", endpoint_url=ctx.endpoint_url)
-    paginator = iam.get_paginator("list_group_policies")
-    group_name = group["GroupName"]
-    for page in paginator.paginate(GroupName=group_name):
-        for policy in page.get("PolicyNames", []):
-            yield _get_group_policy(group_name, policy, group["GroupId"], group["Arn"])
+# @app.resource(name="roles", parallelized=True, columns=Role, primary_key="RoleId")
+# def roles(ctx: SourceContext):
+#     """DLT resource, fetches AWS IAM roles via ListRoles.
+#
+#     Yields:
+#         (Role): IAM role records with account ID attached.
+#     """
+#     iam = ctx.session.client("iam", endpoint_url=ctx.endpoint_url)
+#     paginator = iam.get_paginator("list_roles")
+#     for page in paginator.paginate():
+#         for role in page.get("Roles", []):
+#             yield _with_account(role, ctx)
 
 
-@app.transformer(
-    name="role_inline_policies",
-    parallelized=True,
-    columns=InlinePolicy,
-    table_name="inline_policies",
-)
-def role_inline_policies(role: dict, ctx: SourceContext):
-    """DLT transformer, fetches inline policies attached to IAM roles.
+# @app.transformer(
+#     name="user_inline_policies",
+#     parallelized=True,
+#     columns=InlinePolicy,
+#     table_name="inline_policies",
+# )
+# def user_inline_policies(user: dict, ctx: SourceContext):
+#     """DLT transformer, fetches inline policies attached to IAM users.
+#
+#     Args:
+#         user (dict): IAM user record from the users resource.
+#     Yields:
+#         (InlinePolicy): User inline policy documents.
+#     """
+#
+#     @dlt.defer
+#     def _get_user_policy(user_name, policy, user_id, user_arn):
+#         iam = ctx.session.client("iam", endpoint_url=ctx.endpoint_url)
+#         document = iam.get_user_policy(UserName=user_name, PolicyName=policy)
+#         return {
+#             "EntityType": "User",
+#             "EntityName": user_name,
+#             "EntityId": user_id,
+#             "EntityArn": user_arn,
+#             "PolicyName": policy,
+#             "PolicyDocument": document.get("PolicyDocument"),
+#             "AccountId": ctx.account_id,
+#         }
+#
+#     iam = ctx.session.client("iam", endpoint_url=ctx.endpoint_url)
+#     paginator = iam.get_paginator("list_user_policies")
+#     user_name = user["UserName"]
+#     for page in paginator.paginate(UserName=user_name):
+#         for policy in page.get("PolicyNames", []):
+#             yield _get_user_policy(user_name, policy, user["UserId"], user["Arn"])
 
-    Args:
-        role (dict): IAM role record from the roles resource.
-    Yields:
-        (InlinePolicy): Role inline policy documents.
-    """
 
-    @dlt.defer
-    def _get_role_policy(role_name, policy, role_id, role_arn):
-        iam = ctx.session.client("iam", endpoint_url=ctx.endpoint_url)
-        document = iam.get_role_policy(RoleName=role_name, PolicyName=policy)
-        return {
-            "EntityType": "Role",
-            "EntityName": role_name,
-            "EntityId": role_id,
-            "EntityArn": role_arn,
-            "PolicyName": policy,
-            "PolicyDocument": document.get("PolicyDocument"),
-            "AccountId": ctx.account_id,
-        }
+# @app.transformer(
+#     name="group_inline_policies",
+#     parallelized=True,
+#     columns=InlinePolicy,
+#     table_name="inline_policies",
+# )
+# def group_inline_policies(group: dict, ctx: SourceContext):
+#     """DLT transformer, fetches inline policies attached to IAM groups.
+#
+#     Args:
+#         group (dict): IAM group record from the groups resource.
+#     Yields:
+#         (InlinePolicy): Group inline policy documents.
+#     """
+#
+#     @dlt.defer
+#     def _get_group_policy(group_name, policy, group_id, group_arn):
+#         iam = ctx.session.client("iam", endpoint_url=ctx.endpoint_url)
+#         document = iam.get_group_policy(GroupName=group_name, PolicyName=policy)
+#         return {
+#             "EntityType": "Group",
+#             "EntityName": group_name,
+#             "EntityId": group_id,
+#             "EntityArn": group_arn,
+#             "PolicyName": policy,
+#             "PolicyDocument": document.get("PolicyDocument"),
+#             "AccountId": ctx.account_id,
+#         }
+#
+#     iam = ctx.session.client("iam", endpoint_url=ctx.endpoint_url)
+#     paginator = iam.get_paginator("list_group_policies")
+#     group_name = group["GroupName"]
+#     for page in paginator.paginate(GroupName=group_name):
+#         for policy in page.get("PolicyNames", []):
+#             yield _get_group_policy(group_name, policy, group["GroupId"], group["Arn"])
 
-    iam = ctx.session.client("iam", endpoint_url=ctx.endpoint_url)
-    paginator = iam.get_paginator("list_role_policies")
-    role_name = role["RoleName"]
-    for page in paginator.paginate(RoleName=role_name):
-        for policy in page.get("PolicyNames", []):
-            yield _get_role_policy(role_name, policy, role["RoleId"], role["Arn"])
+
+# @app.transformer(
+#     name="role_inline_policies",
+#     parallelized=True,
+#     columns=InlinePolicy,
+#     table_name="inline_policies",
+# )
+# def role_inline_policies(role: dict, ctx: SourceContext):
+#     """DLT transformer, fetches inline policies attached to IAM roles.
+#
+#     Args:
+#         role (dict): IAM role record from the roles resource.
+#     Yields:
+#         (InlinePolicy): Role inline policy documents.
+#     """
+#
+#     @dlt.defer
+#     def _get_role_policy(role_name, policy, role_id, role_arn):
+#         iam = ctx.session.client("iam", endpoint_url=ctx.endpoint_url)
+#         document = iam.get_role_policy(RoleName=role_name, PolicyName=policy)
+#         return {
+#             "EntityType": "Role",
+#             "EntityName": role_name,
+#             "EntityId": role_id,
+#             "EntityArn": role_arn,
+#             "PolicyName": policy,
+#             "PolicyDocument": document.get("PolicyDocument"),
+#             "AccountId": ctx.account_id,
+#         }
+#
+#     iam = ctx.session.client("iam", endpoint_url=ctx.endpoint_url)
+#     paginator = iam.get_paginator("list_role_policies")
+#     role_name = role["RoleName"]
+#     for page in paginator.paginate(RoleName=role_name):
+#         for policy in page.get("PolicyNames", []):
+#             yield _get_role_policy(role_name, policy, role["RoleId"], role["Arn"])
 
 
 @app.transformer(
@@ -273,38 +434,38 @@ def user_group_memberships(user: dict, ctx: SourceContext):
         }
 
 
-@app.resource(name="policies", parallelized=True, columns=Policy)
-def policies(ctx: SourceContext):
-    """DLT resource, fetches IAM managed policies and resolves policy documents.
-
-    Yields:
-        (Policy): Policy records with resolved PolicyDocument.
-    """
-
-    @dlt.defer
-    def _get_policy_version(policy_data):
-        iam = ctx.session.client("iam", endpoint_url=ctx.endpoint_url)
-        version = iam.get_policy_version(
-            PolicyArn=policy_data["Arn"],
-            VersionId=policy_data["DefaultVersionId"],
-        )
-        policy_account_id = policy_data.get("Arn", "").split(":")[4]
-        policy_data["AccountId"] = (
-            policy_account_id if policy_account_id != "aws" else ctx.account_id
-        ) or ctx.account_id
-        policy_data["IsAWSManaged"] = policy_data["Arn"].startswith(
-            "arn:aws:iam::aws:policy/"
-        )
-        policy_data["PolicyDocument"] = version["PolicyVersion"]["Document"]
-        return policy_data
-
-    iam = ctx.session.client("iam", endpoint_url=ctx.endpoint_url)
-    paginator = iam.get_paginator("list_policies")
-    for page in paginator.paginate(
-        Scope="All", OnlyAttached=True, PaginationConfig={"PageSize": 1000}
-    ):
-        for policy in page.get("Policies", []):
-            yield _get_policy_version(policy)
+# @app.resource(name="policies", parallelized=True, columns=Policy)
+# def policies(ctx: SourceContext):
+#     """DLT resource, fetches IAM managed policies and resolves policy documents.
+#
+#     Yields:
+#         (Policy): Policy records with resolved PolicyDocument.
+#     """
+#
+#     @dlt.defer
+#     def _get_policy_version(policy_data):
+#         iam = ctx.session.client("iam", endpoint_url=ctx.endpoint_url)
+#         version = iam.get_policy_version(
+#             PolicyArn=policy_data["Arn"],
+#             VersionId=policy_data["DefaultVersionId"],
+#         )
+#         policy_account_id = policy_data.get("Arn", "").split(":")[4]
+#         policy_data["AccountId"] = (
+#             policy_account_id if policy_account_id != "aws" else ctx.account_id
+#         ) or ctx.account_id
+#         policy_data["IsAWSManaged"] = policy_data["Arn"].startswith(
+#             "arn:aws:iam::aws:policy/"
+#         )
+#         policy_data["PolicyDocument"] = version["PolicyVersion"]["Document"]
+#         return policy_data
+#
+#     iam = ctx.session.client("iam", endpoint_url=ctx.endpoint_url)
+#     paginator = iam.get_paginator("list_policies")
+#     for page in paginator.paginate(
+#         Scope="All", OnlyAttached=True, PaginationConfig={"PageSize": 1000}
+#     ):
+#         for policy in page.get("Policies", []):
+#             yield _get_policy_version(policy)
 
 
 @app.resource(name="resources", parallelized=True, columns=Resource)
@@ -871,50 +1032,50 @@ def eks_pod_identity_associations(cluster: dict, ctx: SourceContext):
 #                     yield instance
 
 
-@app.transformer(name="policy_attachments", parallelized=True, columns=PolicyAttachment)
-def policy_attachments(policy: dict, ctx: SourceContext):
-    """DLT transformer, fetches IAM entities attached to a policy.
-
-    Args:
-        policy (dict): Policy record from the policies resource.
-    Yields:
-        (PolicyAttachment): Policy attachment records for users, groups, and roles.
-    """
-    iam = ctx.session.client("iam", endpoint_url=ctx.endpoint_url)
-    arn = policy["Arn"]
-    account = policy.get("AccountId") or ctx.account_id
-    entities = iam.list_entities_for_policy(PolicyArn=arn)
-
-    policy_attachments_map = {
-        "PolicyUsers": {
-            "EntityId": "UserId",
-            "EntityType": "User",
-            "EntityName": "UserName",
-        },
-        "PolicyGroups": {
-            "EntityId": "GroupId",
-            "EntityType": "Group",
-            "EntityName": "GroupName",
-        },
-        "PolicyRoles": {
-            "EntityId": "RoleId",
-            "EntityType": "Role",
-            "EntityName": "RoleName",
-        },
-    }
-
-    for target, fields in policy_attachments_map.items():
-        for entity in entities.get(target, []):
-            yield {
-                "PolicyArn": arn,
-                "EntityType": fields["EntityType"],
-                "EntityName": entity.get(fields["EntityName"]),
-                "EntityId": entity.get(fields["EntityId"]),
-                "EntityArn": entity.get("Arn"),
-                "AccountId": account,
-                "PolicyName": policy["PolicyName"],
-                "PolicyDocument": policy["PolicyDocument"],
-            }
+# @app.transformer(name="policy_attachments", parallelized=True, columns=PolicyAttachment)
+# def policy_attachments(policy: dict, ctx: SourceContext):
+#     """DLT transformer, fetches IAM entities attached to a policy.
+#
+#     Args:
+#         policy (dict): Policy record from the policies resource.
+#     Yields:
+#         (PolicyAttachment): Policy attachment records for users, groups, and roles.
+#     """
+#     iam = ctx.session.client("iam", endpoint_url=ctx.endpoint_url)
+#     arn = policy["Arn"]
+#     account = policy.get("AccountId") or ctx.account_id
+#     entities = iam.list_entities_for_policy(PolicyArn=arn)
+#
+#     policy_attachments_map = {
+#         "PolicyUsers": {
+#             "EntityId": "UserId",
+#             "EntityType": "User",
+#             "EntityName": "UserName",
+#         },
+#         "PolicyGroups": {
+#             "EntityId": "GroupId",
+#             "EntityType": "Group",
+#             "EntityName": "GroupName",
+#         },
+#         "PolicyRoles": {
+#             "EntityId": "RoleId",
+#             "EntityType": "Role",
+#             "EntityName": "RoleName",
+#         },
+#     }
+#
+#     for target, fields in policy_attachments_map.items():
+#         for entity in entities.get(target, []):
+#             yield {
+#                 "PolicyArn": arn,
+#                 "EntityType": fields["EntityType"],
+#                 "EntityName": entity.get(fields["EntityName"]),
+#                 "EntityId": entity.get(fields["EntityId"]),
+#                 "EntityArn": entity.get("Arn"),
+#                 "AccountId": account,
+#                 "PolicyName": policy["PolicyName"],
+#                 "PolicyDocument": policy["PolicyDocument"],
+#             }
 
 
 @app.transformer(
@@ -985,7 +1146,7 @@ def organizations(ctx: SourceContext):
         return
 
 
-@app.source(name="aws")
+@app.source(name="aws", max_table_nesting=0)
 def source(
     *,
     profile_name: str | None = None,
@@ -1004,6 +1165,10 @@ def source(
     Returns:
         A tuple of DLT resources/transformers registered for AWS.
     """
+
+    # TODO:
+    # - Add S3 bucket object filters
+    #
     session = boto3.session.Session(  # type: ignore
         profile_name=profile_name, region_name=region_name
     )
@@ -1016,25 +1181,20 @@ def source(
         endpoint_url=endpoint_url,
         region_name=region_name,
     )
-    users_resource = users(ctx)
+    gaad_resource = gaad(ctx)
+    users_resource = gaad_resource | users(ctx)
     accounts_resource = accounts(ctx)
-    groups_resource = groups(ctx)
-    roles_resource = roles(ctx)
-    policies_resource = policies(ctx)
     generic_resource = resources(ctx)
     eks_resource = eks(ctx)
-
     regions_resource = regions(ctx)
     kms_keys_resource = regions_resource | kms_keys(ctx)
     s3_buckets_resource = s3_buckets(ctx)
     cloudformation_stacks_resource = regions_resource | cloudformation_stacks(ctx)
-
-    users_resource = users(ctx)
-
     organizations_resource = organizations(ctx)
 
     return (
         accounts_resource,
+        gaad_resource,
         regions_resource,
         generic_resource,
         regions_resource | ec2_instances(ctx),
@@ -1055,14 +1215,12 @@ def source(
         s3_buckets_resource | s3_objects(ctx, s3_max_objects_per_bucket),
         s3_account_public_access_blocks(ctx),
         users_resource,
-        users_resource | user_inline_policies(ctx),
         users_resource | user_group_memberships(ctx),
-        groups_resource,
-        groups_resource | group_inline_policies(ctx),
-        roles_resource,
-        roles_resource | role_inline_policies(ctx),
-        policies_resource,
-        policies_resource | policy_attachments(ctx),
+        gaad_resource | groups(ctx),
+        gaad_resource | roles(ctx),
+        gaad_resource | policies(ctx),
+        gaad_resource | policy_attachments(ctx),
+        gaad_resource | inline_policies(ctx),
         eks_resource,
         eks_resource | eks_cluster_access_entries(ctx),
         eks_resource | eks_pod_identity_associations(ctx),
