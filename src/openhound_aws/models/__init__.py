@@ -5,6 +5,7 @@ from .eks import (
     EKSAccessEntry,
     EKSCluster,
 )
+from .gaad import AADPolicy, AccountAuthorizationDetails
 from .group import Group
 from .identity_provider import IdentityProvider
 from .inline_policy import InlinePolicy
@@ -33,6 +34,7 @@ from .user import User
 
 __all__ = [
     "Account",
+    "AccountAuthorizationDetails",
     "CloudFormationStack",
     "CloudFormationStackResource",
     "EC2Instance",
@@ -40,6 +42,7 @@ __all__ = [
     "UserGroupMembership",
     "Role",
     "User",
+    "AADPolicy",
     "Policy",
     "PolicyAttachment",
     "AWSRegion",

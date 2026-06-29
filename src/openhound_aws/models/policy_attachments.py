@@ -64,7 +64,7 @@ class PolicyAttachment(BaseAsset):
     entity_arn: str | None = Field(alias="EntityArn", default=None)
     account_id: str | None = Field(alias="AccountId", default=None)
     policy_name: str | None = Field(alias="PolicyName", default=None)
-    policy_document: dict = Field(alias="PolicyDocument")
+    # policy_document: dict = Field(alias="PolicyDocument")
 
     @property
     def _principal_arn(self) -> str | None:
@@ -94,6 +94,4 @@ class PolicyAttachment(BaseAsset):
             property_matchers=[PropertyMatch(key="arn", value=self.policy_arn)],
         )
         properties = ExtendedAttachmentProperties(entity_type=self.entity_type)
-        yield Edge(
-            kind=ek.ATTACHES_POLICY, start=start, end=end, properties=properties
-        )
+        yield Edge(kind=ek.ATTACHES_POLICY, start=start, end=end, properties=properties)

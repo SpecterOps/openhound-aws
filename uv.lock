@@ -813,7 +813,7 @@ wheels = [
 
 [[package]]
 name = "openhound"
-version = "0.1.4"
+version = "0.2.9"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "alive-progress" },
@@ -831,9 +831,9 @@ dependencies = [
     { name = "typer" },
     { name = "types-requests" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/54/e9/3fc99609ab7d4643e69dae0d1ba07138385b1ac78847f56c4515a00efed6/openhound-0.1.4.tar.gz", hash = "sha256:e8a6e86f2ab92aa087374410f14a97ff025329d6ba75d64a54c8f932befd19c7", size = 3539391, upload-time = "2026-05-04T21:40:16.914Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/74/e0/ee17be813c8f2f4b06c8cdcd0c7203464e94d1aa6df426520a537502dd3a/openhound-0.2.9.tar.gz", hash = "sha256:2a2f7789b2a751ce6a6965c6b2b8a279e5cd94d1defd092662c2cdb6e7fb9f75", size = 3544514, upload-time = "2026-06-25T20:09:05.331Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/46/06/1cb73a6d46acaddb39e6bce0246ac000a07bea7d3ad5074a702c1d0612bf/openhound-0.1.4-py3-none-any.whl", hash = "sha256:b4f711f928520645aa0ddc559bd7597ac49ae3321c8a9c4fdee812d255bbafde", size = 65132, upload-time = "2026-05-04T21:40:15.695Z" },
+    { url = "https://files.pythonhosted.org/packages/db/a1/8f98b868692b2f45f414dac95355b9c97d44f4df05eea3f4ccba7b5a8188/openhound-0.2.9-py3-none-any.whl", hash = "sha256:3807caa2213248a74c41f7150b191d41b02a638f01529ccb81ef0fa7be6e05a3", size = 67660, upload-time = "2026-06-25T20:09:03.823Z" },
 ]
 
 [[package]]
@@ -859,7 +859,7 @@ requires-dist = [{ name = "boto3", specifier = ">=1.43.12" }]
 [package.metadata.requires-dev]
 dev = [
     { name = "mypy", specifier = ">=1.19.1" },
-    { name = "openhound", specifier = "==0.1.4" },
+    { name = "openhound", specifier = ">=0.2.7" },
     { name = "pre-commit", specifier = ">=4.6.0" },
     { name = "pytest", specifier = ">=9.0.3" },
     { name = "ruff", specifier = ">=0.15.5" },
