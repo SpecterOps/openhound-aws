@@ -57,7 +57,6 @@ def _(mo):
         CREATE OR REPLACE TABLE aws.user_group_memberships AS SELECT * FROM read_json_auto('/tmp/output/raw/aws/user_group_memberships/*.jsonl.gz');
         -- CREATE OR REPLACE TABLE organizations AS SELECT * FROM read_json_auto('/tmp/output/raw/aws/organizations/*.jsonl.gz');
         CREATE OR REPLACE TABLE aws.action_catalog AS (select * from read_json_auto('notebooks/aws_actionsv2.json'))
-
         """
     )
     return
@@ -103,104 +102,6 @@ def _(mo):
             FROM aws.policy_attachments pa
             LEFT JOIN aws.policies p
                 ON p.arn = pa.policy_arn
-        """
-    )
-    return
-
-
-@app.cell(hide_code=True)
-def _(mo):
-    _df = mo.sql(
-        f"""
-         CREATE OR REPLACE TABLE aws.unnested_policies AS
-                WITH policy_statements AS (
-                    SELECT
-                        principal_policies.*,
-                        CAST(statement.key AS INTEGER) AS statement_index,
-                        statement.value AS statement_json
-                    FROM aws.principal_policies,
-                         json_each(
-                             CASE
-                                 WHEN json_type(policy_document, '$.Statement') = 'ARRAY'
-                                     THEN json_extract(policy_document, '$.Statement')
-                                 ELSE json_array(json_extract(policy_document, '$.Statement'))
-                             END
-                         ) AS statement
-                ),
-                statement_actions AS (
-                    SELECT
-                        policy_statements.*,
-                        json_extract_string(action.value, '$') AS action
-                    FROM policy_statements,
-                         json_each(
-                             CASE
-                                 WHEN json_type(statement_json, '$.Action') = 'ARRAY'
-                                     THEN json_extract(statement_json, '$.Action')
-                                 ELSE json_array(json_extract(statement_json, '$.Action'))
-                             END
-                         ) AS action
-                ),
-                statement_not_actions AS (
-                    SELECT
-                        statement_actions.*,
-                        json_extract_string(not_action.value, '$') AS not_action
-                    FROM statement_actions,
-                         json_each(
-                             CASE
-                                 WHEN json_type(statement_json, '$.NotAction') = 'ARRAY'
-                                     THEN json_extract(statement_json, '$.NotAction')
-                                 ELSE json_array(json_extract(statement_json, '$.NotAction'))
-                             END
-                         ) AS not_action
-                ),
-                statement_resources AS (
-                    SELECT
-                        statement_not_actions.*,
-                        json_extract_string(resource.value, '$') AS resource
-                    FROM statement_not_actions,
-                         json_each(
-                             CASE
-                                 WHEN json_type(statement_json, '$.Resource') = 'ARRAY'
-                                     THEN json_extract(statement_json, '$.Resource')
-                                 ELSE json_array(json_extract(statement_json, '$.Resource'))
-                             END
-                         ) AS resource
-                ),
-                statement_not_resources AS (
-                    SELECT
-                        statement_resources.*,
-                        json_extract_string(not_resource.value, '$') AS not_resource
-                    FROM statement_resources,
-                         json_each(
-                             CASE
-                                 WHEN json_type(statement_json, '$.NotResource') = 'ARRAY'
-                                     THEN json_extract(statement_json, '$.NotResource')
-                                 ELSE json_array(json_extract(statement_json, '$.NotResource'))
-                             END
-                         ) AS not_resource
-                )
-                SELECT
-                    policy_source,
-                    principal_type,
-                    principal_name,
-                    principal_arn,
-                    policy_name,
-                    policy_arn,
-                    statement_index,
-                    policy_source || ':' || principal_type || ':' || principal_arn || ':' ||
-                        COALESCE(policy_arn, policy_name) || ':' || statement_index AS statement_id,
-                    account_id,
-                    statement_json->>'$.Effect' AS effect,
-                    statement_json->>'$.Condition' AS condition,
-                    action,
-                    not_action,
-                    string_split(action, ':')[1] as action_service,
-                    string_split(resource, ':')[3] AS resource_service,
-                    string_split(action, ':')[2] as action_permission,
-                    resource,
-                    not_resource,
-                    statement_json
-                FROM statement_not_resources;
         """
     )
     return
