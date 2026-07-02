@@ -546,6 +546,7 @@ def _(mo, principal_sel):
         f"""
         SELECT
             principal_name,
+            principal_arn,
             effect,
             policy_action,
             resource_arn,
@@ -619,7 +620,8 @@ def _(mo):
 def _(mo):
     _df = mo.sql(
         f"""
-        CREATE OR REPLACE TABLE aws.principal_permission_lookup AS SELECT
+        CREATE OR REPLACE TABLE aws.principal_permission_lookup AS
+        SELECT
             list_sort(
                 list_distinct(
                     flatten(
@@ -636,6 +638,7 @@ def _(mo):
                         list(permissions) FILTER(
                             WHERE
                                 effect = 'Deny'
+                                and condition IS NULL
                         )
                     )
                 )
@@ -668,13 +671,17 @@ def _(mo):
                         )
                     ) AS effective_permissions,
                     resource_arn,
-                    principal_arn
+                    principal_arn,
+                    allowed_permissions,
+                    denied_permissions,
                 FROM
                     aws.principal_permission_lookup
             )
         SELECT
             effective_permissions,
             resource_arn,
+            allowed_permissions,
+            denied_permissions,
             principal_arn
         FROM
             permission_effects
@@ -689,7 +696,12 @@ def _(mo):
 def _(mo):
     _df = mo.sql(
         f"""
-        select * from aws.effective_principal_permission_lookup
+        SELECT
+            effective_permissions,
+            principal_arn,
+            resource_arn,
+        FROM aws.effective_principal_permission_lookup
+        WHERE principal_arn LIKE '%Tines_Automation%' and resource_arn like '%s3%';
         """
     )
     return
