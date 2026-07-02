@@ -615,6 +615,86 @@ def _(mo):
     return
 
 
+@app.cell(hide_code=True)
+def _(mo):
+    _df = mo.sql(
+        f"""
+        CREATE OR REPLACE TABLE aws.principal_permission_lookup AS SELECT
+            list_sort(
+                list_distinct(
+                    flatten(
+                        list(permissions) FILTER(
+                            WHERE
+                                effect = 'Allow'
+                        )
+                    )
+                )
+            ) AS allowed_permissions,
+            list_sort(
+                list_distinct(
+                    flatten(
+                        list(permissions) FILTER(
+                            WHERE
+                                effect = 'Deny'
+                        )
+                    )
+                )
+            ) AS denied_permissions,
+            resource_arn,
+            principal_arn
+        FROM
+            aws.principal_permission_sets
+        GROUP BY
+            resource_arn,
+            principal_arn;
+        """
+    )
+    return
+
+
+@app.cell(hide_code=True)
+def _(mo):
+    _df = mo.sql(
+        f"""
+        CREATE OR REPLACE TABLE aws.effective_principal_permission_lookup AS
+        WITH
+            permission_effects AS (
+                SELECT
+                    list_filter(
+                        COALESCE(allowed_permissions, []::VARCHAR[]),
+                        permission -> NOT list_contains(
+                            COALESCE(denied_permissions, []::VARCHAR[]),
+                            permission
+                        )
+                    ) AS effective_permissions,
+                    resource_arn,
+                    principal_arn
+                FROM
+                    aws.principal_permission_lookup
+            )
+        SELECT
+            effective_permissions,
+            resource_arn,
+            principal_arn
+        FROM
+            permission_effects
+        WHERE
+            array_length(effective_permissions) > 0;
+        """
+    )
+    return
+
+
+@app.cell(hide_code=True)
+def _(mo):
+    _df = mo.sql(
+        f"""
+        select * from aws.effective_principal_permission_lookup
+        """
+    )
+    return
+
+
 @app.cell
 def _():
     return
