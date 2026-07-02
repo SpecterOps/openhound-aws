@@ -10,7 +10,7 @@
 
 import marimo
 
-__generated_with = "0.23.11"
+__generated_with = "0.23.13"
 app = marimo.App(width="medium")
 
 
@@ -126,7 +126,6 @@ def _(mo):
             	-- unnest all policy statements
                 SELECT
                     principal_policies.*,
-                    CAST(statement.key AS INTEGER) AS statement_index,
                     statement.value AS statement_json
                 FROM aws.principal_policies,
                      json_each(
@@ -200,9 +199,6 @@ def _(mo):
                 principal_arn,
                 policy_name,
                 policy_arn,
-                statement_index,
-                policy_source || ':' || principal_type || ':' || principal_arn || ':' ||
-                    COALESCE(policy_arn, policy_name) || ':' || statement_index AS statement_id,
                 account_id,
                 statement_json->>'$.Effect' AS effect,
                 statement_json->>'$.Condition' AS condition,
@@ -212,9 +208,86 @@ def _(mo):
                 string_split(resource, ':')[3] AS resource_service,
                 string_split(action, ':')[2] as action_permission,
                 resource,
-                not_resource,
-                statement_json
+                not_resource
             FROM statement_not_resources;
+        """
+    )
+    return
+
+
+@app.cell
+def _(mo):
+    _df = mo.sql(
+        f"""
+        SELECT * FROM aws.unnested_policies;
+        """
+    )
+    return
+
+
+@app.cell(hide_code=True)
+def _(mo):
+    mo.md(r"""
+    ## Create table with all resources
+    Creates a table containing all resources discovered via AWS' resource API (v2) + all IAM roles, users, groups and policies
+    """)
+    return
+
+
+@app.cell(hide_code=True)
+def _(mo):
+    _df = mo.sql(
+        f"""
+        CREATE OR REPLACE TABLE aws.resources_with_identities AS
+        SELECT
+            arn,
+            owning_account_id as account_id,
+            region,
+            resource_type,
+            service
+        FROM aws.resources
+        UNION ALL
+        SELECT
+            arn,
+            account_id,
+            'global' AS region,
+            'iam:group' AS resource_type,
+            'iam' AS service
+        FROM aws.groups
+        UNION ALL
+        SELECT
+            arn,
+            account_id,
+            'global' AS region,
+            'iam:user' AS resource_type,
+            'iam' AS service
+        FROM aws.users
+        UNION ALL
+        SELECT
+            arn,
+            account_id,
+            'global' AS region,
+            'iam:role' AS resource_type,
+            'iam' AS service
+        FROM aws.roles
+        UNION ALL
+        SELECT
+            arn,
+            account_id,
+            'global' AS region,
+            'iam:policy' AS resource_type,
+            'iam' AS service
+        FROM aws.policies
+        """
+    )
+    return
+
+
+@app.cell(hide_code=True)
+def _(mo):
+    _df = mo.sql(
+        f"""
+        select * from aws.resources_with_identities;
         """
     )
     return
