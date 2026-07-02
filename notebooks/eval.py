@@ -510,12 +510,12 @@ def _(mo):
 def _(available_principals, mo):
     principal_sel = mo.ui.dropdown.from_series(available_principals["principal_name"])
     # resource_type_sel = mo.ui.dropdown.from_series(available_resource_types["resource_type"])
-    # effect_filter = mo.ui.dropdown(
-    #     options=["All", "Allow", "Deny"],
-    #     value="All",
-    #     label="Effect",
-    # )
-    mo.hstack([principal_sel])
+    effect_filter = mo.ui.dropdown(
+        options=["Allow", "Deny"],
+        value="Allow",
+        label="Effect",
+    )
+    mo.hstack([principal_sel, effect_filter])
     return (principal_sel,)
 
 
@@ -525,14 +525,12 @@ def _(mo, principal_sel):
         f"""
         SELECT
             principal_name,
-            principal_type,
             effect,
             policy_action,
             resource_arn,
             resource_type,
-            resource_service,
-            condition
-        FROM aws.principal_permissions
+            condition,
+        FROM aws.principal_permissions pp
         WHERE principal_name = '{principal_sel.value}'
         ORDER BY resource_service, resource_arn, policy_action
         LIMIT 500;
