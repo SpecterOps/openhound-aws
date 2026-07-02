@@ -121,7 +121,110 @@ def _(mo):
 def _(mo):
     _df = mo.sql(
         f"""
+        CREATE OR REPLACE TABLE aws.policy_statements AS
+            WITH policy_statements AS (
+            	-- unnest all policy statements
+                SELECT
+                    principal_policies.*,
+                    statement.value AS statement_json
+                FROM aws.principal_policies,
+                     json_each(
+                         CASE
+                             WHEN json_type(policy_document, '$.Statement') = 'ARRAY'
+                                 THEN json_extract(policy_document, '$.Statement')
+                             ELSE json_array(json_extract(policy_document, '$.Statement'))
+                         END
+                     ) AS statement
+            )
+            SELECT policy_source,
+                principal_type,
+                principal_name,
+                principal_arn,
+                policy_name,
+                policy_arn,
+                account_id,
+                statement_json,
+                statement_json->>'$.Effect' AS effect,
+                statement_json->>'$.Condition' AS condition
+            FROM policy_statements;
+        """
+    )
+    return
+
+
+@app.cell(hide_code=True)
+def _(mo):
+    _df = mo.sql(
+        f"""
+        select * from aws.policy_statements
+        """
+    )
+    return
+
+
+@app.cell
+def _(mo):
+    _df = mo.sql(
+        f"""
         CREATE OR REPLACE TABLE aws.unnested_policies AS
+            WITH statement_actions AS (
+                -- unnest actions from supported Action/Resource statements only
+                SELECT
+                    policy_statements.*,
+                    json_extract_string(action.value, '$') AS action
+                FROM aws.policy_statements,
+                     json_each(
+                         CASE
+                             WHEN json_type(statement_json, '$.Action') = 'ARRAY'
+                                 THEN json_extract(statement_json, '$.Action')
+                             WHEN json_extract(statement_json, '$.Action') IS NOT NULL
+                                 THEN json_array(json_extract(statement_json, '$.Action'))
+                             ELSE CAST('[]' AS JSON)
+                         END
+                     ) AS action
+            ),
+            statement_resources AS (
+                -- unnest resources from supported Action/Resource statements only
+                SELECT
+                    statement_actions.*,
+                    json_extract_string(resource.value, '$') AS resource
+                FROM statement_actions,
+                     json_each(
+                         CASE
+                             WHEN json_type(statement_json, '$.Resource') = 'ARRAY'
+                                 THEN json_extract(statement_json, '$.Resource')
+                             WHEN json_extract(statement_json, '$.Resource') IS NOT NULL
+                                 THEN json_array(json_extract(statement_json, '$.Resource'))
+                             ELSE CAST('[]' AS JSON)
+                         END
+                     ) AS resource
+            )
+            SELECT
+                policy_source,
+                principal_type,
+                principal_name,
+                principal_arn,
+                policy_name,
+                policy_arn,
+                account_id,
+                effect,
+                condition,
+                action,
+                string_split(action, ':')[1] AS action_service,
+                string_split(action, ':')[2] AS action_permission,
+                resource,
+                string_split(resource, ':')[3] AS resource_service
+            FROM statement_resources;
+        """
+    )
+    return
+
+
+@app.cell(disabled=True, hide_code=True)
+def _(mo):
+    _df = mo.sql(
+        f"""
+        CREATE OR REPLACE TABLE aws.unnested_policies_old AS
             WITH policy_statements AS (
             	-- unnest all policy statements
                 SELECT
@@ -288,6 +391,151 @@ def _(mo):
     _df = mo.sql(
         f"""
         select * from aws.resources_with_identities;
+        """
+    )
+    return
+
+
+@app.cell(hide_code=True)
+def _(mo):
+    _df = mo.sql(
+        f"""
+        -- SELECT * FROM aws.unnested_policies WHERE not_action is null;
+        """
+    )
+    return
+
+
+@app.cell(hide_code=True)
+def _(mo):
+    mo.md(r"""
+    ## IAM Permission Matching
+
+    For each principal (IAM user/role/group) and each policy statement, determine which AWS resources
+    the principal has access to (does not include NotAction or NotResource yet)
+
+    1. **Service match** — the policy action's service prefix must match the resource's service (or action is `*`)
+    2. **Resource ARN pattern match** — the policy's resource pattern must match the resource ARN using
+       glob synta
+
+    Output is a `principal_permissions` table with one row per (principal, policy, resource, action)
+    """)
+    return
+
+
+@app.cell
+def _(mo):
+    _df = mo.sql(
+        f"""
+        CREATE OR REPLACE TABLE aws.principal_permissions AS
+        SELECT
+            up.principal_type,
+            up.principal_name,
+            up.principal_arn,
+            up.effect,
+            up.action AS policy_action,
+            up.action_service,
+            up.action_permission,
+            up.resource AS policy_resource_pattern,
+            up.condition,
+            r.arn AS resource_arn,
+            r.account_id AS resource_account_id,
+            r.region AS resource_region,
+            r.resource_type,
+            r.service AS resource_service
+        FROM aws.unnested_policies up
+        JOIN aws.resources_with_identities r
+            ON (up.action = '*' OR lower(up.action_service) = lower(r.service))
+            AND (up.resource = '*' OR r.arn GLOB up.resource)
+        WHERE up.action IS NOT NULL
+          AND up.resource IS NOT NULL
+        ORDER BY up.principal_name, r.service, r.arn;
+        """
+    )
+    return
+
+
+@app.cell(hide_code=True)
+def _(mo):
+    _df = mo.sql(
+        f"""
+        select * from aws.principal_permissions;
+        """
+    )
+    return
+
+
+@app.cell(hide_code=True)
+def _(mo):
+    mo.md(r"""
+    **Note**: This only handles `Action` + `Resource` statements (the common case). `NotAction` / `NotResource`
+    require inverse matching and will be added later.
+    """)
+    return
+
+
+@app.cell
+def _(mo):
+    mo.md(r"""
+    ### Explore Permissions
+
+    Select a principal and resource type to see the effective permissions:
+    """)
+    return
+
+
+@app.cell(hide_code=True)
+def _(mo):
+    available_principals = mo.sql(
+        f"""
+        SELECT DISTINCT principal_name FROM aws.principal_permissions ORDER BY principal_name;
+        """,
+        output=False
+    )
+    return (available_principals,)
+
+
+@app.cell(hide_code=True)
+def _(mo):
+    available_resource_types = mo.sql(
+        f"""
+        SELECT DISTINCT resource_type FROM aws.principal_permissions ORDER BY resource_type;
+        """,
+        output=False
+    )
+    return
+
+
+@app.cell
+def _(available_principals, mo):
+    principal_sel = mo.ui.dropdown.from_series(available_principals["principal_name"])
+    # resource_type_sel = mo.ui.dropdown.from_series(available_resource_types["resource_type"])
+    # effect_filter = mo.ui.dropdown(
+    #     options=["All", "Allow", "Deny"],
+    #     value="All",
+    #     label="Effect",
+    # )
+    mo.hstack([principal_sel])
+    return (principal_sel,)
+
+
+@app.cell
+def _(mo, principal_sel):
+    _df = mo.sql(
+        f"""
+        SELECT
+            principal_name,
+            principal_type,
+            effect,
+            policy_action,
+            resource_arn,
+            resource_type,
+            resource_service,
+            condition
+        FROM aws.principal_permissions
+        WHERE principal_name = '{principal_sel.value}'
+        ORDER BY resource_service, resource_arn, policy_action
+        LIMIT 500;
         """
     )
     return
