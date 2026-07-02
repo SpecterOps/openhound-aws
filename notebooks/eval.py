@@ -44,6 +44,11 @@ def _(mo):
 
 
 @app.cell
+def _():
+    return
+
+
+@app.cell
 def _(mo):
     _df = mo.sql(
         f"""
@@ -52,11 +57,21 @@ def _(mo):
         CREATE OR REPLACE TABLE aws.groups AS SELECT * FROM read_json_auto('/tmp/output/raw/aws/groups/*.jsonl.gz');
         CREATE OR REPLACE TABLE aws.roles AS SELECT * FROM read_json_auto('/tmp/output/raw/aws/roles/*.jsonl.gz');
         CREATE OR REPLACE TABLE aws.policies AS SELECT * FROM read_json_auto('/tmp/output/raw/aws/policies/*.jsonl.gz');
-        CREATE OR REPLACE TABLE aws.inline_policies AS SELECT * FROM read_json_auto('/tmp/output/raw/aws/inline_policies/*.jsonl.gz');
+        CREATE OR REPLACE TABLE aws.inline_policies AS SELECT * FROM read_json_auto('/tmp/output/raw/aws/inline_policies/*.jsonl');
         CREATE OR REPLACE TABLE aws.policy_attachments AS SELECT * FROM read_json_auto('/tmp/output/raw/aws/policy_attachments/*.jsonl.gz');
         CREATE OR REPLACE TABLE aws.user_group_memberships AS SELECT * FROM read_json_auto('/tmp/output/raw/aws/user_group_memberships/*.jsonl.gz');
         -- CREATE OR REPLACE TABLE organizations AS SELECT * FROM read_json_auto('/tmp/output/raw/aws/organizations/*.jsonl.gz');
         CREATE OR REPLACE TABLE aws.action_catalog AS (select * from read_json_auto('notebooks/aws_actionsv2.json'))
+        """
+    )
+    return
+
+
+@app.cell
+def _(mo):
+    _df = mo.sql(
+        f"""
+        select * from aws.inline_policies;
         """
     )
     return
@@ -77,31 +92,30 @@ def _(mo):
     _df = mo.sql(
         f"""
         CREATE OR REPLACE TABLE aws.principal_policies AS
-            SELECT
-                'inline' AS policy_source,
-                entity_type AS principal_type,
-                entity_name AS principal_name,
-                entity_arn AS principal_arn,
-                policy_name,
-                NULL AS policy_arn,
-                account_id,
-                policy_document
-            FROM aws.inline_policies
-
-            UNION ALL
-
-            SELECT
-                'managed' AS policy_source,
-                pa.entity_type AS principal_type,
-                pa.entity_name AS principal_name,
-                pa.entity_arn AS principal_arn,
-                COALESCE(p.policy_name, pa.policy_name) AS policy_name,
-                pa.policy_arn,
-                pa.account_id,
-                p.policy_document
-            FROM aws.policy_attachments pa
-            LEFT JOIN aws.policies p
-                ON p.arn = pa.policy_arn
+        SELECT
+            'inline' AS policy_source,
+            ip.entity_type AS principal_type,
+            ip.entity_name AS principal_name,
+            ip.entity_arn AS principal_arn,
+            ip.policy_name,
+            NULL AS policy_arn,
+            ip.account_id,
+            to_json(ip.policy_document) as policy_document
+        FROM
+            aws.inline_policies ip
+        UNION ALL
+        SELECT
+            'managed' AS policy_source,
+            pa.entity_type AS principal_type,
+            pa.entity_name AS principal_name,
+            pa.entity_arn AS principal_arn,
+            COALESCE(p.policy_name, pa.policy_name) AS policy_name,
+            pa.policy_arn,
+            pa.account_id,
+            to_json(p.policy_document) as policy_document
+        FROM
+            aws.policy_attachments pa
+            LEFT JOIN aws.policies p ON p.arn = pa.policy_arn
         """
     )
     return
@@ -117,49 +131,51 @@ def _(mo):
     return
 
 
-@app.cell(hide_code=True)
-def _(mo):
-    _df = mo.sql(
-        f"""
-        CREATE OR REPLACE TABLE aws.policy_statements AS
-            WITH policy_statements AS (
-            	-- unnest all policy statements
-                SELECT
-                    principal_policies.*,
-                    statement.value AS statement_json
-                FROM aws.principal_policies,
-                     json_each(
-                         CASE
-                             WHEN json_type(policy_document, '$.Statement') = 'ARRAY'
-                                 THEN json_extract(policy_document, '$.Statement')
-                             ELSE json_array(json_extract(policy_document, '$.Statement'))
-                         END
-                     ) AS statement
-            )
-            SELECT policy_source,
-                principal_type,
-                principal_name,
-                principal_arn,
-                policy_name,
-                policy_arn,
-                account_id,
-                statement_json,
-                statement_json->>'$.Effect' AS effect,
-                statement_json->>'$.Condition' AS condition
-            FROM policy_statements;
-        """
-    )
-    return
+app._unparsable_cell(
+    r"""
+    CREATE OR REPLACE TABLE aws.policy_statements AS
+    WITH
+        policy_statements AS (
+            -- unnest all policy statements
+            SELECT
+                principal_policies.*,
+                statement.value AS statement_json
+            FROM
+                aws.principal_policies,
+                json_each (
+                    CASE
+                        WHEN json_type(policy_document, '$.Statement') = 'ARRAY' THEN json_extract(policy_document, '$.Statement')
+                        ELSE json_array(json_extract(policy_document, '$.Statement'))
+                    END
+                ) AS statement
+        )
+    SELECT
+        policy_source,
+        principal_type,
+        principal_name,
+        principal_arn,
+        policy_name,
+        policy_arn,
+        account_id,
+        statement_json,
+        statement_json ->> '$.Effect' AS effect,
+        statement_json ->> '$.Condition' AS condition
+    FROM
+        policy_statements;
+    """,
+    column=None, disabled=False, hide_code=True, name="_"
+)
 
 
-@app.cell(hide_code=True)
-def _(mo):
-    _df = mo.sql(
-        f"""
-        select * from aws.policy_statements
-        """
-    )
-    return
+app._unparsable_cell(
+    r"""
+    select
+        *
+    from
+        aws.policy_statements;
+    """,
+    name="_"
+)
 
 
 @app.cell
@@ -167,54 +183,54 @@ def _(mo):
     _df = mo.sql(
         f"""
         CREATE OR REPLACE TABLE aws.unnested_policies AS
-            WITH statement_actions AS (
+        WITH
+            statement_actions AS (
                 -- unnest actions from supported Action/Resource statements only
                 SELECT
                     policy_statements.*,
                     json_extract_string(action.value, '$') AS action
-                FROM aws.policy_statements,
-                     json_each(
-                         CASE
-                             WHEN json_type(statement_json, '$.Action') = 'ARRAY'
-                                 THEN json_extract(statement_json, '$.Action')
-                             WHEN json_extract(statement_json, '$.Action') IS NOT NULL
-                                 THEN json_array(json_extract(statement_json, '$.Action'))
-                             ELSE CAST('[]' AS JSON)
-                         END
-                     ) AS action
+                FROM
+                    aws.policy_statements,
+                    json_each (
+                        CASE
+                            WHEN json_type(statement_json, '$.Action') = 'ARRAY' THEN json_extract(statement_json, '$.Action')
+                            WHEN json_extract(statement_json, '$.Action') IS NOT NULL THEN json_array(json_extract(statement_json, '$.Action'))
+                            ELSE CAST('[]' AS JSON)
+                        END
+                    ) AS action
             ),
             statement_resources AS (
                 -- unnest resources from supported Action/Resource statements only
                 SELECT
                     statement_actions.*,
                     json_extract_string(resource.value, '$') AS resource
-                FROM statement_actions,
-                     json_each(
-                         CASE
-                             WHEN json_type(statement_json, '$.Resource') = 'ARRAY'
-                                 THEN json_extract(statement_json, '$.Resource')
-                             WHEN json_extract(statement_json, '$.Resource') IS NOT NULL
-                                 THEN json_array(json_extract(statement_json, '$.Resource'))
-                             ELSE CAST('[]' AS JSON)
-                         END
-                     ) AS resource
+                FROM
+                    statement_actions,
+                    json_each (
+                        CASE
+                            WHEN json_type(statement_json, '$.Resource') = 'ARRAY' THEN json_extract(statement_json, '$.Resource')
+                            WHEN json_extract(statement_json, '$.Resource') IS NOT NULL THEN json_array(json_extract(statement_json, '$.Resource'))
+                            ELSE CAST('[]' AS JSON)
+                        END
+                    ) AS resource
             )
-            SELECT
-                policy_source,
-                principal_type,
-                principal_name,
-                principal_arn,
-                policy_name,
-                policy_arn,
-                account_id,
-                effect,
-                condition,
-                action,
-                string_split(action, ':')[1] AS action_service,
-                string_split(action, ':')[2] AS action_permission,
-                resource,
-                string_split(resource, ':')[3] AS resource_service
-            FROM statement_resources;
+        SELECT
+            policy_source,
+            principal_type,
+            principal_name,
+            principal_arn,
+            policy_name,
+            policy_arn,
+            account_id,
+            effect,
+            condition,
+            action,
+            string_split(action, ':') [1] AS action_service,
+            string_split(action, ':') [2] AS action_permission,
+            resource,
+            string_split(resource, ':') [3] AS resource_service
+        FROM
+            statement_resources;
         """
     )
     return
@@ -318,16 +334,6 @@ def _(mo):
     return
 
 
-@app.cell
-def _(mo):
-    _df = mo.sql(
-        f"""
-        SELECT * FROM aws.unnested_policies;
-        """
-    )
-    return
-
-
 @app.cell(hide_code=True)
 def _(mo):
     mo.md(r"""
@@ -348,7 +354,8 @@ def _(mo):
             region,
             resource_type,
             service
-        FROM aws.resources
+        FROM
+            aws.resources
         UNION ALL
         SELECT
             arn,
@@ -356,7 +363,8 @@ def _(mo):
             'global' AS region,
             'iam:group' AS resource_type,
             'iam' AS service
-        FROM aws.groups
+        FROM
+            aws.groups
         UNION ALL
         SELECT
             arn,
@@ -364,7 +372,8 @@ def _(mo):
             'global' AS region,
             'iam:user' AS resource_type,
             'iam' AS service
-        FROM aws.users
+        FROM
+            aws.users
         UNION ALL
         SELECT
             arn,
@@ -372,7 +381,8 @@ def _(mo):
             'global' AS region,
             'iam:role' AS resource_type,
             'iam' AS service
-        FROM aws.roles
+        FROM
+            aws.roles
         UNION ALL
         SELECT
             arn,
@@ -380,7 +390,8 @@ def _(mo):
             'global' AS region,
             'iam:policy' AS resource_type,
             'iam' AS service
-        FROM aws.policies
+        FROM
+            aws.policies
         """
     )
     return
@@ -390,7 +401,7 @@ def _(mo):
 def _(mo):
     _df = mo.sql(
         f"""
-        select * from aws.resources_with_identities;
+        SELECT * FROM aws.resources_with_identities;
         """
     )
     return
@@ -443,13 +454,23 @@ def _(mo):
             r.region AS resource_region,
             r.resource_type,
             r.service AS resource_service
-        FROM aws.unnested_policies up
-        JOIN aws.resources_with_identities r
-            ON (up.action = '*' OR lower(up.action_service) = lower(r.service))
-            AND (up.resource = '*' OR r.arn GLOB up.resource)
-        WHERE up.action IS NOT NULL
-          AND up.resource IS NOT NULL
-        ORDER BY up.principal_name, r.service, r.arn;
+        FROM
+            aws.unnested_policies up
+            JOIN aws.resources_with_identities r ON (
+                up.action = '*'
+                OR lower(up.action_service) = lower(r.service)
+            )
+            AND (
+                up.resource = '*'
+                OR r.arn GLOB up.resource
+            )
+        WHERE
+            up.action IS NOT NULL
+            AND up.resource IS NOT NULL
+        ORDER BY
+            up.principal_name,
+            r.service,
+            r.arn;
         """
     )
     return
@@ -459,7 +480,7 @@ def _(mo):
 def _(mo):
     _df = mo.sql(
         f"""
-        select * from aws.principal_permissions;
+        SELECT * FROM aws.principal_permissions where principal_name = 'Tines_Automation' and resource_service = 's3';
         """
     )
     return
@@ -529,11 +550,66 @@ def _(mo, principal_sel):
             policy_action,
             resource_arn,
             resource_type,
+            resource_service,
             condition,
         FROM aws.principal_permissions pp
-        WHERE principal_name = '{principal_sel.value}'
+        WHERE principal_name = '{principal_sel.value}' and resource_service = 's3'
         ORDER BY resource_service, resource_arn, policy_action
         LIMIT 500;
+        """
+    )
+    return
+
+
+@app.cell(hide_code=True)
+def _(mo):
+    _df = mo.sql(
+        f"""
+        CREATE OR REPLACE TABLE aws.principal_permission_sets AS
+        SELECT
+            pp.principal_type,
+            pp.principal_name,
+            pp.principal_arn,
+            pp.effect,
+            pp.policy_action,
+            pp.action_service,
+            pp.action_permission,
+            pp.policy_resource_pattern,
+            pp.condition,
+            pp.resource_arn,
+            pp.resource_account_id,
+            pp.resource_region,
+            pp.resource_type,
+            pp.resource_service,
+            ARRAY(
+                SELECT DISTINCT
+                    ac.alias
+                FROM
+                    aws.action_catalog ac
+                WHERE
+                    lower(ac.service) = lower(pp.resource_service)
+                    AND (
+                        pp.policy_action = '*'
+                        OR lower(ac.alias) GLOB lower(pp.policy_action)
+                    )
+                ORDER BY
+                    ac.alias
+            ) AS permissions
+        FROM
+            aws.principal_permissions pp
+        WHERE
+            pp.policy_action IS NOT NULL
+            AND pp.resource_arn IS NOT NULL
+        """
+    )
+    return
+
+
+@app.cell
+def _(mo):
+    _df = mo.sql(
+        f"""
+        select * from aws.principal_permission_sets
         """
     )
     return
