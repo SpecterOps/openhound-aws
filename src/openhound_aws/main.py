@@ -43,6 +43,12 @@ def preproc(ctx: PreProcContext):
         "user_group_memberships": "user_group_memberships",
         "organizations": "organizations",
         "permission_boundaries": "permission_boundaries",
+        "s3_bucket_policies": "s3_bucket_policies",
+        # "s3_bucket_tags": "s3_bucket_tags",
+        # "s3_objects": "s3_objects",
+        # "kms_key_policies": "kms_key_policies",
+        # "kms_key_tags": "kms_key_tags",
+        "lambda_functions": "lambda_functions",
     }
     return resources
 
