@@ -17,6 +17,8 @@ from openhound_aws.kinds import edges as ek
 from openhound_aws.kinds import nodes as nk
 from openhound_aws.main import app
 
+from .iam import PermissionsBoundary
+
 
 @dataclass
 class UserProperties(NodeProperties):
@@ -44,18 +46,15 @@ class UserProperties(NodeProperties):
     ],
 )
 class User(BaseAsset):
-    model_config = ConfigDict(extra="allow", populate_by_name=True)
+    model_config = ConfigDict(populate_by_name=True)
 
     user_name: str = Field(alias="UserName")
     user_id: str = Field(alias="UserId")
     arn: str = Field(alias="Arn")
     path: str = Field(alias="Path")
     create_date: datetime = Field(alias="CreateDate")
-    password_last_used: Optional[datetime] = Field(
-        alias="PasswordLastUsed", default=None
-    )
-    permissions_boundary: dict | None = Field(alias="PermissionsBoundary", default=None)
-    account_id: Optional[str] = Field(alias="AccountId", default=None)
+    password_last_used: datetime | None = Field(alias="PasswordLastUsed", default=None)
+    account_id: str | None = Field(alias="AccountId", default=None)
 
     @property
     def as_node(self) -> AWSNode:

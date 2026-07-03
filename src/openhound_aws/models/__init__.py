@@ -13,6 +13,7 @@ from .kms import KMSKey, KMSKeyGrant, KMSKeyPolicy, KMSKeyRotationStatus, KMSKey
 from .lambda_function import LambdaFunction
 from .membership import UserGroupMembership
 from .organizations import Organization
+from .permissionboundary import PrincipalPermissionsBoundary
 from .pod_identity import EKSPodIdentity
 from .policy import Policy
 from .policy_attachments import PolicyAttachment
@@ -43,6 +44,7 @@ __all__ = [
     "Role",
     "User",
     "AADPolicy",
+    "PrincipalPermissionsBoundary",
     "Policy",
     "PolicyAttachment",
     "AWSRegion",

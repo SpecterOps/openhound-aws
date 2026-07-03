@@ -29,6 +29,7 @@ from .models import (
     Organization,
     Policy,
     PolicyAttachment,
+    PrincipalPermissionsBoundary,
     Resource,
     Role,
     S3AccountPublicAccessBlock,
@@ -105,22 +106,23 @@ def gaad(ctx: SourceContext):
         yield _with_account(page, ctx)
 
 
-@app.transformer(name="users", parallelized=True, columns=User, primary_key="UserId")
+@app.transformer(name="users", parallelized=True, columns=User)
 def users(gaad_row: AccountAuthorizationDetails, ctx: SourceContext):
     """DLT transformer, emits IAM users from GAAD."""
 
     for user in gaad_row.user_detail_list:
+        # print(user.model_dump())
         yield _with_account(user.model_dump(by_alias=True), ctx)
 
 
-@app.transformer(name="groups", parallelized=True, columns=Group, primary_key="GroupId")
+@app.transformer(name="groups", parallelized=True, columns=Group)
 def groups(gaad_row: AccountAuthorizationDetails, ctx: SourceContext):
     """DLT transformer, emits IAM groups from GAAD."""
     for group in gaad_row.group_detail_list:
         yield _with_account(group.model_dump(by_alias=True), ctx)
 
 
-@app.transformer(name="roles", parallelized=True, columns=Role, primary_key="RoleId")
+@app.transformer(name="roles", parallelized=True, columns=Role)
 def roles(gaad_row: AccountAuthorizationDetails, ctx: SourceContext):
     """DLT transformer, emits IAM roles from GAAD."""
     for role in gaad_row.role_detail_list:
@@ -174,6 +176,34 @@ def inline_policies(gaad_row: AccountAuthorizationDetails, ctx: SourceContext):
                 "EntityArn": role.arn,
                 "PolicyName": policy.policy_name,
                 "PolicyDocument": policy.policy_document,
+                "AccountId": ctx.account_id,
+            }
+
+
+@app.transformer(
+    name="permission_boundaries",
+    columns=PrincipalPermissionsBoundary,
+)
+def permission_boundaries(gaad_row: AccountAuthorizationDetails, ctx: SourceContext):
+    for user in gaad_row.user_detail_list:
+        if user.permissions_boundary is not None:
+            yield {
+                "PrincipalType": "User",
+                "PrincipalName": user.user_name,
+                "PrincipalArn": user.arn,
+                "BoundaryPolicyArn": user.permissions_boundary.permissions_boundary_arn,
+                "BoundaryPolicyType": user.permissions_boundary.permissions_boundary_type,
+                "AccountId": ctx.account_id,
+            }
+
+    for role in gaad_row.role_detail_list:
+        if role.permissions_boundary is not None:
+            yield {
+                "PrincipalType": "Role",
+                "PrincipalName": role.role_name,
+                "PrincipalArn": role.arn,
+                "BoundaryPolicyArn": role.permissions_boundary.permissions_boundary_arn,
+                "BoundaryPolicyType": role.permissions_boundary.permissions_boundary_type,
                 "AccountId": ctx.account_id,
             }
 
@@ -1221,6 +1251,7 @@ def source(
         gaad_resource | policies(ctx),
         gaad_resource | policy_attachments(ctx),
         gaad_resource | inline_policies(ctx),
+        gaad_resource | permission_boundaries(ctx),
         eks_resource,
         eks_resource | eks_cluster_access_entries(ctx),
         eks_resource | eks_pod_identity_associations(ctx),

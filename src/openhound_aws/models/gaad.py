@@ -59,7 +59,7 @@ class AADUser(BaseModel):
     user_policy_list: list[AADInlinePolicy] = Field(
         alias="UserPolicyList", default_factory=list
     )
-    permissions_boundary: PermissionsBoundary | None = Field(
+    permissions_boundary: PermissionsBoundary = Field(
         alias="PermissionsBoundary",
         default=None,
     )
@@ -82,7 +82,8 @@ class AADGroup(BaseModel):
 
 
 class AADRole(BaseModel):
-    # model_config = ConfigDict(populate_by_name=True)
+    model_config = ConfigDict(populate_by_name=True)
+
     role_name: str = Field(alias="RoleName")
     role_id: str = Field(alias="RoleId")
     arn: str = Field(alias="Arn")

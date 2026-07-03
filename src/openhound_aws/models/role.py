@@ -17,6 +17,8 @@ from openhound_aws.kinds import edges as ek
 from openhound_aws.kinds import nodes as nk
 from openhound_aws.main import app
 
+from .iam import PermissionsBoundary
+
 
 @dataclass
 class RoleProperties(NodeProperties):
@@ -45,7 +47,7 @@ class RoleProperties(NodeProperties):
     ],
 )
 class Role(BaseAsset):
-    model_config = ConfigDict(extra="allow", populate_by_name=True)
+    model_config = ConfigDict(populate_by_name=True)
 
     role_name: str = Field(alias="RoleName")
     role_id: str = Field(alias="RoleId")
@@ -55,7 +57,6 @@ class Role(BaseAsset):
     assume_role_policy_document: Optional[dict] = Field(
         alias="AssumeRolePolicyDocument", default=None
     )
-    permissions_boundary: dict | None = Field(alias="PermissionsBoundary", default=None)
     description: Optional[str] = Field(alias="Description", default=None)
     account_id: Optional[str] = Field(alias="AccountId", default=None)
 
