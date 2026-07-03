@@ -85,19 +85,18 @@ class AWSLookup(LookupManager):
     def effective_principal_permissions(self, arn: str) -> list[tuple]:
         return self._find_all_objects(
             f"""SELECT
-                principal_arn,
                 resource_arn,
-                effective_permissions,
+                effective_permissions
             FROM {self.schema}.effective_principal_permission_lookup
             WHERE principal_arn = ?;""",
             [arn],
         )
 
     @lru_cache
-    def get_resource_type(self, arn: str):
+    def get_resource_type(self, arn: str) -> str | None:
         return self._find_single_object(
             f"""SELECT
-                resource_type,
+                resource_type
             FROM {self.schema}.resources_with_identities
             WHERE arn = ?;""",
             [arn],
