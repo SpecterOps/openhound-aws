@@ -1,8 +1,11 @@
 from collections.abc import Iterator
+from dataclasses import dataclass
 from datetime import datetime
 from typing import Optional
 
+from openhound.core.asset import BaseAsset, EdgeDef, NodeDef
 from pydantic import ConfigDict, Field
+
 from openhound_aws.graph import (
     AWSNode,
     Edge,
@@ -10,11 +13,9 @@ from openhound_aws.graph import (
     account_contains,
     account_node_id,
 )
-from openhound.core.asset import EdgeDef, BaseAsset, NodeDef
 from openhound_aws.kinds import edges as ek
 from openhound_aws.kinds import nodes as nk
 from openhound_aws.main import app
-from dataclasses import dataclass
 
 
 @dataclass
@@ -43,7 +44,6 @@ class UserProperties(NodeProperties):
     ],
 )
 class User(BaseAsset):
-
     model_config = ConfigDict(extra="allow", populate_by_name=True)
 
     user_name: str = Field(alias="UserName")
@@ -54,6 +54,7 @@ class User(BaseAsset):
     password_last_used: Optional[datetime] = Field(
         alias="PasswordLastUsed", default=None
     )
+    permissions_boundary: dict | None = Field(alias="PermissionsBoundary", default=None)
     account_id: Optional[str] = Field(alias="AccountId", default=None)
 
     @property

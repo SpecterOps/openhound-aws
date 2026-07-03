@@ -55,6 +55,7 @@ class Role(BaseAsset):
     assume_role_policy_document: Optional[dict] = Field(
         alias="AssumeRolePolicyDocument", default=None
     )
+    permissions_boundary: dict | None = Field(alias="PermissionsBoundary", default=None)
     description: Optional[str] = Field(alias="Description", default=None)
     account_id: Optional[str] = Field(alias="AccountId", default=None)
 
