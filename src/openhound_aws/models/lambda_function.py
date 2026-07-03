@@ -1,4 +1,3 @@
-import json
 from collections.abc import Iterator
 from dataclasses import dataclass
 from typing import Any
@@ -19,6 +18,7 @@ from openhound_aws.graph import (
 from openhound_aws.kinds import edges as ek
 from openhound_aws.kinds import nodes as nk
 from openhound_aws.main import app
+from openhound_aws.models.iam import ResourcePolicy, ResourcePolicyResponse
 
 
 class LambdaFunctionConfiguration(BaseModel):
@@ -74,7 +74,7 @@ class LambdaFunctionProperties(NodeProperties):
     function_url_auth_type: str | None = None
     kms_key_arn: str | None = None
     layers: list[dict[str, Any]] | None = None
-    resource_policy: dict[str, Any] | str | None = None
+    resource_policy: dict[str, object] | None = None
 
 
 @app.asset(
@@ -114,7 +114,9 @@ class LambdaFunction(BaseAsset):
     region: str = Field(alias="Region")
     record_function_arn: str | None = Field(alias="FunctionArn", default=None)
     function: LambdaFunctionConfiguration = Field(alias="Function")
-    policy_response: dict[str, Any] | None = Field(alias="Policy", default=None)
+    policy_response: ResourcePolicyResponse | None = Field(
+        alias="Policy", default=None
+    )
     function_url_config: dict[str, Any] | None = Field(
         alias="FunctionUrlConfig", default=None
     )
@@ -136,16 +138,10 @@ class LambdaFunction(BaseAsset):
         return None
 
     @property
-    def parsed_resource_policy(self) -> dict[str, Any] | str | None:
+    def parsed_resource_policy(self) -> ResourcePolicy | None:
         if not self.policy_response:
             return None
-        policy = self.policy_response.get("Policy")
-        if isinstance(policy, str):
-            try:
-                return json.loads(policy)
-            except json.JSONDecodeError:
-                return policy
-        return policy
+        return self.policy_response.policy
 
     @property
     def as_node(self) -> AWSNode:
@@ -171,7 +167,11 @@ class LambdaFunction(BaseAsset):
             function_url_auth_type=self.function_url_auth_type,
             kms_key_arn=self.function.kms_key_arn,
             layers=self.function.layers,
-            resource_policy=self.parsed_resource_policy,
+            resource_policy=(
+                self.parsed_resource_policy.model_dump(by_alias=True)
+                if self.parsed_resource_policy
+                else None
+            ),
         )
         return AWSNode(kinds=[nk.LAMBDA_FUNCTION], properties=properties)
 

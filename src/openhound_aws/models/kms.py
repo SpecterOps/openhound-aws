@@ -17,6 +17,7 @@ from openhound_aws.graph import (
 from openhound_aws.kinds import edges as ek
 from openhound_aws.kinds import nodes as nk
 from openhound_aws.main import app
+from openhound_aws.models.iam import ResourcePolicy, ResourcePolicyResponse
 
 
 class KMSKeyMetadata(BaseModel):
@@ -158,7 +159,15 @@ class KMSSupportAsset(BaseAsset):
     description="AWS KMS key policy support asset, collected for future KMS lookup and edge preprocessing.",
 )
 class KMSKeyPolicy(KMSSupportAsset):
-    key_policy: dict[str, Any] | None = Field(alias="KeyPolicy", default=None)
+    key_policy: ResourcePolicyResponse | None = Field(
+        alias="KeyPolicy", default=None
+    )
+
+    @property
+    def resource_policy(self) -> ResourcePolicy | None:
+        if not self.key_policy:
+            return None
+        return self.key_policy.policy
 
 
 @app.asset(
