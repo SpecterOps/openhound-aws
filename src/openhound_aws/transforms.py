@@ -128,9 +128,11 @@ def create_principal_policies(
             ip.entity_arn AS principal_arn,
             ip.policy_name,
             NULL AS policy_arn,
+            ip.entity_arn || '/inline-policy/' || ip.policy_name AS policy_identifier,
             ip.account_id,
             to_json(ip.policy_document) AS policy_document
         FROM {schema}.inline_policies ip
+        WHERE ip.entity_type IN ('User', 'Role')
 
         UNION ALL
 
@@ -142,9 +144,49 @@ def create_principal_policies(
             pa.entity_arn AS principal_arn,
             p.policy_name,
             pa.policy_arn,
+            pa.policy_arn AS policy_identifier,
             pa.account_id,
             to_json(p.policy_document) AS policy_document
         FROM {schema}.policy_attachments pa
+        LEFT JOIN {schema}.policies p
+            ON p.arn = pa.policy_arn
+        WHERE pa.entity_type IN ('User', 'Role')
+
+        UNION ALL
+
+        SELECT
+            'group_inline' AS policy_source,
+            'identity' AS policy_eval_type,
+            'User' AS principal_type,
+            ugm.user_name AS principal_name,
+            ugm.user_arn AS principal_arn,
+            ip.policy_name,
+            NULL AS policy_arn,
+            ugm.group_arn || '/inline-policy/' || ip.policy_name AS policy_identifier,
+            ugm.account_id,
+            to_json(ip.policy_document) AS policy_document
+        FROM {schema}.user_group_memberships ugm
+        JOIN {schema}.inline_policies ip
+            ON ip.entity_type = 'Group'
+           AND ip.entity_arn = ugm.group_arn
+
+        UNION ALL
+
+        SELECT
+            'group_managed' AS policy_source,
+            'identity' AS policy_eval_type,
+            'User' AS principal_type,
+            ugm.user_name AS principal_name,
+            ugm.user_arn AS principal_arn,
+            p.policy_name,
+            pa.policy_arn,
+            ugm.group_arn || '/managed-policy/' || pa.policy_arn AS policy_identifier,
+            ugm.account_id,
+            to_json(p.policy_document) AS policy_document
+        FROM {schema}.user_group_memberships ugm
+        JOIN {schema}.policy_attachments pa
+            ON pa.entity_type = 'Group'
+           AND pa.entity_arn = ugm.group_arn
         LEFT JOIN {schema}.policies p
             ON p.arn = pa.policy_arn
 
@@ -158,6 +200,7 @@ def create_principal_policies(
             pb.principal_arn,
             p.policy_name,
             pb.boundary_policy_arn AS policy_arn,
+            pb.boundary_policy_arn AS policy_identifier,
             pb.account_id,
             to_json(p.policy_document) AS policy_document
         FROM {schema}.permission_boundaries pb
@@ -178,10 +221,11 @@ def create_policy_statements(
             SELECT
                 principal_policies.policy_source || ':' ||
                     principal_policies.principal_arn || ':' ||
-                    COALESCE(principal_policies.policy_arn, principal_policies.policy_name) ||
+                    principal_policies.policy_identifier ||
                     ':' || CAST(statement.key AS VARCHAR) AS statement_id,
                 principal_policies.policy_eval_type,
                 principal_policies.principal_arn,
+                principal_policies.policy_identifier,
                 statement.value AS statement_json
             FROM {schema}.principal_policies,
                  json_each(
@@ -199,6 +243,7 @@ def create_policy_statements(
             statement_id,
             policy_eval_type,
             principal_arn,
+            policy_identifier,
             statement_json,
             statement_json ->> '$.Effect' AS effect,
             CASE
@@ -208,6 +253,76 @@ def create_policy_statements(
                 ELSE NULL
             END AS condition
         FROM policy_statements
+        """
+    )
+
+
+def create_resource_policies(
+    con: duckdb.DuckDBPyConnection, schema: str = "aws"
+) -> None:
+    """Materialize collected resource-based policy documents."""
+    con.execute(
+        f"""
+        CREATE OR REPLACE TABLE {schema}.resource_policies AS
+        SELECT
+            's3' AS resource_service,
+            's3_bucket_policy' AS policy_source,
+            bucket_arn AS resource_arn,
+            account_id AS resource_account_id,
+            region AS resource_region,
+            to_json(policy) AS policy_document
+        FROM {schema}.s3_bucket_policies
+        WHERE policy IS NOT NULL
+
+        UNION ALL
+
+        SELECT
+            'lambda' AS resource_service,
+            'lambda_function_policy' AS policy_source,
+            function_arn AS resource_arn,
+            account_id AS resource_account_id,
+            region AS resource_region,
+            CASE
+                WHEN json_type(policy, '$.Policy') = 'VARCHAR'
+                    THEN CAST(json_extract_string(policy, '$.Policy') AS JSON)
+                WHEN json_type(policy, '$.Policy') IS NOT NULL
+                 AND json_type(policy, '$.Policy') != 'NULL'
+                    THEN json_extract(policy, '$.Policy')
+                ELSE to_json(policy)
+            END AS policy_document
+        FROM {schema}.lambda_functions
+        WHERE policy IS NOT NULL
+        """
+    )
+
+
+def create_resource_policy_statements(
+    con: duckdb.DuckDBPyConnection, schema: str = "aws"
+) -> None:
+    """Create one row per resource-based policy statement."""
+    con.execute(
+        f"""
+        CREATE OR REPLACE TABLE {schema}.resource_policy_statements AS
+        SELECT
+            rp.policy_source || ':' || rp.resource_arn || ':' ||
+                CAST(statement.key AS VARCHAR) AS statement_id,
+            rp.policy_source,
+            rp.resource_service,
+            rp.resource_arn,
+            rp.resource_account_id,
+            rp.resource_region,
+            statement.value AS statement_json
+        FROM {schema}.resource_policies rp,
+             json_each(
+                 CASE
+                     WHEN json_type(rp.policy_document, '$.Statement') = 'ARRAY'
+                         THEN json_extract(rp.policy_document, '$.Statement')
+                     WHEN json_type(rp.policy_document, '$.Statement') = 'OBJECT'
+                         THEN json_array(json_extract(rp.policy_document, '$.Statement'))
+                     ELSE CAST('[]' AS JSON)
+                 END
+             ) AS statement
+        WHERE rp.policy_document IS NOT NULL
         """
     )
 
@@ -423,7 +538,6 @@ def create_principal_permission_lookup(
                         flatten(
                             list(permissions) FILTER (
                                 WHERE effect = 'Deny'
-                                  AND condition IS NULL
                             )
                         )
                     )
@@ -569,5 +683,7 @@ def transforms(con: duckdb.DuckDBPyConnection, schema: str = "aws") -> None:
     create_normalized_principal_permission_sets(con, schema)
     create_principal_permission_lookup(con, schema)
     create_effective_principal_permission_lookup(con, schema)
+    create_resource_policies(con, schema)
+    create_resource_policy_statements(con, schema)
     create_role_trust_statements(con, schema)
     create_used_policies(con, schema)
