@@ -1,4 +1,3 @@
-import json
 from pathlib import Path
 
 import duckdb
@@ -96,15 +95,34 @@ def create_resources_with_identities(
     )
 
 
+def ensure_permission_boundaries_table(
+    con: duckdb.DuckDBPyConnection, schema: str = "aws"
+) -> None:
+    """Ensure sparse permissions boundary input exists when no rows were collected."""
+    con.execute(
+        f"""
+        CREATE TABLE IF NOT EXISTS {schema}.permission_boundaries (
+            principal_type VARCHAR,
+            principal_name VARCHAR,
+            principal_arn VARCHAR,
+            boundary_policy_arn VARCHAR,
+            boundary_policy_type VARCHAR,
+            account_id VARCHAR
+        )
+        """
+    )
+
+
 def create_principal_policies(
     con: duckdb.DuckDBPyConnection, schema: str = "aws"
 ) -> None:
-    """Materialize inline and managed policy documents attached to principals."""
+    """Materialize identity and permissions boundary policy documents for principals."""
     con.execute(
         f"""
         CREATE OR REPLACE TABLE {schema}.principal_policies AS
         SELECT
             'inline' AS policy_source,
+            'identity' AS policy_eval_type,
             ip.entity_type AS principal_type,
             ip.entity_name AS principal_name,
             ip.entity_arn AS principal_arn,
@@ -118,16 +136,33 @@ def create_principal_policies(
 
         SELECT
             'managed' AS policy_source,
+            'identity' AS policy_eval_type,
             pa.entity_type AS principal_type,
             pa.entity_name AS principal_name,
             pa.entity_arn AS principal_arn,
-            COALESCE(p.policy_name, pa.policy_name) AS policy_name,
+            p.policy_name,
             pa.policy_arn,
             pa.account_id,
             to_json(p.policy_document) AS policy_document
         FROM {schema}.policy_attachments pa
         LEFT JOIN {schema}.policies p
             ON p.arn = pa.policy_arn
+
+        UNION ALL
+
+        SELECT
+            'permissions_boundary' AS policy_source,
+            'permissions_boundary' AS policy_eval_type,
+            pb.principal_type,
+            pb.principal_name,
+            pb.principal_arn,
+            p.policy_name,
+            pb.boundary_policy_arn AS policy_arn,
+            pb.account_id,
+            to_json(p.policy_document) AS policy_document
+        FROM {schema}.permission_boundaries pb
+        LEFT JOIN {schema}.policies p
+            ON p.arn = pb.boundary_policy_arn
         """
     )
 
@@ -145,6 +180,7 @@ def create_policy_statements(
                     principal_policies.principal_arn || ':' ||
                     COALESCE(principal_policies.policy_arn, principal_policies.policy_name) ||
                     ':' || CAST(statement.key AS VARCHAR) AS statement_id,
+                principal_policies.policy_eval_type,
                 principal_policies.principal_arn,
                 statement.value AS statement_json
             FROM {schema}.principal_policies,
@@ -161,6 +197,7 @@ def create_policy_statements(
         )
         SELECT
             statement_id,
+            policy_eval_type,
             principal_arn,
             statement_json,
             statement_json ->> '$.Effect' AS effect,
@@ -310,6 +347,7 @@ def create_normalized_principal_permission_sets(
                 )
             SELECT
                 ss.statement_id,
+                ss.policy_eval_type,
                 ss.principal_arn,
                 mr.resource_arn,
                 ss.effect,
@@ -363,11 +401,12 @@ def create_normalized_principal_permission_sets(
 def create_principal_permission_lookup(
     con: duckdb.DuckDBPyConnection, schema: str = "aws"
 ) -> None:
-    """Aggregate normalized permission arrays per principal/resource."""
+    """Aggregate normalized permission arrays per eval type and principal/resource."""
     con.execute(
         f"""
             CREATE OR REPLACE TABLE {schema}.principal_permission_lookup AS
             SELECT
+                policy_eval_type,
                 principal_arn,
                 resource_arn,
                 list_sort(
@@ -391,6 +430,7 @@ def create_principal_permission_lookup(
                 ) AS denied_permissions
             FROM {schema}.normalized_principal_permission_sets
             GROUP BY
+                policy_eval_type,
                 principal_arn,
                 resource_arn
             """
@@ -400,11 +440,11 @@ def create_principal_permission_lookup(
 def create_effective_principal_permission_lookup(
     con: duckdb.DuckDBPyConnection, schema: str = "aws"
 ) -> None:
-    """Create final supported effective permission lookup."""
+    """Create final effective permission lookup with permissions boundary intersection."""
     con.execute(
         f"""
         CREATE OR REPLACE TABLE {schema}.effective_principal_permission_lookup AS
-        WITH permission_effects AS (
+        WITH identity_effects AS (
             SELECT
                 principal_arn,
                 resource_arn,
@@ -414,14 +454,56 @@ def create_effective_principal_permission_lookup(
                         COALESCE(denied_permissions, []::VARCHAR[]),
                         permission
                     )
-                ) AS effective_permissions
+                ) AS identity_effective_permissions
             FROM {schema}.principal_permission_lookup
+            WHERE policy_eval_type = 'identity'
+        ),
+        boundary_effects AS (
+            SELECT
+                principal_arn,
+                resource_arn,
+                list_filter(
+                    COALESCE(allowed_permissions, []::VARCHAR[]),
+                    permission -> NOT list_contains(
+                        COALESCE(denied_permissions, []::VARCHAR[]),
+                        permission
+                    )
+                ) AS boundary_effective_permissions
+            FROM {schema}.principal_permission_lookup
+            WHERE policy_eval_type = 'permissions_boundary'
+        ),
+        boundary_principals AS (
+            SELECT DISTINCT principal_arn
+            FROM {schema}.permission_boundaries
+            WHERE boundary_policy_arn IS NOT NULL
+        ),
+        final_permissions AS (
+            SELECT
+                i.principal_arn,
+                i.resource_arn,
+                CASE
+                    WHEN bp.principal_arn IS NULL
+                        THEN i.identity_effective_permissions
+                    ELSE list_filter(
+                        i.identity_effective_permissions,
+                        permission -> list_contains(
+                            COALESCE(b.boundary_effective_permissions, []::VARCHAR[]),
+                            permission
+                        )
+                    )
+                END AS effective_permissions
+            FROM identity_effects i
+            LEFT JOIN boundary_principals bp
+                ON bp.principal_arn = i.principal_arn
+            LEFT JOIN boundary_effects b
+                ON b.principal_arn = i.principal_arn
+               AND b.resource_arn = i.resource_arn
         )
         SELECT
             principal_arn,
             resource_arn,
             effective_permissions
-        FROM permission_effects
+        FROM final_permissions
         WHERE array_length(effective_permissions) > 0
         """
     )
@@ -456,13 +538,22 @@ def create_role_trust_statements(
 
 
 def create_used_policies(con: duckdb.DuckDBPyConnection, schema: str = "aws") -> None:
-    """Extract distinct managed policies attached to principals."""
+    """Extract distinct managed policies used by attachments or boundaries."""
     con.execute(
         f"""
         CREATE OR REPLACE TABLE {schema}.used_policies AS
         SELECT DISTINCT policy_arn
-        FROM {schema}.policy_attachments
-        WHERE policy_arn IS NOT NULL
+        FROM (
+            SELECT policy_arn
+            FROM {schema}.policy_attachments
+            WHERE policy_arn IS NOT NULL
+
+            UNION ALL
+
+            SELECT boundary_policy_arn AS policy_arn
+            FROM {schema}.permission_boundaries
+            WHERE boundary_policy_arn IS NOT NULL
+        ) AS policy_refs
         """
     )
 
@@ -472,6 +563,7 @@ def transforms(con: duckdb.DuckDBPyConnection, schema: str = "aws") -> None:
     create_action_catalog(con, schema)
     create_action_catalog_eval(con, schema)
     create_resources_with_identities(con, schema)
+    ensure_permission_boundaries_table(con, schema)
     create_principal_policies(con, schema)
     create_policy_statements(con, schema)
     create_normalized_principal_permission_sets(con, schema)
