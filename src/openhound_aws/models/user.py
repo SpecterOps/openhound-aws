@@ -8,16 +8,18 @@ from pydantic import ConfigDict, Field
 
 from openhound_aws.graph import (
     AWSNode,
+    ConditionalEdgePath,
     Edge,
+    EdgePath,
     NodeProperties,
+    PropertyMatch,
     account_contains,
     account_node_id,
 )
 from openhound_aws.kinds import edges as ek
 from openhound_aws.kinds import nodes as nk
+from openhound_aws.kinds.mapping import ACTION_TO_EDGE_KIND, SERVICE_TO_NODE_KIND
 from openhound_aws.main import app
-
-from .iam import PermissionsBoundary
 
 
 @dataclass
@@ -74,5 +76,27 @@ class User(BaseAsset):
         return node
 
     @property
+    def _resource_edges(self) -> Iterator[Edge]:
+        start = EdgePath(value=self.as_node.id, match_by="id")
+        for resource_arn, permissions in self._lookup.effective_principal_permissions(
+            self.arn
+        ):
+            resource_type = self._lookup.get_resource_type(resource_arn)
+            resource_kind = SERVICE_TO_NODE_KIND.get(resource_type, nk.RESOURCE)
+            for permission in permissions:
+                edge_kind = ACTION_TO_EDGE_KIND.get(permission)
+                yield Edge(
+                    kind=edge_kind,
+                    start=start,
+                    end=ConditionalEdgePath(
+                        kind=resource_kind,
+                        property_matchers=[
+                            PropertyMatch(key="arn", value=resource_arn)
+                        ],
+                    ),
+                )
+
+    @property
     def edges(self) -> Iterator[Edge]:
         yield account_contains(self.as_node)
+        yield from self._resource_edges
