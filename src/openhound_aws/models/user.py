@@ -1,8 +1,9 @@
 from collections.abc import Iterator
 from dataclasses import dataclass
 from datetime import datetime
-from typing import Optional
+from typing import ClassVar, Optional
 
+from dlt.common.libs.pydantic import DltConfig
 from openhound.core.asset import BaseAsset, EdgeDef, NodeDef
 from pydantic import ConfigDict, Field
 
@@ -49,6 +50,7 @@ class UserProperties(NodeProperties):
 )
 class User(BaseAsset):
     model_config = ConfigDict(populate_by_name=True)
+    dlt_config: ClassVar[DltConfig] = {"return_validated_models": True}
 
     user_name: str = Field(alias="UserName")
     user_id: str = Field(alias="UserId")
@@ -57,6 +59,7 @@ class User(BaseAsset):
     create_date: datetime = Field(alias="CreateDate")
     password_last_used: datetime | None = Field(alias="PasswordLastUsed", default=None)
     account_id: str | None = Field(alias="AccountId", default=None)
+    group_list: list[str] = Field(alias="GroupList")
 
     @property
     def as_node(self) -> AWSNode:
@@ -83,18 +86,21 @@ class User(BaseAsset):
         ):
             resource_type = self._lookup.get_resource_type(resource_arn)
             resource_kind = SERVICE_TO_NODE_KIND.get(resource_type, nk.RESOURCE)
+            emitted_edge_kinds = set()
             for permission in permissions:
                 edge_kind = ACTION_TO_EDGE_KIND.get(permission)
-                yield Edge(
-                    kind=edge_kind,
-                    start=start,
-                    end=ConditionalEdgePath(
-                        kind=resource_kind,
-                        property_matchers=[
-                            PropertyMatch(key="arn", value=resource_arn)
-                        ],
-                    ),
-                )
+                if edge_kind and edge_kind not in emitted_edge_kinds:
+                    emitted_edge_kinds.add(edge_kind)
+                    yield Edge(
+                        kind=edge_kind,
+                        start=start,
+                        end=ConditionalEdgePath(
+                            kind=resource_kind,
+                            property_matchers=[
+                                PropertyMatch(key="arn", value=resource_arn)
+                            ],
+                        ),
+                    )
 
     @property
     def edges(self) -> Iterator[Edge]:
