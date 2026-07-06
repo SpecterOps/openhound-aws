@@ -232,7 +232,6 @@ def create_policy_statements(
             statement_json ->> '$.Effect' AS effect,
             CASE
                 WHEN json_type(statement_json, '$.Condition') IS NOT NULL
-                 AND json_type(statement_json, '$.Condition') != 'NULL'
                     THEN statement_json ->> '$.Condition'
                 ELSE NULL
             END AS condition
@@ -264,7 +263,6 @@ def create_resource_policies(
                 WHEN json_type(policy, '$.Policy') = 'VARCHAR'
                     THEN CAST(json_extract_string(policy, '$.Policy') AS JSON)
                 WHEN json_type(policy, '$.Policy') IS NOT NULL
-                 AND json_type(policy, '$.Policy') != 'NULL'
                     THEN json_extract(policy, '$.Policy')
                 ELSE to_json(policy)
             END AS policy_document
@@ -318,14 +316,10 @@ def create_normalized_principal_permission_sets(
                         statement_json,
                         effect,
                         condition,
-                        json_type(statement_json, '$.Action') IS NOT NULL
-                            AND json_type(statement_json, '$.Action') != 'NULL' AS has_action,
-                        json_type(statement_json, '$.NotAction') IS NOT NULL
-                            AND json_type(statement_json, '$.NotAction') != 'NULL' AS has_not_action,
-                        json_type(statement_json, '$.Resource') IS NOT NULL
-                            AND json_type(statement_json, '$.Resource') != 'NULL' AS has_resource,
-                        json_type(statement_json, '$.NotResource') IS NOT NULL
-                            AND json_type(statement_json, '$.NotResource') != 'NULL' AS has_not_resource
+                        json_type(statement_json, '$.Action') IS NOT NULL AS has_action,
+                        json_type(statement_json, '$.NotAction') IS NOT NULL AS has_not_action,
+                        json_type(statement_json, '$.Resource') IS NOT NULL AS has_resource,
+                        json_type(statement_json, '$.NotResource') IS NOT NULL AS has_not_resource
                     FROM {schema}.policy_statements
                 ),
                 action_patterns AS (
