@@ -9,7 +9,11 @@ def create_action_catalog(con: duckdb.DuckDBPyConnection, schema: str = "aws") -
     """Create lean action lookup table for policy evaluation."""
     con.execute(
         f"""
-        CREATE OR REPLACE TABLE {schema}.action_catalog AS (select * from read_json_auto('{AWS_ACTIONS_PATH}'))
+        CREATE OR REPLACE TABLE {schema}.action_catalog AS
+        SELECT
+            alias,
+            service
+        FROM read_json_auto('{AWS_ACTIONS_PATH}')
         """
     )
 
@@ -31,7 +35,6 @@ def create_action_catalog_eval(
         """
     )
 
-
 def create_resources_with_identities(
     con: duckdb.DuckDBPyConnection, schema: str = "aws"
 ) -> None:
@@ -39,12 +42,12 @@ def create_resources_with_identities(
     con.execute(
         f"""
         CREATE OR REPLACE TABLE {schema}.resources_with_identities AS
+
         SELECT
             arn,
             owning_account_id,
             region,
             resource_type,
-            service,
             lower(service) AS service_lower
         FROM {schema}.resources
 
@@ -55,7 +58,6 @@ def create_resources_with_identities(
             account_id AS owning_account_id,
             'global' AS region,
             'iam:group' AS resource_type,
-            'iam' AS service,
             'iam' AS service_lower
         FROM {schema}.groups
 
@@ -66,7 +68,6 @@ def create_resources_with_identities(
             account_id AS owning_account_id,
             'global' AS region,
             'iam:user' AS resource_type,
-            'iam' AS service,
             'iam' AS service_lower
         FROM {schema}.users
 
@@ -77,7 +78,6 @@ def create_resources_with_identities(
             account_id AS owning_account_id,
             'global' AS region,
             'iam:role' AS resource_type,
-            'iam' AS service,
             'iam' AS service_lower
         FROM {schema}.roles
 
@@ -88,7 +88,6 @@ def create_resources_with_identities(
             account_id AS owning_account_id,
             'global' AS region,
             'iam:policy' AS resource_type,
-            'iam' AS service,
             'iam' AS service_lower
         FROM {schema}.policies
         """
@@ -120,16 +119,23 @@ def create_principal_policies(
     con.execute(
         f"""
         CREATE OR REPLACE TABLE {schema}.principal_policies AS
+        WITH derived_user_group_memberships AS (
+            SELECT
+                u.arn AS user_arn,
+                g.arn AS group_arn
+            FROM {schema}.users u
+            CROSS JOIN json_each(
+                COALESCE(CAST(u.group_list AS JSON), CAST('[]' AS JSON))
+            ) AS gl
+            JOIN {schema}.groups g
+                ON g.account_id = u.account_id
+               AND g.group_name = json_extract_string(gl.value, '$')
+        )
         SELECT
             'inline' AS policy_source,
             'identity' AS policy_eval_type,
-            ip.entity_type AS principal_type,
-            ip.entity_name AS principal_name,
             ip.entity_arn AS principal_arn,
-            ip.policy_name,
-            NULL AS policy_arn,
             ip.entity_arn || '/inline-policy/' || ip.policy_name AS policy_identifier,
-            ip.account_id,
             to_json(ip.policy_document) AS policy_document
         FROM {schema}.inline_policies ip
         WHERE ip.entity_type IN ('User', 'Role')
@@ -139,13 +145,8 @@ def create_principal_policies(
         SELECT
             'managed' AS policy_source,
             'identity' AS policy_eval_type,
-            pa.entity_type AS principal_type,
-            pa.entity_name AS principal_name,
             pa.entity_arn AS principal_arn,
-            p.policy_name,
-            pa.policy_arn,
             pa.policy_arn AS policy_identifier,
-            pa.account_id,
             to_json(p.policy_document) AS policy_document
         FROM {schema}.policy_attachments pa
         LEFT JOIN {schema}.policies p
@@ -157,36 +158,26 @@ def create_principal_policies(
         SELECT
             'group_inline' AS policy_source,
             'identity' AS policy_eval_type,
-            'User' AS principal_type,
-            ugm.user_name AS principal_name,
-            ugm.user_arn AS principal_arn,
-            ip.policy_name,
-            NULL AS policy_arn,
-            ugm.group_arn || '/inline-policy/' || ip.policy_name AS policy_identifier,
-            ugm.account_id,
+            dugm.user_arn AS principal_arn,
+            dugm.group_arn || '/inline-policy/' || ip.policy_name AS policy_identifier,
             to_json(ip.policy_document) AS policy_document
-        FROM {schema}.user_group_memberships ugm
+        FROM derived_user_group_memberships dugm
         JOIN {schema}.inline_policies ip
             ON ip.entity_type = 'Group'
-           AND ip.entity_arn = ugm.group_arn
+           AND ip.entity_arn = dugm.group_arn
 
         UNION ALL
 
         SELECT
             'group_managed' AS policy_source,
             'identity' AS policy_eval_type,
-            'User' AS principal_type,
-            ugm.user_name AS principal_name,
-            ugm.user_arn AS principal_arn,
-            p.policy_name,
-            pa.policy_arn,
-            ugm.group_arn || '/managed-policy/' || pa.policy_arn AS policy_identifier,
-            ugm.account_id,
+            dugm.user_arn AS principal_arn,
+            dugm.group_arn || '/managed-policy/' || pa.policy_arn AS policy_identifier,
             to_json(p.policy_document) AS policy_document
-        FROM {schema}.user_group_memberships ugm
+        FROM derived_user_group_memberships dugm
         JOIN {schema}.policy_attachments pa
             ON pa.entity_type = 'Group'
-           AND pa.entity_arn = ugm.group_arn
+           AND pa.entity_arn = dugm.group_arn
         LEFT JOIN {schema}.policies p
             ON p.arn = pa.policy_arn
 
@@ -195,13 +186,8 @@ def create_principal_policies(
         SELECT
             'permissions_boundary' AS policy_source,
             'permissions_boundary' AS policy_eval_type,
-            pb.principal_type,
-            pb.principal_name,
             pb.principal_arn,
-            p.policy_name,
-            pb.boundary_policy_arn AS policy_arn,
             pb.boundary_policy_arn AS policy_identifier,
-            pb.account_id,
             to_json(p.policy_document) AS policy_document
         FROM {schema}.permission_boundaries pb
         LEFT JOIN {schema}.policies p
@@ -225,7 +211,6 @@ def create_policy_statements(
                     ':' || CAST(statement.key AS VARCHAR) AS statement_id,
                 principal_policies.policy_eval_type,
                 principal_policies.principal_arn,
-                principal_policies.policy_identifier,
                 statement.value AS statement_json
             FROM {schema}.principal_policies,
                  json_each(
@@ -243,7 +228,6 @@ def create_policy_statements(
             statement_id,
             policy_eval_type,
             principal_arn,
-            policy_identifier,
             statement_json,
             statement_json ->> '$.Effect' AS effect,
             CASE
@@ -265,11 +249,8 @@ def create_resource_policies(
         f"""
         CREATE OR REPLACE TABLE {schema}.resource_policies AS
         SELECT
-            's3' AS resource_service,
             's3_bucket_policy' AS policy_source,
             bucket_arn AS resource_arn,
-            account_id AS resource_account_id,
-            region AS resource_region,
             to_json(policy) AS policy_document
         FROM {schema}.s3_bucket_policies
         WHERE policy IS NOT NULL
@@ -277,11 +258,8 @@ def create_resource_policies(
         UNION ALL
 
         SELECT
-            'lambda' AS resource_service,
             'lambda_function_policy' AS policy_source,
             function_arn AS resource_arn,
-            account_id AS resource_account_id,
-            region AS resource_region,
             CASE
                 WHEN json_type(policy, '$.Policy') = 'VARCHAR'
                     THEN CAST(json_extract_string(policy, '$.Policy') AS JSON)
@@ -307,10 +285,7 @@ def create_resource_policy_statements(
             rp.policy_source || ':' || rp.resource_arn || ':' ||
                 CAST(statement.key AS VARCHAR) AS statement_id,
             rp.policy_source,
-            rp.resource_service,
             rp.resource_arn,
-            rp.resource_account_id,
-            rp.resource_region,
             statement.value AS statement_json
         FROM {schema}.resource_policies rp,
              json_each(
@@ -337,7 +312,12 @@ def create_normalized_principal_permission_sets(
             WITH
                 statement_selectors AS (
                     SELECT
-                        *,
+                        statement_id,
+                        policy_eval_type,
+                        principal_arn,
+                        statement_json,
+                        effect,
+                        condition,
                         json_type(statement_json, '$.Action') IS NOT NULL
                             AND json_type(statement_json, '$.Action') != 'NULL' AS has_action,
                         json_type(statement_json, '$.NotAction') IS NOT NULL
@@ -348,29 +328,15 @@ def create_normalized_principal_permission_sets(
                             AND json_type(statement_json, '$.NotResource') != 'NULL' AS has_not_resource
                     FROM {schema}.policy_statements
                 ),
-                statement_shapes AS (
-                    SELECT
-                        *,
-                        CASE
-                            WHEN has_action AND has_not_action THEN 'InvalidActionSelector'
-                            WHEN has_resource AND has_not_resource THEN 'InvalidResourceSelector'
-                            WHEN has_action AND has_resource THEN 'ActionResource'
-                            WHEN has_action AND has_not_resource THEN 'ActionNotResource'
-                            WHEN has_not_action AND has_resource THEN 'NotActionResource'
-                            WHEN has_not_action AND has_not_resource THEN 'NotActionNotResource'
-                            ELSE 'Unsupported'
-                        END AS statement_shape
-                    FROM statement_selectors
-                ),
                 action_patterns AS (
                     SELECT
                         statement_id,
                         json_extract_string(action.value, '$') AS action_pattern,
                         lower(json_extract_string(action.value, '$')) AS action_pattern_lower
-                    FROM statement_shapes,
+                    FROM statement_selectors,
                          json_each(
-                             CASE
-                                 WHEN json_type(statement_json, '$.Action') = 'ARRAY'
+                              CASE
+                                  WHEN json_type(statement_json, '$.Action') = 'ARRAY'
                                      THEN json_extract(statement_json, '$.Action')
                                  WHEN has_action
                                      THEN json_array(json_extract(statement_json, '$.Action'))
@@ -384,10 +350,10 @@ def create_normalized_principal_permission_sets(
                         statement_id,
                         json_extract_string(not_action.value, '$') AS not_action_pattern,
                         lower(json_extract_string(not_action.value, '$')) AS not_action_pattern_lower
-                    FROM statement_shapes,
+                    FROM statement_selectors,
                          json_each(
-                             CASE
-                                 WHEN json_type(statement_json, '$.NotAction') = 'ARRAY'
+                              CASE
+                                  WHEN json_type(statement_json, '$.NotAction') = 'ARRAY'
                                      THEN json_extract(statement_json, '$.NotAction')
                                  WHEN has_not_action
                                      THEN json_array(json_extract(statement_json, '$.NotAction'))
@@ -400,10 +366,10 @@ def create_normalized_principal_permission_sets(
                     SELECT
                         statement_id,
                         json_extract_string(resource.value, '$') AS resource_pattern
-                    FROM statement_shapes,
+                    FROM statement_selectors,
                          json_each(
-                             CASE
-                                 WHEN json_type(statement_json, '$.Resource') = 'ARRAY'
+                              CASE
+                                  WHEN json_type(statement_json, '$.Resource') = 'ARRAY'
                                      THEN json_extract(statement_json, '$.Resource')
                                  WHEN has_resource
                                      THEN json_array(json_extract(statement_json, '$.Resource'))
@@ -416,10 +382,10 @@ def create_normalized_principal_permission_sets(
                     SELECT
                         statement_id,
                         json_extract_string(not_resource.value, '$') AS not_resource_pattern
-                    FROM statement_shapes,
+                    FROM statement_selectors,
                          json_each(
-                             CASE
-                                 WHEN json_type(statement_json, '$.NotResource') = 'ARRAY'
+                              CASE
+                                  WHEN json_type(statement_json, '$.NotResource') = 'ARRAY'
                                      THEN json_extract(statement_json, '$.NotResource')
                                  WHEN has_not_resource
                                      THEN json_array(json_extract(statement_json, '$.NotResource'))
@@ -433,7 +399,7 @@ def create_normalized_principal_permission_sets(
                         ss.statement_id,
                         r.arn AS resource_arn,
                         r.service_lower AS resource_service_lower
-                    FROM statement_shapes ss
+                    FROM statement_selectors ss
                     JOIN {schema}.resources_with_identities r
                         ON (
                             ss.has_resource
@@ -499,15 +465,13 @@ def create_normalized_principal_permission_sets(
                       )
                     ORDER BY ac.alias
                 ) AS permissions
-            FROM statement_shapes ss
+            FROM statement_selectors ss
             JOIN matched_resources mr
                 ON mr.statement_id = ss.statement_id
-            WHERE ss.statement_shape IN (
-                'ActionResource',
-                'ActionNotResource',
-                'NotActionResource',
-                'NotActionNotResource'
-            )
+            WHERE NOT (ss.has_action AND ss.has_not_action)
+              AND NOT (ss.has_resource AND ss.has_not_resource)
+              AND (ss.has_action OR ss.has_not_action)
+              AND (ss.has_resource OR ss.has_not_resource)
               AND array_length(permissions) > 0
             """
     )
