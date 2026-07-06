@@ -439,29 +439,29 @@ def regions(ctx: SourceContext):
 #             yield _get_role_policy(role_name, policy, role["RoleId"], role["Arn"])
 
 
-@app.transformer(
-    name="user_group_memberships", parallelized=True, columns=UserGroupMembership
-)
-def user_group_memberships(user: dict, ctx: SourceContext):
-    """DLT transformer, fetches IAM user group memberships.
-
-    Args:
-        user (dict): IAM user record from the users resource.
-    Yields:
-        (UserGroupMembership): Group membership records for the user.
-    """
-    iam = ctx.session.client("iam", endpoint_url=ctx.endpoint_url)
-    username = user["UserName"]
-    groups_response = iam.list_groups_for_user(UserName=username)
-    for group in groups_response.get("Groups", []):
-        yield {
-            "UserName": username,
-            "UserArn": user["Arn"],
-            "GroupName": group["GroupName"],
-            "GroupId": group["GroupId"],
-            "GroupArn": group["Arn"],
-            "AccountId": ctx.account_id,
-        }
+# @app.transformer(
+#     name="user_group_memberships", parallelized=True, columns=UserGroupMembership
+# )
+# def user_group_memberships(user: dict, ctx: SourceContext):
+#     """DLT transformer, fetches IAM user group memberships.
+#
+#     Args:
+#         user (dict): IAM user record from the users resource.
+#     Yields:
+#         (UserGroupMembership): Group membership records for the user.
+#     """
+#     iam = ctx.session.client("iam", endpoint_url=ctx.endpoint_url)
+#     username = user["UserName"]
+#     groups_response = iam.list_groups_for_user(UserName=username)
+#     for group in groups_response.get("Groups", []):
+#         yield {
+#             "UserName": username,
+#             "UserArn": user["Arn"],
+#             "GroupName": group["GroupName"],
+#             "GroupId": group["GroupId"],
+#             "GroupArn": group["Arn"],
+#             "AccountId": ctx.account_id,
+#         }
 
 
 # @app.resource(name="policies", parallelized=True, columns=Policy)
@@ -849,15 +849,23 @@ def s3_bucket_public_access_blocks(bucket: S3Bucket, ctx: SourceContext):
     s3 = ctx.session.client(
         "s3", region_name=bucket.region, endpoint_url=ctx.endpoint_url
     )
-    response = s3.get_public_access_block(Bucket=bucket.bucket.name)
-    config_content = response.get("PublicAccessBlockConfiguration")
-    yield {
-        "AccountId": ctx.account_id,
-        "Region": bucket.region,
-        "BucketName": bucket.bucket.name,
-        "BucketArn": bucket.arn,
-        "PublicAccessBlockConfiguration": config_content if config_content else None,
-    }
+    try:
+        response = s3.get_public_access_block(Bucket=bucket.bucket.name)
+        config_content = response.get("PublicAccessBlockConfiguration")
+        yield {
+            "AccountId": ctx.account_id,
+            "Region": bucket.region,
+            "BucketName": bucket.bucket.name,
+            "BucketArn": bucket.arn,
+            "PublicAccessBlockConfiguration": config_content
+            if config_content
+            else None,
+        }
+
+    except ClientError as e:
+        error_code = e.response["Error"]["Code"]
+        if error_code == "NoSuchPublicAccessBlockConfiguration":
+            return
 
 
 @app.transformer(
@@ -870,15 +878,20 @@ def s3_bucket_ownership_controls(bucket: S3Bucket, ctx: SourceContext):
     s3 = ctx.session.client(
         "s3", region_name=bucket.region, endpoint_url=ctx.endpoint_url
     )
-    response = s3.get_bucket_ownership_controls(Bucket=bucket.bucket.name)
-    ownership_controls = response.get("OwnershipControls")
-    yield {
-        "AccountId": ctx.account_id,
-        "Region": bucket.region,
-        "BucketName": bucket.bucket.name,
-        "BucketArn": bucket.arn,
-        "OwnershipControls": ownership_controls if ownership_controls else None,
-    }
+    try:
+        response = s3.get_bucket_ownership_controls(Bucket=bucket.bucket.name)
+        ownership_controls = response.get("OwnershipControls")
+        yield {
+            "AccountId": ctx.account_id,
+            "Region": bucket.region,
+            "BucketName": bucket.bucket.name,
+            "BucketArn": bucket.arn,
+            "OwnershipControls": ownership_controls if ownership_controls else None,
+        }
+    except ClientError as e:
+        error_code = e.response["Error"]["Code"]
+        if error_code == "OwnershipControlsNotFoundError":
+            return
 
 
 @app.transformer(name="s3_bucket_tags", parallelized=True, columns=S3BucketTag)
@@ -887,15 +900,20 @@ def s3_bucket_tags(bucket: S3Bucket, ctx: SourceContext):
     s3 = ctx.session.client(
         "s3", region_name=bucket.region, endpoint_url=ctx.endpoint_url
     )
-    response = s3.get_bucket_ownership_controls(Bucket=bucket.bucket.name)
-    for tag in response.get("TagSet", []):
-        yield {
-            "AccountId": ctx.account_id,
-            "Region": bucket.region,
-            "BucketName": bucket.bucket.name,
-            "BucketArn": bucket.arn,
-            "Tag": tag,
-        }
+    try:
+        response = s3.get_bucket_ownership_controls(Bucket=bucket.bucket.name)
+        for tag in response.get("TagSet", []):
+            yield {
+                "AccountId": ctx.account_id,
+                "Region": bucket.region,
+                "BucketName": bucket.bucket.name,
+                "BucketArn": bucket.arn,
+                "Tag": tag,
+            }
+    except ClientError as e:
+        error_code = e.response["Error"]["Code"]
+        if error_code == "OwnershipControlsNotFoundError":
+            return
 
 
 @app.transformer(name="s3_objects", parallelized=True, columns=S3Object)
@@ -1178,9 +1196,8 @@ def organizations(ctx: SourceContext):
 
 @app.source(name="aws", max_table_nesting=0)
 def source(
-    *,
-    profile_name: str | None = None,
-    region_name: str | None = None,
+    profile_name: str = dlt.secrets.value,
+    region_name: str | None = "us-east-1",
     endpoint_url: str | None = None,
     s3_max_objects_per_bucket: int = 0,
 ):
@@ -1199,6 +1216,7 @@ def source(
     # TODO:
     # - Add S3 bucket object filters
     #
+
     session = boto3.session.Session(  # type: ignore
         profile_name=profile_name, region_name=region_name
     )
@@ -1245,7 +1263,7 @@ def source(
         s3_buckets_resource | s3_objects(ctx, s3_max_objects_per_bucket),
         s3_account_public_access_blocks(ctx),
         users_resource,
-        users_resource | user_group_memberships(ctx),
+        # users_resource | user_group_memberships(ctx),
         gaad_resource | groups(ctx),
         gaad_resource | roles(ctx),
         gaad_resource | policies(ctx),
