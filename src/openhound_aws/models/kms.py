@@ -87,7 +87,6 @@ class KMSKey(BaseAsset):
     model_config = ConfigDict(extra="allow", populate_by_name=True)
     dlt_config: ClassVar[DltConfig] = {"return_validated_models": True}
 
-
     account_id: str = Field(alias="AccountId")
     region: str = Field(alias="Region")
     record_arn: str | None = Field(alias="Arn", default=None)
@@ -128,8 +127,8 @@ class KMSKey(BaseAsset):
             origin=self.key_metadata.origin,
             description=self.key_metadata.description,
             enabled=self.key_metadata.enabled,
-            multi_region=self.key_metadata.multi_region,
-            aliases=self.aliases,
+            # multi_region=self.key_metadata.multi_region,
+            # aliases=self.aliases,
         )
         return AWSNode(kinds=[nk.KMS_KEY], properties=properties)
 
@@ -159,9 +158,7 @@ class KMSSupportAsset(BaseAsset):
     description="AWS KMS key policy support asset, collected for future KMS lookup and edge preprocessing.",
 )
 class KMSKeyPolicy(KMSSupportAsset):
-    key_policy: ResourcePolicyResponse | None = Field(
-        alias="KeyPolicy", default=None
-    )
+    key_policy: ResourcePolicyResponse | None = Field(alias="KeyPolicy", default=None)
 
     @property
     def resource_policy(self) -> ResourcePolicy | None:
