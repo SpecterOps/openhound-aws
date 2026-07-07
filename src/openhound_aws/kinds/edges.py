@@ -6,6 +6,7 @@ MEMBER_OF = "AWS_MemberOf"
 RUNS_AS = "AWS_RunsAs"
 USES_KEY = "AWS_UsesKey"
 BELONGS_TO = "AWS_BelongsTo"
+HAS_SCP = "AWS_HasSCP"
 
 K8S_MANAGED_BY = "K8s_ManagedBy"
 K8S_MEMBER_OF = "K8s_MemberOf"
