@@ -17,6 +17,7 @@ S3_BUCKET = "AWS_S3Bucket"
 S3_OBJECT = "AWS_S3Object"
 CLOUDFORMATION_STACK = "AWS_CloudFormationStack"
 SERVICE_CONTROL_POLICY = "AWS_ServiceControlPolicy"
+RESOURCE_CONTROL_POLICY = "AWS_ResourceControlPolicy"
 
 K8S_CLUSTER = "K8s_Cluster"
 K8S_GROUP = "K8s_Group"

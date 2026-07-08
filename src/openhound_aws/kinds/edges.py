@@ -7,6 +7,7 @@ RUNS_AS = "AWS_RunsAs"
 USES_KEY = "AWS_UsesKey"
 BELONGS_TO = "AWS_BelongsTo"
 HAS_SCP = "AWS_HasSCP"
+HAS_RCP = "AWS_HasRCP"
 
 K8S_MANAGED_BY = "K8s_ManagedBy"
 K8S_MEMBER_OF = "K8s_MemberOf"

@@ -1,5 +1,6 @@
-# import json
+from collections.abc import Iterator
 from dataclasses import dataclass
+from typing import Any
 
 import boto3
 import dlt
@@ -30,6 +31,7 @@ from .models import (
     Policy,
     PolicyAttachment,
     Resource,
+    ResourceControlPolicy,
     Role,
     S3AccountPublicAccessBlock,
     S3Bucket,
@@ -41,8 +43,9 @@ from .models import (
     S3Object,
     SSMManagedInstance,
     SSMParameter,
+    ServiceControlPolicy,
     User,
-    UserGroupMembership, ServiceControlPolicy,
+    UserGroupMembership,
 )
 
 
@@ -1145,35 +1148,148 @@ def organizations(ctx: SourceContext):
     ):
         return
 
-@app.resource(name="organization_policies", parallelized=True, columns=ServiceControlPolicy)
-def organization_policies(ctx: SourceContext):
+
+def _organization_policy_records(
+    organizations_client: Any,
+    *,
+    policy_filter: str,
+    account_id: str,
+) -> Iterator[dict[str, Any]]:
+    roots = organizations_client.list_roots().get("Roots", [])
+    root_ids = [root["Id"] for root in roots if root.get("Id")]
+    ou_children: dict[str, list[str]] = {}
+    direct_accounts: dict[str, list[str]] = {}
+
+    queue = list(root_ids)
+    while queue:
+        parent_id = queue.pop(0)
+        ou_children.setdefault(parent_id, [])
+        direct_accounts.setdefault(parent_id, [])
+
+        ou_paginator = organizations_client.get_paginator(
+            "list_organizational_units_for_parent"
+        )
+        for page in ou_paginator.paginate(ParentId=parent_id):
+            for ou in page.get("OrganizationalUnits", []):
+                ou_id = ou.get("Id")
+                if ou_id:
+                    ou_children[parent_id].append(ou_id)
+                    queue.append(ou_id)
+
+        account_paginator = organizations_client.get_paginator(
+            "list_accounts_for_parent"
+        )
+        for page in account_paginator.paginate(ParentId=parent_id):
+            for account in page.get("Accounts", []):
+                child_account_id = account.get("Id")
+                if child_account_id:
+                    direct_accounts[parent_id].append(child_account_id)
+
+    resolved: dict[str, set[str]] = {}
+
+    def resolve(parent_id: str) -> set[str]:
+        if parent_id in resolved:
+            return resolved[parent_id]
+
+        account_ids = set(direct_accounts.get(parent_id, []))
+        for child_ou_id in ou_children.get(parent_id, []):
+            account_ids.update(resolve(child_ou_id))
+        resolved[parent_id] = account_ids
+        return account_ids
+
+    for target_id in set(root_ids) | set(ou_children):
+        resolve(target_id)
+
+    def account_ids_for_targets(targets: list[dict[str, Any]]) -> list[str]:
+        target_account_ids: set[str] = set()
+        for target in targets:
+            target_id = target.get("TargetId")
+            target_type = target.get("Type")
+            if not target_id:
+                continue
+            if target_type == "ACCOUNT":
+                target_account_ids.add(target_id)
+            elif target_type in {"ROOT", "ORGANIZATIONAL_UNIT"}:
+                target_account_ids.update(resolved.get(target_id, set()))
+        return sorted(target_account_ids)
+
+    @dlt.defer
+    def _collect_policy(summary: dict[str, Any]) -> dict[str, Any]:
+        policy_id = summary["Id"]
+        policy_detail = organizations_client.describe_policy(PolicyId=policy_id).get(
+            "Policy", {}
+        )
+        policy_summary = policy_detail.get("PolicySummary") or summary
+        content = policy_detail.get("Content") or "{}"
+        targets: list[dict[str, Any]] = []
+
+        target_paginator = organizations_client.get_paginator(
+            "list_targets_for_policy"
+        )
+        for page in target_paginator.paginate(PolicyId=policy_id):
+            targets.extend(page.get("Targets", []))
+
+        return {
+            "AccountId": account_id,
+            "Id": policy_id,
+            "Arn": policy_summary.get("Arn", summary.get("Arn", "")),
+            "Name": policy_summary.get("Name", summary.get("Name", "")),
+            "Description": policy_summary.get(
+                "Description", summary.get("Description")
+            ),
+            "Type": policy_summary.get("Type", summary.get("Type", policy_filter)),
+            "AwsManaged": policy_summary.get(
+                "AwsManaged", summary.get("AwsManaged", False)
+            ),
+            "Content": content,
+            "Targets": targets,
+            "AccountIds": account_ids_for_targets(targets),
+        }
+
+    policy_paginator = organizations_client.get_paginator("list_policies")
+    for page in policy_paginator.paginate(Filter=policy_filter):
+        for summary in page.get("Policies", []):
+            if summary.get("Id"):
+                yield _collect_policy(summary)
+
+
+@app.resource(
+    name="service_control_policies",
+    parallelized=True,
+    columns=ServiceControlPolicy,
+)
+def service_control_policies(ctx: SourceContext):
     organizations_client = ctx.session.client(
         "organizations", endpoint_url=ctx.endpoint_url
     )
-
-    @dlt.defer
-    def _get_policy_targets(inner_policy: dict, policy_id: str):
-        targets_paginator = organizations_client.get_paginator("list_targets_for_policy")
-        targets = []
-        for target_page in targets_paginator.paginate(PolicyId=policy_id):
-            for target in target_page.get("Targets", []):
-                targets.append(target)
-
-        inner_policy["Targets"] = targets
-        return inner_policy
-
-    @dlt.defer
-    def _get_policy_content(inner_policy: dict, policy_id: str):
-        policy_content = organizations_client.describe_policy(PolicyId=policy_id)
-        inner_policy["Content"] = policy_content.get("Content")
-        yield _get_policy_targets(inner_policy, policy_id)
-
     try:
-        policy_paginator = organizations_client.get_paginator("list_policies")
+        yield from _organization_policy_records(
+            organizations_client,
+            policy_filter="SERVICE_CONTROL_POLICY",
+            account_id=ctx.account_id,
+        )
+    except (
+        organizations_client.exceptions.AWSOrganizationsNotInUseException,
+        organizations_client.exceptions.AccessDeniedException,
+    ):
+        return
 
-        for policy_page in policy_paginator.paginate(Filter="SERVICE_CONTROL_POLICY"):
-            for policy in policy_page:
-                yield _get_policy_content(policy, policy.get("Id"))
+
+@app.resource(
+    name="resource_control_policies",
+    parallelized=True,
+    columns=ResourceControlPolicy,
+)
+def resource_control_policies(ctx: SourceContext):
+    organizations_client = ctx.session.client(
+        "organizations", endpoint_url=ctx.endpoint_url
+    )
+    try:
+        yield from _organization_policy_records(
+            organizations_client,
+            policy_filter="RESOURCE_CONTROL_POLICY",
+            account_id=ctx.account_id,
+        )
     except (
         organizations_client.exceptions.AWSOrganizationsNotInUseException,
         organizations_client.exceptions.AccessDeniedException,
@@ -1225,6 +1341,8 @@ def source(
     s3_buckets_resource = s3_buckets(ctx)
     cloudformation_stacks_resource = regions_resource | cloudformation_stacks(ctx)
     organizations_resource = organizations(ctx)
+    service_control_policies_resource = service_control_policies(ctx)
+    resource_control_policies_resource = resource_control_policies(ctx)
 
     return (
         accounts_resource,
@@ -1261,4 +1379,6 @@ def source(
         cloudformation_stacks_resource,
         cloudformation_stacks_resource | cloudformation_stack_resources(ctx),
         organizations_resource,
+        service_control_policies_resource,
+        resource_control_policies_resource,
     )
