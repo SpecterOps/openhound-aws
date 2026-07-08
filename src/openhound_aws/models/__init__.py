@@ -19,6 +19,7 @@ from .policy_attachments import PolicyAttachment
 from .region import AWSRegion
 from .resource import Resource
 from .role import Role
+from .org_policy import ServiceControlPolicy
 from .s3 import (
     S3AccountPublicAccessBlock,
     S3Bucket,
@@ -69,4 +70,5 @@ __all__ = [
     "EKSPodIdentity",
     "EKSCluster",
     "EKSAccessEntry",
+    "ServiceControlPolicy"
 ]
