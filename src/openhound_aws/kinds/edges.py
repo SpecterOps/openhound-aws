@@ -8,6 +8,8 @@ USES_KEY = "AWS_UsesKey"
 BELONGS_TO = "AWS_BelongsTo"
 HAS_SCP = "AWS_HasSCP"
 HAS_RCP = "AWS_HasRCP"
+CLUSTER_HAS_NODE_GROUP = "AWS_ClusterHasNodeGroup"
+NODE_GROUP_HAS_ROLE = "AWS_NodeGroupHasRole"
 
 K8S_MANAGED_BY = "K8s_ManagedBy"
 K8S_MEMBER_OF = "K8s_MemberOf"

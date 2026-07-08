@@ -18,6 +18,7 @@ from .models import (
     EC2Instance,
     EKSAccessEntry,
     EKSCluster,
+    EKSNodeGroup,
     EKSPodIdentity,
     Group,
     InlinePolicy,
@@ -946,6 +947,37 @@ def eks(ctx: SourceContext):
             yield _get_cluster(cluster_name)
 
 
+@app.transformer(name="eks_node_groups", columns=EKSNodeGroup, parallelized=True)
+def eks_node_groups(cluster: dict, ctx: SourceContext):
+    """DLT transformer, fetches EKS managed node groups for a cluster.
+
+    Args:
+        cluster (dict): EKS cluster record from the eks resource.
+    Yields:
+        (EKSNodeGroup): EKS managed node group records enriched with account,
+        region, and parent cluster ARN.
+    """
+
+    @dlt.defer
+    def _describe_node_group(cluster_data, node_group_name):
+        eks_client = ctx.session.client("eks", region_name=ctx.region_name)
+        detail = eks_client.describe_nodegroup(
+            clusterName=cluster_data["name"],
+            nodegroupName=node_group_name,
+        )
+        node_group = detail["nodegroup"]
+        node_group["accountId"] = cluster_data["accountId"]
+        node_group["region"] = cluster_data["region"]
+        node_group["clusterArn"] = cluster_data["arn"]
+        return node_group
+
+    eks_client = ctx.session.client("eks", region_name=ctx.region_name)
+    paginator = eks_client.get_paginator("list_nodegroups")
+    for page in paginator.paginate(clusterName=cluster["name"]):
+        for node_group_name in page.get("nodegroups", []):
+            yield _describe_node_group(cluster, node_group_name)
+
+
 @app.transformer(
     name="eks_cluster_access_entries", columns=EKSAccessEntry, parallelized=True
 )
@@ -1374,6 +1406,7 @@ def source(
         gaad_resource | policy_attachments(ctx),
         gaad_resource | inline_policies(ctx),
         eks_resource,
+        eks_resource | eks_node_groups(ctx),
         eks_resource | eks_cluster_access_entries(ctx),
         eks_resource | eks_pod_identity_associations(ctx),
         cloudformation_stacks_resource,
