@@ -43,7 +43,6 @@ from .models import (
     SSMManagedInstance,
     SSMParameter,
     User,
-    UserGroupMembership,
 )
 
 
@@ -106,7 +105,7 @@ def gaad(ctx: SourceContext):
         yield _with_account(page, ctx)
 
 
-@app.transformer(name="users", parallelized=True, columns=User)
+@app.transformer(name="users", columns=User)
 def users(gaad_row: AccountAuthorizationDetails, ctx: SourceContext):
     """DLT transformer, emits IAM users from GAAD."""
 
@@ -115,21 +114,21 @@ def users(gaad_row: AccountAuthorizationDetails, ctx: SourceContext):
         yield _with_account(user.model_dump(by_alias=True), ctx)
 
 
-@app.transformer(name="groups", parallelized=True, columns=Group)
+@app.transformer(name="groups", columns=Group)
 def groups(gaad_row: AccountAuthorizationDetails, ctx: SourceContext):
     """DLT transformer, emits IAM groups from GAAD."""
     for group in gaad_row.group_detail_list:
         yield _with_account(group.model_dump(by_alias=True), ctx)
 
 
-@app.transformer(name="roles", parallelized=True, columns=Role)
+@app.transformer(name="roles", columns=Role)
 def roles(gaad_row: AccountAuthorizationDetails, ctx: SourceContext):
     """DLT transformer, emits IAM roles from GAAD."""
     for role in gaad_row.role_detail_list:
         yield _with_account(role.model_dump(by_alias=True), ctx)
 
 
-@app.transformer(name="policies", parallelized=True, columns=Policy)
+@app.transformer(name="policies", columns=Policy)
 def policies(gaad_row: AccountAuthorizationDetails, ctx: SourceContext):
     """DLT transformer, emits managed IAM policies from GAAD."""
     for policy in gaad_row.policies:
@@ -140,7 +139,7 @@ def policies(gaad_row: AccountAuthorizationDetails, ctx: SourceContext):
         yield record
 
 
-@app.transformer(name="inline_policies", parallelized=True, columns=InlinePolicy)
+@app.transformer(name="inline_policies", columns=InlinePolicy)
 def inline_policies(gaad_row: AccountAuthorizationDetails, ctx: SourceContext):
     """DLT transformer, emits user, group, and role inline policies from GAAD."""
     for user in gaad_row.user_detail_list:
@@ -208,7 +207,7 @@ def permission_boundaries(gaad_row: AccountAuthorizationDetails, ctx: SourceCont
             }
 
 
-@app.transformer(name="policy_attachments", parallelized=True, columns=PolicyAttachment)
+@app.transformer(name="policy_attachments", columns=PolicyAttachment)
 def policy_attachments(gaad_row: AccountAuthorizationDetails, ctx: SourceContext):
     """DLT transformer, emits managed policy attachments from GAAD.
 
