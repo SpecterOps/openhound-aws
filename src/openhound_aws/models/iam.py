@@ -39,7 +39,7 @@ class GroupReference(BaseModel):
 
 
 class ResourcePolicyStatement(BaseModel):
-    model_config = ConfigDict(extra="allow", populate_by_name=True)
+    model_config = ConfigDict(populate_by_name=True)
 
     sid: str | None = Field(alias="Sid", default=None)
     effect: str = Field(alias="Effect")
@@ -53,7 +53,7 @@ class ResourcePolicyStatement(BaseModel):
 
 
 class ResourcePolicy(BaseModel):
-    model_config = ConfigDict(extra="allow", populate_by_name=True)
+    model_config = ConfigDict(populate_by_name=True)
 
     version: str | None = Field(alias="Version", default=None)
     id: str | None = Field(alias="Id", default=None)
@@ -76,13 +76,12 @@ class ResourcePolicy(BaseModel):
 
 
 class ResourcePolicyResponse(BaseModel):
-    model_config = ConfigDict(extra="allow", populate_by_name=True)
-
+    model_config = ConfigDict(populate_by_name=True)
     policy: ResourcePolicy | None = Field(alias="Policy", default=None)
 
 
 class ResourcePolicyAsset(BaseModel):
-    model_config = ConfigDict(extra="allow", populate_by_name=True)
+    model_config = ConfigDict(populate_by_name=True)
     resource_type: str
     resource_arn: str
     policy: ResourcePolicy = Field(alias="Policy")
