@@ -82,12 +82,13 @@ class AWSLookup(LookupManager):
         )
 
     @lru_cache
-    def effective_principal_permissions(self, arn: str) -> list[tuple]:
+    def principal_permissions(self, arn: str) -> list[tuple]:
         return self._find_all_objects(
             f"""SELECT
+                resource_type,
                 resource_arn,
                 effective_permissions
-            FROM {self.schema}.effective_principal_permission_lookup
+            FROM {self.schema}.final_permissions
             WHERE principal_arn = ?;""",
             [arn],
         )
