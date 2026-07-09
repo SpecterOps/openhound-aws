@@ -595,6 +595,7 @@ def transforms(con: duckdb.DuckDBPyConnection, schema: str = "aws") -> None:
     principal_policies(con, schema)
     policy_statements(con, schema)
     policy_eval(con, schema)
+
     # policy_statements(con, schema)
 
     # create_resources_with_identities(con, schema)
