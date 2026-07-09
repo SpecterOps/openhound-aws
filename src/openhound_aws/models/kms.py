@@ -92,6 +92,7 @@ class KMSKey(BaseAsset):
     record_arn: str | None = Field(alias="Arn", default=None)
     key_metadata: KMSKeyMetadata = Field(alias="KeyMetadata")
     aliases: list[dict[str, Any]] | None = Field(alias="Aliases", default=None)
+    policy: ResourcePolicy | None = Field(alias="Policy", default=None)
 
     @property
     def arn(self) -> str:
@@ -158,13 +159,7 @@ class KMSSupportAsset(BaseAsset):
     description="AWS KMS key policy support asset, collected for future KMS lookup and edge preprocessing.",
 )
 class KMSKeyPolicy(KMSSupportAsset):
-    key_policy: ResourcePolicyResponse | None = Field(alias="KeyPolicy", default=None)
-
-    @property
-    def resource_policy(self) -> ResourcePolicy | None:
-        if not self.key_policy:
-            return None
-        return self.key_policy.policy
+    policy: ResourcePolicy | None = Field(alias="Policy", default=None)
 
 
 @app.asset(
