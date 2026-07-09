@@ -22,7 +22,6 @@ from .models import (
     InlinePolicy,
     KMSKey,
     KMSKeyGrant,
-    KMSKeyPolicy,
     KMSKeyRotationStatus,
     KMSKeyTag,
     LambdaFunction,
@@ -31,12 +30,12 @@ from .models import (
     PolicyAttachment,
     PrincipalPermissionsBoundary,
     Resource,
+    ResourcePolicyAsset,
     Role,
     S3AccountPublicAccessBlock,
     S3Bucket,
     S3BucketAcl,
     S3BucketOwnershipControls,
-    S3BucketPolicy,
     S3BucketPublicAccessBlock,
     S3BucketTag,
     S3Object,
@@ -44,7 +43,6 @@ from .models import (
     SSMManagedInstance,
     SSMParameter,
     User,
-    UserGroupMembership,
 )
 
 
@@ -348,13 +346,24 @@ def kms_keys(region: AWSRegion, ctx: SourceContext):
         (KMSKey): KMS key records enriched with metadata and optional policy data.
     """
     region_name = region.region_name
-    kms = ctx.session.client(
+    kms_client = ctx.session.client(
         "kms", region_name=region_name, endpoint_url=ctx.endpoint_url
     )
     aliases_by_key_id: dict[str, list[dict]] = {}
 
+    @dlt.defer
+    def _get_policy(kms_key: dict):
+        key_id = kms_key["KeyMetadata"]["KeyId"]
+        try:
+            key_policy = kms_client.get_key_policy(KeyId=key_id, PolicyName="default")
+            key_with_policy = {**kms_key, "Policy": key_policy.get("Policy")}
+        except ClientError:
+            key_with_policy = {**kms_key, "Policy": None}
+
+        return key_with_policy
+
     try:
-        alias_paginator = kms.get_paginator("list_aliases")
+        alias_paginator = kms_client.get_paginator("list_aliases")
         for alias_page in alias_paginator.paginate():
             for alias in alias_page.get("Aliases", []):
                 target_key_id = alias.get("TargetKeyId")
@@ -363,41 +372,23 @@ def kms_keys(region: AWSRegion, ctx: SourceContext):
     except ClientError:
         aliases_by_key_id = {}
 
-    paginator = kms.get_paginator("list_keys")
+    paginator = kms_client.get_paginator("list_keys")
     for page in paginator.paginate():
         for key_entry in page.get("Keys", []):
             key_id = key_entry.get("KeyId")
             if not key_id:
                 continue
 
-            metadata = kms.describe_key(KeyId=key_id)["KeyMetadata"]
-            yield {
-                "AccountId": ctx.account_id,
-                "Region": region_name,
-                "Arn": metadata["Arn"],
-                "KeyMetadata": metadata,
-                "Aliases": aliases_by_key_id.get(key_id, []),
-            }
-
-
-@app.transformer(name="kms_key_policies", columns=KMSKeyPolicy, parallelized=True)
-def kms_key_policies(kms_key: KMSKey, ctx: SourceContext):
-    """DLT transformer, fetches KMS key policy responses for a KMS key."""
-    kms = ctx.session.client(
-        "kms", region_name=kms_key.region, endpoint_url=ctx.endpoint_url
-    )
-    key_id = kms_key.key_metadata.key_id
-    try:
-        key_policy = kms.get_key_policy(KeyId=key_id, PolicyName="default")
-    except ClientError:
-        key_policy = None
-    yield {
-        "AccountId": ctx.account_id,
-        "Region": kms_key.region,
-        "KeyArn": kms_key.arn,
-        "KeyId": key_id,
-        "KeyPolicy": key_policy,
-    }
+            metadata = kms_client.describe_key(KeyId=key_id)["KeyMetadata"]
+            yield _get_policy(
+                {
+                    "AccountId": ctx.account_id,
+                    "Region": region_name,
+                    "Arn": metadata["Arn"],
+                    "KeyMetadata": metadata,
+                    "Aliases": aliases_by_key_id.get(key_id, []),
+                }
+            )
 
 
 @app.transformer(name="kms_key_grants", columns=KMSKeyGrant, parallelized=True)
@@ -540,9 +531,7 @@ def ssm_parameters(region: AWSRegion, ctx: SourceContext):
 
 
 @app.transformer(
-    name="ssm_managed_instances",
-    parallelized=True,
-    columns=SSMManagedInstance,
+    name="ssm_managed_instances", parallelized=True, columns=SSMManagedInstance
 )
 def ssm_managed_instances(region: AWSRegion, ctx: SourceContext):
     """DLT transformer, fetches SSM managed instance metadata for a region.
@@ -568,6 +557,21 @@ def ssm_managed_instances(region: AWSRegion, ctx: SourceContext):
 def s3_buckets(ctx: SourceContext):
     """DLT resource, fetches S3 buckets and their region context."""
     s3 = ctx.session.client("s3", endpoint_url=ctx.endpoint_url)
+
+    @dlt.defer
+    def _get_policy(target_bucket: dict):
+        target_bucket_name = target_bucket["Bucket"]["Name"]
+        try:
+            policy_response = s3.get_bucket_policy(Bucket=target_bucket_name)
+            bucket_with_policy = {
+                **target_bucket,
+                "Policy": policy_response.get("Policy"),
+            }
+        except ClientError:
+            bucket_with_policy = {**target_bucket, "Policy": None}
+
+        return bucket_with_policy
+
     response = s3.list_buckets()
     for bucket in response.get("Buckets", []):
         bucket_name = bucket.get("Name")
@@ -576,35 +580,14 @@ def s3_buckets(ctx: SourceContext):
 
         location = s3.get_bucket_location(Bucket=bucket_name)
         region_name = location.get("LocationConstraint") or "us-east-1"
-        yield {
-            "AccountId": ctx.account_id,
-            "Arn": f"arn:aws:s3:::{bucket_name}",
-            "Region": region_name,
-            "Bucket": bucket,
-        }
-
-
-@app.transformer(name="s3_bucket_policies", parallelized=True, columns=S3BucketPolicy)
-def s3_bucket_policies(bucket: S3Bucket, ctx: SourceContext):
-    """DLT transformer, fetches the optional S3 bucket policy."""
-    s3 = ctx.session.client(
-        "s3", region_name=bucket.region, endpoint_url=ctx.endpoint_url
-    )
-    try:
-        policy_response = s3.get_bucket_policy(Bucket=bucket.bucket.name)
-        policy_content = policy_response.get("Policy")
-        yield {
-            "AccountId": ctx.account_id,
-            "Region": bucket.region,
-            "BucketName": bucket.bucket.name,
-            "BucketArn": bucket.arn,
-            "Policy": json.loads(policy_content) if policy_content else None,
-        }
-    except ClientError as e:
-        if e.response["Error"]["Code"] == "NoSuchBucketPolicy":
-            return
-        else:
-            raise e
+        yield _get_policy(
+            {
+                "AccountId": ctx.account_id,
+                "Arn": f"arn:aws:s3:::{bucket_name}",
+                "Region": region_name,
+                "Bucket": bucket,
+            }
+        )
 
 
 @app.transformer(name="s3_bucket_acls", parallelized=True, columns=S3BucketAcl)
@@ -954,6 +937,48 @@ def organization_policies(ctx: SourceContext):
         return
 
 
+@app.transformer(
+    name="s3_resource_policy",
+    table_name="resource_policies",
+    columns=ResourcePolicyAsset,
+)
+def s3_resource_policies(resource: S3Bucket):
+    if resource.policy:
+        yield {
+            "resource_arn": resource.arn,
+            "resource_type": "s3_bucket",
+            "policy": resource.policy,
+        }
+
+
+@app.transformer(
+    name="kms_resource_policy",
+    table_name="resource_policies",
+    columns=ResourcePolicyAsset,
+)
+def kms_resource_policies(resource: KMSKey):
+    if resource.policy:
+        yield {
+            "resource_arn": resource.arn,
+            "resource_type": "kms_key",
+            "policy": resource.policy,
+        }
+
+
+@app.transformer(
+    name="lambda_resource_policy",
+    table_name="resource_policies",
+    columns=ResourcePolicyAsset,
+)
+def lambda_resource_policies(resource: LambdaFunction):
+    if resource.policy:
+        yield {
+            "resource_arn": resource.arn,
+            "resource_type": "lambda_function",
+            "policy": resource.policy,
+        }
+
+
 @app.source(name="aws", max_table_nesting=0)
 def source(
     profile_name: str = dlt.secrets.value,
@@ -999,39 +1024,42 @@ def source(
     cloudformation_stacks_resource = regions_resource | cloudformation_stacks(ctx)
     organizations_resource = organizations(ctx)
 
+    lmabda_resource = regions_resource | lambda_functions(ctx)
+
     return (
-        # accounts_resource,
-        # regions_resource,
-        # generic_resource,
-        # regions_resource | ec2_instances(ctx),
-        # kms_keys_resource,
-        # kms_keys_resource | kms_key_policies(ctx),
-        # kms_keys_resource | kms_key_grants(ctx),
-        # kms_keys_resource | kms_key_tags(ctx),
-        # kms_keys_resource | kms_key_rotation_status(ctx),
-        regions_resource | lambda_functions(ctx),
-        # regions_resource | ssm_parameters(ctx),
-        # regions_resource | ssm_managed_instances(ctx),
-        # s3_buckets_resource,
-        # s3_buckets_resource | s3_bucket_policies(ctx),
-        # s3_buckets_resource | s3_bucket_acls(ctx),
-        # s3_buckets_resource | s3_bucket_public_access_blocks(ctx),
-        # s3_buckets_resource | s3_bucket_ownership_controls(ctx),
-        # s3_buckets_resource | s3_bucket_tags(ctx),
-        # s3_buckets_resource | s3_objects(ctx, s3_max_objects_per_bucket),
-        # s3_account_public_access_blocks(ctx),
-        # gaad_resource | users(ctx),
-        # gaad_resource | groups(ctx),
-        # gaad_resource | roles(ctx),
-        # gaad_resource | policies(ctx),
-        # gaad_resource | policy_attachments(ctx),
-        # gaad_resource | inline_policies(ctx),
-        # gaad_resource | permission_boundaries(ctx),
-        # eks_resource,
-        # eks_resource | eks_cluster_access_entries(ctx),
-        # eks_resource | eks_pod_identity_associations(ctx),
-        # cloudformation_stacks_resource,
-        # cloudformation_stacks_resource | cloudformation_stack_resources(ctx),
-        # organizations_resource,
-        # organization_policies(ctx),
+        accounts_resource,
+        regions_resource,
+        generic_resource,
+        regions_resource | ec2_instances(ctx),
+        kms_keys_resource,
+        kms_keys_resource | kms_key_grants(ctx),
+        kms_keys_resource | kms_key_tags(ctx),
+        kms_keys_resource | kms_key_rotation_status(ctx),
+        lmabda_resource,
+        regions_resource | ssm_parameters(ctx),
+        regions_resource | ssm_managed_instances(ctx),
+        s3_buckets_resource,
+        s3_buckets_resource | s3_bucket_acls(ctx),
+        s3_buckets_resource | s3_bucket_public_access_blocks(ctx),
+        s3_buckets_resource | s3_bucket_ownership_controls(ctx),
+        s3_buckets_resource | s3_bucket_tags(ctx),
+        s3_buckets_resource | s3_objects(ctx, s3_max_objects_per_bucket),
+        s3_account_public_access_blocks(ctx),
+        gaad_resource | users(ctx),
+        gaad_resource | groups(ctx),
+        gaad_resource | roles(ctx),
+        gaad_resource | policies(ctx),
+        gaad_resource | policy_attachments(ctx),
+        gaad_resource | inline_policies(ctx),
+        gaad_resource | permission_boundaries(ctx),
+        eks_resource,
+        eks_resource | eks_cluster_access_entries(ctx),
+        eks_resource | eks_pod_identity_associations(ctx),
+        cloudformation_stacks_resource,
+        cloudformation_stacks_resource | cloudformation_stack_resources(ctx),
+        organizations_resource,
+        organization_policies(ctx),
+        lmabda_resource | lambda_resource_policies,
+        kms_keys_resource | kms_resource_policies,
+        s3_buckets_resource | s3_resource_policies,
     )
