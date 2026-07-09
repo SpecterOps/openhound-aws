@@ -1,7 +1,8 @@
 from collections.abc import Iterator
 from dataclasses import dataclass
-from typing import Any
+from typing import Any, ClassVar
 
+from dlt.common.libs.pydantic import DltConfig
 from openhound.core.asset import BaseAsset, EdgeDef, NodeDef
 from pydantic import BaseModel, ConfigDict, Field
 
@@ -109,12 +110,13 @@ class LambdaFunctionProperties(NodeProperties):
 )
 class LambdaFunction(BaseAsset):
     model_config = ConfigDict(extra="allow", populate_by_name=True)
+    dlt_config: ClassVar[DltConfig] = {"return_validated_models": True}
 
     account_id: str = Field(alias="AccountId")
     region: str = Field(alias="Region")
-    record_function_arn: str | None = Field(alias="FunctionArn", default=None)
+    arn: str | None = Field(alias="FunctionArn", default=None)
     function: LambdaFunctionConfiguration = Field(alias="Function")
-    policy_response: ResourcePolicy | None = Field(alias="Policy", default=None)
+    policy: ResourcePolicy | None = Field(alias="Policy", default=None)
     function_url_config: dict[str, Any] | None = Field(
         alias="FunctionUrlConfig", default=None
     )
