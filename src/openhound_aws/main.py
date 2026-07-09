@@ -42,11 +42,10 @@ def preproc(ctx: PreProcContext):
         "policy_attachments": "policy_attachments",
         "organizations": "organizations",
         "permission_boundaries": "permission_boundaries",
-        "s3_bucket_policies": "s3_bucket_policies",
-        # "s3_bucket_tags": "s3_bucket_tags",
-        # "s3_objects": "s3_objects",
-        # "kms_key_policies": "kms_key_policies",
-        # "kms_key_tags": "kms_key_tags",
+        "kms_keys": "kms_keys",
+        "s3_buckets": "s3_buckets",
+        "resource_policies": "resource_policies",
+        "organization_policies": "organization_policies",
         "lambda_functions": "lambda_functions",
     }
     return resources
