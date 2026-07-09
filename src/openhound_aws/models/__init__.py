@@ -9,9 +9,10 @@ from .gaad import AADPolicy, AccountAuthorizationDetails
 from .group import Group
 from .identity_provider import IdentityProvider
 from .inline_policy import InlinePolicy
-from .kms import KMSKey, KMSKeyGrant, KMSKeyPolicy, KMSKeyRotationStatus, KMSKeyTag
+from .kms import KMSKey, KMSKeyGrant, KMSKeyRotationStatus, KMSKeyTag
 from .lambda_function import LambdaFunction
 from .membership import UserGroupMembership
+from .org_policy import ServiceControlPolicy
 from .organizations import Organization
 from .permissionboundary import PrincipalPermissionsBoundary
 from .pod_identity import EKSPodIdentity
@@ -20,13 +21,11 @@ from .policy_attachments import PolicyAttachment
 from .region import AWSRegion
 from .resource import Resource
 from .role import Role
-from .org_policy import ServiceControlPolicy
 from .s3 import (
     S3AccountPublicAccessBlock,
     S3Bucket,
     S3BucketAcl,
     S3BucketOwnershipControls,
-    S3BucketPolicy,
     S3BucketPublicAccessBlock,
     S3BucketTag,
     S3Object,
@@ -54,7 +53,6 @@ __all__ = [
     "Organization",
     "KMSKey",
     "KMSKeyGrant",
-    "KMSKeyPolicy",
     "KMSKeyRotationStatus",
     "KMSKeyTag",
     "LambdaFunction",
@@ -63,7 +61,6 @@ __all__ = [
     "S3Bucket",
     "S3BucketAcl",
     "S3BucketOwnershipControls",
-    "S3BucketPolicy",
     "S3BucketPublicAccessBlock",
     "S3BucketTag",
     "S3Object",
@@ -72,5 +69,5 @@ __all__ = [
     "EKSPodIdentity",
     "EKSCluster",
     "EKSAccessEntry",
-    "ServiceControlPolicy"
+    "ServiceControlPolicy",
 ]
