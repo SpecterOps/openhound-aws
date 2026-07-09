@@ -5,6 +5,7 @@ USES_KEY = "AWS_UseKey"
 CAN_ACTION = "AWS_CanAction"
 
 # Generic / IAM metadata
+BELONGS_TO = "AWS_BelongsTo"
 CONTAINS = "AWS_Contains"
 MEMBER_OF = "AWS_MemberOf"
 HAS_POLICY = "AWS_HasPolicy"
@@ -187,9 +188,6 @@ CAN_CREATE_AND_ASSOCIATE_EKS_ACCESS_ENTRY = "AWS_CanCreateAndAssociateEKSAccessE
 CAN_CREATE_EKS_NODEGROUP = "AWS_CanCreateEKSNodegroup"
 CAN_CREATE_EKS_POD_IDENTITY_ASSOCIATION = "AWS_CanCreateEKSPodIdentityAssociation"
 
-USES_KEY = "AWS_UsesKey"
-BELONGS_TO = "AWS_BelongsTo"
-HAS_SCP = "AWS_HasSCP"
 
 K8S_MANAGED_BY = "K8s_ManagedBy"
 K8S_MEMBER_OF = "K8s_MemberOf"
