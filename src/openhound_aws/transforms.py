@@ -3,6 +3,7 @@ from pathlib import Path
 import duckdb
 
 AWS_ACTIONS_PATH = Path(__file__).parent / "data" / "aws_actionsv2.json"
+AWS_TYPES_PATH = Path(__file__).parent / "data" / "aws_types.json"
 
 
 def create_action_catalog(con: duckdb.DuckDBPyConnection, schema: str = "aws") -> None:
@@ -11,9 +12,26 @@ def create_action_catalog(con: duckdb.DuckDBPyConnection, schema: str = "aws") -
         f"""
         CREATE OR REPLACE TABLE {schema}.action_catalog AS
         SELECT
-            lower(alias) as action,
-            lower(service) as service
+            alias as action,
+            service
         FROM read_json_auto('{AWS_ACTIONS_PATH}')
+        """
+    )
+
+
+def create_action_resource_types(
+    con: duckdb.DuckDBPyConnection, schema: str = "aws"
+) -> None:
+    """Create curated action-to-resource-type lookup table."""
+    con.execute(
+        f"""
+        CREATE OR REPLACE TABLE {schema}.action_resource_types AS
+        SELECT
+            action,
+            resource_type
+        FROM
+            read_json_auto('{AWS_TYPES_PATH}'),
+            UNNEST(resource_types) AS t(resource_type)
         """
     )
 
@@ -23,7 +41,6 @@ def resources_with_identities(
 ) -> None:
     con.execute(f"""
         CREATE OR REPLACE TABLE {schema}.resources_with_identities AS
-        -- Make sure the service is lowercase when adding additional resources
         SELECT
             arn,
             account_id AS owning_account_id,
@@ -222,7 +239,7 @@ def policy_eval(con: duckdb.DuckDBPyConnection, schema: str = "aws"):
                     ss.statement_id,
                     ss.policy_eval_type,
                     ss.effect,
-                    lower(json_extract_string(action.value, '$')) AS action_pattern
+                    json_extract_string(action.value, '$') AS action_pattern
                 FROM
                     {schema}.policy_statements ss,
                     json_each (
@@ -239,8 +256,7 @@ def policy_eval(con: duckdb.DuckDBPyConnection, schema: str = "aws"):
             statement_id,
             policy_eval_type,
             effect,
-            action_pattern,
-            split_part(action_pattern, ':', 1) as service_pattern
+            action_pattern
         FROM
             unnested_actions
     """)
@@ -252,7 +268,7 @@ def policy_eval(con: duckdb.DuckDBPyConnection, schema: str = "aws"):
                     ss.statement_id,
                     ss.policy_eval_type,
                     ss.effect,
-                    lower(json_extract_string(not_action.value, '$')) AS not_action_pattern
+                    json_extract_string(not_action.value, '$') AS not_action_pattern
                 FROM
                     {schema}.policy_statements ss,
                     json_each (
@@ -269,8 +285,7 @@ def policy_eval(con: duckdb.DuckDBPyConnection, schema: str = "aws"):
             statement_id,
             policy_eval_type,
             effect,
-            not_action_pattern,
-            split_part(not_action_pattern, ':', 1) as not_service_pattern
+            not_action_pattern
         FROM
             unnested_not_actions
     """)
@@ -314,64 +329,6 @@ def policy_eval(con: duckdb.DuckDBPyConnection, schema: str = "aws"):
         WHERE
             ss.has_not_resource
             AND NOT ss.has_resource
-    """)
-
-    con.execute(f""" 
-        CREATE OR REPLACE TEMP TABLE matched_action_patterns AS
-        WITH
-            distinct_action_patterns AS (
-                SELECT DISTINCT
-                    action_pattern
-                FROM
-                    action_patterns
-            ),
-            matched_patterns AS (
-                SELECT
-                    dap.action_pattern,
-                    ac.action
-                FROM
-                    distinct_action_patterns dap
-                    JOIN {schema}.action_catalog ac ON dap.action_pattern = '*'
-                    OR ac.action GLOB dap.action_pattern
-            )
-        SELECT
-            ap.statement_id,
-            ap.policy_eval_type,
-            ap.effect,
-            mp.action
-        FROM
-            action_patterns ap
-            JOIN matched_patterns mp ON mp.action_pattern = ap.action_pattern;
-    """)
-
-    con.execute(f"""
-        CREATE OR REPLACE TEMP TABLE matched_not_action_patterns AS
-        WITH
-            distinct_not_action_patterns AS (
-                SELECT DISTINCT
-                    not_action_pattern
-                FROM
-                    not_action_patterns
-            ),
-            matched_patterns AS (
-                SELECT
-                    dnap.not_action_pattern,
-                    ac.action
-                FROM
-                    distinct_not_action_patterns dnap
-                    JOIN {schema}.action_catalog ac ON NOT (
-                        dnap.not_action_pattern = '*'
-                        OR ac.action GLOB dnap.not_action_pattern
-                    )
-            )
-        SELECT
-            nap.statement_id,
-            nap.policy_eval_type,
-            nap.effect,
-            mp.action AS not_action
-        FROM
-            not_action_patterns nap
-            JOIN matched_patterns mp ON mp.not_action_pattern = nap.not_action_pattern;
     """)
 
     con.execute(f"""
@@ -434,32 +391,13 @@ def policy_eval(con: duckdb.DuckDBPyConnection, schema: str = "aws"):
     """)
 
     con.execute("""
-        CREATE OR REPLACE TEMP TABLE statement_scope_matches AS
+        CREATE OR REPLACE TEMP TABLE matched_resources AS
         WITH
-            scope_rows AS (
+            resource_rows AS (
                 SELECT
                     statement_id,
                     policy_eval_type,
                     effect,
-                    action AS action,
-                    NULL::VARCHAR AS resource
-                FROM
-                    matched_action_patterns
-                UNION ALL
-                SELECT
-                    statement_id,
-                    policy_eval_type,
-                    effect,
-                    not_action AS action,
-                    NULL::VARCHAR AS resource
-                FROM
-                    matched_not_action_patterns
-                UNION ALL
-                SELECT
-                    statement_id,
-                    policy_eval_type,
-                    effect,
-                    NULL::VARCHAR AS action,
                     resource AS resource
                 FROM
                     matched_resource_patterns
@@ -468,7 +406,6 @@ def policy_eval(con: duckdb.DuckDBPyConnection, schema: str = "aws"):
                     statement_id,
                     policy_eval_type,
                     effect,
-                    NULL::VARCHAR AS action,
                     not_resource AS resource
                 FROM
                     matched_not_resource_patterns
@@ -477,93 +414,246 @@ def policy_eval(con: duckdb.DuckDBPyConnection, schema: str = "aws"):
             statement_id,
             policy_eval_type,
             effect,
-            list_sort(
-                list_distinct(
-                    array_agg(action) FILTER(
-                        WHERE
-                            action IS NOT NULL
-                    )
-                )
-            ) AS actions,
-            list_sort(
-                list_distinct(
-                    array_agg(resource) FILTER(
-                        WHERE
-                            resource IS NOT NULL
-                    )
-                )
-            ) AS resources
+            resource
         FROM
-            scope_rows
-        GROUP BY
-            statement_id,
-            policy_eval_type,
-            effect;
+            resource_rows
     """)
 
     con.execute(f"""
-        CREATE OR REPLACE TEMP TABLE statement_scope_matches_enriched AS
+        CREATE OR REPLACE TEMP TABLE matched_services AS
+        SELECT DISTINCT
+            ri.service
+        FROM
+            matched_resources mr
+            JOIN {schema}.resources_with_identities ri ON mr.resource = ri.arn
+    """)
+
+    con.execute(f""" 
+        CREATE OR REPLACE TEMP TABLE matched_action_patterns AS
+        WITH
+            distinct_action_patterns AS (
+                SELECT DISTINCT
+                    action_pattern
+                FROM
+                    action_patterns
+            ),
+            matched_patterns AS (
+                SELECT
+                    dap.action_pattern,
+                    ac.action
+                FROM
+                    distinct_action_patterns dap
+                    JOIN {schema}.action_catalog ac ON dap.action_pattern = '*'
+                    OR ac.action GLOB dap.action_pattern
+            )
+        SELECT
+            ap.statement_id,
+            ap.policy_eval_type,
+            ap.effect,
+            mp.action
+        FROM
+            action_patterns ap
+            JOIN matched_patterns mp ON mp.action_pattern = ap.action_pattern
+            JOIN matched_services ms ON ms.service = split_part(mp.action, ':', 1);
+    """)
+
+    con.execute(f"""
+        CREATE OR REPLACE TEMP TABLE matched_not_action_patterns AS
+        WITH
+            distinct_not_action_patterns AS (
+                SELECT DISTINCT
+                    not_action_pattern
+                FROM
+                    not_action_patterns
+            ),
+            matched_patterns AS (
+                SELECT
+                    dnap.not_action_pattern,
+                    ac.action
+                FROM
+                    distinct_not_action_patterns dnap
+                    JOIN {schema}.action_catalog ac ON NOT (
+                        dnap.not_action_pattern = '*'
+                        OR ac.action GLOB dnap.not_action_pattern
+                    )
+            )
+        SELECT
+            nap.statement_id,
+            nap.policy_eval_type,
+            nap.effect,
+            mp.action AS not_action
+        FROM
+            not_action_patterns nap
+            JOIN matched_patterns mp ON mp.not_action_pattern = nap.not_action_pattern
+            JOIN matched_services ms ON ms.service = split_part(mp.action, ':', 1);
+    """)
+
+    con.execute(f"""
+        CREATE OR REPLACE TEMP TABLE statement_permission_triples AS
+        WITH
+            statement_actions AS (
+                SELECT
+                    statement_id,
+                    policy_eval_type,
+                    effect,
+                    action
+                FROM
+                    matched_action_patterns
+                UNION ALL
+                SELECT
+                    statement_id,
+                    policy_eval_type,
+                    effect,
+                    not_action AS action
+                FROM
+                    matched_not_action_patterns
+            ),
+            statement_resources AS (
+                SELECT
+                    mr.statement_id,
+                    mr.policy_eval_type,
+                    mr.effect,
+                    mr.resource AS resource_arn,
+                    ri.resource_type
+                FROM
+                    matched_resources mr
+                    JOIN {schema}.resources_with_identities ri ON ri.arn = mr.resource
+            )
         SELECT
             ps.principal_arn,
             ps.condition,
-            ssm.statement_id,
-            ssm.policy_eval_type,
-            ssm.effect,
-            ssm.actions,
-            ssm.resources
+            sa.statement_id,
+            sa.policy_eval_type,
+            sa.effect,
+            sa.action,
+            sr.resource_arn,
+            sr.resource_type
         FROM
-            statement_scope_matches ssm
-            JOIN {schema}.policy_statements ps
-                ON ps.statement_id = ssm.statement_id;
-            
+            statement_actions sa
+            JOIN statement_resources sr ON sr.statement_id = sa.statement_id
+            AND sr.policy_eval_type = sa.policy_eval_type
+            AND sr.effect = sa.effect
+            JOIN {schema}.policy_statements ps ON ps.statement_id = sa.statement_id
+            JOIN {schema}.action_resource_types art ON art.action = sa.action
+            AND art.resource_type = sr.resource_type;
     """)
 
     con.execute("""
-        CREATE OR REPLACE TEMP TABLE statement_scope_grouped AS 
+        CREATE OR REPLACE TEMP TABLE identity_allowed_triples AS
+        SELECT
+            *
+        FROM
+            statement_permission_triples
+        WHERE
+            policy_eval_type = 'identity'
+            AND effect = 'Allow';
+    """)
+
+    con.execute("""
+        CREATE OR REPLACE TEMP TABLE identity_denied_triples AS
+        SELECT
+            *
+        FROM
+            statement_permission_triples
+        WHERE
+            policy_eval_type = 'identity'
+            AND effect = 'Deny';
+    """)
+
+    con.execute("""
+        CREATE OR REPLACE TEMP TABLE boundary_allowed_triples AS
+        SELECT
+            *
+        FROM
+            statement_permission_triples
+        WHERE
+            policy_eval_type = 'permissions_boundary'
+            AND effect = 'Allow';
+    """)
+
+    con.execute("""
+        CREATE OR REPLACE TEMP TABLE boundary_denied_triples AS
+        SELECT
+            *
+        FROM
+            statement_permission_triples
+        WHERE
+            policy_eval_type = 'permissions_boundary'
+            AND effect = 'Deny';
+    """)
+
+    con.execute("""
+        CREATE OR REPLACE TEMP TABLE identity_effective_triples AS
+        SELECT
+            a.*
+        FROM
+            identity_allowed_triples a
+            ANTI JOIN identity_denied_triples d ON d.principal_arn = a.principal_arn
+            AND d.action = a.action
+            AND d.resource_arn = a.resource_arn;
+    """)
+
+    con.execute("""
+        CREATE OR REPLACE TEMP TABLE boundary_effective_triples AS
+        SELECT
+            a.*
+        FROM
+            boundary_allowed_triples a
+            ANTI JOIN boundary_denied_triples d ON d.principal_arn = a.principal_arn
+            AND d.action = a.action
+            AND d.resource_arn = a.resource_arn;
+    """)
+
+    con.execute("""
+        CREATE OR REPLACE TEMP TABLE final_permission_triples AS
+        SELECT
+            ie.*
+        FROM
+            identity_effective_triples ie
+        WHERE NOT EXISTS (
+            SELECT
+                1
+            FROM
+                statement_permission_triples spt
+            WHERE
+                spt.principal_arn = ie.principal_arn
+                AND spt.policy_eval_type = 'permissions_boundary'
+        )
+        UNION ALL
+        SELECT
+            ie.*
+        FROM
+            identity_effective_triples ie
+            JOIN boundary_effective_triples be ON be.principal_arn = ie.principal_arn
+            AND be.action = ie.action
+            AND be.resource_arn = ie.resource_arn;
+    """)
+
+    con.execute(f"""
+        CREATE OR REPLACE TABLE {schema}.final_permissions AS
         SELECT
             principal_arn,
-            policy_eval_type,
-            list_sort(
-                list_distinct(
-                    flatten(
-                        list(actions) FILTER (
-                            WHERE effect = 'Allow'
-                        )
-                    )
-                )
-            ) AS allowed_actions,
-            list_sort(
-                list_distinct(
-                    flatten(
-                        list(actions) FILTER (
-                            WHERE effect = 'Deny'
-                        )
-                    )
-                )
-            ) AS denied_actions,
-            list_sort(
-                list_distinct(
-                    flatten(
-                        list(resources) FILTER (
-                            WHERE effect = 'Allow'
-                        )
-                    )
-                )
-            ) AS allowed_resources,
-            list_sort(
-                list_distinct(
-                    flatten(
-                        list(resources) FILTER (
-                            WHERE effect = 'Deny'
-                        )
-                    )
-                )
-            ) AS denied_resources
+            resource_arn,
+            resource_type,
+            list_sort(list_distinct(array_agg(action))) AS effective_permissions
         FROM
-            statement_scope_matches_enriched
+            final_permission_triples
         GROUP BY
             principal_arn,
-            policy_eval_type;
+            resource_arn,
+            resource_type;
+    """)
+
+    con.execute(f"""
+        CREATE OR REPLACE TABLE {schema}.resolved_permissions AS
+        SELECT
+            principal_arn,
+            list_sort(list_distinct(array_agg(action))) AS effective_actions,
+            list_sort(list_distinct(array_agg(resource_arn))) AS effective_resources
+        FROM
+            final_permission_triples
+        GROUP BY
+            principal_arn;
     """)
 
 
@@ -591,6 +681,7 @@ def create_used_policies(con: duckdb.DuckDBPyConnection, schema: str = "aws") ->
 def transforms(con: duckdb.DuckDBPyConnection, schema: str = "aws") -> None:
     """Apply AWS preprocessing transformations to DuckDB."""
     create_action_catalog(con, schema)
+    create_action_resource_types(con, schema)
     resources_with_identities(con, schema)
     principal_policies(con, schema)
     policy_statements(con, schema)

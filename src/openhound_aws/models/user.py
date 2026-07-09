@@ -81,26 +81,22 @@ class User(BaseAsset):
     @property
     def _resource_edges(self) -> Iterator[Edge]:
         start = EdgePath(value=self.as_node.id, match_by="id")
-        for resource_arn, permissions in self._lookup.effective_principal_permissions(
+        for resource_type, resource_arn, actions in self._lookup.principal_permissions(
             self.arn
         ):
-            resource_type = self._lookup.get_resource_type(resource_arn)
-            resource_kind = SERVICE_TO_NODE_KIND.get(resource_type, nk.RESOURCE)
-            emitted_edge_kinds = set()
-            for permission in permissions:
-                edge_kind = ACTION_TO_EDGE_KIND.get(permission)
-                if edge_kind and edge_kind not in emitted_edge_kinds:
-                    emitted_edge_kinds.add(edge_kind)
-                    yield Edge(
-                        kind=edge_kind,
-                        start=start,
-                        end=ConditionalEdgePath(
-                            kind=resource_kind,
-                            property_matchers=[
-                                PropertyMatch(key="arn", value=resource_arn)
-                            ],
-                        ),
-                    )
+            for action in actions:
+                edge_kind = ACTION_TO_EDGE_KIND.get(action)
+                resource_kind = SERVICE_TO_NODE_KIND.get(resource_type, nk.RESOURCE)
+                yield Edge(
+                    kind=edge_kind,
+                    start=start,
+                    end=ConditionalEdgePath(
+                        kind=resource_kind,
+                        property_matchers=[
+                            PropertyMatch(key="arn", value=resource_arn)
+                        ],
+                    ),
+                )
 
     @property
     def edges(self) -> Iterator[Edge]:
