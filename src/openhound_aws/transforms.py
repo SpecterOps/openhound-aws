@@ -11,574 +11,177 @@ def create_action_catalog(con: duckdb.DuckDBPyConnection, schema: str = "aws") -
         f"""
         CREATE OR REPLACE TABLE {schema}.action_catalog AS
         SELECT
-            alias,
-            service
+            lower(alias) as action,
+            lower(service) as service
         FROM read_json_auto('{AWS_ACTIONS_PATH}')
         """
     )
 
 
-def create_action_catalog_eval(
+def resources_with_identities(
     con: duckdb.DuckDBPyConnection, schema: str = "aws"
 ) -> None:
-    """Create lean action lookup table for policy evaluation."""
-    con.execute(
-        f"""
-        CREATE OR REPLACE TABLE {schema}.action_catalog_eval AS
-        SELECT
-            alias,
-            lower(alias) AS alias_lower,
-            lower(service) AS service_lower
-        FROM {schema}.action_catalog
-        WHERE alias IS NOT NULL
-          AND service IS NOT NULL
-        """
-    )
-
-def create_resources_with_identities(
-    con: duckdb.DuckDBPyConnection, schema: str = "aws"
-) -> None:
-    """Create unified resource table for permission matching and existing lookups."""
-    con.execute(
-        f"""
+    con.execute(f"""
         CREATE OR REPLACE TABLE {schema}.resources_with_identities AS
-
-        SELECT
-            arn,
-            owning_account_id,
-            region,
-            resource_type,
-            lower(service) AS service_lower
-        FROM {schema}.resources
-
-        UNION ALL
-
+        -- Make sure the service is lowercase when adding additional resources
         SELECT
             arn,
             account_id AS owning_account_id,
             'global' AS region,
             'iam:group' AS resource_type,
-            'iam' AS service_lower
-        FROM {schema}.groups
-
+            'iam' AS service
+        FROM
+            {schema}.groups
         UNION ALL
-
         SELECT
             arn,
             account_id AS owning_account_id,
             'global' AS region,
             'iam:user' AS resource_type,
-            'iam' AS service_lower
-        FROM {schema}.users
-
+            'iam' AS service
+        FROM
+            {schema}.users
         UNION ALL
-
         SELECT
             arn,
             account_id AS owning_account_id,
             'global' AS region,
             'iam:role' AS resource_type,
-            'iam' AS service_lower
-        FROM {schema}.roles
-
+            'iam' AS service
+        FROM
+            {schema}.roles
         UNION ALL
-
         SELECT
             arn,
             account_id AS owning_account_id,
             'global' AS region,
             'iam:policy' AS resource_type,
-            'iam' AS service_lower
-        FROM {schema}.policies
-        """
-    )
+            'iam' AS service
+        FROM
+            {schema}.policies
+    """)
 
 
-def ensure_permission_boundaries_table(
-    con: duckdb.DuckDBPyConnection, schema: str = "aws"
-) -> None:
-    """Ensure sparse permissions boundary input exists when no rows were collected."""
-    con.execute(
-        f"""
-        CREATE TABLE IF NOT EXISTS {schema}.permission_boundaries (
-            principal_type VARCHAR,
-            principal_name VARCHAR,
-            principal_arn VARCHAR,
-            boundary_policy_arn VARCHAR,
-            boundary_policy_type VARCHAR,
-            account_id VARCHAR
-        )
-        """
-    )
-
-
-def create_principal_policies(
-    con: duckdb.DuckDBPyConnection, schema: str = "aws"
-) -> None:
-    """Materialize identity and permissions boundary policy documents for principals."""
-    con.execute(
-        f"""
+def principal_policies(con: duckdb.DuckDBPyConnection, schema: str = "aws") -> None:
+    con.execute(f"""
         CREATE OR REPLACE TABLE {schema}.principal_policies AS
-        WITH derived_user_group_memberships AS (
-            SELECT
-                u.arn AS user_arn,
-                g.arn AS group_arn
-            FROM {schema}.users u
-            CROSS JOIN json_each(
-                COALESCE(CAST(u.group_list AS JSON), CAST('[]' AS JSON))
-            ) AS gl
-            JOIN {schema}.groups g
-                ON g.account_id = u.account_id
-               AND g.group_name = json_extract_string(gl.value, '$')
-        )
+        WITH
+            derived_user_group_memberships AS (
+                SELECT
+                    u.arn AS user_arn,
+                    g.arn AS group_arn
+                FROM
+                    {schema}.users u
+                    CROSS JOIN json_each (
+                        COALESCE(CAST(u.group_list AS JSON), CAST('[]' AS JSON))
+                    ) AS gl
+                    JOIN {schema}.groups g ON g.account_id = u.account_id
+                    AND g.group_name = json_extract_string(gl.value, '$')
+            )
         SELECT
             'inline' AS policy_source,
             'identity' AS policy_eval_type,
             ip.entity_arn AS principal_arn,
             ip.entity_arn || '/inline-policy/' || ip.policy_name AS policy_identifier,
             to_json(ip.policy_document) AS policy_document
-        FROM {schema}.inline_policies ip
-        WHERE ip.entity_type IN ('User', 'Role')
-
+        FROM
+            {schema}.inline_policies ip
+        WHERE
+            ip.entity_type IN ('User', 'Role')
         UNION ALL
-
         SELECT
             'managed' AS policy_source,
             'identity' AS policy_eval_type,
             pa.entity_arn AS principal_arn,
             pa.policy_arn AS policy_identifier,
             to_json(p.policy_document) AS policy_document
-        FROM {schema}.policy_attachments pa
-        LEFT JOIN {schema}.policies p
-            ON p.arn = pa.policy_arn
-        WHERE pa.entity_type IN ('User', 'Role')
-
+        FROM
+            {schema}.policy_attachments pa
+            LEFT JOIN {schema}.policies p ON p.arn = pa.policy_arn
+        WHERE
+            pa.entity_type IN ('User', 'Role')
         UNION ALL
-
         SELECT
             'group_inline' AS policy_source,
             'identity' AS policy_eval_type,
             dugm.user_arn AS principal_arn,
             dugm.group_arn || '/inline-policy/' || ip.policy_name AS policy_identifier,
             to_json(ip.policy_document) AS policy_document
-        FROM derived_user_group_memberships dugm
-        JOIN {schema}.inline_policies ip
-            ON ip.entity_type = 'Group'
-           AND ip.entity_arn = dugm.group_arn
-
+        FROM
+            derived_user_group_memberships dugm
+            JOIN {schema}.inline_policies ip ON ip.entity_type = 'Group'
+            AND ip.entity_arn = dugm.group_arn
         UNION ALL
-
         SELECT
             'group_managed' AS policy_source,
             'identity' AS policy_eval_type,
             dugm.user_arn AS principal_arn,
             dugm.group_arn || '/managed-policy/' || pa.policy_arn AS policy_identifier,
             to_json(p.policy_document) AS policy_document
-        FROM derived_user_group_memberships dugm
-        JOIN {schema}.policy_attachments pa
-            ON pa.entity_type = 'Group'
-           AND pa.entity_arn = dugm.group_arn
-        LEFT JOIN {schema}.policies p
-            ON p.arn = pa.policy_arn
-
+        FROM
+            derived_user_group_memberships dugm
+            JOIN {schema}.policy_attachments pa ON pa.entity_type = 'Group'
+            AND pa.entity_arn = dugm.group_arn
+            LEFT JOIN {schema}.policies p ON p.arn = pa.policy_arn
         UNION ALL
-
         SELECT
             'permissions_boundary' AS policy_source,
             'permissions_boundary' AS policy_eval_type,
             pb.principal_arn,
             pb.boundary_policy_arn AS policy_identifier,
             to_json(p.policy_document) AS policy_document
-        FROM {schema}.permission_boundaries pb
-        LEFT JOIN {schema}.policies p
-            ON p.arn = pb.boundary_policy_arn
-        """
-    )
+        FROM
+            {schema}.permission_boundaries pb
+            LEFT JOIN {schema}.policies p ON p.arn = pb.boundary_policy_arn
+    """)
 
 
-def create_policy_statements(
-    con: duckdb.DuckDBPyConnection, schema: str = "aws"
-) -> None:
-    """Create one row per IAM policy statement."""
-    con.execute(
-        f"""
+def policy_statements(con: duckdb.DuckDBPyConnection, schema: str = "aws") -> None:
+    con.execute(f"""
         CREATE OR REPLACE TABLE {schema}.policy_statements AS
-        WITH policy_statements AS (
-            SELECT
-                principal_policies.policy_source || ':' ||
-                    principal_policies.principal_arn || ':' ||
-                    principal_policies.policy_identifier ||
-                    ':' || CAST(statement.key AS VARCHAR) AS statement_id,
-                principal_policies.policy_eval_type,
-                principal_policies.principal_arn,
-                statement.value AS statement_json
-            FROM {schema}.principal_policies,
-                 json_each(
-                     CASE
-                         WHEN json_type(policy_document, '$.Statement') = 'ARRAY'
-                             THEN json_extract(policy_document, '$.Statement')
-                         WHEN json_type(policy_document, '$.Statement') = 'OBJECT'
-                             THEN json_array(json_extract(policy_document, '$.Statement'))
-                         ELSE CAST('[]' AS JSON)
-                     END
-                 ) AS statement
-            WHERE policy_document IS NOT NULL
-        )
+        WITH
+            policy_statements AS (
+                SELECT
+                    concat_ws(
+                        ':',
+                        pp.policy_source,
+                        pp.principal_arn,
+                        pp.policy_identifier,
+                        CAST(statement.key AS VARCHAR)
+                    ) AS statement_id,
+                    pp.policy_eval_type,
+                    pp.principal_arn,
+                    statement.value AS statement_json,
+                FROM
+                    {schema}.principal_policies pp,
+                    json_each (
+                        CASE
+                            WHEN json_type(policy_document, '$.Statement') = 'ARRAY' THEN json_extract(policy_document, '$.Statement')
+                            WHEN json_type(policy_document, '$.Statement') = 'OBJECT' THEN json_array(json_extract(policy_document, '$.Statement'))
+                            ELSE CAST('[]' AS JSON)
+                        END
+                    ) AS statement
+                WHERE
+                    policy_document IS NOT NULL
+            )
         SELECT
             statement_id,
             policy_eval_type,
             principal_arn,
             statement_json,
             statement_json ->> '$.Effect' AS effect,
+            json_type(statement_json, '$.Action') IS NOT NULL AS has_action,
+            json_type(statement_json, '$.NotAction') IS NOT NULL AS has_not_action,
+            json_type(statement_json, '$.Resource') IS NOT NULL AS has_resource,
+            json_type(statement_json, '$.NotResource') IS NOT NULL AS has_not_resource,
             CASE
                 WHEN json_type(statement_json, '$.Condition') IS NOT NULL
-                    THEN statement_json ->> '$.Condition'
+                AND json_type(statement_json, '$.Condition') != 'NULL' THEN statement_json ->> '$.Condition'
                 ELSE NULL
             END AS condition
-        FROM policy_statements
-        """
-    )
-
-
-def create_resource_policies(
-    con: duckdb.DuckDBPyConnection, schema: str = "aws"
-) -> None:
-    """Materialize collected resource-based policy documents."""
-    con.execute(
-        f"""
-        CREATE OR REPLACE TABLE {schema}.resource_policies AS
-        SELECT
-            's3_bucket_policy' AS policy_source,
-            bucket_arn AS resource_arn,
-            to_json(policy) AS policy_document
-        FROM {schema}.s3_bucket_policies
-        WHERE policy IS NOT NULL
-
-        UNION ALL
-
-        SELECT
-            'lambda_function_policy' AS policy_source,
-            function_arn AS resource_arn,
-            CASE
-                WHEN json_type(policy, '$.Policy') = 'VARCHAR'
-                    THEN CAST(json_extract_string(policy, '$.Policy') AS JSON)
-                WHEN json_type(policy, '$.Policy') IS NOT NULL
-                    THEN json_extract(policy, '$.Policy')
-                ELSE to_json(policy)
-            END AS policy_document
-        FROM {schema}.lambda_functions
-        WHERE policy IS NOT NULL
-        """
-    )
-
-
-def create_resource_policy_statements(
-    con: duckdb.DuckDBPyConnection, schema: str = "aws"
-) -> None:
-    """Create one row per resource-based policy statement."""
-    con.execute(
-        f"""
-        CREATE OR REPLACE TABLE {schema}.resource_policy_statements AS
-        SELECT
-            rp.policy_source || ':' || rp.resource_arn || ':' ||
-                CAST(statement.key AS VARCHAR) AS statement_id,
-            rp.policy_source,
-            rp.resource_arn,
-            statement.value AS statement_json
-        FROM {schema}.resource_policies rp,
-             json_each(
-                 CASE
-                     WHEN json_type(rp.policy_document, '$.Statement') = 'ARRAY'
-                         THEN json_extract(rp.policy_document, '$.Statement')
-                     WHEN json_type(rp.policy_document, '$.Statement') = 'OBJECT'
-                         THEN json_array(json_extract(rp.policy_document, '$.Statement'))
-                     ELSE CAST('[]' AS JSON)
-                 END
-             ) AS statement
-        WHERE rp.policy_document IS NOT NULL
-        """
-    )
-
-
-def create_normalized_principal_permission_sets(
-    con: duckdb.DuckDBPyConnection, schema: str = "aws"
-) -> None:
-    """Normalize Action/NotAction and Resource/NotResource statements into permission arrays."""
-    con.execute(
-        f"""
-            CREATE OR REPLACE TABLE {schema}.normalized_principal_permission_sets AS
-            WITH
-                statement_selectors AS (
-                    SELECT
-                        statement_id,
-                        policy_eval_type,
-                        principal_arn,
-                        statement_json,
-                        effect,
-                        condition,
-                        json_type(statement_json, '$.Action') IS NOT NULL AS has_action,
-                        json_type(statement_json, '$.NotAction') IS NOT NULL AS has_not_action,
-                        json_type(statement_json, '$.Resource') IS NOT NULL AS has_resource,
-                        json_type(statement_json, '$.NotResource') IS NOT NULL AS has_not_resource
-                    FROM {schema}.policy_statements
-                ),
-                action_patterns AS (
-                    SELECT
-                        statement_id,
-                        json_extract_string(action.value, '$') AS action_pattern,
-                        lower(json_extract_string(action.value, '$')) AS action_pattern_lower
-                    FROM statement_selectors,
-                         json_each(
-                              CASE
-                                  WHEN json_type(statement_json, '$.Action') = 'ARRAY'
-                                     THEN json_extract(statement_json, '$.Action')
-                                 WHEN has_action
-                                     THEN json_array(json_extract(statement_json, '$.Action'))
-                                 ELSE CAST('[]' AS JSON)
-                             END
-                         ) AS action
-                    WHERE has_action
-                ),
-                not_action_patterns AS (
-                    SELECT
-                        statement_id,
-                        json_extract_string(not_action.value, '$') AS not_action_pattern,
-                        lower(json_extract_string(not_action.value, '$')) AS not_action_pattern_lower
-                    FROM statement_selectors,
-                         json_each(
-                              CASE
-                                  WHEN json_type(statement_json, '$.NotAction') = 'ARRAY'
-                                     THEN json_extract(statement_json, '$.NotAction')
-                                 WHEN has_not_action
-                                     THEN json_array(json_extract(statement_json, '$.NotAction'))
-                                 ELSE CAST('[]' AS JSON)
-                             END
-                         ) AS not_action
-                    WHERE has_not_action
-                ),
-                resource_patterns AS (
-                    SELECT
-                        statement_id,
-                        json_extract_string(resource.value, '$') AS resource_pattern
-                    FROM statement_selectors,
-                         json_each(
-                              CASE
-                                  WHEN json_type(statement_json, '$.Resource') = 'ARRAY'
-                                     THEN json_extract(statement_json, '$.Resource')
-                                 WHEN has_resource
-                                     THEN json_array(json_extract(statement_json, '$.Resource'))
-                                 ELSE CAST('[]' AS JSON)
-                             END
-                         ) AS resource
-                    WHERE has_resource
-                ),
-                not_resource_patterns AS (
-                    SELECT
-                        statement_id,
-                        json_extract_string(not_resource.value, '$') AS not_resource_pattern
-                    FROM statement_selectors,
-                         json_each(
-                              CASE
-                                  WHEN json_type(statement_json, '$.NotResource') = 'ARRAY'
-                                     THEN json_extract(statement_json, '$.NotResource')
-                                 WHEN has_not_resource
-                                     THEN json_array(json_extract(statement_json, '$.NotResource'))
-                                 ELSE CAST('[]' AS JSON)
-                             END
-                         ) AS not_resource
-                    WHERE has_not_resource
-                ),
-                matched_resources AS (
-                    SELECT
-                        ss.statement_id,
-                        r.arn AS resource_arn,
-                        r.service_lower AS resource_service_lower
-                    FROM statement_selectors ss
-                    JOIN {schema}.resources_with_identities r
-                        ON (
-                            ss.has_resource
-                            AND EXISTS (
-                                SELECT 1
-                                FROM resource_patterns rp
-                                WHERE rp.statement_id = ss.statement_id
-                                  AND (
-                                      rp.resource_pattern = '*'
-                                      OR r.arn GLOB rp.resource_pattern
-                                  )
-                            )
-                        )
-                        OR (
-                            ss.has_not_resource
-                            AND NOT EXISTS (
-                                SELECT 1
-                                FROM not_resource_patterns nrp
-                                WHERE nrp.statement_id = ss.statement_id
-                                  AND (
-                                      nrp.not_resource_pattern = '*'
-                                      OR r.arn GLOB nrp.not_resource_pattern
-                                  )
-                            )
-                        )
-                )
-            SELECT
-                ss.statement_id,
-                ss.policy_eval_type,
-                ss.principal_arn,
-                mr.resource_arn,
-                ss.effect,
-                ss.condition,
-                ARRAY(
-                    SELECT DISTINCT ac.alias
-                    FROM {schema}.action_catalog_eval ac
-                    WHERE ac.service_lower = mr.resource_service_lower
-                      AND (
-                          (
-                              ss.has_action
-                              AND EXISTS (
-                                  SELECT 1
-                                  FROM action_patterns ap
-                                  WHERE ap.statement_id = ss.statement_id
-                                    AND (
-                                        ap.action_pattern = '*'
-                                        OR ac.alias_lower GLOB ap.action_pattern_lower
-                                    )
-                              )
-                          )
-                          OR (
-                              ss.has_not_action
-                              AND NOT EXISTS (
-                                  SELECT 1
-                                  FROM not_action_patterns nap
-                                  WHERE nap.statement_id = ss.statement_id
-                                    AND (
-                                        nap.not_action_pattern = '*'
-                                        OR ac.alias_lower GLOB nap.not_action_pattern_lower
-                                    )
-                              )
-                          )
-                      )
-                    ORDER BY ac.alias
-                ) AS permissions
-            FROM statement_selectors ss
-            JOIN matched_resources mr
-                ON mr.statement_id = ss.statement_id
-            WHERE NOT (ss.has_action AND ss.has_not_action)
-              AND NOT (ss.has_resource AND ss.has_not_resource)
-              AND (ss.has_action OR ss.has_not_action)
-              AND (ss.has_resource OR ss.has_not_resource)
-              AND array_length(permissions) > 0
-            """
-    )
-
-
-def create_principal_permission_lookup(
-    con: duckdb.DuckDBPyConnection, schema: str = "aws"
-) -> None:
-    """Aggregate normalized permission arrays per eval type and principal/resource."""
-    con.execute(
-        f"""
-            CREATE OR REPLACE TABLE {schema}.principal_permission_lookup AS
-            SELECT
-                policy_eval_type,
-                principal_arn,
-                resource_arn,
-                list_sort(
-                    list_distinct(
-                        flatten(
-                            list(permissions) FILTER (
-                                WHERE effect = 'Allow'
-                            )
-                        )
-                    )
-                ) AS allowed_permissions,
-                list_sort(
-                    list_distinct(
-                        flatten(
-                            list(permissions) FILTER (
-                                WHERE effect = 'Deny'
-                            )
-                        )
-                    )
-                ) AS denied_permissions
-            FROM {schema}.normalized_principal_permission_sets
-            GROUP BY
-                policy_eval_type,
-                principal_arn,
-                resource_arn
-            """
-    )
-
-
-def create_effective_principal_permission_lookup(
-    con: duckdb.DuckDBPyConnection, schema: str = "aws"
-) -> None:
-    """Create final effective permission lookup with permissions boundary intersection."""
-    con.execute(
-        f"""
-        CREATE OR REPLACE TABLE {schema}.effective_principal_permission_lookup AS
-        WITH identity_effects AS (
-            SELECT
-                principal_arn,
-                resource_arn,
-                list_filter(
-                    COALESCE(allowed_permissions, []::VARCHAR[]),
-                    permission -> NOT list_contains(
-                        COALESCE(denied_permissions, []::VARCHAR[]),
-                        permission
-                    )
-                ) AS identity_effective_permissions
-            FROM {schema}.principal_permission_lookup
-            WHERE policy_eval_type = 'identity'
-        ),
-        boundary_effects AS (
-            SELECT
-                principal_arn,
-                resource_arn,
-                list_filter(
-                    COALESCE(allowed_permissions, []::VARCHAR[]),
-                    permission -> NOT list_contains(
-                        COALESCE(denied_permissions, []::VARCHAR[]),
-                        permission
-                    )
-                ) AS boundary_effective_permissions
-            FROM {schema}.principal_permission_lookup
-            WHERE policy_eval_type = 'permissions_boundary'
-        ),
-        boundary_principals AS (
-            SELECT DISTINCT principal_arn
-            FROM {schema}.permission_boundaries
-            WHERE boundary_policy_arn IS NOT NULL
-        ),
-        final_permissions AS (
-            SELECT
-                i.principal_arn,
-                i.resource_arn,
-                CASE
-                    WHEN bp.principal_arn IS NULL
-                        THEN i.identity_effective_permissions
-                    ELSE list_filter(
-                        i.identity_effective_permissions,
-                        permission -> list_contains(
-                            COALESCE(b.boundary_effective_permissions, []::VARCHAR[]),
-                            permission
-                        )
-                    )
-                END AS effective_permissions
-            FROM identity_effects i
-            LEFT JOIN boundary_principals bp
-                ON bp.principal_arn = i.principal_arn
-            LEFT JOIN boundary_effects b
-                ON b.principal_arn = i.principal_arn
-               AND b.resource_arn = i.resource_arn
-        )
-        SELECT
-            principal_arn,
-            resource_arn,
-            effective_permissions
-        FROM final_permissions
-        WHERE array_length(effective_permissions) > 0
-        """
-    )
+        FROM
+            policy_statements
+    """)
 
 
 def create_role_trust_statements(
@@ -609,6 +212,361 @@ def create_role_trust_statements(
     )
 
 
+def policy_eval(con: duckdb.DuckDBPyConnection, schema: str = "aws"):
+
+    con.execute(f"""
+        CREATE OR REPLACE TEMP TABLE action_patterns AS
+        WITH
+            unnested_actions AS (
+                SELECT
+                    ss.statement_id,
+                    ss.policy_eval_type,
+                    ss.effect,
+                    lower(json_extract_string(action.value, '$')) AS action_pattern
+                FROM
+                    {schema}.policy_statements ss,
+                    json_each (
+                        CASE
+                            WHEN json_type(ss.statement_json, '$.Action') = 'ARRAY' THEN json_extract(ss.statement_json, '$.Action')
+                            ELSE json_array(json_extract(ss.statement_json, '$.Action'))
+                        END
+                    ) AS action
+                WHERE
+                    ss.has_action
+                    AND NOT ss.has_not_action
+            )
+        SELECT
+            statement_id,
+            policy_eval_type,
+            effect,
+            action_pattern,
+            split_part(action_pattern, ':', 1) as service_pattern
+        FROM
+            unnested_actions
+    """)
+    con.execute(f"""
+        CREATE OR REPLACE TEMP TABLE not_action_patterns AS
+        WITH
+            unnested_not_actions AS (
+                SELECT
+                    ss.statement_id,
+                    ss.policy_eval_type,
+                    ss.effect,
+                    lower(json_extract_string(not_action.value, '$')) AS not_action_pattern
+                FROM
+                    {schema}.policy_statements ss,
+                    json_each (
+                        CASE
+                            WHEN json_type(ss.statement_json, '$.NotAction') = 'ARRAY' THEN json_extract(ss.statement_json, '$.NotAction')
+                            ELSE json_array(json_extract(ss.statement_json, '$.NotAction'))
+                        END
+                    ) AS not_action
+                WHERE
+                    ss.has_not_action
+                    AND NOT ss.has_action
+            )
+        SELECT
+            statement_id,
+            policy_eval_type,
+            effect,
+            not_action_pattern,
+            split_part(not_action_pattern, ':', 1) as not_service_pattern
+        FROM
+            unnested_not_actions
+    """)
+
+    con.execute(f"""
+        CREATE OR REPLACE TEMP TABLE resource_patterns AS
+        SELECT
+            ss.statement_id,
+            ss.policy_eval_type,
+            ss.effect,
+            json_extract_string(resource.value, '$') AS resource_pattern
+        FROM
+            {schema}.policy_statements ss,
+            json_each (
+                CASE
+                    WHEN json_type(ss.statement_json, '$.Resource') = 'ARRAY' THEN json_extract(ss.statement_json, '$.Resource')
+                    ELSE json_array(json_extract(ss.statement_json, '$.Resource'))
+                END
+            ) AS resource
+        WHERE
+            ss.has_resource
+            AND NOT ss.has_not_resource
+            
+    """)
+
+    con.execute(f"""
+        CREATE OR REPLACE TEMP TABLE not_resource_patterns AS
+        SELECT
+            ss.statement_id,
+            ss.policy_eval_type,
+            ss.effect,
+            json_extract_string(not_resource.value, '$') AS not_resource_pattern
+        FROM
+            {schema}.policy_statements ss,
+            json_each (
+                CASE
+                    WHEN json_type(ss.statement_json, '$.NotResource') = 'ARRAY' THEN json_extract(ss.statement_json, '$.NotResource')
+                    ELSE json_array(json_extract(ss.statement_json, '$.NotResource'))
+                END
+            ) AS not_resource
+        WHERE
+            ss.has_not_resource
+            AND NOT ss.has_resource
+    """)
+
+    con.execute(f""" 
+        CREATE OR REPLACE TEMP TABLE matched_action_patterns AS
+        WITH
+            distinct_action_patterns AS (
+                SELECT DISTINCT
+                    action_pattern
+                FROM
+                    action_patterns
+            ),
+            matched_patterns AS (
+                SELECT
+                    dap.action_pattern,
+                    ac.action
+                FROM
+                    distinct_action_patterns dap
+                    JOIN {schema}.action_catalog ac ON dap.action_pattern = '*'
+                    OR ac.action GLOB dap.action_pattern
+            )
+        SELECT
+            ap.statement_id,
+            ap.policy_eval_type,
+            ap.effect,
+            mp.action
+        FROM
+            action_patterns ap
+            JOIN matched_patterns mp ON mp.action_pattern = ap.action_pattern;
+    """)
+
+    con.execute(f"""
+        CREATE OR REPLACE TEMP TABLE matched_not_action_patterns AS
+        WITH
+            distinct_not_action_patterns AS (
+                SELECT DISTINCT
+                    not_action_pattern
+                FROM
+                    not_action_patterns
+            ),
+            matched_patterns AS (
+                SELECT
+                    dnap.not_action_pattern,
+                    ac.action
+                FROM
+                    distinct_not_action_patterns dnap
+                    JOIN {schema}.action_catalog ac ON NOT (
+                        dnap.not_action_pattern = '*'
+                        OR ac.action GLOB dnap.not_action_pattern
+                    )
+            )
+        SELECT
+            nap.statement_id,
+            nap.policy_eval_type,
+            nap.effect,
+            mp.action AS not_action
+        FROM
+            not_action_patterns nap
+            JOIN matched_patterns mp ON mp.not_action_pattern = nap.not_action_pattern;
+    """)
+
+    con.execute(f"""
+        CREATE OR REPLACE TEMP TABLE matched_resource_patterns AS
+        WITH
+            distinct_resource_patterns AS (
+                SELECT DISTINCT
+                    resource_pattern
+                FROM
+                    resource_patterns
+            ),
+            matched_patterns AS (
+                SELECT
+                    drp.resource_pattern,
+                    r.arn
+                FROM
+                    distinct_resource_patterns drp
+                    JOIN {schema}.resources_with_identities r ON drp.resource_pattern = '*'
+                    OR r.arn GLOB drp.resource_pattern
+            )
+        SELECT
+            rp.statement_id,
+            rp.policy_eval_type,
+            rp.effect,
+            mp.arn AS resource
+        FROM
+            resource_patterns rp
+            JOIN matched_patterns mp ON mp.resource_pattern = rp.resource_pattern;
+    
+    """)
+
+    con.execute(f""" 
+        CREATE OR REPLACE TEMP TABLE matched_not_resource_patterns AS
+        WITH
+            distinct_not_resource_patterns AS (
+                SELECT DISTINCT
+                    not_resource_pattern
+                FROM
+                    not_resource_patterns
+            ),
+            matched_patterns AS (
+                SELECT
+                    dnrp.not_resource_pattern,
+                    r.arn
+                FROM
+                    distinct_not_resource_patterns dnrp
+                    JOIN {schema}.resources_with_identities r ON NOT (
+                        dnrp.not_resource_pattern = '*'
+                        OR r.arn GLOB dnrp.not_resource_pattern
+                    )
+            )
+        SELECT
+            nrp.statement_id,
+            nrp.policy_eval_type,
+            nrp.effect,
+            mp.arn AS not_resource
+        FROM
+            not_resource_patterns nrp
+            JOIN matched_patterns mp ON mp.not_resource_pattern = nrp.not_resource_pattern;
+    """)
+
+    con.execute("""
+        CREATE OR REPLACE TEMP TABLE statement_scope_matches AS
+        WITH
+            scope_rows AS (
+                SELECT
+                    statement_id,
+                    policy_eval_type,
+                    effect,
+                    action AS action,
+                    NULL::VARCHAR AS resource
+                FROM
+                    matched_action_patterns
+                UNION ALL
+                SELECT
+                    statement_id,
+                    policy_eval_type,
+                    effect,
+                    not_action AS action,
+                    NULL::VARCHAR AS resource
+                FROM
+                    matched_not_action_patterns
+                UNION ALL
+                SELECT
+                    statement_id,
+                    policy_eval_type,
+                    effect,
+                    NULL::VARCHAR AS action,
+                    resource AS resource
+                FROM
+                    matched_resource_patterns
+                UNION ALL
+                SELECT
+                    statement_id,
+                    policy_eval_type,
+                    effect,
+                    NULL::VARCHAR AS action,
+                    not_resource AS resource
+                FROM
+                    matched_not_resource_patterns
+            )
+        SELECT
+            statement_id,
+            policy_eval_type,
+            effect,
+            list_sort(
+                list_distinct(
+                    array_agg(action) FILTER(
+                        WHERE
+                            action IS NOT NULL
+                    )
+                )
+            ) AS actions,
+            list_sort(
+                list_distinct(
+                    array_agg(resource) FILTER(
+                        WHERE
+                            resource IS NOT NULL
+                    )
+                )
+            ) AS resources
+        FROM
+            scope_rows
+        GROUP BY
+            statement_id,
+            policy_eval_type,
+            effect;
+    """)
+
+    con.execute(f"""
+        CREATE OR REPLACE TEMP TABLE statement_scope_matches_enriched AS
+        SELECT
+            ps.principal_arn,
+            ps.condition,
+            ssm.statement_id,
+            ssm.policy_eval_type,
+            ssm.effect,
+            ssm.actions,
+            ssm.resources
+        FROM
+            statement_scope_matches ssm
+            JOIN {schema}.policy_statements ps
+                ON ps.statement_id = ssm.statement_id;
+            
+    """)
+
+    con.execute("""
+        CREATE OR REPLACE TEMP TABLE statement_scope_grouped AS 
+        SELECT
+            principal_arn,
+            policy_eval_type,
+            list_sort(
+                list_distinct(
+                    flatten(
+                        list(actions) FILTER (
+                            WHERE effect = 'Allow'
+                        )
+                    )
+                )
+            ) AS allowed_actions,
+            list_sort(
+                list_distinct(
+                    flatten(
+                        list(actions) FILTER (
+                            WHERE effect = 'Deny'
+                        )
+                    )
+                )
+            ) AS denied_actions,
+            list_sort(
+                list_distinct(
+                    flatten(
+                        list(resources) FILTER (
+                            WHERE effect = 'Allow'
+                        )
+                    )
+                )
+            ) AS allowed_resources,
+            list_sort(
+                list_distinct(
+                    flatten(
+                        list(resources) FILTER (
+                            WHERE effect = 'Deny'
+                        )
+                    )
+                )
+            ) AS denied_resources
+        FROM
+            statement_scope_matches_enriched
+        GROUP BY
+            principal_arn,
+            policy_eval_type;
+    """)
+
+
 def create_used_policies(con: duckdb.DuckDBPyConnection, schema: str = "aws") -> None:
     """Extract distinct managed policies used by attachments or boundaries."""
     con.execute(
@@ -633,15 +591,13 @@ def create_used_policies(con: duckdb.DuckDBPyConnection, schema: str = "aws") ->
 def transforms(con: duckdb.DuckDBPyConnection, schema: str = "aws") -> None:
     """Apply AWS preprocessing transformations to DuckDB."""
     create_action_catalog(con, schema)
-    create_action_catalog_eval(con, schema)
-    create_resources_with_identities(con, schema)
-    ensure_permission_boundaries_table(con, schema)
-    create_principal_policies(con, schema)
-    create_policy_statements(con, schema)
-    create_normalized_principal_permission_sets(con, schema)
-    create_principal_permission_lookup(con, schema)
-    create_effective_principal_permission_lookup(con, schema)
-    create_resource_policies(con, schema)
-    create_resource_policy_statements(con, schema)
+    resources_with_identities(con, schema)
+    principal_policies(con, schema)
+    policy_statements(con, schema)
+    policy_eval(con, schema)
+    # policy_statements(con, schema)
+
+    # create_resources_with_identities(con, schema)
+
     create_role_trust_statements(con, schema)
     create_used_policies(con, schema)
