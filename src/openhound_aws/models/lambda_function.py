@@ -138,12 +138,6 @@ class LambdaFunction(BaseAsset):
         return None
 
     @property
-    def parsed_resource_policy(self) -> ResourcePolicy | None:
-        if not self.policy_response:
-            return None
-        return self.policy_response.policy
-
-    @property
     def as_node(self) -> AWSNode:
         properties = LambdaFunctionProperties(
             name=self.function.function_name,
@@ -168,8 +162,8 @@ class LambdaFunction(BaseAsset):
             kms_key_arn=self.function.kms_key_arn,
             layers=self.function.layers,
             resource_policy=(
-                self.parsed_resource_policy.model_dump(by_alias=True)
-                if self.parsed_resource_policy
+                self.policy.model_dump(by_alias=True)
+                if self.policy is not None
                 else None
             ),
         )
