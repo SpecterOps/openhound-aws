@@ -7,6 +7,7 @@ from .eks import (
 )
 from .gaad import AADPolicy, AccountAuthorizationDetails
 from .group import Group
+from .iam import ResourcePolicyAsset
 from .identity_provider import IdentityProvider
 from .inline_policy import InlinePolicy
 from .kms import KMSKey, KMSKeyGrant, KMSKeyRotationStatus, KMSKeyTag
@@ -70,4 +71,5 @@ __all__ = [
     "EKSCluster",
     "EKSAccessEntry",
     "ServiceControlPolicy",
+    "ResourcePolicyAsset",
 ]
