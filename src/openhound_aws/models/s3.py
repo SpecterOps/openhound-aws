@@ -77,6 +77,7 @@ class S3Bucket(BaseAsset):
     arn: str = Field(alias="Arn")
     region: str = Field(alias="Region")
     bucket: S3BucketData = Field(alias="Bucket")
+    policy: ResourcePolicy | None = Field(alias="Policy", default=None)
 
     @property
     def as_node(self) -> AWSNode:
@@ -147,7 +148,6 @@ class S3Object(BaseAsset):
     bucket_name: str = Field(alias="BucketName")
     bucket_arn: str = Field(alias="BucketArn")
     object: S3ObjectData = Field(alias="Object")
-    policy: ResourcePolicy | None = Field(alias="Policy", default=None)
 
     @property
     def arn(self) -> str:
