@@ -43,6 +43,7 @@ from .models import (
     SSMManagedInstance,
     SSMParameter,
     User,
+    UserGroupMembership, ServiceControlPolicy,
 )
 
 
@@ -915,6 +916,40 @@ def organizations(ctx: SourceContext):
     ):
         return
 
+@app.resource(name="organization_policies", parallelized=True, columns=ServiceControlPolicy)
+def organization_policies(ctx: SourceContext):
+    organizations_client = ctx.session.client(
+        "organizations", endpoint_url=ctx.endpoint_url
+    )
+
+    @dlt.defer
+    def _get_policy_targets(inner_policy: dict, policy_id: str):
+        targets_paginator = organizations_client.get_paginator("list_targets_for_policy")
+        targets = []
+        for target_page in targets_paginator.paginate(PolicyId=policy_id):
+            for target in target_page.get("Targets", []):
+                targets.append(target)
+
+        inner_policy["Targets"] = targets
+        return inner_policy
+
+    @dlt.defer
+    def _get_policy_content(inner_policy: dict, policy_id: str):
+        policy_content = organizations_client.describe_policy(PolicyId=policy_id)
+        inner_policy["Content"] = policy_content.get("Content")
+        yield _get_policy_targets(inner_policy, policy_id)
+
+    try:
+        policy_paginator = organizations_client.get_paginator("list_policies")
+
+        for policy_page in policy_paginator.paginate(Filter="SERVICE_CONTROL_POLICY"):
+            for policy in policy_page:
+                yield _get_policy_content(policy, policy.get("Id"))
+    except (
+        organizations_client.exceptions.AWSOrganizationsNotInUseException,
+        organizations_client.exceptions.AccessDeniedException,
+    ):
+        return
 
 @app.source(name="aws", max_table_nesting=0)
 def source(

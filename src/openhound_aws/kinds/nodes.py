@@ -24,6 +24,7 @@ SSM_PARAMETER = "AWS_SSMParameter"
 S3_BUCKET = "AWS_S3Bucket"
 S3_OBJECT = "AWS_S3Object"
 CLOUDFORMATION_STACK = "AWS_CloudFormationStack"
+SERVICE_CONTROL_POLICY = "AWS_ServiceControlPolicy"
 
 K8S_CLUSTER = "K8s_Cluster"
 K8S_GROUP = "K8s_Group"
