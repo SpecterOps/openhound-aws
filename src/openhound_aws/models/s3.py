@@ -147,6 +147,7 @@ class S3Object(BaseAsset):
     bucket_name: str = Field(alias="BucketName")
     bucket_arn: str = Field(alias="BucketArn")
     object: S3ObjectData = Field(alias="Object")
+    policy: ResourcePolicy | None = Field(alias="Policy", default=None)
 
     @property
     def arn(self) -> str:
@@ -205,11 +206,6 @@ class S3BucketSupportAsset(BaseAsset):
     @property
     def edges(self) -> Iterator[Edge]:
         yield from ()
-
-
-@app.asset(description="AWS S3 bucket policy support asset.")
-class S3BucketPolicy(S3BucketSupportAsset):
-    policy: ResourcePolicy | None = Field(alias="Policy", default=None)
 
 
 @app.asset(description="AWS S3 bucket ACL support asset.")

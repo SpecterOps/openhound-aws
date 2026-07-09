@@ -156,13 +156,6 @@ class KMSSupportAsset(BaseAsset):
 
 
 @app.asset(
-    description="AWS KMS key policy support asset, collected for future KMS lookup and edge preprocessing.",
-)
-class KMSKeyPolicy(KMSSupportAsset):
-    policy: ResourcePolicy | None = Field(alias="Policy", default=None)
-
-
-@app.asset(
     description="AWS KMS key grant support asset, collected for future KMS lookup and edge preprocessing.",
 )
 class KMSKeyGrant(KMSSupportAsset):
