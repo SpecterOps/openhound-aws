@@ -1,0 +1,310 @@
+[
+  {
+    "action": "iam:AddUserToGroup",
+    "resource_types": ["iam:group"]
+  },
+  {
+    "action": "iam:AttachGroupPolicy",
+    "resource_types": ["iam:group"]
+  },
+  {
+    "action": "iam:AttachRolePolicy",
+    "resource_types": ["iam:role"]
+  },
+  {
+    "action": "iam:AttachUserPolicy",
+    "resource_types": ["iam:user"]
+  },
+  {
+    "action": "iam:CreateAccessKey",
+    "resource_types": ["iam:user"]
+  },
+  {
+    "action": "iam:CreateGroup",
+    "resource_types": ["iam:group"]
+  },
+  {
+    "action": "iam:CreateLoginProfile",
+    "resource_types": ["iam:user"]
+  },
+  {
+    "action": "iam:CreatePolicyVersion",
+    "resource_types": ["iam:policy"]
+  },
+  {
+    "action": "iam:CreateRole",
+    "resource_types": ["iam:role"]
+  },
+  {
+    "action": "iam:CreateServiceSpecificCredential",
+    "resource_types": ["iam:user"]
+  },
+  {
+    "action": "iam:CreateUser",
+    "resource_types": ["iam:user"]
+  },
+  {
+    "action": "iam:CreateVirtualMFADevice",
+    "resource_types": ["iam:user"]
+  },
+  {
+    "action": "iam:DeactivateMFADevice",
+    "resource_types": ["iam:user"]
+  },
+  {
+    "action": "iam:DeleteAccessKey",
+    "resource_types": ["iam:user"]
+  },
+  {
+    "action": "iam:DeleteGroup",
+    "resource_types": ["iam:group"]
+  },
+  {
+    "action": "iam:DeleteGroupPolicy",
+    "resource_types": ["iam:group"]
+  },
+  {
+    "action": "iam:DeleteLoginProfile",
+    "resource_types": ["iam:user"]
+  },
+  {
+    "action": "iam:DeleteRole",
+    "resource_types": ["iam:role"]
+  },
+  {
+    "action": "iam:DeleteRolePermissionsBoundary",
+    "resource_types": ["iam:role"]
+  },
+  {
+    "action": "iam:DeleteRolePolicy",
+    "resource_types": ["iam:role"]
+  },
+  {
+    "action": "iam:DeleteSSHPublicKey",
+    "resource_types": ["iam:user"]
+  },
+  {
+    "action": "iam:DeleteServiceSpecificCredential",
+    "resource_types": ["iam:user"]
+  },
+  {
+    "action": "iam:DeleteUser",
+    "resource_types": ["iam:user"]
+  },
+  {
+    "action": "iam:DeleteUserPermissionsBoundary",
+    "resource_types": ["iam:user"]
+  },
+  {
+    "action": "iam:DeleteUserPolicy",
+    "resource_types": ["iam:user"]
+  },
+  {
+    "action": "iam:DeleteVirtualMFADevice",
+    "resource_types": ["iam:user"]
+  },
+  {
+    "action": "iam:DetachGroupPolicy",
+    "resource_types": ["iam:group"]
+  },
+  {
+    "action": "iam:DetachRolePolicy",
+    "resource_types": ["iam:role"]
+  },
+  {
+    "action": "iam:DetachUserPolicy",
+    "resource_types": ["iam:user"]
+  },
+  {
+    "action": "iam:EnableMFADevice",
+    "resource_types": ["iam:user"]
+  },
+  {
+    "action": "iam:PassRole",
+    "resource_types": ["iam:role"]
+  },
+  {
+    "action": "iam:PutGroupPolicy",
+    "resource_types": ["iam:group"]
+  },
+  {
+    "action": "iam:PutRolePermissionsBoundary",
+    "resource_types": ["iam:role"]
+  },
+  {
+    "action": "iam:PutRolePolicy",
+    "resource_types": ["iam:role"]
+  },
+  {
+    "action": "iam:PutUserPermissionsBoundary",
+    "resource_types": ["iam:user"]
+  },
+  {
+    "action": "iam:PutUserPolicy",
+    "resource_types": ["iam:user"]
+  },
+  {
+    "action": "iam:RemoveUserFromGroup",
+    "resource_types": ["iam:group"]
+  },
+  {
+    "action": "iam:ResetServiceSpecificCredential",
+    "resource_types": ["iam:user"]
+  },
+  {
+    "action": "iam:ResyncMFADevice",
+    "resource_types": ["iam:user"]
+  },
+  {
+    "action": "iam:SetDefaultPolicyVersion",
+    "resource_types": ["iam:policy"]
+  },
+  {
+    "action": "iam:UpdateAccessKey",
+    "resource_types": ["iam:user"]
+  },
+  {
+    "action": "iam:UpdateAssumeRolePolicy",
+    "resource_types": ["iam:role"]
+  },
+  {
+    "action": "iam:UpdateLoginProfile",
+    "resource_types": ["iam:user"]
+  },
+  {
+    "action": "iam:UploadSSHPublicKey",
+    "resource_types": ["iam:user"]
+  },
+  {
+    "action": "kms:CreateGrant",
+    "resource_types": ["kms:key"]
+  },
+  {
+    "action": "kms:Decrypt",
+    "resource_types": ["kms:key"]
+  },
+  {
+    "action": "kms:DisableKey",
+    "resource_types": ["kms:key"]
+  },
+  {
+    "action": "kms:Encrypt",
+    "resource_types": ["kms:key"]
+  },
+  {
+    "action": "kms:GenerateDataKey",
+    "resource_types": ["kms:key"]
+  },
+  {
+    "action": "kms:ListKeys",
+    "resource_types": ["aws:account"]
+  },
+  {
+    "action": "kms:PutKeyPolicy",
+    "resource_types": ["kms:key"]
+  },
+  {
+    "action": "kms:ScheduleKeyDeletion",
+    "resource_types": ["kms:key"]
+  },
+  {
+    "action": "lambda:AddPermission",
+    "resource_types": ["lambda:function"]
+  },
+  {
+    "action": "lambda:CreateEventSourceMapping",
+    "resource_types": ["lambda:function"]
+  },
+  {
+    "action": "lambda:CreateFunction",
+    "resource_types": ["lambda:function"]
+  },
+  {
+    "action": "lambda:DeleteFunction",
+    "resource_types": ["lambda:function"]
+  },
+  {
+    "action": "lambda:InvokeFunction",
+    "resource_types": ["lambda:function"]
+  },
+  {
+    "action": "lambda:RemovePermission",
+    "resource_types": ["lambda:function"]
+  },
+  {
+    "action": "lambda:UpdateFunctionCode",
+    "resource_types": ["lambda:function"]
+  },
+  {
+    "action": "lambda:UpdateFunctionConfiguration",
+    "resource_types": ["lambda:function"]
+  },
+  {
+    "action": "lambda:UpdateFunctionUrlConfig",
+    "resource_types": ["lambda:function"]
+  },
+  {
+    "action": "s3:DeleteBucket",
+    "resource_types": ["s3:bucket"]
+  },
+  {
+    "action": "s3:DeleteBucketPolicy",
+    "resource_types": ["s3:bucket"]
+  },
+  {
+    "action": "s3:DeleteObject",
+    "resource_types": ["s3:object"]
+  },
+  {
+    "action": "s3:GetBucketAcl",
+    "resource_types": ["s3:bucket"]
+  },
+  {
+    "action": "s3:GetBucketPolicy",
+    "resource_types": ["s3:bucket"]
+  },
+  {
+    "action": "s3:GetObject",
+    "resource_types": ["s3:object"]
+  },
+  {
+    "action": "s3:GetObjectAcl",
+    "resource_types": ["s3:object"]
+  },
+  {
+    "action": "s3:ListAllMyBuckets",
+    "resource_types": ["aws:account"]
+  },
+  {
+    "action": "s3:ListBucket",
+    "resource_types": ["s3:bucket"]
+  },
+  {
+    "action": "s3:PutAccountPublicAccessBlock",
+    "resource_types": ["aws:account"]
+  },
+  {
+    "action": "s3:PutBucketAcl",
+    "resource_types": ["s3:bucket"]
+  },
+  {
+    "action": "s3:PutBucketOwnershipControls",
+    "resource_types": ["s3:bucket"]
+  },
+  {
+    "action": "s3:PutBucketPolicy",
+    "resource_types": ["s3:bucket"]
+  },
+  {
+    "action": "s3:PutBucketPublicAccessBlock",
+    "resource_types": ["s3:bucket"]
+  },
+  {
+    "action": "s3:PutObject",
+    "resource_types": ["s3:object"]
+  },
+  {
+    "action": "s3:PutObjectAcl",
+    "resource_types": ["s3:object"]
+  }
+]
