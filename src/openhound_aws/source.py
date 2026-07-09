@@ -947,7 +947,7 @@ def s3_resource_policies(resource: S3Bucket):
         yield {
             "resource_arn": resource.arn,
             "resource_type": "s3_bucket",
-            "policy": resource.policy,
+            "policy": resource.policy.model_dump(by_alias=True),
         }
 
 
@@ -961,7 +961,7 @@ def kms_resource_policies(resource: KMSKey):
         yield {
             "resource_arn": resource.arn,
             "resource_type": "kms_key",
-            "policy": resource.policy,
+            "policy": resource.policy.model_dump(by_alias=True),
         }
 
 
@@ -975,7 +975,7 @@ def lambda_resource_policies(resource: LambdaFunction):
         yield {
             "resource_arn": resource.arn,
             "resource_type": "lambda_function",
-            "policy": resource.policy,
+            "policy": resource.policy.model_dump(by_alias=True),
         }
 
 
