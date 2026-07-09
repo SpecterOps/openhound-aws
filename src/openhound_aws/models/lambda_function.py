@@ -18,7 +18,7 @@ from openhound_aws.graph import (
 from openhound_aws.kinds import edges as ek
 from openhound_aws.kinds import nodes as nk
 from openhound_aws.main import app
-from openhound_aws.models.iam import ResourcePolicy, ResourcePolicyResponse
+from openhound_aws.models.iam import ResourcePolicy
 
 
 class LambdaFunctionConfiguration(BaseModel):
@@ -114,9 +114,7 @@ class LambdaFunction(BaseAsset):
     region: str = Field(alias="Region")
     record_function_arn: str | None = Field(alias="FunctionArn", default=None)
     function: LambdaFunctionConfiguration = Field(alias="Function")
-    policy_response: ResourcePolicyResponse | None = Field(
-        alias="Policy", default=None
-    )
+    policy_response: ResourcePolicy | None = Field(alias="Policy", default=None)
     function_url_config: dict[str, Any] | None = Field(
         alias="FunctionUrlConfig", default=None
     )

@@ -40,10 +40,11 @@ from .models import (
     S3BucketPublicAccessBlock,
     S3BucketTag,
     S3Object,
+    ServiceControlPolicy,
     SSMManagedInstance,
     SSMParameter,
     User,
-    UserGroupMembership, ServiceControlPolicy,
+    UserGroupMembership,
 )
 
 
@@ -461,11 +462,7 @@ def kms_key_rotation_status(kms_key: KMSKey, ctx: SourceContext):
     }
 
 
-@app.transformer(
-    name="lambda_functions",
-    parallelized=True,
-    columns=LambdaFunction,
-)
+@app.transformer(name="lambda_functions", parallelized=True, columns=LambdaFunction)
 def lambda_functions(region: AWSRegion, ctx: SourceContext):
     """DLT transformer, fetches Lambda functions for a region.
 
@@ -496,10 +493,10 @@ def lambda_functions(region: AWSRegion, ctx: SourceContext):
         function_arn = function.get("FunctionArn")
         try:
             policy = lambda_client.get_policy(FunctionName=function_arn)
+            function_with_policy = {**function, "Policy": policy.get("Policy")}
         except ClientError:
-            policy = None
+            function_with_policy = {**function, "Policy": None}
 
-        function_with_policy = {**function, "Policy": policy}
         yield _get_function_url(function_with_policy)
 
     for page in paginator.paginate():
@@ -916,7 +913,10 @@ def organizations(ctx: SourceContext):
     ):
         return
 
-@app.resource(name="organization_policies", parallelized=True, columns=ServiceControlPolicy)
+
+@app.resource(
+    name="organization_policies", parallelized=True, columns=ServiceControlPolicy
+)
 def organization_policies(ctx: SourceContext):
     organizations_client = ctx.session.client(
         "organizations", endpoint_url=ctx.endpoint_url
@@ -924,7 +924,9 @@ def organization_policies(ctx: SourceContext):
 
     @dlt.defer
     def _get_policy_targets(inner_policy: dict, policy_id: str):
-        targets_paginator = organizations_client.get_paginator("list_targets_for_policy")
+        targets_paginator = organizations_client.get_paginator(
+            "list_targets_for_policy"
+        )
         targets = []
         for target_page in targets_paginator.paginate(PolicyId=policy_id):
             for target in target_page.get("Targets", []):
@@ -950,6 +952,7 @@ def organization_policies(ctx: SourceContext):
         organizations_client.exceptions.AccessDeniedException,
     ):
         return
+
 
 @app.source(name="aws", max_table_nesting=0)
 def source(
@@ -997,38 +1000,38 @@ def source(
     organizations_resource = organizations(ctx)
 
     return (
-        accounts_resource,
-        # gaad_resource,
-        regions_resource,
-        generic_resource,
-        regions_resource | ec2_instances(ctx),
-        kms_keys_resource,
-        kms_keys_resource | kms_key_policies(ctx),
-        kms_keys_resource | kms_key_grants(ctx),
-        kms_keys_resource | kms_key_tags(ctx),
-        kms_keys_resource | kms_key_rotation_status(ctx),
+        # accounts_resource,
+        # regions_resource,
+        # generic_resource,
+        # regions_resource | ec2_instances(ctx),
+        # kms_keys_resource,
+        # kms_keys_resource | kms_key_policies(ctx),
+        # kms_keys_resource | kms_key_grants(ctx),
+        # kms_keys_resource | kms_key_tags(ctx),
+        # kms_keys_resource | kms_key_rotation_status(ctx),
         regions_resource | lambda_functions(ctx),
-        regions_resource | ssm_parameters(ctx),
-        regions_resource | ssm_managed_instances(ctx),
-        s3_buckets_resource,
-        s3_buckets_resource | s3_bucket_policies(ctx),
-        s3_buckets_resource | s3_bucket_acls(ctx),
-        s3_buckets_resource | s3_bucket_public_access_blocks(ctx),
-        s3_buckets_resource | s3_bucket_ownership_controls(ctx),
-        s3_buckets_resource | s3_bucket_tags(ctx),
-        s3_buckets_resource | s3_objects(ctx, s3_max_objects_per_bucket),
-        s3_account_public_access_blocks(ctx),
-        gaad_resource | users(ctx),
-        gaad_resource | groups(ctx),
-        gaad_resource | roles(ctx),
-        gaad_resource | policies(ctx),
-        gaad_resource | policy_attachments(ctx),
-        gaad_resource | inline_policies(ctx),
-        gaad_resource | permission_boundaries(ctx),
-        eks_resource,
-        eks_resource | eks_cluster_access_entries(ctx),
-        eks_resource | eks_pod_identity_associations(ctx),
-        cloudformation_stacks_resource,
-        cloudformation_stacks_resource | cloudformation_stack_resources(ctx),
-        organizations_resource,
+        # regions_resource | ssm_parameters(ctx),
+        # regions_resource | ssm_managed_instances(ctx),
+        # s3_buckets_resource,
+        # s3_buckets_resource | s3_bucket_policies(ctx),
+        # s3_buckets_resource | s3_bucket_acls(ctx),
+        # s3_buckets_resource | s3_bucket_public_access_blocks(ctx),
+        # s3_buckets_resource | s3_bucket_ownership_controls(ctx),
+        # s3_buckets_resource | s3_bucket_tags(ctx),
+        # s3_buckets_resource | s3_objects(ctx, s3_max_objects_per_bucket),
+        # s3_account_public_access_blocks(ctx),
+        # gaad_resource | users(ctx),
+        # gaad_resource | groups(ctx),
+        # gaad_resource | roles(ctx),
+        # gaad_resource | policies(ctx),
+        # gaad_resource | policy_attachments(ctx),
+        # gaad_resource | inline_policies(ctx),
+        # gaad_resource | permission_boundaries(ctx),
+        # eks_resource,
+        # eks_resource | eks_cluster_access_entries(ctx),
+        # eks_resource | eks_pod_identity_associations(ctx),
+        # cloudformation_stacks_resource,
+        # cloudformation_stacks_resource | cloudformation_stack_resources(ctx),
+        # organizations_resource,
+        # organization_policies(ctx),
     )
