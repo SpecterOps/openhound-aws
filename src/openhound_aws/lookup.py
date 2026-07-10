@@ -1,10 +1,10 @@
+from functools import lru_cache
+
 from duckdb import DuckDBPyConnection
 from openhound.core.lookup import LookupManager
-from functools import lru_cache
 
 
 class AWSLookup(LookupManager):
-
     def __init__(self, client: DuckDBPyConnection, schema: str = "aws"):
         super().__init__(client, schema)
         self.schema = schema
@@ -79,4 +79,26 @@ class AWSLookup(LookupManager):
             FROM {self.schema}.resources_with_identities
             WHERE arn GLOB ?;""",
             [target],
+        )
+
+    @lru_cache
+    def principal_permissions(self, arn: str) -> list[tuple]:
+        return self._find_all_objects(
+            f"""SELECT
+                resource_type,
+                resource_arn,
+                effective_permissions
+            FROM {self.schema}.final_permissions
+            WHERE principal_arn = ?;""",
+            [arn],
+        )
+
+    @lru_cache
+    def get_resource_type(self, arn: str) -> str | None:
+        return self._find_single_object(
+            f"""SELECT
+                resource_type
+            FROM {self.schema}.resources_with_identities
+            WHERE arn = ?;""",
+            [arn],
         )
