@@ -1,0 +1,98 @@
+from collections.abc import Iterator
+from dataclasses import dataclass
+from datetime import datetime
+
+from openhound.core.asset import BaseAsset, EdgeDef, NodeDef
+from pydantic import ConfigDict, Field
+
+from openhound_aws.graph import (
+    AWSNode,
+    Edge,
+    NodeProperties,
+    account_contains,
+    account_node_id,
+)
+from openhound_aws.kinds import edges as ek
+from openhound_aws.kinds import nodes as nk
+from openhound_aws.main import app
+
+
+@dataclass
+class OIDCProviderProperties(NodeProperties):
+    """Properties for the AWS OIDC provider node.
+
+    Attributes:
+        url: The OIDC issuer URL or host path configured on the provider.
+        client_id_list: Client IDs configured on the provider.
+        thumbprint_list: Certificate thumbprints configured on the provider.
+        collected: Whether the provider was observed through IAM collection.
+        tags: Optional IAM tags attached to the provider.
+    """
+
+    url: str | None = None
+    client_id_list: list[str] | None = None
+    thumbprint_list: list[str] | None = None
+    collected: bool = True
+    tags: list[dict[str, str]] | None = None
+
+
+@app.asset(
+    description="AWS OIDC provider asset, returns a node representing an IAM OIDC identity provider.",
+    node=NodeDef(
+        kind=nk.OIDC_PROVIDER,
+        properties=OIDCProviderProperties,
+        description="AWS OIDC identity provider node",
+        icon="id-badge",
+        color="#0EA5E9",
+    ),
+    edges=[
+        EdgeDef(
+            start=nk.ACCOUNT,
+            end=nk.OIDC_PROVIDER,
+            kind=ek.CONTAINS,
+            description="AWS account contains IAM OIDC identity provider",
+        )
+    ],
+)
+class OIDCProvider(BaseAsset):
+    model_config = ConfigDict(extra="allow", populate_by_name=True)
+
+    arn: str = Field(alias="Arn")
+    account_id: str | None = Field(alias="AccountId", default=None)
+    url: str | None = Field(alias="Url", default=None)
+    client_id_list: list[str] | None = Field(alias="ClientIDList", default=None)
+    thumbprint_list: list[str] | None = Field(alias="ThumbprintList", default=None)
+    create_date: datetime | None = Field(alias="CreateDate", default=None)
+    tags: list[dict[str, str]] | None = Field(alias="Tags", default=None)
+    uuid: str | None = Field(alias="SAMLProviderUUID", default=None)
+
+    @property
+    def provider_url(self) -> str | None:
+        if self.url:
+            return self.url
+        if ":oidc-provider/" in self.arn:
+            return self.arn.split(":oidc-provider/", 1)[-1]
+        return None
+
+    @property
+    def as_node(self) -> AWSNode:
+        provider_url = self.provider_url
+        properties = OIDCProviderProperties(
+            name=provider_url or self.arn,
+            displayname=provider_url or self.arn.rsplit("/", 1)[-1],
+            aws_account_id=self.account_id,
+            aws_region="global",
+            arn=self.arn,
+            url=provider_url,
+            client_id_list=self.client_id_list,
+            thumbprint_list=self.thumbprint_list,
+            collected=True,
+            tags=self.tags,
+            environmentid=account_node_id(self.account_id),
+            created_at=self.create_date.isoformat() if self.create_date else None,
+        )
+        return AWSNode(kinds=[nk.OIDC_PROVIDER], properties=properties)
+
+    @property
+    def edges(self) -> Iterator[Edge]:
+        yield account_contains(self.as_node)

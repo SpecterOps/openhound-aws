@@ -13,6 +13,7 @@ from .inline_policy import InlinePolicy
 from .kms import KMSKey, KMSKeyGrant, KMSKeyRotationStatus, KMSKeyTag
 from .lambda_function import LambdaFunction
 from .membership import UserGroupMembership
+from .oidc_provider import OIDCProvider
 from .org_policy import ServiceControlPolicy
 from .organizations import Organization
 from .permissionboundary import PrincipalPermissionsBoundary
@@ -31,6 +32,7 @@ from .s3 import (
     S3BucketTag,
     S3Object,
 )
+from .saml_provider import SAMLProvider
 from .ssm import SSMManagedInstance, SSMParameter
 from .user import User
 
@@ -47,6 +49,8 @@ __all__ = [
     "AADPolicy",
     "PrincipalPermissionsBoundary",
     "Policy",
+    "OIDCProvider",
+    "SAMLProvider",
     "PolicyAttachment",
     "AWSRegion",
     "IdentityProvider",

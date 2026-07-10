@@ -31,6 +31,7 @@ from .models import (
     KMSKeyRotationStatus,
     KMSKeyTag,
     LambdaFunction,
+    OIDCProvider,
     Organization,
     Policy,
     PolicyAttachment,
@@ -45,6 +46,7 @@ from .models import (
     S3BucketPublicAccessBlock,
     S3BucketTag,
     S3Object,
+    SAMLProvider,
     ServiceControlPolicy,
     SSMManagedInstance,
     SSMParameter,
@@ -75,6 +77,12 @@ def _policy_account_id(policy_arn: str, ctx: SourceContext) -> str:
 def _with_account(record: dict, ctx: SourceContext) -> dict:
     record["AccountId"] = ctx.account_id
     return record
+
+
+def _oidc_url_from_arn(arn: str) -> str | None:
+    if ":oidc-provider/" not in arn:
+        return None
+    return arn.split(":oidc-provider/", 1)[-1]
 
 
 def _account_id(account: Account | dict) -> str:
@@ -1038,6 +1046,68 @@ def lambda_resource_policies(resource: LambdaFunction):
         }
 
 
+@app.transformer(name="saml_providers", parallelized=True, columns=SAMLProvider)
+def saml_providers(account: Account, auth: AWSAuth):
+    """DLT resource, fetches IAM SAML identity providers."""
+    ctx = auth[account.account_id]
+    iam = ctx.session.client("iam", endpoint_url=ctx.endpoint_url)
+    providers = iam.list_saml_providers().get("SAMLProviderList", [])
+
+    @dlt.defer
+    def _get_provider_details(provider_content: dict):
+        detail = iam.get_saml_provider(SAMLProviderArn=provider_content["Arn"])
+        return {
+            **provider_content,
+            "SAMLProviderUUID": detail.get("SAMLProviderUUID"),
+            "Tags": detail.get("Tags"),
+        }
+
+    for entry in providers:
+        arn = entry.get("Arn")
+        record = {
+            "AccountId": ctx.account_id,
+            "Arn": arn,
+            "Name": arn.rsplit("/", 1)[-1],
+            "CreateDate": entry.get("CreateDate"),
+            "ValidUntil": entry.get("ValidUntil"),
+        }
+
+        yield _get_provider_details(record)
+
+
+@app.transformer(name="oidc_providers", parallelized=True, columns=OIDCProvider)
+def oidc_providers(account: Account, auth: AWSAuth):
+    ctx = auth[account.account_id]
+    """DLT resource, fetches IAM OIDC identity providers."""
+    iam = ctx.session.client("iam", endpoint_url=ctx.endpoint_url)
+    providers = iam.list_open_id_connect_providers().get(
+        "OpenIDConnectProviderList", []
+    )
+
+    @dlt.defer
+    def _get_provider_details(provider_content: dict):
+        detail = iam.get_open_id_connect_provider(
+            OpenIDConnectProviderArn=provider_content["Arn"]
+        )
+        return {
+            **provider_content,
+            "ClientIDList": detail.get("ClientIDList"),
+            "ThumbprintList": detail.get("ThumbprintList"),
+            "CreateDate": detail.get("CreateDate"),
+            "Tags": detail.get("Tags"),
+        }
+
+    for entry in providers:
+        arn = entry.get("Arn")
+        record = {
+            "AccountId": ctx.account_id,
+            "Arn": arn,
+            "Url": _oidc_url_from_arn(arn),
+        }
+
+        yield _get_provider_details(record)
+
+
 @app.source(name="aws", max_table_nesting=0)
 def source(
     credentials: Union[
@@ -1093,6 +1163,8 @@ def source(
         s3_buckets_resource | s3_bucket_tags(auth),
         s3_buckets_resource | s3_objects(auth, s3_max_objects_per_bucket),
         accounts_resource | s3_account_public_access_blocks(auth),
+        accounts_resource | saml_providers(auth),
+        accounts_resource | oidc_providers(auth),
         gaad_resource | users(auth),
         gaad_resource | groups(auth),
         gaad_resource | roles(auth),
