@@ -19,6 +19,7 @@ from openhound_aws.kinds import edges as ek
 from openhound_aws.kinds import nodes as nk
 from openhound_aws.main import app
 
+
 class OrgPolicyTarget(BaseModel):
     model_config = ConfigDict(extra="allow", populate_by_name=True)
 
@@ -61,12 +62,12 @@ class ServiceControlPolicyProperties(NodeProperties):
         )
     ],
 )
-
 class ServiceControlPolicyTarget(BaseModel):
     arn: str = Field(alias="Arn")
     name: str = Field(alias="Name")
-    target_id:str = Field(alias="TargetId")
+    target_id: str = Field(alias="TargetId")
     type: str = Field(alias="Type")
+
 
 class ServiceControlPolicy(BaseAsset):
     model_config = ConfigDict(extra="allow", populate_by_name=True)
@@ -76,7 +77,7 @@ class ServiceControlPolicy(BaseAsset):
     arn: str = Field(alias="Arn")
     policy_name: str = Field(alias="Name")
     description: str = Field(alias="Description")
-    content: str = Field(alias="Content", default="{}")
+    content: dict | None = Field(alias="Content", default=None)
     aws_managed: bool = Field(alias="AwsManaged", default=False)
     type: str = Field(alias="Type")
     targets: list[ServiceControlPolicyTarget] = Field(alias="Targets")
@@ -88,8 +89,8 @@ class ServiceControlPolicy(BaseAsset):
             displayname=self.policy_name,
             aws_region="global",
             arn=self.arn,
-            #TODO: Implement this when findings are ready
-            #environmentid=account_node_id(self.account_id),
+            # TODO: Implement this when findings are ready
+            # environmentid=account_node_id(self.account_id),
             created_at=None,
             policy_id=self.policy_id,
             policy_name=self.policy_name,
@@ -109,7 +110,7 @@ class ServiceControlPolicy(BaseAsset):
                     kind=nk.ACCOUNT,
                     property_matchers=[
                         PropertyMatch(key="arn", value=policy_target.arn)
-                    ]
+                    ],
                 ),
-                end=policy_path
+                end=policy_path,
             )
