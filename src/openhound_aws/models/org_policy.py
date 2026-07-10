@@ -19,6 +19,7 @@ from openhound_aws.kinds import edges as ek
 from openhound_aws.kinds import nodes as nk
 from openhound_aws.main import app
 
+
 class OrgPolicyTarget(BaseModel):
     model_config = ConfigDict(extra="allow", populate_by_name=True)
 
@@ -76,7 +77,7 @@ class ServiceControlPolicy(BaseAsset):
     arn: str = Field(alias="Arn")
     policy_name: str = Field(alias="Name")
     description: str = Field(alias="Description")
-    content: str = Field(alias="Content", default="{}")
+    content: dict | None = Field(alias="Content", default=None)
     aws_managed: bool = Field(alias="AwsManaged", default=False)
     type: str = Field(alias="Type")
     targets: list[ServiceControlPolicyTarget] = Field(alias="Targets")
