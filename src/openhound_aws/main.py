@@ -47,6 +47,8 @@ def preproc(ctx: PreProcContext):
         "resource_policies": "resource_policies",
         "organization_policies": "organization_policies",
         "lambda_functions": "lambda_functions",
+        "ec2_instances": "ec2_instances",
+        "cloudformation_stacks": "cloudformation_stacks",
     }
     return resources
 
