@@ -1,14 +1,17 @@
 # Custom
+## IDE
+.agents
+.idea
+.vscode
+
+## DLT
 *.duckdb
 ui_catalog.db
 site/
-addons/
-collectors/
-notebooks
 output
 graph
 logs
-.vscode
+
 
 # Byte-compiled / optimized / DLL files
 __pycache__/
