@@ -1,7 +1,6 @@
 from collections.abc import Iterator
 from dataclasses import dataclass
 from datetime import datetime
-from typing import Optional
 
 from openhound.core.asset import BaseAsset, EdgeDef, NodeDef
 from pydantic import ConfigDict, Field
@@ -20,14 +19,15 @@ from openhound_aws.kinds import edges as ek
 from openhound_aws.kinds import nodes as nk
 from openhound_aws.kinds.mapping import ACTION_TO_EDGE_KIND, SERVICE_TO_NODE_KIND
 from openhound_aws.main import app
+from openhound_aws.models.iam import AssumeRolePolicyDocument
 
 
 @dataclass
 class RoleProperties(NodeProperties):
     role_id: str
     path: str
-    description: Optional[str] = None
-    assume_role_policy: Optional[dict] = None
+    description: str | None = None
+    assume_role_policy: AssumeRolePolicyDocument | None = None
 
 
 @app.asset(
@@ -45,7 +45,19 @@ class RoleProperties(NodeProperties):
             end=nk.ROLE,
             kind=ek.CONTAINS,
             description="AWS account contains IAM role",
-        )
+        ),
+        EdgeDef(
+            start=nk.ROLE,
+            end=nk.SAML_PROVIDER,
+            kind=ek.TRUSTS_SAML_PROVIDER,
+            description="AWS role trusts SAML identity provider",
+        ),
+        EdgeDef(
+            start=nk.ROLE,
+            end=nk.OIDC_PROVIDER,
+            kind=ek.TRUSTS_OIDC_PROVIDER,
+            description="AWS role trusts OIDC identity provider",
+        ),
     ],
 )
 class Role(BaseAsset):
@@ -56,11 +68,11 @@ class Role(BaseAsset):
     arn: str = Field(alias="Arn")
     path: str = Field(alias="Path")
     create_date: datetime = Field(alias="CreateDate")
-    assume_role_policy_document: Optional[dict] = Field(
-        alias="AssumeRolePolicyDocument", default=None
+    assume_role_policy_document: AssumeRolePolicyDocument = Field(
+        alias="AssumeRolePolicyDocument", default_factory=AssumeRolePolicyDocument
     )
-    description: Optional[str] = Field(alias="Description", default=None)
-    account_id: Optional[str] = Field(alias="AccountId", default=None)
+    description: str | None = Field(alias="Description", default=None)
+    account_id: str | None = Field(alias="AccountId", default=None)
 
     @property
     def as_node(self) -> AWSNode:
@@ -75,7 +87,7 @@ class Role(BaseAsset):
             # assume_role_policy=self.assume_role_policy_document,
             description=self.description,
             environmentid=account_node_id(self.account_id),
-            created_at=self.create_date,
+            created_at=self.create_date.isoformat(),
         )
         node = AWSNode(kinds=[nk.ROLE], properties=properties)
         return node
@@ -101,6 +113,45 @@ class Role(BaseAsset):
                 )
 
     @property
+    def _federated_provider_edges(self) -> Iterator[Edge]:
+        start = EdgePath(value=self.as_node.id, match_by="id")
+        for statement in self.assume_role_policy_document.statements:
+            if not statement.is_allow:
+                continue
+
+            for provider_arn in statement.federated_principals:
+                if provider_arn == self.account_id:
+                    continue
+
+                if ":saml-provider/" in provider_arn and statement.allows_action(
+                    "sts:AssumeRoleWithSAML"
+                ):
+                    yield Edge(
+                        kind=ek.TRUSTS_SAML_PROVIDER,
+                        start=start,
+                        end=ConditionalEdgePath(
+                            kind=nk.SAML_PROVIDER,
+                            property_matchers=[
+                                PropertyMatch(key="arn", value=provider_arn)
+                            ],
+                        ),
+                    )
+                if ":oidc-provider/" in provider_arn and statement.allows_action(
+                    "sts:AssumeRoleWithWebIdentity"
+                ):
+                    yield Edge(
+                        kind=ek.TRUSTS_OIDC_PROVIDER,
+                        start=start,
+                        end=ConditionalEdgePath(
+                            kind=nk.OIDC_PROVIDER,
+                            property_matchers=[
+                                PropertyMatch(key="arn", value=provider_arn)
+                            ],
+                        ),
+                    )
+
+    @property
     def edges(self) -> Iterator[Edge]:
         yield account_contains(self.as_node)
+        yield from self._federated_provider_edges
         yield from self._resource_edges
