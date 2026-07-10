@@ -39,7 +39,7 @@ class GroupReference(BaseModel):
 
 
 class AssumeRolePolicyStatement(BaseModel):
-    model_config = ConfigDict(extra="allow", populate_by_name=True)
+    model_config = ConfigDict(populate_by_name=True)
 
     sid: str | None = Field(alias="Sid", default=None)
     effect: str | None = Field(alias="Effect", default=None)
@@ -94,7 +94,7 @@ class AssumeRolePolicyStatement(BaseModel):
 
 
 class AssumeRolePolicyDocument(BaseModel):
-    model_config = ConfigDict(extra="allow", populate_by_name=True)
+    model_config = ConfigDict(populate_by_name=True)
 
     version: str | None = Field(alias="Version", default=None)
     statement: AssumeRolePolicyStatement | list[AssumeRolePolicyStatement] = Field(

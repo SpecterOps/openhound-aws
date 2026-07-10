@@ -23,7 +23,7 @@ from openhound_aws.main import app
 
 
 class CloudFormationStackData(BaseModel):
-    model_config = ConfigDict(extra="allow", populate_by_name=True)
+    model_config = ConfigDict(populate_by_name=True)
 
     stack_id: str | None = Field(alias="StackId", default=None)
     stack_name: str = Field(alias="StackName")
@@ -86,7 +86,7 @@ class CloudFormationStackProperties(NodeProperties):
     ],
 )
 class CloudFormationStack(BaseAsset):
-    model_config = ConfigDict(extra="allow", populate_by_name=True)
+    model_config = ConfigDict(populate_by_name=True)
     dlt_config: ClassVar[DltConfig] = {"return_validated_models": True}
 
     account_id: str = Field(alias="AccountId")
@@ -161,7 +161,7 @@ class CloudFormationStack(BaseAsset):
 
 @app.asset(description="AWS CloudFormation stack resource support asset.")
 class CloudFormationStackResource(BaseAsset):
-    model_config = ConfigDict(extra="allow", populate_by_name=True)
+    model_config = ConfigDict(populate_by_name=True)
 
     account_id: str = Field(alias="AccountId")
     region: str = Field(alias="Region")

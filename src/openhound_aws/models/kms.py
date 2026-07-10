@@ -17,11 +17,11 @@ from openhound_aws.graph import (
 from openhound_aws.kinds import edges as ek
 from openhound_aws.kinds import nodes as nk
 from openhound_aws.main import app
-from openhound_aws.models.iam import ResourcePolicy, ResourcePolicyResponse
+from openhound_aws.models.iam import ResourcePolicy
 
 
 class KMSKeyMetadata(BaseModel):
-    model_config = ConfigDict(extra="allow", populate_by_name=True)
+    model_config = ConfigDict(populate_by_name=True)
 
     key_id: str = Field(alias="KeyId")
     arn: str = Field(alias="Arn")
@@ -84,7 +84,7 @@ class KMSKeyProperties(NodeProperties):
     ],
 )
 class KMSKey(BaseAsset):
-    model_config = ConfigDict(extra="allow", populate_by_name=True)
+    model_config = ConfigDict(populate_by_name=True)
     dlt_config: ClassVar[DltConfig] = {"return_validated_models": True}
 
     account_id: str = Field(alias="AccountId")
@@ -139,7 +139,7 @@ class KMSKey(BaseAsset):
 
 
 class KMSSupportAsset(BaseAsset):
-    model_config = ConfigDict(extra="allow", populate_by_name=True)
+    model_config = ConfigDict(populate_by_name=True)
 
     account_id: str = Field(alias="AccountId")
     region: str = Field(alias="Region")

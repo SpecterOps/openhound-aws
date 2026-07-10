@@ -1,6 +1,6 @@
 from collections.abc import Iterator
 from dataclasses import dataclass
-from typing import Any, ClassVar
+from typing import ClassVar
 
 from dlt.common.libs.pydantic import DltConfig
 from openhound.core.asset import BaseAsset, EdgeDef, NodeDef
@@ -13,7 +13,6 @@ from openhound_aws.graph import (
     EdgePath,
     NodeProperties,
     PropertyMatch,
-    account_node_id,
 )
 from openhound_aws.kinds import edges as ek
 from openhound_aws.kinds import nodes as nk
@@ -21,7 +20,7 @@ from openhound_aws.main import app
 
 
 class OrgPolicyTarget(BaseModel):
-    model_config = ConfigDict(extra="allow", populate_by_name=True)
+    model_config = ConfigDict(populate_by_name=True)
 
     target_id: str = Field(alias="TargetId")
     type: str = Field(alias="Type")
@@ -70,7 +69,7 @@ class ServiceControlPolicyTarget(BaseModel):
     type: str = Field(alias="Type")
 
 class ServiceControlPolicy(BaseAsset):
-    model_config = ConfigDict(extra="allow", populate_by_name=True)
+    model_config = ConfigDict(populate_by_name=True)
     dlt_config: ClassVar[DltConfig] = {"return_validated_models": True}
 
     policy_id: str = Field(alias="Id")

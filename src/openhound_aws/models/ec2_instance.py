@@ -19,7 +19,7 @@ from openhound_aws.main import app
 
 
 class EC2InstanceData(BaseModel):
-    model_config = ConfigDict(extra="allow", populate_by_name=True)
+    model_config = ConfigDict(populate_by_name=True)
 
     instance_id: str = Field(alias="InstanceId")
     instance_type: str | None = Field(alias="InstanceType", default=None)
@@ -94,7 +94,7 @@ class EC2InstanceProperties(NodeProperties):
     ],
 )
 class EC2Instance(BaseAsset):
-    model_config = ConfigDict(extra="allow", populate_by_name=True)
+    model_config = ConfigDict(populate_by_name=True)
 
     account_id: str = Field(alias="AccountId")
     region: str = Field(alias="Region")

@@ -50,7 +50,7 @@ class ResourceProperties(BaseModel):
     ],
 )
 class Resource(BaseAsset):
-    model_config = ConfigDict(extra="allow", populate_by_name=True)
+    model_config = ConfigDict(populate_by_name=True)
     arn: str = Field(alias="Arn")
     owning_account_id: str = Field(alias="OwningAccountId")
     region: str = Field(alias="Region")

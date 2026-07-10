@@ -3,21 +3,23 @@ from dataclasses import dataclass
 from typing import Any, ClassVar
 
 from dlt.common.libs.pydantic import DltConfig
-from openhound.core.asset import BaseAsset, NodeDef
+from openhound.core.asset import BaseAsset, EdgeDef, NodeDef
 from pydantic import BaseModel, ConfigDict, Field
 
 from openhound_aws.graph import (
     AWSNode,
     Edge,
+    EdgePath,
     NodeProperties,
     account_node_id,
 )
+from openhound_aws.kinds import edges as ek
 from openhound_aws.kinds import nodes as nk
 from openhound_aws.main import app
 
 
 class OrganizationData(BaseModel):
-    model_config = ConfigDict(extra="allow", populate_by_name=True)
+    model_config = ConfigDict(populate_by_name=True)
     organization_id: str = Field(alias="Id")
     arn: str | None = Field(alias="Arn", default=None)
     feature_set: str | None = Field(alias="FeatureSet", default=None)
@@ -49,9 +51,17 @@ class OrganizationProperties(NodeProperties):
         icon="sitemap",
         color="#F59E0B",
     ),
+    edges=[
+        EdgeDef(
+            start=nk.ORGANIZATION,
+            end=nk.ACCOUNT,
+            kind=ek.CONTAINS,
+            description="AWS organization contains collected AWS account",
+        )
+    ],
 )
 class Organization(BaseAsset):
-    model_config = ConfigDict(extra="allow", populate_by_name=True)
+    model_config = ConfigDict(populate_by_name=True)
     dlt_config: ClassVar[DltConfig] = {"return_validated_models": True}
 
     account_id: str = Field(alias="AccountId")
@@ -80,4 +90,9 @@ class Organization(BaseAsset):
 
     @property
     def edges(self) -> Iterator[Edge]:
-        yield from ()
+
+        yield Edge(
+            kind=ek.CONTAINS,
+            start=EdgePath(value=self.as_node.id, match_by="id"),
+            end=EdgePath(value=account_node_id(self.account_id), match_by="id"),
+        )

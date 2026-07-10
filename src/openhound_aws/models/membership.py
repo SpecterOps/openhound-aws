@@ -21,7 +21,7 @@ from openhound_aws.main import app
     ],
 )
 class UserGroupMembership(BaseAsset):
-    model_config = ConfigDict(extra="allow", populate_by_name=True)
+    model_config = ConfigDict(populate_by_name=True)
 
     user_name: str = Field(alias="UserName")
     user_arn: str = Field(alias="UserArn")

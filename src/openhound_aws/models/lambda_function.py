@@ -23,7 +23,7 @@ from openhound_aws.models.iam import ResourcePolicy
 
 
 class LambdaFunctionConfiguration(BaseModel):
-    model_config = ConfigDict(extra="allow", populate_by_name=True)
+    model_config = ConfigDict(populate_by_name=True)
 
     function_name: str = Field(alias="FunctionName")
     function_arn: str = Field(alias="FunctionArn")
@@ -109,7 +109,7 @@ class LambdaFunctionProperties(NodeProperties):
     ],
 )
 class LambdaFunction(BaseAsset):
-    model_config = ConfigDict(extra="allow", populate_by_name=True)
+    model_config = ConfigDict(populate_by_name=True)
     dlt_config: ClassVar[DltConfig] = {"return_validated_models": True}
 
     account_id: str = Field(alias="AccountId")

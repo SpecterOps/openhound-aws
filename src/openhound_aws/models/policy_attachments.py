@@ -56,7 +56,7 @@ class PolicyAttachmentEdges(BaseModel):
     ],
 )
 class PolicyAttachment(BaseAsset):
-    model_config = ConfigDict(extra="allow", populate_by_name=True)
+    model_config = ConfigDict(populate_by_name=True)
     policy_arn: str = Field(alias="PolicyArn")
     entity_type: Literal["User", "Group", "Role"] = Field(alias="EntityType")
     entity_name: str = Field(alias="EntityName")

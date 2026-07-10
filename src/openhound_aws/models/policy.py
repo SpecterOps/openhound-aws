@@ -108,7 +108,7 @@ class PolicyProperties(NodeProperties):
     ],
 )
 class Policy(BaseAsset):
-    model_config = ConfigDict(extra="allow", populate_by_name=True)
+    model_config = ConfigDict(populate_by_name=True)
 
     policy_name: str = Field(alias="PolicyName")
     policy_id: str = Field(alias="PolicyId")

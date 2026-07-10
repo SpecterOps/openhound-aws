@@ -42,7 +42,7 @@ class GroupProperties(NodeProperties):
     ],
 )
 class Group(BaseAsset):
-    model_config = ConfigDict(extra="allow", populate_by_name=True)
+    model_config = ConfigDict(populate_by_name=True)
 
     group_name: str = Field(alias="GroupName")
     group_id: str = Field(alias="GroupId")

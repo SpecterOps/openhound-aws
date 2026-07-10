@@ -43,7 +43,7 @@ class ExtendedProperties(NodeProperties):
     ],
 )
 class IdentityProvider(BaseAsset):
-    model_config = ConfigDict(extra="allow", populate_by_name=True)
+    model_config = ConfigDict(populate_by_name=True)
 
     provider_arn: str = Field(alias="ProviderArn")
     provider_type: str = Field(alias="ProviderType")

@@ -55,7 +55,7 @@ class OIDCProviderProperties(NodeProperties):
     ],
 )
 class OIDCProvider(BaseAsset):
-    model_config = ConfigDict(extra="allow", populate_by_name=True)
+    model_config = ConfigDict(populate_by_name=True)
 
     arn: str = Field(alias="Arn")
     account_id: str | None = Field(alias="AccountId", default=None)

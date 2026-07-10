@@ -18,7 +18,7 @@ from openhound_aws.main import app
 
 
 class SSMParameterMetadata(BaseModel):
-    model_config = ConfigDict(extra="allow", populate_by_name=True)
+    model_config = ConfigDict(populate_by_name=True)
 
     name: str = Field(alias="Name")
     arn: str | None = Field(alias="ARN", default=None)
@@ -31,7 +31,7 @@ class SSMParameterMetadata(BaseModel):
 
 
 class SSMManagedInstanceInformation(BaseModel):
-    model_config = ConfigDict(extra="allow", populate_by_name=True)
+    model_config = ConfigDict(populate_by_name=True)
 
     instance_id: str = Field(alias="InstanceId")
     platform_type: str | None = Field(alias="PlatformType", default=None)
@@ -78,7 +78,7 @@ class SSMParameterProperties(NodeProperties):
     ],
 )
 class SSMParameter(BaseAsset):
-    model_config = ConfigDict(extra="allow", populate_by_name=True)
+    model_config = ConfigDict(populate_by_name=True)
 
     account_id: str = Field(alias="AccountId")
     region: str = Field(alias="Region")
@@ -127,7 +127,7 @@ class SSMParameter(BaseAsset):
     description="AWS SSM managed instance metadata asset, collected as support data for future SSM relationship edges.",
 )
 class SSMManagedInstance(BaseAsset):
-    model_config = ConfigDict(extra="allow", populate_by_name=True)
+    model_config = ConfigDict(populate_by_name=True)
 
     account_id: str = Field(alias="AccountId")
     region: str = Field(alias="Region")

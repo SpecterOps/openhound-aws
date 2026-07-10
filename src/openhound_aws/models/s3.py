@@ -24,14 +24,14 @@ from openhound_aws.models.iam import ResourcePolicy
 
 
 class S3BucketData(BaseModel):
-    model_config = ConfigDict(extra="allow", populate_by_name=True)
+    model_config = ConfigDict(populate_by_name=True)
 
     name: str = Field(alias="Name")
     creation_date: datetime | None = Field(alias="CreationDate", default=None)
 
 
 class S3ObjectData(BaseModel):
-    model_config = ConfigDict(extra="allow", populate_by_name=True)
+    model_config = ConfigDict(populate_by_name=True)
 
     key: str = Field(alias="Key")
     size: int | None = Field(alias="Size", default=None)
@@ -70,7 +70,7 @@ class S3BucketProperties(NodeProperties):
     ],
 )
 class S3Bucket(BaseAsset):
-    model_config = ConfigDict(extra="allow", populate_by_name=True)
+    model_config = ConfigDict(populate_by_name=True)
     dlt_config: ClassVar[DltConfig] = {"return_validated_models": True}
 
     account_id: str = Field(alias="AccountId")
@@ -140,7 +140,7 @@ class S3ObjectProperties(NodeProperties):
     ],
 )
 class S3Object(BaseAsset):
-    model_config = ConfigDict(extra="allow", populate_by_name=True)
+    model_config = ConfigDict(populate_by_name=True)
     dlt_config: ClassVar[DltConfig] = {"return_validated_models": True}
 
     account_id: str = Field(alias="AccountId")
@@ -192,7 +192,7 @@ class S3Object(BaseAsset):
 
 
 class S3BucketSupportAsset(BaseAsset):
-    model_config = ConfigDict(extra="allow", populate_by_name=True)
+    model_config = ConfigDict(populate_by_name=True)
 
     account_id: str = Field(alias="AccountId")
     region: str = Field(alias="Region")
@@ -234,7 +234,7 @@ class S3BucketTag(S3BucketSupportAsset):
 
 @app.asset(description="AWS S3 account public access block support asset.")
 class S3AccountPublicAccessBlock(BaseAsset):
-    model_config = ConfigDict(extra="allow", populate_by_name=True)
+    model_config = ConfigDict(populate_by_name=True)
 
     account_id: str = Field(alias="AccountId")
     region: str = Field(alias="Region")
