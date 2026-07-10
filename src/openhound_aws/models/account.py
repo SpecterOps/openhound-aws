@@ -1,11 +1,14 @@
 from collections.abc import Iterator
 from dataclasses import dataclass
+from typing import ClassVar
 
+from dlt.common.libs.pydantic import DltConfig
 from openhound.core.asset import BaseAsset, NodeDef
+from pydantic import ConfigDict, Field
+
 from openhound_aws.graph import AWSNode, Edge, NodeProperties, account_node_id
 from openhound_aws.kinds import nodes as nk
 from openhound_aws.main import app
-from pydantic import ConfigDict, Field
 
 
 @dataclass
@@ -25,6 +28,7 @@ class AccountProperties(NodeProperties):
 )
 class Account(BaseAsset):
     model_config = ConfigDict(populate_by_name=True)
+    dlt_config: ClassVar[DltConfig] = {"return_validated_models": True}
 
     account_id: str = Field(alias="AccountId")
 
