@@ -4,7 +4,7 @@ from typing import ClassVar
 from dlt.common.libs.pydantic import DltConfig
 from pydantic import BaseModel, ConfigDict, Field, JsonValue
 
-from .iam import GroupReference, ManagedPolicyReference
+from .iam import GroupReference, ManagedPolicyReference, PermissionsBoundary
 
 PolicyDocument = dict[str, JsonValue]
 
@@ -59,6 +59,10 @@ class AADUser(BaseModel):
     user_policy_list: list[AADInlinePolicy] = Field(
         alias="UserPolicyList", default_factory=list
     )
+    permissions_boundary: PermissionsBoundary = Field(
+        alias="PermissionsBoundary",
+        default=None,
+    )
 
 
 class AADGroup(BaseModel):
@@ -78,7 +82,8 @@ class AADGroup(BaseModel):
 
 
 class AADRole(BaseModel):
-    # model_config = ConfigDict(populate_by_name=True)
+    model_config = ConfigDict(populate_by_name=True)
+
     role_name: str = Field(alias="RoleName")
     role_id: str = Field(alias="RoleId")
     arn: str = Field(alias="Arn")
@@ -93,6 +98,10 @@ class AADRole(BaseModel):
     )
     role_policy_list: list[AADInlinePolicy] = Field(
         alias="RolePolicyList", default_factory=list
+    )
+    permissions_boundary: PermissionsBoundary | None = Field(
+        alias="PermissionsBoundary",
+        default=None,
     )
 
 

@@ -120,8 +120,8 @@ class CloudFormationStack(BaseAsset):
             stack_name=self.stack.stack_name,
             stack_status=self.stack.stack_status,
             role_arn=self.stack.role_arn,
-            capabilities=self.stack.capabilities,
-            tags=self.stack.tags,
+            # capabilities=self.stack.capabilities,
+            # tags=self.stack.tags,
             last_updated_time=(
                 self.stack.last_updated_time.isoformat()
                 if self.stack.last_updated_time

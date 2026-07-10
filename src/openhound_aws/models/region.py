@@ -16,6 +16,7 @@ class AWSRegion(BaseAsset):
     model_config = ConfigDict(extra="allow", populate_by_name=True)
     dlt_config: ClassVar[DltConfig] = {"return_validated_models": True}
 
+    account_id: str = Field(alias="AccountId")
     region_name: str = Field(alias="RegionName")
     endpoint: str | None = Field(alias="Endpoint", default=None)
     opt_in_status: str | None = Field(alias="OptInStatus", default=None)

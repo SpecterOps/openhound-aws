@@ -1,8 +1,8 @@
-import json
 from collections.abc import Iterator
 from dataclasses import dataclass
-from typing import Any
+from typing import Any, ClassVar
 
+from dlt.common.libs.pydantic import DltConfig
 from openhound.core.asset import BaseAsset, EdgeDef, NodeDef
 from pydantic import BaseModel, ConfigDict, Field
 
@@ -19,6 +19,7 @@ from openhound_aws.graph import (
 from openhound_aws.kinds import edges as ek
 from openhound_aws.kinds import nodes as nk
 from openhound_aws.main import app
+from openhound_aws.models.iam import ResourcePolicy
 
 
 class LambdaFunctionConfiguration(BaseModel):
@@ -74,7 +75,7 @@ class LambdaFunctionProperties(NodeProperties):
     function_url_auth_type: str | None = None
     kms_key_arn: str | None = None
     layers: list[dict[str, Any]] | None = None
-    resource_policy: dict[str, Any] | str | None = None
+    resource_policy: dict[str, object] | None = None
 
 
 @app.asset(
@@ -109,12 +110,13 @@ class LambdaFunctionProperties(NodeProperties):
 )
 class LambdaFunction(BaseAsset):
     model_config = ConfigDict(extra="allow", populate_by_name=True)
+    dlt_config: ClassVar[DltConfig] = {"return_validated_models": True}
 
     account_id: str = Field(alias="AccountId")
     region: str = Field(alias="Region")
-    record_function_arn: str | None = Field(alias="FunctionArn", default=None)
+    arn: str | None = Field(alias="FunctionArn", default=None)
     function: LambdaFunctionConfiguration = Field(alias="Function")
-    policy_response: dict[str, Any] | None = Field(alias="Policy", default=None)
+    policy: ResourcePolicy | None = Field(alias="Policy", default=None)
     function_url_config: dict[str, Any] | None = Field(
         alias="FunctionUrlConfig", default=None
     )
@@ -134,18 +136,6 @@ class LambdaFunction(BaseAsset):
         if self.function_url_config:
             return self.function_url_config.get("AuthType")
         return None
-
-    @property
-    def parsed_resource_policy(self) -> dict[str, Any] | str | None:
-        if not self.policy_response:
-            return None
-        policy = self.policy_response.get("Policy")
-        if isinstance(policy, str):
-            try:
-                return json.loads(policy)
-            except json.JSONDecodeError:
-                return policy
-        return policy
 
     @property
     def as_node(self) -> AWSNode:
@@ -171,7 +161,11 @@ class LambdaFunction(BaseAsset):
             function_url_auth_type=self.function_url_auth_type,
             kms_key_arn=self.function.kms_key_arn,
             layers=self.function.layers,
-            resource_policy=self.parsed_resource_policy,
+            resource_policy=(
+                self.policy.model_dump(by_alias=True)
+                if self.policy is not None
+                else None
+            ),
         )
         return AWSNode(kinds=[nk.LAMBDA_FUNCTION], properties=properties)
 

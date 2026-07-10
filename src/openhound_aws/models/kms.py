@@ -17,6 +17,7 @@ from openhound_aws.graph import (
 from openhound_aws.kinds import edges as ek
 from openhound_aws.kinds import nodes as nk
 from openhound_aws.main import app
+from openhound_aws.models.iam import ResourcePolicy, ResourcePolicyResponse
 
 
 class KMSKeyMetadata(BaseModel):
@@ -86,12 +87,12 @@ class KMSKey(BaseAsset):
     model_config = ConfigDict(extra="allow", populate_by_name=True)
     dlt_config: ClassVar[DltConfig] = {"return_validated_models": True}
 
-
     account_id: str = Field(alias="AccountId")
     region: str = Field(alias="Region")
     record_arn: str | None = Field(alias="Arn", default=None)
     key_metadata: KMSKeyMetadata = Field(alias="KeyMetadata")
     aliases: list[dict[str, Any]] | None = Field(alias="Aliases", default=None)
+    policy: ResourcePolicy | None = Field(alias="Policy", default=None)
 
     @property
     def arn(self) -> str:
@@ -127,8 +128,8 @@ class KMSKey(BaseAsset):
             origin=self.key_metadata.origin,
             description=self.key_metadata.description,
             enabled=self.key_metadata.enabled,
-            multi_region=self.key_metadata.multi_region,
-            aliases=self.aliases,
+            # multi_region=self.key_metadata.multi_region,
+            # aliases=self.aliases,
         )
         return AWSNode(kinds=[nk.KMS_KEY], properties=properties)
 
@@ -152,13 +153,6 @@ class KMSSupportAsset(BaseAsset):
     @property
     def edges(self) -> Iterator[Edge]:
         yield from ()
-
-
-@app.asset(
-    description="AWS KMS key policy support asset, collected for future KMS lookup and edge preprocessing.",
-)
-class KMSKeyPolicy(KMSSupportAsset):
-    key_policy: dict[str, Any] | None = Field(alias="KeyPolicy", default=None)
 
 
 @app.asset(

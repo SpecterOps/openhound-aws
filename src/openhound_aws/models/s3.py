@@ -20,6 +20,7 @@ from openhound_aws.graph import (
 from openhound_aws.kinds import edges as ek
 from openhound_aws.kinds import nodes as nk
 from openhound_aws.main import app
+from openhound_aws.models.iam import ResourcePolicy
 
 
 class S3BucketData(BaseModel):
@@ -76,6 +77,7 @@ class S3Bucket(BaseAsset):
     arn: str = Field(alias="Arn")
     region: str = Field(alias="Region")
     bucket: S3BucketData = Field(alias="Bucket")
+    policy: ResourcePolicy | None = Field(alias="Policy", default=None)
 
     @property
     def as_node(self) -> AWSNode:
@@ -204,11 +206,6 @@ class S3BucketSupportAsset(BaseAsset):
     @property
     def edges(self) -> Iterator[Edge]:
         yield from ()
-
-
-@app.asset(description="AWS S3 bucket policy support asset.")
-class S3BucketPolicy(S3BucketSupportAsset):
-    policy: dict[str, Any] | str | None = Field(alias="Policy", default=None)
 
 
 @app.asset(description="AWS S3 bucket ACL support asset.")

@@ -114,6 +114,22 @@ class InlinePolicy(BaseAsset):
     policy_document: dict = Field(alias="PolicyDocument")
     account_id: str = Field(alias="AccountId")
 
+    @property
+    def as_node(self) -> AWSNode:
+        properties = InlinePolicyProperties(
+            arn=None,
+            created_at=None,
+            name=f"{self.entity_name}_{self.policy_name}",
+            displayname=f"{self.entity_name}_{self.policy_name}",
+            aws_account_id=self.account_id,
+            aws_region="global",
+            environmentid=account_node_id(self.account_id),
+            source_entity=self.entity_arn,
+            source_entity_type=self.entity_type,
+        )
+        node = AWSNode(kinds=[nk.INLINE_POLICY, nk.POLICY], properties=properties)
+        return node
+
     def does_role_match(self, principals: list[str]) -> bool:
         for principal in principals:
             if f"{self.account_id}:root" in principal:
@@ -181,7 +197,9 @@ class InlinePolicy(BaseAsset):
         return ConditionalEdgePath(
             kind=nk.INLINE_POLICY,
             property_matchers=[
-                PropertyMatch(key="name", value=f"{self.entity_name}_{self.policy_name}"),
+                PropertyMatch(
+                    key="name", value=f"{self.entity_name}_{self.policy_name}"
+                ),
                 PropertyMatch(key="aws_account_id", value=self.account_id),
             ],
         )
@@ -196,19 +214,3 @@ class InlinePolicy(BaseAsset):
         yield account_contains(self.as_node)
         yield self._attaches_policy
         yield from self._assume_roles
-
-    @property
-    def as_node(self) -> AWSNode:
-        properties = InlinePolicyProperties(
-            arn=None,
-            created_at=None,
-            name=f"{self.entity_name}_{self.policy_name}",
-            displayname=f"{self.entity_name}_{self.policy_name}",
-            aws_account_id=self.account_id,
-            aws_region="global",
-            environmentid=account_node_id(self.account_id),
-            source_entity=self.entity_arn,
-            source_entity_type=self.entity_type,
-        )
-        node = AWSNode(kinds=[nk.INLINE_POLICY, nk.POLICY], properties=properties)
-        return node

@@ -141,11 +141,11 @@ class EC2Instance(BaseAsset):
             subnet_id=self.instance.subnet_id,
             image_id=self.instance.image_id,
             private_ip=self.instance.private_ip_address,
-            public_ip=self.instance.public_ip_address,
+            # public_ip=self.instance.public_ip_address,
             iam_instance_profile_arn=self.iam_instance_profile_arn,
-            tags=self.instance.tags,
-            security_groups=self.instance.security_groups,
-            block_device_mappings=self.instance.block_device_mappings,
+            # tags=self.instance.tags,
+            # security_groups=self.instance.security_groups,
+            # block_device_mappings=self.instance.block_device_mappings,
         )
         return AWSNode(kinds=[nk.EC2_INSTANCE], properties=properties)
 

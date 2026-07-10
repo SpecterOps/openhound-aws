@@ -8,13 +8,17 @@ from pydantic import ConfigDict, Field
 
 from openhound_aws.graph import (
     AWSNode,
+    ConditionalEdgePath,
     Edge,
+    EdgePath,
     NodeProperties,
+    PropertyMatch,
     account_contains,
     account_node_id,
 )
 from openhound_aws.kinds import edges as ek
 from openhound_aws.kinds import nodes as nk
+from openhound_aws.kinds.mapping import ACTION_TO_EDGE_KIND, SERVICE_TO_NODE_KIND
 from openhound_aws.main import app
 
 
@@ -45,7 +49,7 @@ class RoleProperties(NodeProperties):
     ],
 )
 class Role(BaseAsset):
-    model_config = ConfigDict(extra="allow", populate_by_name=True)
+    model_config = ConfigDict(populate_by_name=True)
 
     role_name: str = Field(alias="RoleName")
     role_id: str = Field(alias="RoleId")
@@ -77,5 +81,26 @@ class Role(BaseAsset):
         return node
 
     @property
+    def _resource_edges(self) -> Iterator[Edge]:
+        start = EdgePath(value=self.as_node.id, match_by="id")
+        for resource_type, resource_arn, actions in self._lookup.principal_permissions(
+            self.arn
+        ):
+            for action in actions:
+                edge_kind = ACTION_TO_EDGE_KIND.get(action)
+                resource_kind = SERVICE_TO_NODE_KIND.get(resource_type, nk.RESOURCE)
+                yield Edge(
+                    kind=edge_kind,
+                    start=start,
+                    end=ConditionalEdgePath(
+                        kind=resource_kind,
+                        property_matchers=[
+                            PropertyMatch(key="arn", value=resource_arn)
+                        ],
+                    ),
+                )
+
+    @property
     def edges(self) -> Iterator[Edge]:
         yield account_contains(self.as_node)
+        yield from self._resource_edges
