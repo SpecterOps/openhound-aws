@@ -12,6 +12,7 @@ from .inline_policy import InlinePolicy
 from .kms import KMSKey, KMSKeyGrant, KMSKeyPolicy, KMSKeyRotationStatus, KMSKeyTag
 from .lambda_function import LambdaFunction
 from .membership import UserGroupMembership
+from .org_policy import ServiceControlPolicy
 from .organizations import Organization
 from .pod_identity import EKSPodIdentity
 from .policy import Policy
@@ -19,7 +20,7 @@ from .policy_attachments import PolicyAttachment
 from .region import AWSRegion
 from .resource import Resource
 from .role import Role
-from .org_policy import ServiceControlPolicy
+from .saml_provider import SAMLProvider
 from .s3 import (
     S3AccountPublicAccessBlock,
     S3Bucket,
@@ -70,5 +71,6 @@ __all__ = [
     "EKSPodIdentity",
     "EKSCluster",
     "EKSAccessEntry",
-    "ServiceControlPolicy"
+    "ServiceControlPolicy",
+    "SAMLProvider",
 ]

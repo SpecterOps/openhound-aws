@@ -1,5 +1,6 @@
 # import json
 from dataclasses import dataclass
+from typing import Any
 
 import boto3
 import dlt
@@ -39,11 +40,20 @@ from .models import (
     S3BucketPublicAccessBlock,
     S3BucketTag,
     S3Object,
+    SAMLProvider,
     SSMManagedInstance,
     SSMParameter,
     User,
-    UserGroupMembership, ServiceControlPolicy,
+    UserGroupMembership,
+    ServiceControlPolicy,
 )
+
+OPTIONAL_IAM_PROVIDER_ERROR_CODES = {
+    "AccessDenied",
+    "AccessDeniedException",
+    "NoSuchEntity",
+    "NoSuchEntityException",
+}
 
 
 @dataclass
@@ -77,6 +87,13 @@ def _policy_account_id(policy_arn: str, ctx: SourceContext) -> str:
 def _with_account(record: dict, ctx: SourceContext) -> dict:
     record["AccountId"] = ctx.account_id
     return record
+
+
+def _client_error_code(error: ClientError) -> str | None:
+    code = error.response.get("Error", {}).get("Code")
+    if code is None:
+        return None
+    return str(code)
 
 
 @app.resource(
@@ -224,6 +241,50 @@ def policy_attachments(gaad_row: AccountAuthorizationDetails, ctx: SourceContext
                 "PolicyName": policy.policy_name,
                 # "PolicyDocument": policies_by_arn.get(policy.policy_arn) or {},
             }
+
+
+@app.resource(
+    name="saml_providers",
+    parallelized=True,
+    columns=SAMLProvider,
+    primary_key="Arn",
+)
+def saml_providers(ctx: SourceContext):
+    """DLT resource, fetches IAM SAML providers."""
+    iam = ctx.session.client("iam", endpoint_url=ctx.endpoint_url)
+    try:
+        listed = iam.list_saml_providers().get("SAMLProviderList", [])
+    except ClientError as error:
+        if _client_error_code(error) in OPTIONAL_IAM_PROVIDER_ERROR_CODES:
+            return
+        raise
+
+    @dlt.defer
+    def _get_saml_provider(entry: dict[str, Any]) -> dict[str, Any]:
+        arn = entry["Arn"]
+        record: dict[str, Any] = {
+            "Arn": arn,
+            "Collected": True,
+        }
+        for key in ("CreateDate", "ValidUntil", "Tags"):
+            if key in entry:
+                record[key] = entry[key]
+
+        try:
+            detail = iam.get_saml_provider(SAMLProviderArn=arn)
+        except ClientError as error:
+            if _client_error_code(error) in OPTIONAL_IAM_PROVIDER_ERROR_CODES:
+                return _with_account(record, ctx)
+            raise
+
+        for key in ("CreateDate", "ValidUntil", "Tags"):
+            if key in detail:
+                record[key] = detail[key]
+        return record
+
+    for entry in listed:
+        if entry.get("Arn"):
+            yield _get_saml_provider(entry)
 
 
 @app.resource(
@@ -1145,7 +1206,10 @@ def organizations(ctx: SourceContext):
     ):
         return
 
-@app.resource(name="organization_policies", parallelized=True, columns=ServiceControlPolicy)
+
+@app.resource(
+    name="organization_policies", parallelized=True, columns=ServiceControlPolicy
+)
 def organization_policies(ctx: SourceContext):
     organizations_client = ctx.session.client(
         "organizations", endpoint_url=ctx.endpoint_url
@@ -1153,7 +1217,9 @@ def organization_policies(ctx: SourceContext):
 
     @dlt.defer
     def _get_policy_targets(inner_policy: dict, policy_id: str):
-        targets_paginator = organizations_client.get_paginator("list_targets_for_policy")
+        targets_paginator = organizations_client.get_paginator(
+            "list_targets_for_policy"
+        )
         targets = []
         for target_page in targets_paginator.paginate(PolicyId=policy_id):
             for target in target_page.get("Targets", []):
@@ -1179,6 +1245,7 @@ def organization_policies(ctx: SourceContext):
         organizations_client.exceptions.AccessDeniedException,
     ):
         return
+
 
 @app.source(name="aws", max_table_nesting=0)
 def source(
@@ -1222,6 +1289,7 @@ def source(
     eks_resource = eks(ctx)
     regions_resource = regions(ctx)
     kms_keys_resource = regions_resource | kms_keys(ctx)
+    saml_providers_resource = saml_providers(ctx)
     s3_buckets_resource = s3_buckets(ctx)
     cloudformation_stacks_resource = regions_resource | cloudformation_stacks(ctx)
     organizations_resource = organizations(ctx)
@@ -1255,6 +1323,7 @@ def source(
         gaad_resource | policies(ctx),
         gaad_resource | policy_attachments(ctx),
         gaad_resource | inline_policies(ctx),
+        saml_providers_resource,
         eks_resource,
         eks_resource | eks_cluster_access_entries(ctx),
         eks_resource | eks_pod_identity_associations(ctx),

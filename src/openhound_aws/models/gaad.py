@@ -4,7 +4,7 @@ from typing import ClassVar
 from dlt.common.libs.pydantic import DltConfig
 from pydantic import BaseModel, ConfigDict, Field, JsonValue
 
-from .iam import GroupReference, ManagedPolicyReference
+from .iam import ManagedPolicyReference
 
 PolicyDocument = dict[str, JsonValue]
 
