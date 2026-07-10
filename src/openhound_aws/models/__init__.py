@@ -14,7 +14,7 @@ from .kms import KMSKey, KMSKeyGrant, KMSKeyRotationStatus, KMSKeyTag
 from .lambda_function import LambdaFunction
 from .membership import UserGroupMembership
 from .oidc_provider import OIDCProvider
-from .org_policy import ServiceControlPolicy
+from .org_policy import ResourceControlPolicy, ServiceControlPolicy
 from .organizations import Organization
 from .permissionboundary import PrincipalPermissionsBoundary
 from .pod_identity import EKSPodIdentity
@@ -75,5 +75,6 @@ __all__ = [
     "EKSCluster",
     "EKSAccessEntry",
     "ServiceControlPolicy",
+    "ResourceControlPolicy",
     "ResourcePolicyAsset",
 ]
