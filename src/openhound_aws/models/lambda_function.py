@@ -170,8 +170,7 @@ class LambdaFunction(BaseAsset):
         return AWSNode(kinds=[nk.LAMBDA_FUNCTION], properties=properties)
 
     @property
-    def edges(self) -> Iterator[Edge]:
-        yield account_contains(self.as_node)
+    def _runs_as_edge(self):
         if self.function.role_arn:
             yield Edge(
                 kind=ek.RUNS_AS,
@@ -183,6 +182,9 @@ class LambdaFunction(BaseAsset):
                     ],
                 ),
             )
+
+    @property
+    def _kms_edge(self):
         if self.function.kms_key_arn:
             yield Edge(
                 kind=ek.USES_KEY,
@@ -194,3 +196,9 @@ class LambdaFunction(BaseAsset):
                     ],
                 ),
             )
+
+    @property
+    def edges(self) -> Iterator[Edge]:
+        yield account_contains(self.as_node)
+        yield from self._runs_as_edge
+        yield from self._kms_edge
