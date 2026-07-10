@@ -38,20 +38,38 @@ class PolicyAttachmentEdges(BaseModel):
         EdgeDef(
             start=nk.USER,
             end=nk.POLICY,
-            kind=ek.ATTACHES_POLICY,
-            description="User attaches policy",
+            kind=ek.HAS_POLICY,
+            description="User has policy",
         ),
         EdgeDef(
             start=nk.GROUP,
             end=nk.POLICY,
-            kind=ek.ATTACHES_POLICY,
-            description="Group attaches policy",
+            kind=ek.HAS_POLICY,
+            description="Group has policy",
         ),
         EdgeDef(
             start=nk.ROLE,
             end=nk.POLICY,
-            kind=ek.ATTACHES_POLICY,
-            description="Role attaches policy",
+            kind=ek.HAS_POLICY,
+            description="Role has policy",
+        ),
+        EdgeDef(
+            start=nk.POLICY,
+            end=nk.USER,
+            kind=ek.ATTACHED_TO,
+            description="Policy is attached to user",
+        ),
+        EdgeDef(
+            start=nk.POLICY,
+            end=nk.GROUP,
+            kind=ek.ATTACHED_TO,
+            description="Policy is attached to group",
+        ),
+        EdgeDef(
+            start=nk.POLICY,
+            end=nk.ROLE,
+            kind=ek.ATTACHED_TO,
+            description="Policy is attached to role",
         ),
     ],
 )
@@ -68,30 +86,57 @@ class PolicyAttachment(BaseAsset):
 
     @property
     def _principal_arn(self) -> str | None:
+        if self.entity_arn:
+            return self.entity_arn
+
         lookup_arn = {
             "User": self._lookup.user,
             "Group": self._lookup.group,
             "Role": self._lookup.role,
         }
-        return self.entity_arn or lookup_arn[self.entity_type](self.entity_name)
+        return lookup_arn[self.entity_type](self.entity_name)
 
     @property
     def as_node(self) -> None:
         return None
 
     @property
-    def edges(self) -> Iterator[Edge]:
-        principal_arn = self._principal_arn
-        if principal_arn is None:
-            return
+    def _has_policy_edge(self):
+        if self._principal_arn:
+            yield Edge(
+                kind=ek.HAS_POLICY,
+                start=ConditionalEdgePath(
+                    kind=ENTITY_NODE_TYPES[self.entity_type],
+                    property_matchers=[
+                        PropertyMatch(key="arn", value=self._principal_arn)
+                    ],
+                ),
+                end=ConditionalEdgePath(
+                    kind=nk.POLICY,
+                    property_matchers=[PropertyMatch(key="arn", value=self.policy_arn)],
+                ),
+                properties=ExtendedAttachmentProperties(entity_type=self.entity_type),
+            )
 
-        start = ConditionalEdgePath(
-            kind=ENTITY_NODE_TYPES[self.entity_type],
-            property_matchers=[PropertyMatch(key="arn", value=principal_arn)],
-        )
-        end = ConditionalEdgePath(
-            kind=nk.POLICY,
-            property_matchers=[PropertyMatch(key="arn", value=self.policy_arn)],
-        )
-        properties = ExtendedAttachmentProperties(entity_type=self.entity_type)
-        yield Edge(kind=ek.ATTACHES_POLICY, start=start, end=end, properties=properties)
+    @property
+    def _attached_to_edge(self):
+        if self._principal_arn:
+            yield Edge(
+                kind=ek.ATTACHED_TO,
+                start=ConditionalEdgePath(
+                    kind=nk.POLICY,
+                    property_matchers=[PropertyMatch(key="arn", value=self.policy_arn)],
+                ),
+                end=ConditionalEdgePath(
+                    kind=ENTITY_NODE_TYPES[self.entity_type],
+                    property_matchers=[
+                        PropertyMatch(key="arn", value=self._principal_arn)
+                    ],
+                ),
+                properties=ExtendedAttachmentProperties(entity_type=self.entity_type),
+            )
+
+    @property
+    def edges(self) -> Iterator[Edge]:
+        yield from self._attached_to_edge
+        yield from self._has_policy_edge
