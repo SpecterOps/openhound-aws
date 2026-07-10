@@ -1,7 +1,7 @@
 # Edges that are not present in AWSHound
 ATTACHES_POLICY = "AWS_AttachesPolicy"
 ALLOWS_ASSUME = "AWS_AllowsAssume"
-USES_KEY = "AWS_UseKey"
+USES_KEY = "AWS_UsesKey"
 CAN_ACTION = "AWS_CanAction"
 
 # Generic / IAM metadata
