@@ -1,7 +1,7 @@
 from collections.abc import Iterator
 from dataclasses import dataclass
 from datetime import datetime
-from typing import ClassVar, Optional
+from typing import ClassVar
 
 from dlt.common.libs.pydantic import DltConfig
 from openhound.core.asset import BaseAsset, EdgeDef, NodeDef
@@ -27,7 +27,7 @@ from openhound_aws.main import app
 class UserProperties(NodeProperties):
     user_id: str
     path: str
-    password_last_used: Optional[datetime] = None
+    password_last_used: datetime | None = None
 
 
 @app.asset(

@@ -1,6 +1,5 @@
 from collections.abc import Iterator
 from datetime import datetime
-from typing import Optional
 
 from openhound.core.asset import BaseAsset, EdgeDef, NodeDef
 from pydantic import ConfigDict, Field
@@ -21,7 +20,7 @@ from dataclasses import dataclass
 @dataclass
 class ExtendedProperties(NodeProperties):
     provider_type: str
-    url: Optional[str] = None
+    url: str | None = None
 
 
 @app.asset(
@@ -48,8 +47,8 @@ class IdentityProvider(BaseAsset):
     provider_arn: str = Field(alias="ProviderArn")
     provider_type: str = Field(alias="ProviderType")
     create_date: datetime = Field(alias="CreateDate")
-    account_id: Optional[str] = Field(alias="AccountId", default=None)
-    url: Optional[str] = Field(alias="Url", default=None)
+    account_id: str | None = Field(alias="AccountId", default=None)
+    url: str | None = Field(alias="Url", default=None)
 
     @property
     def as_node(self) -> AWSNode:

@@ -1,7 +1,7 @@
 from collections.abc import Iterator
 from dataclasses import dataclass
 from datetime import datetime
-from typing import ClassVar, Optional
+from typing import ClassVar
 
 from openhound.core.asset import BaseAsset, EdgeDef, NodeDef
 from pydantic import BaseModel, ConfigDict, Field
@@ -78,13 +78,13 @@ class EKSCluster(BaseAsset):
 
     name: str = Field(alias="name")
     arn: str = Field(alias="arn")
-    status: Optional[str] = Field(alias="status", default=None)
-    version: Optional[str] = Field(alias="version", default=None)
-    created_at: Optional[datetime] = Field(alias="createdAt", default=None)
-    endpoint: Optional[str] = Field(alias="endpoint", default=None)
-    role_arn: Optional[str] = Field(alias="roleArn", default=None)
-    account_id: Optional[str] = Field(alias="accountId", default=None)
-    region: Optional[str] = Field(alias="region", default=None)
+    status: str | None = Field(alias="status", default=None)
+    version: str | None = Field(alias="version", default=None)
+    created_at: datetime | None = Field(alias="createdAt", default=None)
+    endpoint: str | None = Field(alias="endpoint", default=None)
+    role_arn: str | None = Field(alias="roleArn", default=None)
+    account_id: str | None = Field(alias="accountId", default=None)
+    region: str | None = Field(alias="region", default=None)
 
     @property
     def as_node(self) -> AWSNode:
