@@ -1,9 +1,10 @@
-# import json
+import logging
 from dataclasses import dataclass
 
 import boto3
 import dlt
 from botocore.exceptions import ClientError
+from dlt.common.configuration.providers import provider
 from dlt.common.json import json
 
 from .main import app
@@ -26,6 +27,7 @@ from .models import (
     KMSKeyRotationStatus,
     KMSKeyTag,
     LambdaFunction,
+    OIDCProvider,
     Organization,
     Policy,
     PolicyAttachment,
@@ -39,11 +41,15 @@ from .models import (
     S3BucketPublicAccessBlock,
     S3BucketTag,
     S3Object,
+    SAMLProvider,
+    ServiceControlPolicy,
     SSMManagedInstance,
     SSMParameter,
     User,
-    UserGroupMembership, ServiceControlPolicy,
+    UserGroupMembership,
 )
+
+logger = logging.getLogger(__name__)
 
 
 @dataclass
@@ -79,6 +85,12 @@ def _with_account(record: dict, ctx: SourceContext) -> dict:
     return record
 
 
+def _oidc_url_from_arn(arn: str) -> str | None:
+    if ":oidc-provider/" not in arn:
+        return None
+    return arn.split(":oidc-provider/", 1)[-1]
+
+
 @app.resource(
     name="accounts", parallelized=True, columns=Account, primary_key="AccountId"
 )
@@ -103,6 +115,66 @@ def gaad(ctx: SourceContext):
     paginator = iam.get_paginator("get_account_authorization_details")
     for page in paginator.paginate():
         yield _with_account(page, ctx)
+
+
+@app.resource(name="saml_providers", parallelized=True, columns=SAMLProvider)
+def saml_providers(ctx: SourceContext):
+    """DLT resource, fetches IAM SAML identity providers."""
+    iam = ctx.session.client("iam", endpoint_url=ctx.endpoint_url)
+    providers = iam.list_saml_providers().get("SAMLProviderList", [])
+
+    @dlt.defer
+    def _get_provider_details(provider_content: dict):
+        detail = iam.get_saml_provider(SAMLProviderArn=provider_content["Arn"])
+        return {
+            **provider_content,
+            "SAMLProviderUUID": detail.get("SAMLProviderUUID"),
+            "Tags": detail.get("Tags"),
+        }
+
+    for entry in providers:
+        arn = entry.get("Arn")
+        record = {
+            "AccountId": ctx.account_id,
+            "Arn": arn,
+            "Name": arn.rsplit("/", 1)[-1],
+            "CreateDate": entry.get("CreateDate"),
+            "ValidUntil": entry.get("ValidUntil"),
+        }
+
+        yield _get_provider_details(record)
+
+
+@app.resource(name="oidc_providers", parallelized=True, columns=OIDCProvider)
+def oidc_providers(ctx: SourceContext):
+    """DLT resource, fetches IAM OIDC identity providers."""
+    iam = ctx.session.client("iam", endpoint_url=ctx.endpoint_url)
+    providers = iam.list_open_id_connect_providers().get(
+        "OpenIDConnectProviderList", []
+    )
+
+    @dlt.defer
+    def _get_provider_details(provider_content: dict):
+        detail = iam.get_open_id_connect_provider(
+            OpenIDConnectProviderArn=provider_content["Arn"]
+        )
+        return {
+            **provider_content,
+            "ClientIDList": detail.get("ClientIDList"),
+            "ThumbprintList": detail.get("ThumbprintList"),
+            "CreateDate": detail.get("CreateDate"),
+            "Tags": detail.get("Tags"),
+        }
+
+    for entry in providers:
+        arn = entry.get("Arn")
+        record = {
+            "AccountId": ctx.account_id,
+            "Arn": arn,
+            "Url": _oidc_url_from_arn(arn),
+        }
+
+        yield _get_provider_details(record)
 
 
 @app.transformer(name="users", parallelized=True, columns=User, primary_key="UserId")
@@ -1145,7 +1217,10 @@ def organizations(ctx: SourceContext):
     ):
         return
 
-@app.resource(name="organization_policies", parallelized=True, columns=ServiceControlPolicy)
+
+@app.resource(
+    name="organization_policies", parallelized=True, columns=ServiceControlPolicy
+)
 def organization_policies(ctx: SourceContext):
     organizations_client = ctx.session.client(
         "organizations", endpoint_url=ctx.endpoint_url
@@ -1153,7 +1228,9 @@ def organization_policies(ctx: SourceContext):
 
     @dlt.defer
     def _get_policy_targets(inner_policy: dict, policy_id: str):
-        targets_paginator = organizations_client.get_paginator("list_targets_for_policy")
+        targets_paginator = organizations_client.get_paginator(
+            "list_targets_for_policy"
+        )
         targets = []
         for target_page in targets_paginator.paginate(PolicyId=policy_id):
             for target in target_page.get("Targets", []):
@@ -1179,6 +1256,7 @@ def organization_policies(ctx: SourceContext):
         organizations_client.exceptions.AccessDeniedException,
     ):
         return
+
 
 @app.source(name="aws", max_table_nesting=0)
 def source(
@@ -1218,6 +1296,8 @@ def source(
     gaad_resource = gaad(ctx)
     users_resource = gaad_resource | users(ctx)
     accounts_resource = accounts(ctx)
+    saml_providers_resource = saml_providers(ctx)
+    oidc_providers_resource = oidc_providers(ctx)
     generic_resource = resources(ctx)
     eks_resource = eks(ctx)
     regions_resource = regions(ctx)
@@ -1229,6 +1309,8 @@ def source(
     return (
         accounts_resource,
         gaad_resource,
+        saml_providers_resource,
+        oidc_providers_resource,
         regions_resource,
         generic_resource,
         regions_resource | ec2_instances(ctx),
