@@ -24,7 +24,7 @@ SSM_PARAMETER = "AWS_SSMParameter"
 S3_BUCKET = "AWS_S3Bucket"
 S3_OBJECT = "AWS_S3Object"
 CLOUDFORMATION_STACK = "AWS_CloudFormationStack"
-
+CLOUDFORMATION_STACK_SET = "AWS_CloudFormationStackSet"
 K8S_CLUSTER = "K8s_Cluster"
 K8S_GROUP = "K8s_Group"
 K8S_POD = "K8s_Pod"
