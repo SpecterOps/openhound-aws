@@ -1,5 +1,9 @@
 from .account import Account
-from .cloudformation import CloudFormationStack, CloudFormationStackResource
+from .cloudformation import (
+    CloudFormationStack,
+    CloudFormationStackResource,
+    CloudFormationStackSet,
+)
 from .ec2_instance import EC2Instance
 from .eks import (
     EKSAccessEntry,
@@ -59,6 +63,7 @@ __all__ = [
     "OrganizationRelationship",
     "KMSKey",
     "KMSKeyGrant",
+    "CloudFormationStackSet",
     "KMSKeyRotationStatus",
     "KMSKeyTag",
     "LambdaFunction",
