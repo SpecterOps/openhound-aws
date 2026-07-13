@@ -115,9 +115,9 @@ class ServiceControlPolicy(BaseAsset):
     dlt_config: ClassVar[DltConfig] = {"return_validated_models": True}
 
     account_id: str = Field(alias="AccountId")
-    policy_id: str = Field(alias="Id")
+    id: str = Field(alias="Id")
     arn: str = Field(alias="Arn")
-    policy_name: str = Field(alias="Name")
+    name: str = Field(alias="Name")
     description: str | None = Field(alias="Description", default=None)
     content: dict | None = Field(alias="Content", default=None)
     aws_managed: bool = Field(alias="AwsManaged", default=False)
@@ -129,15 +129,15 @@ class ServiceControlPolicy(BaseAsset):
     @property
     def as_node(self) -> AWSNode:
         properties = ServiceControlPolicyProperties(
-            name=self.policy_name,
-            displayname=self.policy_name,
+            name=self.name,
+            displayname=self.name,
             aws_account_id=self.account_id,
             aws_region="global",
             arn=self.arn,
             environmentid=account_node_id(self.account_id),
             created_at=None,
-            policy_id=self.policy_id,
-            policy_name=self.policy_name,
+            policy_id=self.id,
+            policy_name=self.name,
             policy_description=self.description,
             content=self.content,
             aws_managed=self.aws_managed,
@@ -173,9 +173,9 @@ class ResourceControlPolicy(BaseAsset):
     dlt_config: ClassVar[DltConfig] = {"return_validated_models": True}
 
     account_id: str = Field(alias="AccountId")
-    policy_id: str = Field(alias="Id")
+    id: str = Field(alias="Id")
     arn: str = Field(alias="Arn")
-    policy_name: str = Field(alias="Name")
+    name: str = Field(alias="Name")
     description: str | None = Field(alias="Description", default=None)
     content: dict | None = Field(alias="Content", default=None)
     aws_managed: bool = Field(alias="AwsManaged", default=False)
@@ -187,15 +187,15 @@ class ResourceControlPolicy(BaseAsset):
     @property
     def as_node(self) -> AWSNode:
         properties = ResourceControlPolicyProperties(
-            name=self.policy_name,
-            displayname=self.policy_name,
+            name=self.name,
+            displayname=self.name,
             aws_account_id=self.account_id,
             aws_region="global",
             arn=self.arn,
             environmentid=account_node_id(self.account_id),
             created_at=None,
-            policy_id=self.policy_id,
-            policy_name=self.policy_name,
+            policy_id=self.id,
+            policy_name=self.name,
             policy_description=self.description,
             content=self.content,
             aws_managed=self.aws_managed,
