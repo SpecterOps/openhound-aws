@@ -237,18 +237,7 @@ class CloudFormationStackSet(BaseAsset):
 
     @property
     def edges(self) -> Iterator[Edge]:
-        yield Edge(
-            kind=ek.CONTAINS,
-            start=ConditionalEdgePath(
-                kind=nk.ACCOUNT,
-                property_matchers=[
-                    PropertyMatch(
-                        key="account_id", value=self.properties.aws_account_id
-                    )
-                ],
-            ),
-            end=EdgePath(value=self.properties.arn, match_by="id"),
-        )
+        yield from ()
 
 
 @app.asset(description="AWS CloudFormation stack resource support asset.")
