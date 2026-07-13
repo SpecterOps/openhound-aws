@@ -15,7 +15,7 @@ from .lambda_function import LambdaFunction
 from .membership import UserGroupMembership
 from .oidc_provider import OIDCProvider
 from .org_policy import ResourceControlPolicy, ServiceControlPolicy
-from .organizations import Organization
+from .organizations import Organization, OrganizationRelationship
 from .permissionboundary import PrincipalPermissionsBoundary
 from .pod_identity import EKSPodIdentity
 from .policy import Policy
@@ -56,6 +56,7 @@ __all__ = [
     "IdentityProvider",
     "InlinePolicy",
     "Organization",
+    "OrganizationRelationship",
     "KMSKey",
     "KMSKeyGrant",
     "KMSKeyRotationStatus",
