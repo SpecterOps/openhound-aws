@@ -11,7 +11,7 @@
 
 import marimo
 
-__generated_with = "0.23.13"
+__generated_with = "0.23.14"
 app = marimo.App(width="medium")
 
 
@@ -59,6 +59,42 @@ def _(mo):
         CREATE SCHEMA aws;
         """
     )
+    return
+
+
+@app.cell
+def _(mo):
+    _df = mo.sql(
+        f"""
+        CREATE OR REPLACE TEMP MACRO policy_statement_patterns (source_table, selector_name) AS TABLE (
+            SELECT
+                statements.statement_id,
+                statements.policy_eval_type,
+                statements.effect,
+                statements.has_action,
+                statements.has_not_action,
+                statements.has_resource,
+                statements.has_not_resource,
+                json_extract_string(item.value, '$') AS pattern
+            FROM
+                query_table (source_table) statements,
+                json_each (
+                    CASE
+                        WHEN json_type(statements.statement_json, '$.' || selector_name) = 'ARRAY' THEN json_extract(statements.statement_json, '$.' || selector_name)
+                        WHEN json_type(statements.statement_json, '$.' || selector_name) IS NOT NULL THEN json_array(
+                            json_extract(statements.statement_json, '$.' || selector_name)
+                        )
+                        ELSE '[]'::JSON
+                    END
+                ) item
+        );
+        """
+    )
+    return
+
+
+@app.cell
+def _():
     return
 
 
@@ -200,11 +236,286 @@ def _(mo):
     return
 
 
+@app.cell(hide_code=True)
+def _(mo):
+    mo.md(r"""
+    ## Organization policy scope
+    Expand each organization entity to the accounts beneath it, then resolve direct
+    SCP and RCP attachments to their effective account scope.
+    """)
+    return
+
+
 @app.cell
 def _(mo):
     _df = mo.sql(
         f"""
-        -- CREATE OR REPLACE TABLE aws.principal_policies AS
+        CREATE OR REPLACE TABLE aws.organization_entity_accounts AS
+        WITH RECURSIVE entity_accounts AS (
+            SELECT
+                organization_id,
+                child_id AS entity_id,
+                child_type AS entity_type,
+                child_id AS target_account_id,
+                0 AS distance_to_account
+            FROM
+                lookup.aws.organization_relationships
+            WHERE
+                child_type = 'ACCOUNT'
+
+            UNION ALL
+
+            SELECT
+                relationships.organization_id,
+                relationships.parent_id AS entity_id,
+                relationships.parent_type AS entity_type,
+                entity_accounts.target_account_id,
+                entity_accounts.distance_to_account + 1 AS distance_to_account
+            FROM
+                lookup.aws.organization_relationships relationships
+                JOIN entity_accounts ON entity_accounts.organization_id = relationships.organization_id
+                AND entity_accounts.entity_id = relationships.child_id
+        )
+        SELECT DISTINCT
+            organization_id,
+            entity_id,
+            entity_type,
+            target_account_id,
+            distance_to_account
+        FROM
+            entity_accounts;
+        """
+    )
+    return
+
+
+@app.cell
+def _(mo):
+    _df = mo.sql(
+        f"""
+        CREATE OR REPLACE TABLE aws.organization_policy_attachments AS
+        WITH policies AS (
+            SELECT
+                'scp' AS policy_eval_type,
+                account_id AS management_account_id,
+                id AS policy_id,
+                name AS policy_name,
+                content AS policy_document,
+                targets
+            FROM
+                lookup.aws.service_control_policies
+
+            UNION ALL
+
+            SELECT
+                'rcp' AS policy_eval_type,
+                account_id AS management_account_id,
+                id AS policy_id,
+                name AS policy_name,
+                content AS policy_document,
+                targets
+            FROM
+                lookup.aws.resource_control_policies
+        )
+        SELECT
+            policies.policy_eval_type,
+            policies.management_account_id,
+            organizations.organization ->> '$.Id' AS organization_id,
+            policies.policy_id,
+            policies.policy_name,
+            policies.policy_document,
+            target.value ->> '$.TargetId' AS attachment_target_id,
+            target.value ->> '$.Type' AS attachment_target_type
+        FROM
+            policies
+            JOIN lookup.aws.organizations organizations ON organizations.account_id = policies.management_account_id,
+            json_each(COALESCE(policies.targets, CAST('[]' AS JSON))) target;
+        """
+    )
+    return
+
+
+@app.cell
+def _(mo):
+    _df = mo.sql(
+        f"""
+        CREATE OR REPLACE TABLE aws.effective_organization_policy_accounts AS
+        SELECT
+            attachments.policy_eval_type,
+            attachments.management_account_id,
+            attachments.organization_id,
+            attachments.policy_id,
+            attachments.policy_name,
+            attachments.policy_document,
+            attachments.attachment_target_id,
+            attachments.attachment_target_type,
+            entity_accounts.target_account_id,
+            entity_accounts.distance_to_account
+        FROM
+            aws.organization_policy_attachments attachments
+            JOIN aws.organization_entity_accounts entity_accounts ON entity_accounts.organization_id = attachments.organization_id
+            AND entity_accounts.entity_id = attachments.attachment_target_id
+        WHERE
+            entity_accounts.target_account_id != attachments.management_account_id;
+        """
+    )
+    return
+
+
+@app.cell(hide_code=True)
+def _(mo):
+    mo.md(r"""
+    ### Unnesting organiation statements and patterns
+    Unnest each statement and create temporary tables for each action, notAction, resource and notResource
+    """)
+    return
+
+
+@app.cell
+def _(mo):
+    _df = mo.sql(
+        f"""
+        CREATE OR REPLACE TABLE aws.organization_policy_statements AS
+        WITH
+            expanded AS (
+                SELECT
+                    concat_ws(
+                        ':',
+                        a.organization_id,
+                        a.policy_eval_type,
+                        a.policy_id,
+                        a.attachment_target_id,
+                        statement.key::VARCHAR
+                    ) AS statement_id,
+                    a.policy_eval_type,
+                    a.management_account_id,
+                    a.organization_id,
+                    a.policy_id,
+                    a.policy_name,
+                    a.attachment_target_id,
+                    a.attachment_target_type,
+                    statement.value AS statement_json
+                FROM
+                    aws.organization_policy_attachments a,
+                    json_each (
+                        CASE json_type(a.policy_document, '$.Statement')
+                            WHEN 'ARRAY' THEN json_extract(a.policy_document, '$.Statement')
+                            WHEN 'OBJECT' THEN json_array(json_extract(a.policy_document, '$.Statement'))
+                            ELSE '[]'::JSON
+                        END
+                    ) statement
+                WHERE
+                    a.policy_document IS NOT NULL
+            )
+        SELECT
+            *,
+            statement_json ->> '$.Effect' AS effect,
+            json_type(statement_json, '$.Action') IS NOT NULL AS has_action,
+            json_type(statement_json, '$.NotAction') IS NOT NULL AS has_not_action,
+            json_type(statement_json, '$.Resource') IS NOT NULL AS has_resource,
+            json_type(statement_json, '$.NotResource') IS NOT NULL AS has_not_resource,
+            CASE
+                WHEN coalesce(json_type(statement_json, '$.Principal'), 'NULL') != 'NULL' THEN json_extract(statement_json, '$.Principal')
+            END AS principal_json,
+            CASE
+                WHEN coalesce(json_type(statement_json, '$.Condition'), 'NULL') != 'NULL' THEN json_extract(statement_json, '$.Condition')
+            END AS condition_json
+        FROM
+            expanded;
+        """
+    )
+    return
+
+
+@app.cell
+def _(mo):
+    _df = mo.sql(
+        f"""
+        CREATE OR REPLACE TEMP TABLE organization_action_patterns AS
+        SELECT
+            statement_id,
+            pattern AS action_pattern
+        FROM
+            policy_statement_patterns ('aws.organization_policy_statements', 'Action')
+        WHERE
+            has_action
+            AND NOT has_not_action;
+        """
+    )
+    return
+
+
+@app.cell
+def _(mo):
+    _df = mo.sql(
+        f"""
+        CREATE OR REPLACE TEMP TABLE organization_not_action_patterns AS
+        SELECT
+            statement_id,
+            pattern AS not_action_pattern
+        FROM
+            policy_statement_patterns ('aws.organization_policy_statements', 'NotAction')
+        WHERE
+            has_not_action
+            AND NOT has_action
+        """
+    )
+    return
+
+
+@app.cell
+def _(mo):
+    _df = mo.sql(
+        f"""
+        CREATE OR REPLACE TEMP TABLE organization_resource_patterns AS
+        SELECT
+            statement_id,
+            pattern AS resource_pattern
+        FROM
+            policy_statement_patterns ('aws.organization_policy_statements', 'Resource')
+        WHERE
+            has_resource
+            AND NOT has_not_resource
+        """
+    )
+    return
+
+
+@app.cell
+def _(mo):
+    _df = mo.sql(
+        f"""
+        CREATE OR REPLACE TEMP TABLE organization_not_resource_patterns AS
+        SELECT
+            statement_id,
+            pattern AS not_resource_pattern
+        FROM
+            policy_statement_patterns (
+                'aws.organization_policy_statements',
+                'NotResource'
+            )
+        WHERE
+            has_not_resource
+            AND NOT has_resource;
+        """
+    )
+    return
+
+
+@app.cell(hide_code=True)
+def _(mo):
+    mo.md(r"""
+    ## Principal policy scope
+    All policies/statements related to principals, ie. users and roles. Groups are automatically expanded/inherited.
+    """)
+    return
+
+
+@app.cell
+def _(mo):
+    _df = mo.sql(
+        f"""
+        CREATE OR REPLACE TABLE aws.principal_policies AS
         WITH
             derived_user_group_memberships AS (
                 SELECT
@@ -281,12 +592,13 @@ def _(mo):
 @app.cell(hide_code=True)
 def _(mo):
     mo.md(r"""
-    ## Unnesting statements and patterns
+    ### Unnesting principal statements and patterns
+    Unnest each statement and create temporary tables for each action, notAction, resource and notResource
     """)
     return
 
 
-@app.cell(hide_code=True)
+@app.cell
 def _(mo):
     _df = mo.sql(
         f"""
@@ -344,21 +656,15 @@ def _(mo):
         f"""
         CREATE OR REPLACE TEMP TABLE action_patterns AS
         SELECT
-            ss.statement_id,
-            ss.policy_eval_type,
-            ss.effect,
-            json_extract_string(action.value, '$') AS action_pattern
+            statement_id,
+            policy_eval_type,
+            effect,
+            pattern AS action_pattern
         FROM
-            aws.policy_statements ss,
-            json_each (
-                CASE
-                    WHEN json_type(ss.statement_json, '$.Action') = 'ARRAY' THEN json_extract(ss.statement_json, '$.Action')
-                    ELSE json_array(json_extract(ss.statement_json, '$.Action'))
-                END
-            ) AS action
+            policy_statement_patterns ('aws.policy_statements', 'Action')
         WHERE
-            ss.has_action
-            AND NOT ss.has_not_action
+            has_action
+            AND NOT has_not_action
         """
     )
     return
@@ -370,21 +676,15 @@ def _(mo):
         f"""
         CREATE OR REPLACE TEMP TABLE not_action_patterns AS
         SELECT
-            ss.statement_id,
-            ss.policy_eval_type,
-            ss.effect,
-            json_extract_string(not_action.value, '$') AS not_action_pattern
+            statement_id,
+            policy_eval_type,
+            effect,
+            pattern AS not_action_pattern
         FROM
-            aws.policy_statements ss,
-            json_each (
-                CASE
-                    WHEN json_type(ss.statement_json, '$.NotAction') = 'ARRAY' THEN json_extract(ss.statement_json, '$.NotAction')
-                    ELSE json_array(json_extract(ss.statement_json, '$.NotAction'))
-                END
-            ) AS not_action
+            policy_statement_patterns ('aws.policy_statements', 'NotAction')
         WHERE
-            ss.has_not_action
-            AND NOT ss.has_action
+            has_not_action
+            AND NOT has_action
         """
     )
     return
@@ -396,21 +696,15 @@ def _(mo):
         f"""
         CREATE OR REPLACE TEMP TABLE resource_patterns AS
         SELECT
-            ss.statement_id,
-            ss.policy_eval_type,
-            ss.effect,
-            json_extract_string(resource.value, '$') AS resource_pattern
+            statement_id,
+            policy_eval_type,
+            effect,
+            pattern AS resource_pattern
         FROM
-            aws.policy_statements ss,
-            json_each (
-                CASE
-                    WHEN json_type(ss.statement_json, '$.Resource') = 'ARRAY' THEN json_extract(ss.statement_json, '$.Resource')
-                    ELSE json_array(json_extract(ss.statement_json, '$.Resource'))
-                END
-            ) AS resource
+            policy_statement_patterns ('aws.policy_statements', 'Resource')
         WHERE
-            ss.has_resource
-            AND NOT ss.has_not_resource
+            has_resource
+            AND NOT has_not_resource
         """
     )
     return
@@ -422,21 +716,15 @@ def _(mo):
         f"""
         CREATE OR REPLACE TEMP TABLE not_resource_patterns AS
         SELECT
-            ss.statement_id,
-            ss.policy_eval_type,
-            ss.effect,
-            json_extract_string(not_resource.value, '$') AS not_resource_pattern
+            statement_id,
+            policy_eval_type,
+            effect,
+            pattern AS not_resource_pattern
         FROM
-            aws.policy_statements ss,
-            json_each (
-                CASE
-                    WHEN json_type(ss.statement_json, '$.NotResource') = 'ARRAY' THEN json_extract(ss.statement_json, '$.NotResource')
-                    ELSE json_array(json_extract(ss.statement_json, '$.NotResource'))
-                END
-            ) AS not_resource
+            policy_statement_patterns ('aws.policy_statements', 'NotResource')
         WHERE
-            ss.has_not_resource
-            AND NOT ss.has_resource
+            has_not_resource
+            AND NOT has_resource
         """
     )
     return
@@ -445,7 +733,7 @@ def _(mo):
 @app.cell(hide_code=True)
 def _(mo):
     mo.md(r"""
-    ## Action Patterns
+    ### Action Patterns
     Show how many distinct action patterns are used vs. the total
     """)
     return
@@ -457,7 +745,7 @@ def _(action_patterns, mo):
         f"""
         SELECT count(distinct action_pattern) as distinct_patterns, count(action_pattern) as total_patterns FROM action_patterns
         """,
-        output=False,
+        output=False
     )
     return (action_pattern_stats,)
 
@@ -468,7 +756,7 @@ def _(mo, not_action_patterns):
         f"""
         SELECT count(distinct not_action_pattern) as distinct_patterns, count(not_action_pattern) as total_patterns FROM not_action_patterns
         """,
-        output=False,
+        output=False
     )
     return (not_action_pattern_stats,)
 
@@ -502,7 +790,7 @@ def _(action_pattern_stats, mo, not_action_pattern_stats):
 @app.cell(hide_code=True)
 def _(mo):
     mo.md(r"""
-    ## Resource Selectors
+    ### Resource Selectors
     Show how many distinct resource patterns are used vs. the total.
     """)
     return
@@ -514,7 +802,7 @@ def _(mo, resource_patterns):
         f"""
         SELECT count(distinct resource_pattern) as distinct_patterns, count(resource_pattern) as total_patterns FROM resource_patterns
         """,
-        output=False,
+        output=False
     )
     return (resource_pattern_stats,)
 
@@ -525,7 +813,7 @@ def _(mo, not_resource_patterns):
         f"""
         SELECT count(distinct not_resource_pattern) as distinct_patterns, count(not_resource_pattern) as total_patterns FROM not_resource_patterns
         """,
-        output=False,
+        output=False
     )
     return (not_resource_pattern_stats,)
 
@@ -559,7 +847,7 @@ def _(mo, not_resource_pattern_stats, resource_pattern_stats):
 @app.cell(hide_code=True)
 def _(mo):
     mo.md(r"""
-    ## Resource/action lookups
+    ### Resource/action lookups
     Generate (not)action and (not) resource table lookups which contain the resolved actions and resolved resources that match with the policy patterns. For optimizations, base this on a list of distinct patterns and and join the results later. Saves about 50% in execution time
     """)
     return
@@ -988,7 +1276,7 @@ def _(mo):
         f"""
         SELECT distinct(principal_arn) FROM aws.final_permissions2;
         """,
-        output=False,
+        output=False
     )
     return (distinct_principals,)
 
@@ -1017,16 +1305,6 @@ def _(dropdown_principal, mo):
         ORDER BY
             resource_type,
             resource_arn;
-        """
-    )
-    return
-
-
-@app.cell(hide_code=True)
-def _(mo):
-    _df = mo.sql(
-        f"""
-        SELECT * FROM lookup.aws.organization_policies;
         """
     )
     return
