@@ -42,6 +42,9 @@ def preproc(ctx: PreProcContext):
         "policy_attachments": "policy_attachments",
         "user_group_memberships": "user_group_memberships",
         "organizations": "organizations",
+        "organization_relationships": "organization_relationships",
+        "service_control_policies": "service_control_policies",
+        "resource_control_policies": "resource_control_policies",
     }
     return resources
 

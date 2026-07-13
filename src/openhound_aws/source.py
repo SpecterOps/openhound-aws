@@ -1,5 +1,5 @@
 from dataclasses import dataclass
-from typing import Union
+from typing import Callable, Union
 
 import boto3
 import dlt
@@ -33,6 +33,7 @@ from .models import (
     LambdaFunction,
     OIDCProvider,
     Organization,
+    OrganizationRelationship,
     Policy,
     PolicyAttachment,
     PrincipalPermissionsBoundary,
@@ -90,6 +91,12 @@ def _account_id(account: Account | dict) -> str:
     if isinstance(account, dict):
         return account["AccountId"]
     return account.account_id
+
+
+def yield_with_hints(row: dict, columns: Callable, table: str):
+    yield dlt.mark.with_hints(
+        row, dlt.mark.make_hints(columns=columns, table_name=table)
+    )
 
 
 @app.resource(
@@ -962,6 +969,45 @@ def organizations(ctx: SourceContext):
         return
 
 
+@app.transformer(
+    name="organization_relationships",
+    parallelized=True,
+    columns=OrganizationRelationship,
+)
+def organization_relationships(organization: Organization, ctx: SourceContext):
+    """DLT transformer, fetches immediate parent-child organization links."""
+    organizations_client = ctx.session.client(
+        "organizations", endpoint_url=ctx.endpoint_url
+    )
+
+    try:
+        children_paginator = organizations_client.get_paginator("list_children")
+        pending_parents = [(root["Id"], "ROOT") for root in organization.roots]
+
+        while pending_parents:
+            parent_id, parent_type = pending_parents.pop()
+            for child_type in ("ORGANIZATIONAL_UNIT", "ACCOUNT"):
+                for page in children_paginator.paginate(
+                    ParentId=parent_id, ChildType=child_type
+                ):
+                    for child in page.get("Children", []):
+                        yield {
+                            "OrganizationId": organization.organization.organization_id,
+                            "ParentId": parent_id,
+                            "ParentType": parent_type,
+                            "ChildId": child["Id"],
+                            "ChildType": child["Type"],
+                        }
+                        if child["Type"] == "ORGANIZATIONAL_UNIT":
+                            pending_parents.append((child["Id"], child["Type"]))
+
+    except (
+        organizations_client.exceptions.AWSOrganizationsNotInUseException,
+        organizations_client.exceptions.AccessDeniedException,
+    ):
+        return
+
+
 def _organization_policies(ctx: SourceContext, policy_type: str):
     organizations_client = ctx.session.client(
         "organizations", endpoint_url=ctx.endpoint_url
@@ -1152,6 +1198,9 @@ def source(
     s3_buckets_resource = accounts_resource | s3_buckets(auth)
     cloudformation_stacks_resource = regions_resource | cloudformation_stacks(auth)
     organizations_resource = organizations(auth.management_ctx)
+    organization_relationships_resource = (
+        organizations_resource | organization_relationships(auth.management_ctx)
+    )
     lambda_resource = regions_resource | lambda_functions(auth)
 
     return (
@@ -1188,6 +1237,7 @@ def source(
         cloudformation_stacks_resource,
         cloudformation_stacks_resource | cloudformation_stack_resources(auth),
         organizations_resource,
+        organization_relationships_resource,
         service_control_policies(auth.management_ctx),
         resource_control_policies(auth.management_ctx),
         lambda_resource | lambda_resource_policies,

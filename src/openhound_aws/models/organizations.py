@@ -27,6 +27,18 @@ class OrganizationData(BaseModel):
     management_account_id: str | None = Field(alias="ManagementAccountId", default=None)
 
 
+class OrganizationRelationship(BaseModel):
+    """Immediate parent-child relationship in an AWS organization."""
+
+    model_config = ConfigDict(populate_by_name=True)
+
+    organization_id: str = Field(alias="OrganizationId")
+    parent_id: str = Field(alias="ParentId")
+    parent_type: str = Field(alias="ParentType")
+    child_id: str = Field(alias="ChildId")
+    child_type: str = Field(alias="ChildType")
+
+
 @dataclass
 class OrganizationProperties(NodeProperties):
     """Properties for the AWS Organizations organization node.
