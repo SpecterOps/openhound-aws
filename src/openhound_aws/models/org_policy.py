@@ -13,15 +13,18 @@ from openhound_aws.graph import (
     EdgePath,
     NodeProperties,
     PropertyMatch,
+    account_node_id,
 )
 from openhound_aws.kinds import edges as ek
 from openhound_aws.kinds import nodes as nk
 from openhound_aws.main import app
 
 
-class OrgPolicyTarget(BaseModel):
+class OrganizationPolicyTarget(BaseModel):
     model_config = ConfigDict(populate_by_name=True)
 
+    arn: str = Field(alias="Arn")
+    name: str = Field(alias="Name")
     target_id: str = Field(alias="TargetId")
     type: str = Field(alias="Type")
 
@@ -33,14 +36,60 @@ class ServiceControlPolicyProperties(NodeProperties):
     Attributes:
         policy_id: AWS Organizations policy ID.
         policy_name: AWS Organizations policy name.
+        policy_description: AWS Organizations policy description.
         content: Raw SCP policy document content.
         aws_managed: Whether this is an AWS-managed Organizations policy.
+        policy_type: AWS Organizations policy type.
     """
 
     policy_id: str
     policy_name: str
-    content: str
+    policy_description: str | None = None
+    content: dict | None = None
     aws_managed: bool = False
+    policy_type: str | None = None
+
+
+@dataclass
+class ResourceControlPolicyProperties(NodeProperties):
+    """Properties for an AWS Organizations resource control policy.
+
+    Attributes:
+        policy_id: AWS Organizations policy ID.
+        policy_name: AWS Organizations policy name.
+        policy_description: AWS Organizations policy description.
+        content: Raw RCP policy document content.
+        aws_managed: Whether this is an AWS-managed Organizations policy.
+        policy_type: AWS Organizations policy type.
+    """
+
+    policy_id: str
+    policy_name: str
+    policy_description: str | None = None
+    content: dict | None = None
+    aws_managed: bool = False
+    policy_type: str | None = None
+
+
+def _account_policy_edges(
+    policy_node: AWSNode, targets: list[OrganizationPolicyTarget], edge_kind: str
+) -> Iterator[Edge]:
+    policy_path = EdgePath(value=policy_node.id, match_by="id")
+
+    for policy_target in targets:
+        if policy_target.type.upper() != "ACCOUNT":
+            continue
+
+        yield Edge(
+            kind=edge_kind,
+            start=ConditionalEdgePath(
+                kind=nk.ACCOUNT,
+                property_matchers=[
+                    PropertyMatch(key="account_id", value=policy_target.target_id)
+                ],
+            ),
+            end=policy_path,
+        )
 
 
 @app.asset(
@@ -57,59 +106,103 @@ class ServiceControlPolicyProperties(NodeProperties):
             start=nk.ACCOUNT,
             end=nk.SERVICE_CONTROL_POLICY,
             kind=ek.HAS_SCP,
-            description="AWS account has an effective service control policy",
+            description="AWS account has a directly attached service control policy",
         )
     ],
 )
-
-class ServiceControlPolicyTarget(BaseModel):
-    arn: str = Field(alias="Arn")
-    name: str = Field(alias="Name")
-    target_id:str = Field(alias="TargetId")
-    type: str = Field(alias="Type")
-
 class ServiceControlPolicy(BaseAsset):
     model_config = ConfigDict(populate_by_name=True)
     dlt_config: ClassVar[DltConfig] = {"return_validated_models": True}
 
+    account_id: str = Field(alias="AccountId")
     policy_id: str = Field(alias="Id")
     arn: str = Field(alias="Arn")
     policy_name: str = Field(alias="Name")
-    description: str = Field(alias="Description")
+    description: str | None = Field(alias="Description", default=None)
     content: dict | None = Field(alias="Content", default=None)
     aws_managed: bool = Field(alias="AwsManaged", default=False)
     type: str = Field(alias="Type")
-    targets: list[ServiceControlPolicyTarget] = Field(alias="Targets")
+    targets: list[OrganizationPolicyTarget] = Field(
+        alias="Targets", default_factory=list
+    )
 
     @property
     def as_node(self) -> AWSNode:
         properties = ServiceControlPolicyProperties(
             name=self.policy_name,
             displayname=self.policy_name,
+            aws_account_id=self.account_id,
             aws_region="global",
             arn=self.arn,
-            #TODO: Implement this when findings are ready
-            #environmentid=account_node_id(self.account_id),
+            environmentid=account_node_id(self.account_id),
             created_at=None,
             policy_id=self.policy_id,
             policy_name=self.policy_name,
+            policy_description=self.description,
             content=self.content,
             aws_managed=self.aws_managed,
+            policy_type=self.type,
         )
         return AWSNode(kinds=[nk.SERVICE_CONTROL_POLICY], properties=properties)
 
     @property
     def edges(self) -> Iterator[Edge]:
-        policy_path = EdgePath(value=self.as_node.id, match_by="id")
+        yield from _account_policy_edges(self.as_node, self.targets, ek.HAS_SCP)
 
-        for policy_target in self.targets:
-            yield Edge(
-                kind=ek.HAS_SCP,
-                start=ConditionalEdgePath(
-                    kind=nk.ACCOUNT,
-                    property_matchers=[
-                        PropertyMatch(key="arn", value=policy_target.arn)
-                    ]
-                ),
-                end=policy_path
-            )
+
+@app.asset(
+    description="AWS Organizations resource control policy asset.",
+    node=NodeDef(
+        kind=nk.RESOURCE_CONTROL_POLICY,
+        properties=ResourceControlPolicyProperties,
+        description="AWS resource control policy node",
+        icon="shield-check",
+        color="#0284C7",
+    ),
+    edges=[
+        EdgeDef(
+            start=nk.ACCOUNT,
+            end=nk.RESOURCE_CONTROL_POLICY,
+            kind=ek.HAS_RCP,
+            description="AWS account has a directly attached resource control policy",
+        )
+    ],
+)
+class ResourceControlPolicy(BaseAsset):
+    model_config = ConfigDict(populate_by_name=True)
+    dlt_config: ClassVar[DltConfig] = {"return_validated_models": True}
+
+    account_id: str = Field(alias="AccountId")
+    policy_id: str = Field(alias="Id")
+    arn: str = Field(alias="Arn")
+    policy_name: str = Field(alias="Name")
+    description: str | None = Field(alias="Description", default=None)
+    content: dict | None = Field(alias="Content", default=None)
+    aws_managed: bool = Field(alias="AwsManaged", default=False)
+    type: str = Field(alias="Type")
+    targets: list[OrganizationPolicyTarget] = Field(
+        alias="Targets", default_factory=list
+    )
+
+    @property
+    def as_node(self) -> AWSNode:
+        properties = ResourceControlPolicyProperties(
+            name=self.policy_name,
+            displayname=self.policy_name,
+            aws_account_id=self.account_id,
+            aws_region="global",
+            arn=self.arn,
+            environmentid=account_node_id(self.account_id),
+            created_at=None,
+            policy_id=self.policy_id,
+            policy_name=self.policy_name,
+            policy_description=self.description,
+            content=self.content,
+            aws_managed=self.aws_managed,
+            policy_type=self.type,
+        )
+        return AWSNode(kinds=[nk.RESOURCE_CONTROL_POLICY], properties=properties)
+
+    @property
+    def edges(self) -> Iterator[Edge]:
+        yield from _account_policy_edges(self.as_node, self.targets, ek.HAS_RCP)

@@ -37,6 +37,7 @@ from .models import (
     PolicyAttachment,
     PrincipalPermissionsBoundary,
     Resource,
+    ResourceControlPolicy,
     ResourcePolicyAsset,
     Role,
     S3AccountPublicAccessBlock,
@@ -961,47 +962,56 @@ def organizations(ctx: SourceContext):
         return
 
 
-@app.resource(
-    name="organization_policies", parallelized=True, columns=ServiceControlPolicy
-)
-def organization_policies(ctx: SourceContext):
+def _organization_policies(ctx: SourceContext, policy_type: str):
     organizations_client = ctx.session.client(
         "organizations", endpoint_url=ctx.endpoint_url
     )
 
     @dlt.defer
-    def _get_policy_targets(inner_policy: dict, policy_id: str):
+    def _hydrate_policy(policy: dict):
+        policy_id = policy["Id"]
+        policy = {**policy, "AccountId": ctx.account_id}
+
+        policy_content = organizations_client.describe_policy(PolicyId=policy_id)
+        policy_body = policy_content["Policy"].get("Content")
+        if policy_body:
+            policy["Content"] = json.loads(policy_body)
+
         targets_paginator = organizations_client.get_paginator(
             "list_targets_for_policy"
         )
         targets = []
         for target_page in targets_paginator.paginate(PolicyId=policy_id):
-            for target in target_page.get("Targets", []):
-                targets.append(target)
+            targets.extend(target_page.get("Targets", []))
 
-        inner_policy["Targets"] = targets
-        return inner_policy
-
-    @dlt.defer
-    def _get_policy_content(inner_policy: dict, policy_id: str):
-        policy_content = organizations_client.describe_policy(PolicyId=policy_id)
-        policy_body = policy_content["Policy"].get("Content")
-        if policy_body:
-            inner_policy["Content"] = json.loads(policy_body)
-
-        yield _get_policy_targets(inner_policy, policy_id)
+        policy["Targets"] = targets
+        return policy
 
     try:
         policy_paginator = organizations_client.get_paginator("list_policies")
 
-        for policy_page in policy_paginator.paginate(Filter="SERVICE_CONTROL_POLICY"):
+        for policy_page in policy_paginator.paginate(Filter=policy_type):
             for policy in policy_page.get("Policies", []):
-                yield _get_policy_content(policy, policy.get("Id"))
+                yield _hydrate_policy(policy)
     except (
         organizations_client.exceptions.AWSOrganizationsNotInUseException,
         organizations_client.exceptions.AccessDeniedException,
     ):
         return
+
+
+@app.resource(
+    name="service_control_policies", parallelized=True, columns=ServiceControlPolicy
+)
+def service_control_policies(ctx: SourceContext):
+    yield from _organization_policies(ctx, "SERVICE_CONTROL_POLICY")
+
+
+@app.resource(
+    name="resource_control_policies", parallelized=True, columns=ResourceControlPolicy
+)
+def resource_control_policies(ctx: SourceContext):
+    yield from _organization_policies(ctx, "RESOURCE_CONTROL_POLICY")
 
 
 @app.transformer(
@@ -1178,7 +1188,8 @@ def source(
         cloudformation_stacks_resource,
         cloudformation_stacks_resource | cloudformation_stack_resources(auth),
         organizations_resource,
-        organization_policies(auth.management_ctx),
+        service_control_policies(auth.management_ctx),
+        resource_control_policies(auth.management_ctx),
         lambda_resource | lambda_resource_policies,
         kms_keys_resource | kms_resource_policies,
         s3_buckets_resource | s3_resource_policies,
