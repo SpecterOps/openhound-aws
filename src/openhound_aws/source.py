@@ -1,5 +1,6 @@
-# import json
+from collections.abc import Iterator
 from dataclasses import dataclass
+from typing import Any
 
 import boto3
 import dlt
@@ -14,6 +15,7 @@ from .models import (
     AWSRegion,
     CloudFormationStack,
     CloudFormationStackResource,
+    CloudFormationStackSet,
     EC2Instance,
     EKSAccessEntry,
     EKSCluster,
@@ -42,7 +44,8 @@ from .models import (
     SSMManagedInstance,
     SSMParameter,
     User,
-    UserGroupMembership, ServiceControlPolicy,
+    UserGroupMembership,
+    ServiceControlPolicy,
 )
 
 
@@ -77,6 +80,15 @@ def _policy_account_id(policy_arn: str, ctx: SourceContext) -> str:
 def _with_account(record: dict, ctx: SourceContext) -> dict:
     record["AccountId"] = ctx.account_id
     return record
+
+
+def _expected_stack_set_client_error(error: ClientError) -> bool:
+    code = error.response.get("Error", {}).get("Code")
+    return code in {
+        "AccessDenied",
+        "AccessDeniedException",
+        "StackSetNotFoundException",
+    }
 
 
 @app.resource(
@@ -1124,6 +1136,54 @@ def cloudformation_stack_resources(stack: CloudFormationStack, ctx: SourceContex
             }
 
 
+@app.transformer(
+    name="cloudformation_stack_sets",
+    parallelized=True,
+    columns=CloudFormationStackSet,
+)
+def cloudformation_stack_sets(
+    region: AWSRegion,
+    ctx: SourceContext,
+) -> Iterator[dict[str, Any]]:
+    """DLT transformer, fetches CloudFormation StackSets for a region."""
+    region_name = region.region_name
+    cloudformation = ctx.session.client(
+        "cloudformation",
+        region_name=region_name,
+        endpoint_url=ctx.endpoint_url,
+    )
+    paginator = cloudformation.get_paginator("list_stack_sets")
+
+    try:
+        for page in paginator.paginate():
+            for summary in page.get("Summaries", []):
+                stack_set_name = summary.get("StackSetName")
+                if not stack_set_name:
+                    continue
+
+                try:
+                    detail = cloudformation.describe_stack_set(
+                        StackSetName=stack_set_name
+                    ).get("StackSet", {})
+                except ClientError as error:
+                    if _expected_stack_set_client_error(error):
+                        continue
+                    raise
+
+                if not detail.get("StackSetARN"):
+                    continue
+
+                yield {
+                    "AccountId": ctx.account_id,
+                    "Region": region_name,
+                    "StackSet": detail,
+                }
+    except ClientError as error:
+        if _expected_stack_set_client_error(error):
+            return
+        raise
+
+
 @app.resource(name="organizations", parallelized=True, columns=Organization)
 def organizations(ctx: SourceContext):
     """DLT resource, fetches AWS Organizations metadata and roots."""
@@ -1145,7 +1205,10 @@ def organizations(ctx: SourceContext):
     ):
         return
 
-@app.resource(name="organization_policies", parallelized=True, columns=ServiceControlPolicy)
+
+@app.resource(
+    name="organization_policies", parallelized=True, columns=ServiceControlPolicy
+)
 def organization_policies(ctx: SourceContext):
     organizations_client = ctx.session.client(
         "organizations", endpoint_url=ctx.endpoint_url
@@ -1153,7 +1216,9 @@ def organization_policies(ctx: SourceContext):
 
     @dlt.defer
     def _get_policy_targets(inner_policy: dict, policy_id: str):
-        targets_paginator = organizations_client.get_paginator("list_targets_for_policy")
+        targets_paginator = organizations_client.get_paginator(
+            "list_targets_for_policy"
+        )
         targets = []
         for target_page in targets_paginator.paginate(PolicyId=policy_id):
             for target in target_page.get("Targets", []):
@@ -1179,6 +1244,7 @@ def organization_policies(ctx: SourceContext):
         organizations_client.exceptions.AccessDeniedException,
     ):
         return
+
 
 @app.source(name="aws", max_table_nesting=0)
 def source(
@@ -1224,6 +1290,9 @@ def source(
     kms_keys_resource = regions_resource | kms_keys(ctx)
     s3_buckets_resource = s3_buckets(ctx)
     cloudformation_stacks_resource = regions_resource | cloudformation_stacks(ctx)
+    cloudformation_stack_sets_resource = regions_resource | cloudformation_stack_sets(
+        ctx
+    )
     organizations_resource = organizations(ctx)
 
     return (
@@ -1260,5 +1329,6 @@ def source(
         eks_resource | eks_pod_identity_associations(ctx),
         cloudformation_stacks_resource,
         cloudformation_stacks_resource | cloudformation_stack_resources(ctx),
+        cloudformation_stack_sets_resource,
         organizations_resource,
     )
