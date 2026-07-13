@@ -1,0 +1,52 @@
+[
+  {
+    "key_pattern": "aws:PrincipalArn",
+    "phase": "principal",
+    "source": "principal_arn"
+  },
+  {
+    "key_pattern": "aws:PrincipalAccount",
+    "phase": "principal",
+    "source": "principal_account_id"
+  },
+  {
+    "key_pattern": "aws:PrincipalOrgID",
+    "phase": "principal",
+    "source": "principal_org_id"
+  },
+  {
+    "key_pattern": "aws:PrincipalOrgPaths",
+    "phase": "principal",
+    "source": "principal_org_paths"
+  },
+  {
+    "key_pattern": "aws:PrincipalType",
+    "phase": "principal",
+    "source": "principal_type"
+  },
+  {
+    "key_pattern": "aws:username",
+    "phase": "principal",
+    "source": "username"
+  },
+  {
+    "key_pattern": "aws:userid",
+    "phase": "principal",
+    "source": "userid"
+  },
+  {
+    "key_pattern": "aws:ResourceAccount",
+    "phase": "resource",
+    "source": "resource_account_id"
+  },
+  {
+    "key_pattern": "aws:ResourceOrgID",
+    "phase": "resource",
+    "source": "resource_org_id"
+  },
+  {
+    "key_pattern": "aws:ResourceOrgPaths",
+    "phase": "resource",
+    "source": "resource_org_paths"
+  }
+]
