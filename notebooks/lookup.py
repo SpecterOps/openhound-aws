@@ -62,6 +62,15 @@ def _(mo):
     return
 
 
+@app.cell(hide_code=True)
+def _(mo):
+    mo.md(r"""
+    ## Helper methods/tables
+    Create macros and action/resource types lookups
+    """)
+    return
+
+
 @app.cell
 def _(mo):
     _df = mo.sql(
@@ -94,11 +103,6 @@ def _(mo):
 
 
 @app.cell
-def _():
-    return
-
-
-@app.cell
 def _(mo):
     _df = mo.sql(
         f"""
@@ -108,12 +112,6 @@ def _(mo):
             service as service
         FROM
             read_json_auto('notebooks/aws_actionsv2.json')
-        -- CREATE OR REPLACE TABLE aws.action_catalog AS
-        -- SELECT
-        --     lower(alias) as action,
-        --     lower(service) as service
-        -- FROM
-        --     read_json_auto('notebooks/aws_actionsv2.json')
         """
     )
     return
@@ -135,7 +133,16 @@ def _(mo):
     return
 
 
-@app.cell
+@app.cell(hide_code=True)
+def _(mo):
+    mo.md(r"""
+    ## Resources with Identities
+    Create a unified table containing identities + AWS resources
+    """)
+    return
+
+
+@app.cell(hide_code=True)
 def _(mo):
     _df = mo.sql(
         f"""
@@ -242,6 +249,15 @@ def _(mo):
     ## Organization policy scope
     Expand each organization entity to the accounts beneath it, then resolve direct
     SCP and RCP attachments to their effective account scope.
+    """)
+    return
+
+
+@app.cell(hide_code=True)
+def _(mo):
+    mo.md(r"""
+    ### Create a unified table for all policies attached to an org account
+    Creates a single table for RCPs/SCPs attached to an organizational account / organizational unit
     """)
     return
 
@@ -511,6 +527,15 @@ def _(mo):
     return
 
 
+@app.cell(hide_code=True)
+def _(mo):
+    mo.md(r"""
+    ### Create a unified table for all policies
+    Creates a single table for attached managed policies, inline policies and inherited policies via groups for users and roles
+    """)
+    return
+
+
 @app.cell
 def _(mo):
     _df = mo.sql(
@@ -598,56 +623,54 @@ def _(mo):
     return
 
 
-@app.cell
-def _(mo):
-    _df = mo.sql(
-        f"""
-        CREATE OR REPLACE TABLE aws.policy_statements AS
-        WITH
-            policy_statements AS (
-                SELECT
-                    concat_ws(
-                        ':',
-                        pp.policy_source,
-                        pp.principal_arn,
-                        pp.policy_identifier,
-                        CAST(statement.key AS VARCHAR)
-                    ) AS statement_id,
-                    pp.policy_eval_type,
+app._unparsable_cell(
+    r"""
+    CREATE OR REPLACE TABLE aws.policy_statements AS
+    WITH
+        policy_statements AS (
+            SELECT
+                concat_ws(
+                    ':',
+                    pp.policy_source,
                     pp.principal_arn,
-                    statement.value AS statement_json,
-                FROM
-                    aws.principal_policies pp,
-                    json_each (
-                        CASE
-                            WHEN json_type(policy_document, '$.Statement') = 'ARRAY' THEN json_extract(policy_document, '$.Statement')
-                            WHEN json_type(policy_document, '$.Statement') = 'OBJECT' THEN json_array(json_extract(policy_document, '$.Statement'))
-                            ELSE CAST('[]' AS JSON)
-                        END
-                    ) AS statement
-                WHERE
-                    policy_document IS NOT NULL
-            )
-        SELECT
-            statement_id,
-            policy_eval_type,
-            principal_arn,
-            statement_json,
-            statement_json ->> '$.Effect' AS effect,
-            json_type(statement_json, '$.Action') IS NOT NULL AS has_action,
-            json_type(statement_json, '$.NotAction') IS NOT NULL AS has_not_action,
-            json_type(statement_json, '$.Resource') IS NOT NULL AS has_resource,
-            json_type(statement_json, '$.NotResource') IS NOT NULL AS has_not_resource,
-            CASE
-                WHEN json_type(statement_json, '$.Condition') IS NOT NULL
-                AND json_type(statement_json, '$.Condition') != 'NULL' THEN statement_json ->> '$.Condition'
-                ELSE NULL
-            END AS condition
-        FROM
-            policy_statements
-        """
-    )
-    return
+                    pp.policy_identifier,
+                    CAST(statement.key AS VARCHAR)
+                ) AS statement_id,
+                pp.policy_eval_type,
+                pp.principal_arn,
+                statement.value AS statement_json,
+            FROM
+                aws.principal_policies pp,
+                json_each (
+                    CASE
+                        WHEN json_type(policy_document, '$.Statement') = 'ARRAY' THEN json_extract(policy_document, '$.Statement')
+                        WHEN json_type(policy_document, '$.Statement') = 'OBJECT' THEN json_array(json_extract(policy_document, '$.Statement'))
+                        ELSE CAST('[]' AS JSON)
+                    END
+                ) AS statement
+            WHERE
+                policy_document IS NOT NULL
+        )
+    SELECT
+        statement_id,
+        policy_eval_type,
+        principal_arn,
+        statement_json,
+        statement_json ->> '$.Effect' AS effect,
+        json_type(statement_json, '$.Action') IS NOT NULL AS has_action,
+        json_type(statement_json, '$.NotAction') IS NOT NULL AS has_not_action,
+        json_type(statement_json, '$.Resource') IS NOT NULL AS has_resource,
+        json_type(statement_json, '$.NotResource') IS NOT NULL AS has_not_resource,
+        CASE
+            WHEN json_type(statement_json, '$.Condition') IS NOT NULL
+            AND json_type(statement_json, '$.Condition') != 'NULL' THEN statement_json ->> '$.Condition'
+            ELSE NULL
+        END AS condition
+    FROM
+        policy_statements
+    """,
+    name="_"
+)
 
 
 @app.cell
@@ -733,7 +756,7 @@ def _(mo):
 @app.cell(hide_code=True)
 def _(mo):
     mo.md(r"""
-    ### Action Patterns
+    ### Principal Action Patterns
     Show how many distinct action patterns are used vs. the total
     """)
     return
@@ -790,7 +813,7 @@ def _(action_pattern_stats, mo, not_action_pattern_stats):
 @app.cell(hide_code=True)
 def _(mo):
     mo.md(r"""
-    ### Resource Selectors
+    ### Principal Resource Selectors
     Show how many distinct resource patterns are used vs. the total.
     """)
     return
@@ -847,7 +870,7 @@ def _(mo, not_resource_pattern_stats, resource_pattern_stats):
 @app.cell(hide_code=True)
 def _(mo):
     mo.md(r"""
-    ### Resource/action lookups
+    ### Principal Resource/action lookups
     Generate (not)action and (not) resource table lookups which contain the resolved actions and resolved resources that match with the policy patterns. For optimizations, base this on a list of distinct patterns and and join the results later. Saves about 50% in execution time
     """)
     return
