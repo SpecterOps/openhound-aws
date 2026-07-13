@@ -48,6 +48,48 @@ class RoleProperties(NodeProperties):
         ),
         EdgeDef(
             start=nk.ROLE,
+            end=nk.USER,
+            kind=ek.TRUSTS,
+            description="AWS role trusts IAM user",
+        ),
+        EdgeDef(
+            start=nk.ROLE,
+            end=nk.ROLE,
+            kind=ek.TRUSTS,
+            description="AWS role trusts IAM role",
+        ),
+        EdgeDef(
+            start=nk.ROLE,
+            end=nk.ACCOUNT,
+            kind=ek.TRUSTS,
+            description="AWS role trusts AWS account",
+        ),
+        EdgeDef(
+            start=nk.USER,
+            end=nk.ROLE,
+            kind=ek.TRUSTED_BY,
+            description="IAM user is trusted by AWS role",
+        ),
+        EdgeDef(
+            start=nk.ROLE,
+            end=nk.ROLE,
+            kind=ek.TRUSTED_BY,
+            description="IAM role is trusted by AWS role",
+        ),
+        EdgeDef(
+            start=nk.ACCOUNT,
+            end=nk.ROLE,
+            kind=ek.TRUSTED_BY,
+            description="AWS account is trusted by AWS role",
+        ),
+        EdgeDef(
+            start=nk.ROLE,
+            end=nk.ACCOUNT,
+            kind=ek.HAS_EXTERNAL_ROLE_TRUST,
+            description="AWS role trusts external AWS account or principal",
+        ),
+        EdgeDef(
+            start=nk.ROLE,
             end=nk.SAML_PROVIDER,
             kind=ek.TRUSTS_SAML_PROVIDER,
             description="AWS role trusts SAML identity provider",
@@ -57,6 +99,18 @@ class RoleProperties(NodeProperties):
             end=nk.OIDC_PROVIDER,
             kind=ek.TRUSTS_OIDC_PROVIDER,
             description="AWS role trusts OIDC identity provider",
+        ),
+        EdgeDef(
+            start=nk.SAML_PROVIDER,
+            end=nk.ROLE,
+            kind=ek.CAN_ASSUME_ROLE_WITH_SAML,
+            description="SAML identity provider can assume AWS role",
+        ),
+        EdgeDef(
+            start=nk.OIDC_PROVIDER,
+            end=nk.ROLE,
+            kind=ek.CAN_ASSUME_ROLE_WITH_WEB_IDENTITY,
+            description="OIDC identity provider can assume AWS role",
         ),
     ],
 )
@@ -112,46 +166,129 @@ class Role(BaseAsset):
                     ),
                 )
 
+    @staticmethod
+    def _account_id_from_principal(principal: str) -> str | None:
+        if principal.isdigit() and len(principal) == 12:
+            return principal
+        parts = principal.split(":")
+        if len(parts) > 4 and parts[0] == "arn" and parts[2] == "iam":
+            return parts[4]
+        return None
+
+    @staticmethod
+    def _principal_path(principal: str) -> ConditionalEdgePath | None:
+        if principal == "*":
+            return None
+
+        account_id = Role._account_id_from_principal(principal)
+        if account_id is None:
+            return None
+
+        if principal.isdigit() or principal.endswith(":root"):
+            return ConditionalEdgePath(
+                kind=nk.ACCOUNT,
+                property_matchers=[PropertyMatch(key="account_id", value=account_id)],
+            )
+        if ":user/" in principal:
+            return ConditionalEdgePath(
+                kind=nk.USER,
+                property_matchers=[PropertyMatch(key="arn", value=principal)],
+            )
+        if ":role/" in principal:
+            return ConditionalEdgePath(
+                kind=nk.ROLE,
+                property_matchers=[PropertyMatch(key="arn", value=principal)],
+            )
+        return None
+
+    @property
+    def _aws_principal_trust_edges(self) -> Iterator[Edge]:
+        role_path = EdgePath(value=self.as_node.id, match_by="id")
+        for statement in self.assume_role_policy_document.statements:
+            if not statement.is_allow or not statement.allows_action("sts:AssumeRole"):
+                continue
+
+            for principal in statement.aws_principals:
+                principal_path = self._principal_path(principal)
+                if principal_path is None:
+                    continue
+
+                principal_account_id = self._account_id_from_principal(principal)
+                if principal_account_id == self.account_id:
+                    yield Edge(kind=ek.TRUSTS, start=role_path, end=principal_path)
+                    yield Edge(kind=ek.TRUSTED_BY, start=principal_path, end=role_path)
+                else:
+                    yield Edge(
+                        kind=ek.HAS_EXTERNAL_ROLE_TRUST,
+                        start=role_path,
+                        end=ConditionalEdgePath(
+                            kind=nk.ACCOUNT,
+                            property_matchers=[
+                                PropertyMatch(
+                                    key="account_id", value=principal_account_id
+                                )
+                            ],
+                        ),
+                    )
+
     @property
     def _federated_provider_edges(self) -> Iterator[Edge]:
-        start = EdgePath(value=self.as_node.id, match_by="id")
+        role_path = EdgePath(value=self.as_node.id, match_by="id")
         for statement in self.assume_role_policy_document.statements:
             if not statement.is_allow:
                 continue
 
             for provider_arn in statement.federated_principals:
-                if provider_arn == self.account_id:
+                provider_parts = provider_arn.split(":")
+                if len(provider_parts) < 6 or provider_parts[0] != "arn":
+                    continue
+
+                provider_account_id = provider_parts[4]
+                if provider_account_id != self.account_id:
                     continue
 
                 if ":saml-provider/" in provider_arn and statement.allows_action(
                     "sts:AssumeRoleWithSAML"
                 ):
+                    saml_provider_path = ConditionalEdgePath(
+                        kind=nk.SAML_PROVIDER,
+                        property_matchers=[
+                            PropertyMatch(key="arn", value=provider_arn)
+                        ],
+                    )
                     yield Edge(
                         kind=ek.TRUSTS_SAML_PROVIDER,
-                        start=start,
-                        end=ConditionalEdgePath(
-                            kind=nk.SAML_PROVIDER,
-                            property_matchers=[
-                                PropertyMatch(key="arn", value=provider_arn)
-                            ],
-                        ),
+                        start=role_path,
+                        end=saml_provider_path,
+                    )
+                    yield Edge(
+                        kind=ek.CAN_ASSUME_ROLE_WITH_SAML,
+                        start=saml_provider_path,
+                        end=role_path,
                     )
                 if ":oidc-provider/" in provider_arn and statement.allows_action(
                     "sts:AssumeRoleWithWebIdentity"
                 ):
+                    oidc_provider_path = ConditionalEdgePath(
+                        kind=nk.OIDC_PROVIDER,
+                        property_matchers=[
+                            PropertyMatch(key="arn", value=provider_arn)
+                        ],
+                    )
                     yield Edge(
                         kind=ek.TRUSTS_OIDC_PROVIDER,
-                        start=start,
-                        end=ConditionalEdgePath(
-                            kind=nk.OIDC_PROVIDER,
-                            property_matchers=[
-                                PropertyMatch(key="arn", value=provider_arn)
-                            ],
-                        ),
+                        start=role_path,
+                        end=oidc_provider_path,
+                    )
+                    yield Edge(
+                        kind=ek.CAN_ASSUME_ROLE_WITH_WEB_IDENTITY,
+                        start=oidc_provider_path,
+                        end=role_path,
                     )
 
     @property
     def edges(self) -> Iterator[Edge]:
         yield account_contains(self.as_node)
+        yield from self._aws_principal_trust_edges
         yield from self._federated_provider_edges
         yield from self._resource_edges
