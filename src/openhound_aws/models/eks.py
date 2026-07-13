@@ -118,6 +118,153 @@ class EKSCluster(BaseAsset):
         yield from self._managed_by
 
 
+class EKSNodeGroupScalingConfig(BaseModel):
+    model_config = ConfigDict(populate_by_name=True)
+
+    min_size: int | None = Field(alias="minSize", default=None)
+    max_size: int | None = Field(alias="maxSize", default=None)
+    desired_size: int | None = Field(alias="desiredSize", default=None)
+
+
+@dataclass
+class EKSNodeGroupProperties(NodeProperties):
+    """Properties for the EKS managed node group node.
+
+    Attributes:
+        cluster_name: Name of the EKS cluster that owns the node group.
+        cluster_arn: ARN of the EKS cluster that owns the node group.
+        node_role: IAM role ARN used by nodes in the node group.
+        status: Current EKS node group status.
+        ami_type: AMI type used by the node group.
+        capacity_type: Node group capacity type.
+        instance_types: EC2 instance types used by the node group.
+        min_size: Minimum configured node count.
+        max_size: Maximum configured node count.
+        desired_size: Desired configured node count.
+        tags: AWS tags attached to the node group.
+    """
+
+    cluster_name: str | None = None
+    cluster_arn: str | None = None
+    node_role: str | None = None
+    status: str | None = None
+    ami_type: str | None = None
+    capacity_type: str | None = None
+    instance_types: list[str] | None = None
+    min_size: int | None = None
+    max_size: int | None = None
+    desired_size: int | None = None
+    tags: dict[str, str] | None = None
+
+
+@app.asset(
+    description="AWS EKS managed node group asset, returns a node representing an EKS node group.",
+    node=NodeDef(
+        kind=nk.EKS_NODE_GROUP,
+        properties=EKSNodeGroupProperties,
+        description="AWS EKS managed node group node",
+        icon="server",
+        color="#38BDF8",
+    ),
+    edges=[
+        EdgeDef(
+            start=nk.ACCOUNT,
+            end=nk.EKS_NODE_GROUP,
+            kind=ek.CONTAINS,
+            description="AWS account contains EKS node group",
+        ),
+        EdgeDef(
+            start=nk.EKS_CLUSTER,
+            end=nk.EKS_NODE_GROUP,
+            kind=ek.CLUSTER_HAS_NODE_GROUP,
+            description="EKS cluster contains managed node group",
+        ),
+        EdgeDef(
+            start=nk.EKS_NODE_GROUP,
+            end=nk.ROLE,
+            kind=ek.NODE_GROUP_HAS_ROLE,
+            description="EKS managed node group uses IAM node role",
+        ),
+    ],
+)
+class EKSNodeGroup(BaseAsset):
+    model_config = ConfigDict(extra="allow", populate_by_name=True)
+
+    nodegroup_name: str = Field(alias="nodegroupName")
+    nodegroup_arn: str = Field(alias="nodegroupArn")
+    cluster_name: str | None = Field(alias="clusterName", default=None)
+    cluster_arn: str | None = Field(alias="clusterArn", default=None)
+    node_role: str | None = Field(alias="nodeRole", default=None)
+    status: str | None = Field(alias="status", default=None)
+    ami_type: str | None = Field(alias="amiType", default=None)
+    capacity_type: str | None = Field(alias="capacityType", default=None)
+    instance_types: list[str] | None = Field(alias="instanceTypes", default=None)
+    scaling_config: EKSNodeGroupScalingConfig | None = Field(
+        alias="scalingConfig", default=None
+    )
+    tags: dict[str, str] | None = Field(alias="tags", default=None)
+    account_id: str | None = Field(alias="accountId", default=None)
+    region: str | None = Field(alias="region", default=None)
+
+    @property
+    def as_node(self) -> AWSNode:
+        properties = EKSNodeGroupProperties(
+            name=self.nodegroup_name,
+            displayname=self.nodegroup_name,
+            aws_account_id=self.account_id,
+            aws_region=self.region,
+            arn=self.nodegroup_arn,
+            environmentid=account_node_id(self.account_id),
+            created_at=None,
+            cluster_name=self.cluster_name,
+            cluster_arn=self.cluster_arn,
+            node_role=self.node_role,
+            status=self.status,
+            ami_type=self.ami_type,
+            capacity_type=self.capacity_type,
+            instance_types=self.instance_types,
+            min_size=self.scaling_config.min_size if self.scaling_config else None,
+            max_size=self.scaling_config.max_size if self.scaling_config else None,
+            desired_size=(
+                self.scaling_config.desired_size if self.scaling_config else None
+            ),
+            tags=self.tags,
+        )
+        return AWSNode(kinds=[nk.EKS_NODE_GROUP], properties=properties)
+
+    @property
+    def _cluster_edge(self) -> Iterator[Edge]:
+        if self.cluster_arn:
+            yield Edge(
+                kind=ek.CLUSTER_HAS_NODE_GROUP,
+                start=ConditionalEdgePath(
+                    kind=nk.EKS_CLUSTER,
+                    property_matchers=[
+                        PropertyMatch(key="arn", value=self.cluster_arn)
+                    ],
+                ),
+                end=EdgePath(value=self.as_node.id, match_by="id"),
+            )
+
+    @property
+    def _role_edge(self) -> Iterator[Edge]:
+        if self.node_role:
+            yield Edge(
+                kind=ek.NODE_GROUP_HAS_ROLE,
+                start=EdgePath(value=self.as_node.id, match_by="id"),
+                end=ConditionalEdgePath(
+                    kind=nk.ROLE,
+                    property_matchers=[PropertyMatch(key="arn", value=self.node_role)],
+                ),
+            )
+
+    @property
+    def edges(self) -> Iterator[Edge]:
+        yield account_contains(self.as_node)
+        yield from self._cluster_edge
+        yield from self._role_edge
+
+
 class AccessScope(BaseModel):
     type: str
     namespaces: list[str]

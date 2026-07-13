@@ -23,6 +23,7 @@ from .models import (
     EC2Instance,
     EKSAccessEntry,
     EKSCluster,
+    EKSNodeGroup,
     EKSPodIdentity,
     Group,
     InlinePolicy,
@@ -867,6 +868,37 @@ def eks_cluster_access_entries(cluster: dict, auth: AWSAuth):
         yield _describe_access_entry(cluster, principal)
 
 
+@app.transformer(name="eks_node_groups", columns=EKSNodeGroup, parallelized=True)
+def eks_node_groups(cluster: dict, auth: AWSAuth):
+    """DLT transformer, fetches EKS managed node groups for a cluster.
+
+    Args:
+        cluster (dict): EKS cluster record from the eks resource.
+    Yields:
+        (EKSNodeGroup): Node group records enriched with account, region, and cluster ARN.
+    """
+    ctx = auth[cluster["accountId"]]
+
+    @dlt.defer
+    def _describe_node_group(cluster_data, node_group_name):
+        eks_client = ctx.session.client("eks", region_name=cluster_data["region"])
+        detail = eks_client.describe_nodegroup(
+            clusterName=cluster_data["name"],
+            nodegroupName=node_group_name,
+        )
+        node_group = detail["nodegroup"]
+        node_group["accountId"] = cluster_data["accountId"]
+        node_group["region"] = cluster_data["region"]
+        node_group["clusterArn"] = cluster_data.get("arn")
+        return node_group
+
+    eks_client = ctx.session.client("eks", region_name=cluster["region"])
+    paginator = eks_client.get_paginator("list_nodegroups")
+    for page in paginator.paginate(clusterName=cluster["name"]):
+        for node_group_name in page.get("nodegroups", []):
+            yield _describe_node_group(cluster, node_group_name)
+
+
 @app.transformer(
     name="eks_pod_identity_associations", columns=EKSPodIdentity, parallelized=True
 )
@@ -1233,6 +1265,7 @@ def source(
         gaad_resource | permission_boundaries(auth),
         eks_resource,
         eks_resource | eks_cluster_access_entries(auth),
+        eks_resource | eks_node_groups(auth),
         eks_resource | eks_pod_identity_associations(auth),
         cloudformation_stacks_resource,
         cloudformation_stacks_resource | cloudformation_stack_resources(auth),
