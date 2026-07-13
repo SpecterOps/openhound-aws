@@ -8,6 +8,7 @@ from .ec2_instance import EC2Instance
 from .eks import (
     EKSAccessEntry,
     EKSCluster,
+    EKSNodeGroup,
 )
 from .gaad import AADPolicy, AccountAuthorizationDetails
 from .group import Group
@@ -79,6 +80,7 @@ __all__ = [
     "SSMParameter",
     "EKSPodIdentity",
     "EKSCluster",
+    "EKSNodeGroup",
     "EKSAccessEntry",
     "ServiceControlPolicy",
     "ResourceControlPolicy",
