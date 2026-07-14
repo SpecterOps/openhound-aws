@@ -33,13 +33,18 @@ def preproc(ctx: PreProcContext):
     """
 
     resources = {
-        "resources": "resources",
         "users": "users",
         "groups": "groups",
         "roles": "roles",
         "policies": "policies",
+        "ec2_instances": "ec2_instances",
+        "s3_buckets": "s3_buckets",
+        "lambda_functions": "lambda_functions",
+        "kms_keys": "kms_keys",
+        "cloudformation_stacks": "cloudformation_stacks",
         "inline_policies": "inline_policies",
         "policy_attachments": "policy_attachments",
+        "permission_boundaries": "permission_boundaries",
         "user_group_memberships": "user_group_memberships",
         "organizations": "organizations",
         "organization_relationships": "organization_relationships",
