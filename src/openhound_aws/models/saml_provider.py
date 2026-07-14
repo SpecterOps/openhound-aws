@@ -5,7 +5,7 @@ from typing import ClassVar
 
 from dlt.common.libs.pydantic import DltConfig
 from openhound.core.asset import BaseAsset, EdgeDef, NodeDef
-from pydantic import ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field
 
 from openhound_aws.graph import (
     AWSNode,
@@ -19,6 +19,11 @@ from openhound_aws.kinds import nodes as nk
 from openhound_aws.main import app
 
 
+class SAMLProviderTags(BaseModel):
+    key: str | None = Field(alias="Key")
+    value: str | None = Field(alias="Value")
+
+
 @dataclass
 class SAMLProviderProperties(NodeProperties):
     """Properties for the AWS SAML provider node.
@@ -26,14 +31,12 @@ class SAMLProviderProperties(NodeProperties):
     Attributes:
         provider_name: The provider name derived from the provider ARN.
         valid_until: The optional SAML provider expiration timestamp.
-        collected: Whether the provider was observed through IAM collection.
         tags: Optional IAM tags attached to the provider.
     """
 
     provider_name: str
-    valid_until: datetime | None = None
-    collected: bool = True
-    tags: list[dict[str, str]] | None = None
+    valid_until: str | None = None
+    tags: list[str] | None = None
 
 
 @app.asset(
@@ -64,7 +67,13 @@ class SAMLProvider(BaseAsset):
     account_id: str | None = Field(alias="AccountId", default=None)
     create_date: datetime | None = Field(alias="CreateDate", default=None)
     valid_until: datetime | None = Field(alias="ValidUntil", default=None)
-    tags: list[dict[str, str]] | None = Field(alias="Tags", default=None)
+    tags: list[SAMLProviderTags] | None = Field(alias="Tags", default=None)
+
+    @property
+    def tags_flat(self) -> list[str] | None:
+        if not self.tags:
+            return None
+        return [f"{tag.key}={tag.value}" for tag in self.tags]
 
     @property
     def provider_name(self) -> str:
@@ -79,9 +88,9 @@ class SAMLProvider(BaseAsset):
             provider_name=self.provider_name,
             aws_region="global",
             arn=self.arn,
-            valid_until=self.valid_until,
+            valid_until=(self.valid_until.isoformat() if self.valid_until else None),
             collected=True,
-            # tags=self.tags,
+            tags=self.tags_flat,
             environmentid=account_node_id(self.account_id),
             created_at=self.create_date.isoformat() if self.create_date else None,
         )
