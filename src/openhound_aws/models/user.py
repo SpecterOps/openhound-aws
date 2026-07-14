@@ -33,12 +33,14 @@ class UserProperties(NodeProperties):
         path: IAM path assigned to the user.
         password_last_used: Timestamp of the user's last console password use.
         tags: IAM tags formatted as `key=value` strings.
+        permissions_boundary_arn: ARN of the permissions boundary applied to the user.
     """
 
     user_id: str
     path: str
     password_last_used: str | None = None
     tags: list[str] | None = None
+    permissions_boundary_arn: str | None = None
 
 
 class UserTags(BaseModel):
@@ -112,6 +114,7 @@ class User(BaseAsset):
                 self.password_last_used.isoformat() if self.password_last_used else None
             ),
             tags=self.tags_flat,
+            permissions_boundary_arn=self._lookup.permission_boundary(self.arn),
             environmentid=account_node_id(self.account_id),
             created_at=self.create_date.isoformat(),
         )
