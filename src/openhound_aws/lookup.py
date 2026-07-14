@@ -1,7 +1,8 @@
 from functools import lru_cache
 
+import duckdb
 from duckdb import DuckDBPyConnection
-from openhound.core.lookup import LookupManager
+from openhound.core.lookup import LookupManager, logger
 
 
 class AWSLookup(LookupManager):
@@ -9,6 +10,45 @@ class AWSLookup(LookupManager):
         super().__init__(client, schema)
         self.schema = schema
         self.client = client
+
+    def _find_single_row(self, *args) -> tuple[str] | None:
+        try:
+            self.client.execute(*args)
+            result = self.client.fetchone()
+            return result if result else None
+
+        except duckdb.CatalogException as err:
+            logger.error("DuckDB lookup failed, missing table: %s", err)
+            return None
+
+        except duckdb.Error as err:
+            logger.error("DuckDB lookup query failed: %s", err)
+            return None
+
+    @lru_cache
+    def account_organization(self, account_id: str) -> tuple[str] | None:
+        row = self._find_single_row(
+            f"""SELECT
+                org_id,
+                org_path,
+                management_account_id
+            FROM {self.schema}.account_organization_context
+            WHERE account_id = ?;
+            """,
+            [account_id],
+        )
+        return row
+
+    @lru_cache
+    def permission_boundary(self, principal_arn: str) -> str | None:
+        return self._find_single_object(
+            f"""SELECT
+                boundary_policy_arn
+            FROM {self.schema}.permission_boundaries
+            WHERE principal_arn = ?;
+            """,
+            [principal_arn],
+        )
 
     @lru_cache
     def group(self, account_id: str | None, group_name: str) -> str | None:
