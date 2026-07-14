@@ -127,14 +127,10 @@ def accounts(auth: AWSAuth):
             account_id = account.get("Id")
             status = account.get("Status") or account.get("State")
             if status == "ACTIVE" and not account_id == auth.management_ctx.account_id:
-                yield {"AccountId": account_id}
+                yield {"AccountId": account_id, "Arn": account.get("Arn")}
 
 
-@app.transformer(
-    name="gaad",
-    parallelized=True,
-    columns=AccountAuthorizationDetails,
-)
+@app.transformer(name="gaad", parallelized=True, columns=AccountAuthorizationDetails)
 def gaad(account: Account, auth: AWSAuth):
     """DLT resource, fetches IAM GetAccountAuthorizationDetails.
 
