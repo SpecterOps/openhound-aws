@@ -13,6 +13,7 @@ from openhound_aws.graph import (
     Edge,
     EdgePath,
     NodeProperties,
+    PermissionEdgeProperties,
     PropertyMatch,
     account_contains,
     account_node_id,
@@ -81,22 +82,23 @@ class User(BaseAsset):
     @property
     def _resource_edges(self) -> Iterator[Edge]:
         start = EdgePath(value=self.as_node.id, match_by="id")
-        for resource_type, resource_arn, actions in self._lookup.principal_permissions(
-            self.arn
+        for resource_type, resource_arn, action, conditions in (
+            self._lookup.principal_permissions(self.arn)
         ):
-            for action in actions:
-                edge_kind = ACTION_TO_EDGE_KIND.get(action)
-                resource_kind = SERVICE_TO_NODE_KIND.get(resource_type, nk.RESOURCE)
-                yield Edge(
-                    kind=edge_kind,
-                    start=start,
-                    end=ConditionalEdgePath(
-                        kind=resource_kind,
-                        property_matchers=[
-                            PropertyMatch(key="arn", value=resource_arn)
-                        ],
-                    ),
-                )
+            edge_kind = ACTION_TO_EDGE_KIND.get(action)
+            resource_kind = SERVICE_TO_NODE_KIND.get(resource_type, nk.RESOURCE)
+            yield Edge(
+                kind=edge_kind,
+                start=start,
+                end=ConditionalEdgePath(
+                    kind=resource_kind,
+                    property_matchers=[PropertyMatch(key="arn", value=resource_arn)],
+                ),
+                properties=PermissionEdgeProperties(
+                    conditions=conditions,
+                    has_conditions=bool(conditions),
+                ),
+            )
 
     @property
     def edges(self) -> Iterator[Edge]:
