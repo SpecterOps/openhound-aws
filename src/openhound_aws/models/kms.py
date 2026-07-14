@@ -58,6 +58,9 @@ class KMSKeyProperties(NodeProperties):
         multi_region: Whether the key is multi-region.
         aliases: Aliases associated with the key.
         key_policy: JSON-encoded KMS key policy.
+        grants: JSON-encoded KMS grants associated with the key.
+        tags: KMS tags formatted as `key=value` strings.
+        key_rotation_enabled: Whether automatic key rotation is enabled.
     """
 
     key_id: str
@@ -71,6 +74,9 @@ class KMSKeyProperties(NodeProperties):
     multi_region: bool | None = None
     aliases: str | None = None
     key_policy: str | None = None
+    grants: str | None = None
+    tags: list[str] | None = None
+    key_rotation_enabled: bool | None = None
 
 
 @app.asset(
@@ -104,7 +110,7 @@ class KMSKey(BaseAsset):
     aliases: list[dict[str, Any]] | None = Field(alias="Aliases", default=None)
     policy: ResourcePolicy | None = Field(alias="Policy", default=None)
 
-    grants: list[dict] = Field(alias="Grants", default_factory=dict)
+    grants: list[dict] = Field(alias="Grants", default_factory=list)
     tags: list[KMSTag] = Field(alias="Tags", default_factory=list)
     key_rotation_status: bool | None = Field(alias="KeyRotationStatus", default=None)
 
@@ -119,6 +125,13 @@ class KMSKey(BaseAsset):
             if alias_name:
                 return alias_name
         return self.key_metadata.key_id
+
+    @property
+    def tags_flat(self) -> list[str] | None:
+        if not self.tags:
+            return None
+
+        return [f"{tag.tag_key}={tag.tag_value}" for tag in self.tags]
 
     @property
     def as_node(self) -> AWSNode:
@@ -143,20 +156,13 @@ class KMSKey(BaseAsset):
             description=self.key_metadata.description,
             enabled=self.key_metadata.enabled,
             multi_region=self.key_metadata.multi_region,
-            aliases=(
-                json.dumps(self.aliases, sort_keys=True, separators=(",", ":"))
-                if self.aliases
-                else None
-            ),
-            key_policy=(
-                json.dumps(
-                    self.policy.model_dump(by_alias=True, exclude_none=True),
-                    sort_keys=True,
-                    separators=(",", ":"),
-                )
-                if self.policy is not None
-                else None
-            ),
+            aliases=(json.dumps(self.aliases) if self.aliases else None),
+            key_policy=self.policy.model_dump_json(by_alias=True, exclude_none=True)
+            if self.policy
+            else None,
+            grants=(json.dumps(self.grants) if self.grants else None),
+            tags=self.tags_flat,
+            key_rotation_enabled=self.key_rotation_status,
         )
         return AWSNode(kinds=[nk.KMS_KEY], properties=properties)
 

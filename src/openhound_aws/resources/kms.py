@@ -26,14 +26,14 @@ def kms_keys(region: AWSRegion, auth: AWSAuth):
     )
     aliases_by_key_id: dict[str, list[dict]] = {}
 
-    def _rotation_status(key_id: str):
+    def _rotation_status(key_id: str) -> bool:
         try:
             key_rotation_status = kms_client.get_key_rotation_status(KeyId=key_id)
             return key_rotation_status.get("KeyRotationEnabled")
         except ClientError:
             return None
 
-    def _get_grants(key_id: str):
+    def _get_grants(key_id: str) -> list[dict]:
         paginator = kms_client.get_paginator("list_grants")
         kms_grants = []
         for page in paginator.paginate(KeyId=key_id):
@@ -41,7 +41,7 @@ def kms_keys(region: AWSRegion, auth: AWSAuth):
                 kms_grants.append(grant)
         return kms_grants
 
-    def _get_tags(key_id: str):
+    def _get_tags(key_id: str) -> list[dict[str, str]]:
         paginator = kms_client.get_paginator("list_resource_tags")
         kms_tags = []
         for page in paginator.paginate(KeyId=key_id):
@@ -49,8 +49,7 @@ def kms_keys(region: AWSRegion, auth: AWSAuth):
                 kms_tags.append(tag)
         return kms_tags
 
-    # @dlt.defer
-    def _get_policy(key_id: str):
+    def _get_policy(key_id: str) -> dict:
         try:
             key_policy = kms_client.get_key_policy(KeyId=key_id, PolicyName="default")
             return key_policy.get("Policy")
@@ -58,7 +57,7 @@ def kms_keys(region: AWSRegion, auth: AWSAuth):
             return None
 
     @app.defer
-    def _get_details(kms_key: dict):
+    def _get_details(kms_key: dict) -> dict:
         key_id = kms_key["KeyMetadata"]["KeyId"]
         return {
             **kms_key,
