@@ -50,19 +50,19 @@ class SSMParameterProperties(NodeProperties):
     """Properties for the SSM parameter node.
 
     Attributes:
-        parameter_type: Parameter type metadata only, such as String or SecureString.
+        type: Parameter type metadata only, such as String or SecureString.
         tier: Parameter tier.
         version: Parameter metadata version.
-        last_modified_date: Last modified timestamp.
+        last_modified: Last modified timestamp.
         description: Parameter description.
         data_type: Parameter data type metadata.
         tags: SSM parameter tags formatted as `key=value` strings.
     """
 
-    parameter_type: str | None = None
+    type: str | None = None
     tier: str | None = None
     version: int | None = None
-    last_modified_date: str | None = None
+    last_modified: str | None = None
     description: str | None = None
     data_type: str | None = None
     tags: list[str] | None = None
@@ -119,15 +119,14 @@ class SSMParameter(BaseAsset):
         properties = SSMParameterProperties(
             name=self.parameter.name,
             displayname=self.parameter.name,
-            aws_account_id=self.account_id,
-            aws_region=self.region,
+            account_id=self.account_id,
+            region=self.region,
             arn=self.arn,
             environmentid=account_node_id(self.account_id),
-            created_at=None,
-            parameter_type=self.parameter.parameter_type,
+            type=self.parameter.parameter_type,
             tier=self.parameter.tier,
             version=self.parameter.version,
-            last_modified_date=(
+            last_modified=(
                 self.parameter.last_modified_date.isoformat()
                 if self.parameter.last_modified_date
                 else None

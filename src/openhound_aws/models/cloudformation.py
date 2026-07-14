@@ -153,15 +153,10 @@ class CloudFormationStack(BaseAsset):
         properties = CloudFormationStackProperties(
             name=self.stack.stack_name,
             displayname=self.stack.stack_name,
-            aws_account_id=self.account_id,
-            aws_region=self.region,
+            account_id=self.account_id,
+            region=self.region,
             arn=self.arn,
             environmentid=account_node_id(self.account_id),
-            created_at=(
-                self.stack.creation_time.isoformat()
-                if self.stack.creation_time
-                else None
-            ),
             stack_id=self.stack.stack_id,
             stack_name=self.stack.stack_name,
             stack_status=self.stack.stack_status,
@@ -242,11 +237,10 @@ class CloudFormationStackSet(BaseAsset):
         properties = CloudFormationStackSetProperties(
             name=f"{self.account_id}:{self.stack_set.stack_set_name}",
             displayname=self.stack_set.stack_set_name,
-            aws_account_id=self.account_id,
-            aws_region=self.region,
+            account_id=self.account_id,
+            region=self.region,
             arn=self.stack_set.stack_set_arn,
             environmentid=account_node_id(self.account_id),
-            created_at=None,
             permission_model=self.stack_set.permission_model,
             status=self.stack_set.status,
             administration_role_arn=self.stack_set.administration_role_arn,

@@ -126,8 +126,8 @@ class EKSCluster(BaseAsset):
         properties = EKSClusterProperties(
             name=self.name,
             displayname=self.name,
-            aws_account_id=self.account_id,
-            aws_region=self.region,
+            account_id=self.account_id,
+            region=self.region,
             arn=self.arn,
             version=self.version,
             status=self.status,
@@ -141,7 +141,6 @@ class EKSCluster(BaseAsset):
             ),
             tags=self.tags_flat,
             environmentid=account_node_id(self.account_id),
-            created_at=self.created_at.isoformat() if self.created_at else None,
         )
         return AWSNode(kinds=[nk.EKS_CLUSTER], properties=properties)
 
@@ -259,11 +258,10 @@ class EKSNodeGroup(BaseAsset):
         properties = EKSNodeGroupProperties(
             name=self.nodegroup_name,
             displayname=self.nodegroup_name,
-            aws_account_id=self.account_id,
-            aws_region=self.region,
+            account_id=self.account_id,
+            region=self.region,
             arn=self.nodegroup_arn,
             environmentid=account_node_id(self.account_id),
-            created_at=None,
             cluster_name=self.cluster_name,
             cluster_arn=self.cluster_arn,
             node_role=self.node_role,

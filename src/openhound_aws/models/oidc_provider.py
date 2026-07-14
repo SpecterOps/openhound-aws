@@ -29,12 +29,14 @@ class OIDCProviderProperties(NodeProperties):
     """Properties for the AWS OIDC provider node.
 
     Attributes:
+        create_date: Timestamp when the provider was created.
         url: The OIDC issuer URL or host path configured on the provider.
         client_id_list: Client IDs configured on the provider.
         thumbprint_list: Certificate thumbprints configured on the provider.
         tags: Optional IAM tags attached to the provider.
     """
 
+    create_date: str | None = None
     url: str | None = None
     client_id_list: list[str] | None = None
     thumbprint_list: list[str] | None = None
@@ -94,16 +96,16 @@ class OIDCProvider(BaseAsset):
         properties = OIDCProviderProperties(
             name=provider_url or self.arn,
             displayname=provider_url or self.arn.rsplit("/", 1)[-1],
-            aws_account_id=self.account_id,
-            aws_region="global",
+            account_id=self.account_id,
+            region="global",
             arn=self.arn,
+            create_date=self.create_date.isoformat() if self.create_date else None,
             url=provider_url,
             client_id_list=self.client_id_list,
             thumbprint_list=self.thumbprint_list,
             collected=True,
             tags=self.tags_flat,
             environmentid=account_node_id(self.account_id),
-            created_at=self.create_date.isoformat() if self.create_date else None,
         )
         return AWSNode(kinds=[nk.OIDC_PROVIDER], properties=properties)
 

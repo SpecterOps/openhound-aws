@@ -44,14 +44,14 @@ class OrganizationProperties(NodeProperties):
     """Properties for the AWS Organizations organization node.
 
     Attributes:
-        organization_id: Native Organizations ID.
+        org_id: Native Organizations ID.
         feature_set: Enabled Organizations feature set.
-        management_account_id: Management account ID.
+        master_account_id: Management account ID.
     """
 
-    organization_id: str
+    org_id: str
     feature_set: str | None = None
-    management_account_id: str | None = None
+    master_account_id: str | None = None
 
 
 @app.asset(
@@ -89,14 +89,13 @@ class Organization(BaseAsset):
         properties = OrganizationProperties(
             name=self.organization.organization_id,
             displayname=self.organization.organization_id,
-            aws_account_id=self.account_id,
-            aws_region="global",
+            account_id=self.account_id,
+            region="global",
             arn=self.organization.arn,
             environmentid=account_node_id(self.account_id),
-            created_at=None,
-            organization_id=self.organization.organization_id,
+            org_id=self.organization.organization_id,
             feature_set=self.organization.feature_set,
-            management_account_id=management_account_id,
+            master_account_id=management_account_id,
         )
         return AWSNode(kinds=[nk.ORGANIZATION], properties=properties)
 

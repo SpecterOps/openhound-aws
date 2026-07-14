@@ -154,11 +154,10 @@ class LambdaFunction(BaseAsset):
         properties = LambdaFunctionProperties(
             name=self.function.function_name,
             displayname=self.function.function_name,
-            aws_account_id=self.account_id,
-            aws_region=self.region,
+            account_id=self.account_id,
+            region=self.region,
             arn=self.function_arn,
             environmentid=account_node_id(self.account_id),
-            created_at=None,
             runtime=self.function.runtime,
             handler=self.function.handler,
             role_arn=self.function.role_arn,

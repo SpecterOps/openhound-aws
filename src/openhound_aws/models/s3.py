@@ -47,6 +47,7 @@ class S3BucketProperties(NodeProperties):
 
     Attributes:
         bucket_name: Native S3 bucket name.
+        creation_date: Timestamp when the bucket was created.
         bucket_policy: JSON-encoded S3 bucket policy.
         acl: JSON-encoded S3 bucket access control list.
         public_access_block: JSON-encoded bucket public access block configuration.
@@ -55,6 +56,7 @@ class S3BucketProperties(NodeProperties):
     """
 
     bucket_name: str
+    creation_date: str | None = None
     bucket_policy: str | None = None
     acl: str | None = None
     public_access_block: str | None = None
@@ -115,11 +117,11 @@ class S3Bucket(BaseAsset):
         properties = S3BucketProperties(
             name=self.bucket.name,
             displayname=self.bucket.name,
-            aws_account_id=self.account_id,
-            aws_region=self.region,
+            account_id=self.account_id,
+            region=self.region,
             arn=self.arn,
             environmentid=account_node_id(self.account_id),
-            created_at=(
+            creation_date=(
                 self.bucket.creation_date.isoformat()
                 if self.bucket.creation_date
                 else None
@@ -152,6 +154,7 @@ class S3ObjectProperties(NodeProperties):
         bucket_name: S3 bucket containing the object.
         bucket_arn: ARN of the S3 bucket containing the object.
         object_key: S3 object key.
+        last_modified: Timestamp when the object was last modified.
         size: Object size in bytes.
         storage_class: Object storage class.
         etag: Object ETag.
@@ -160,6 +163,7 @@ class S3ObjectProperties(NodeProperties):
     bucket_name: str
     bucket_arn: str
     object_key: str
+    last_modified: str | None = None
     size: int | None = None
     storage_class: str | None = None
     etag: str | None = None
@@ -204,11 +208,11 @@ class S3Object(BaseAsset):
         properties = S3ObjectProperties(
             name=self.object.key,
             displayname=self.object.key,
-            aws_account_id=self.account_id,
-            aws_region=self.region,
+            account_id=self.account_id,
+            region=self.region,
             arn=self.arn,
             environmentid=account_node_id(self.account_id),
-            created_at=(
+            last_modified=(
                 self.object.last_modified.isoformat()
                 if self.object.last_modified
                 else None

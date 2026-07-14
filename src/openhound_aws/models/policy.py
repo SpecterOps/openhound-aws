@@ -56,6 +56,8 @@ class PolicyProperties(NodeProperties):
     """Properties for an IAM managed policy node.
 
     Attributes:
+        policy_name: Native IAM managed policy name.
+        create_date: Timestamp when the policy was created.
         policy_id: Native IAM policy identifier.
         path: IAM path assigned to the policy.
         default_version_id: Default policy version identifier.
@@ -66,6 +68,8 @@ class PolicyProperties(NodeProperties):
         policy_document: JSON-encoded default policy document.
     """
 
+    policy_name: str
+    create_date: str
     policy_id: str
     path: str
     default_version_id: str
@@ -233,11 +237,12 @@ class Policy(BaseAsset):
         properties = PolicyProperties(
             name=self.policy_name,
             displayname=self.policy_name,
-            aws_account_id=self.account_id,
-            aws_region="global",
+            account_id=self.account_id,
+            region="global",
             arn=self.arn,
             environmentid=account_node_id(self.account_id),
-            created_at=self.create_date.isoformat(),
+            policy_name=self.policy_name,
+            create_date=self.create_date.isoformat(),
             policy_id=self.policy_id,
             path=self.path,
             default_version_id=self.default_version_id,

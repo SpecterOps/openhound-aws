@@ -48,6 +48,7 @@ class KMSKeyProperties(NodeProperties):
 
     Attributes:
         key_id: Native KMS key identifier.
+        creation_date: Timestamp when the key was created.
         key_state: Current KMS key state.
         key_manager: KMS key manager, such as CUSTOMER or AWS.
         key_spec: KMS key spec.
@@ -64,6 +65,7 @@ class KMSKeyProperties(NodeProperties):
     """
 
     key_id: str
+    creation_date: str | None = None
     key_state: str | None = None
     key_manager: str | None = None
     key_spec: str | None = None
@@ -138,11 +140,11 @@ class KMSKey(BaseAsset):
         properties = KMSKeyProperties(
             name=self.display_name,
             displayname=self.display_name,
-            aws_account_id=self.account_id,
-            aws_region=self.region,
+            account_id=self.account_id,
+            region=self.region,
             arn=self.arn,
             environmentid=account_node_id(self.account_id),
-            created_at=(
+            creation_date=(
                 self.key_metadata.creation_date.isoformat()
                 if self.key_metadata.creation_date
                 else None

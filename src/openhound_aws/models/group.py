@@ -21,6 +21,17 @@ from openhound_aws.main import app
 
 @dataclass
 class GroupProperties(NodeProperties):
+    """Properties for an IAM group node.
+
+    Attributes:
+        group_name: Native IAM group name.
+        create_date: Timestamp when the group was created.
+        group_id: Native IAM group identifier.
+        path: IAM path assigned to the group.
+    """
+
+    group_name: str
+    create_date: str
     group_id: str
     path: str
 
@@ -61,13 +72,14 @@ class Group(BaseAsset):
         properties = GroupProperties(
             name=self.group_name,
             displayname=self.group_name,
-            aws_account_id=self.account_id,
-            aws_region="global",
+            account_id=self.account_id,
+            region="global",
+            group_name=self.group_name,
+            create_date=self.create_date.isoformat(),
             group_id=self.group_id,
             arn=self.arn,
             path=self.path,
             environmentid=account_node_id(self.account_id),
-            created_at=self.create_date,
         )
         node = AWSNode(kinds=[nk.GROUP], properties=properties)
         return node

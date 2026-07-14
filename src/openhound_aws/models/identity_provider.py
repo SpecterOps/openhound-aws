@@ -19,7 +19,16 @@ from dataclasses import dataclass
 
 @dataclass
 class ExtendedProperties(NodeProperties):
+    """Properties for a generic IAM identity provider node.
+
+    Attributes:
+        provider_type: IAM identity provider type.
+        create_date: Timestamp when the provider was created.
+        url: Identity provider URL.
+    """
+
     provider_type: str
+    create_date: str
     url: str | None = None
 
 
@@ -56,13 +65,13 @@ class IdentityProvider(BaseAsset):
         properties = ExtendedProperties(
             name=self.provider_arn,
             displayname=display_name,
-            aws_account_id=self.account_id,
+            account_id=self.account_id,
             provider_type=self.provider_type,
-            aws_region="global",
+            create_date=self.create_date.isoformat(),
+            region="global",
             arn=self.provider_arn,
             url=self.url,
             environmentid=account_node_id(self.account_id),
-            created_at=self.create_date,
         )
         node = AWSNode(kinds=[nk.IDENTITY_PROVIDER], properties=properties)
         return node
@@ -78,11 +87,10 @@ class IdentityProvider(BaseAsset):
     #     properties = IdentityProviderProperties(
     #         name=model.provider_arn,
     #         displayname=display_name,
-    #         aws_account_id=model.account_id,
+    #         account_id=model.account_id,
     #         provider_type=model.provider_type,
     #         arn=model.provider_arn,
     #         url=model.url,
-    #         created_at=model.create_date,
     #     )
     #     node = cls(kinds=[nk.IDENTITY_PROVIDER], properties=properties)
     #     node.attach_context(model.account_id)

@@ -29,6 +29,8 @@ class UserProperties(NodeProperties):
     """Properties for an IAM user node.
 
     Attributes:
+        user_name: Native IAM user name.
+        create_date: Timestamp when the user was created.
         user_id: Native IAM user identifier.
         path: IAM path assigned to the user.
         password_last_used: Timestamp of the user's last console password use.
@@ -36,6 +38,8 @@ class UserProperties(NodeProperties):
         permissions_boundary_arn: ARN of the permissions boundary applied to the user.
     """
 
+    user_name: str
+    create_date: str
     user_id: str
     path: str
     password_last_used: str | None = None
@@ -105,8 +109,10 @@ class User(BaseAsset):
         properties = UserProperties(
             name=self.user_name,
             displayname=self.user_name,
-            aws_account_id=self.account_id,
-            aws_region="global",
+            account_id=self.account_id,
+            region="global",
+            user_name=self.user_name,
+            create_date=self.create_date.isoformat(),
             user_id=self.user_id,
             arn=self.arn,
             path=self.path,
@@ -116,7 +122,6 @@ class User(BaseAsset):
             tags=self.tags_flat,
             permissions_boundary_arn=self._lookup.permission_boundary(self.arn),
             environmentid=account_node_id(self.account_id),
-            created_at=self.create_date.isoformat(),
         )
         node = AWSNode(kinds=[nk.USER], properties=properties)
         return node

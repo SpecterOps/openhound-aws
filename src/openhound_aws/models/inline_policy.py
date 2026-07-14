@@ -118,11 +118,10 @@ class InlinePolicy(BaseAsset):
     def as_node(self) -> AWSNode:
         properties = InlinePolicyProperties(
             arn=None,
-            created_at=None,
             name=f"{self.entity_name}_{self.policy_name}",
             displayname=f"{self.entity_name}_{self.policy_name}",
-            aws_account_id=self.account_id,
-            aws_region="global",
+            account_id=self.account_id,
+            region="global",
             environmentid=account_node_id(self.account_id),
             source_entity=self.entity_arn,
             source_entity_type=self.entity_type,
@@ -200,7 +199,7 @@ class InlinePolicy(BaseAsset):
                 PropertyMatch(
                     key="name", value=f"{self.entity_name}_{self.policy_name}"
                 ),
-                PropertyMatch(key="aws_account_id", value=self.account_id),
+                PropertyMatch(key="account_id", value=self.account_id),
             ],
         )
 

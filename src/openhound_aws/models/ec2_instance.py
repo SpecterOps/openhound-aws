@@ -55,6 +55,7 @@ class EC2InstanceProperties(NodeProperties):
 
     Attributes:
         instance_id: Native EC2 instance identifier.
+        launch_time: Timestamp when the instance was launched.
         instance_type: EC2 instance type.
         state: Current EC2 instance state name.
         vpc_id: VPC identifier containing the instance.
@@ -69,6 +70,7 @@ class EC2InstanceProperties(NodeProperties):
     """
 
     instance_id: str
+    launch_time: str | None = None
     instance_type: str | None = None
     state: str | None = None
     vpc_id: str | None = None
@@ -142,11 +144,11 @@ class EC2Instance(BaseAsset):
         properties = EC2InstanceProperties(
             name=self.display_name,
             displayname=self.display_name,
-            aws_account_id=self.account_id,
-            aws_region=self.region,
+            account_id=self.account_id,
+            region=self.region,
             arn=self.arn,
             environmentid=account_node_id(self.account_id),
-            created_at=(
+            launch_time=(
                 self.instance.launch_time.isoformat()
                 if self.instance.launch_time
                 else None

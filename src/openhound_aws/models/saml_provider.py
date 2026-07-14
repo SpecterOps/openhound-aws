@@ -30,11 +30,13 @@ class SAMLProviderProperties(NodeProperties):
 
     Attributes:
         provider_name: The provider name derived from the provider ARN.
+        create_date: Timestamp when the provider was created.
         valid_until: The optional SAML provider expiration timestamp.
         tags: Optional IAM tags attached to the provider.
     """
 
     provider_name: str
+    create_date: str | None = None
     valid_until: str | None = None
     tags: list[str] | None = None
 
@@ -84,15 +86,15 @@ class SAMLProvider(BaseAsset):
         properties = SAMLProviderProperties(
             name=self.provider_name,
             displayname=self.provider_name,
-            aws_account_id=self.account_id,
+            account_id=self.account_id,
             provider_name=self.provider_name,
-            aws_region="global",
+            region="global",
             arn=self.arn,
+            create_date=self.create_date.isoformat() if self.create_date else None,
             valid_until=(self.valid_until.isoformat() if self.valid_until else None),
             collected=True,
             tags=self.tags_flat,
             environmentid=account_node_id(self.account_id),
-            created_at=self.create_date.isoformat() if self.create_date else None,
         )
         return AWSNode(kinds=[nk.SAML_PROVIDER], properties=properties)
 
