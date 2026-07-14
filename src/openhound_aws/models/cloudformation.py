@@ -25,7 +25,7 @@ from openhound_aws.main import app
 class CloudFormationStackData(BaseModel):
     model_config = ConfigDict(extra="allow", populate_by_name=True)
 
-    stack_id: str | None = Field(alias="StackId", default=None)
+    stack_id: str = Field(alias="StackId", default=None)
     stack_name: str = Field(alias="StackName")
     creation_time: datetime | None = Field(alias="CreationTime", default=None)
     last_updated_time: datetime | None = Field(alias="LastUpdatedTime", default=None)

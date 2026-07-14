@@ -1,26 +1,22 @@
+import fnmatch
 from collections.abc import Iterator
 from dataclasses import dataclass
 from datetime import datetime
-import fnmatch
 
 from openhound.core.asset import BaseAsset, EdgeDef, NodeDef
-from pydantic import ConfigDict, Field
-
 from openhound_aws.graph import (
     AWSNode,
-    ConditionalEdgePath,
     Edge,
     EdgePath,
     NodeProperties,
-    PropertyMatch,
     account_contains,
     account_node_id,
 )
 from openhound_aws.kinds import edges as ek
 from openhound_aws.kinds import nodes as nk
-
 # from openhound.core.models.entries import Edge, EdgePath
 from openhound_aws.main import app
+from pydantic import ConfigDict, Field
 
 ENTITY_NODE_TYPES = {
     "User": nk.USER,
