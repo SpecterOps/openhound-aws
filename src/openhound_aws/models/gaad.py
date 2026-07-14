@@ -8,9 +8,15 @@ from .iam import (
     AssumeRolePolicyDocument,
     ManagedPolicyReference,
     PermissionsBoundary,
+    RoleLastUsed,
 )
 
 PolicyDocument = dict[str, JsonValue]
+
+
+class AADTags(BaseModel):
+    key: str | None = Field(alias="Key")
+    value: str | None = Field(alias="Value")
 
 
 class AADInlinePolicy(BaseModel):
@@ -39,6 +45,7 @@ class AADPolicy(BaseModel):
     path: str = Field(alias="Path")
     default_version_id: str = Field(alias="DefaultVersionId")
     attachment_count: int = Field(alias="AttachmentCount")
+    is_attachable: bool | None = Field(alias="IsAttachable", default=None)
     create_date: datetime = Field(alias="CreateDate")
     update_date: datetime | None = Field(alias="UpdateDate", default=None)
     policy_document: PolicyDocument | None = Field(alias="PolicyDocument", default=None)
@@ -67,6 +74,7 @@ class AADUser(BaseModel):
         alias="PermissionsBoundary",
         default=None,
     )
+    tags: list[AADTags] | None = Field(alias="Tags", default=None)
 
 
 class AADGroup(BaseModel):
@@ -97,6 +105,9 @@ class AADRole(BaseModel):
         alias="AssumeRolePolicyDocument", default_factory=AssumeRolePolicyDocument
     )
     description: str | None = Field(alias="Description", default=None)
+    max_session_duration: int | None = Field(alias="MaxSessionDuration", default=None)
+    role_last_used: RoleLastUsed | None = Field(alias="RoleLastUsed", default=None)
+    tags: list[AADTags] | None = Field(alias="Tags", default=None)
     attached_managed_policies: list[ManagedPolicyReference] = Field(
         alias="AttachedManagedPolicies", default_factory=list
     )

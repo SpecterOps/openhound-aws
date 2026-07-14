@@ -1,11 +1,12 @@
 from collections.abc import Iterator
 from dataclasses import dataclass
 from datetime import datetime
+import json
 from typing import ClassVar
 
 from dlt.common.libs.pydantic import DltConfig
 from openhound.core.asset import BaseAsset, EdgeDef, NodeDef
-from pydantic import ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field
 
 from openhound_aws.graph import (
     AWSNode,
@@ -22,15 +23,37 @@ from openhound_aws.kinds import edges as ek
 from openhound_aws.kinds import nodes as nk
 from openhound_aws.kinds.mapping import ACTION_TO_EDGE_KIND, SERVICE_TO_NODE_KIND
 from openhound_aws.main import app
-from openhound_aws.models.iam import AssumeRolePolicyDocument
+from openhound_aws.models.iam import AssumeRolePolicyDocument, RoleLastUsed
+
+
+class RoleTags(BaseModel):
+    key: str | None = Field(alias="Key")
+    value: str | None = Field(alias="Value")
 
 
 @dataclass
 class RoleProperties(NodeProperties):
+    """Properties for an IAM role node.
+
+    Attributes:
+        role_id: Native IAM role identifier.
+        path: IAM path assigned to the role.
+        description: Role description.
+        assume_role_policy_document: JSON-encoded role trust policy.
+        max_session_duration: Maximum role session duration in seconds.
+        last_used_date: Timestamp when the role was last used.
+        last_used_region: AWS region in which the role was last used.
+        tags: IAM tags formatted as `key=value` strings.
+    """
+
     role_id: str
     path: str
     description: str | None = None
-    assume_role_policy: AssumeRolePolicyDocument | None = None
+    assume_role_policy_document: str | None = None
+    max_session_duration: int | None = None
+    last_used_date: str | None = None
+    last_used_region: str | None = None
+    tags: list[str] | None = None
 
 
 @app.asset(
@@ -132,7 +155,16 @@ class Role(BaseAsset):
         alias="AssumeRolePolicyDocument", default_factory=AssumeRolePolicyDocument
     )
     description: str | None = Field(alias="Description", default=None)
+    max_session_duration: int | None = Field(alias="MaxSessionDuration", default=None)
+    role_last_used: RoleLastUsed | None = Field(alias="RoleLastUsed", default=None)
+    tags: list[RoleTags] | None = Field(alias="Tags", default=None)
     account_id: str | None = Field(alias="AccountId", default=None)
+
+    @property
+    def tags_flat(self) -> list[str] | None:
+        if not self.tags:
+            return None
+        return [f"{tag.key}={tag.value}" for tag in self.tags]
 
     @property
     def as_node(self) -> AWSNode:
@@ -144,8 +176,24 @@ class Role(BaseAsset):
             aws_region="global",
             arn=self.arn,
             path=self.path,
-            # assume_role_policy=self.assume_role_policy_document,
             description=self.description,
+            assume_role_policy_document=json.dumps(
+                self.assume_role_policy_document.model_dump(
+                    by_alias=True, exclude_none=True
+                ),
+                sort_keys=True,
+                separators=(",", ":"),
+            ),
+            max_session_duration=self.max_session_duration,
+            last_used_date=(
+                self.role_last_used.last_used_date.isoformat()
+                if self.role_last_used and self.role_last_used.last_used_date
+                else None
+            ),
+            last_used_region=(
+                self.role_last_used.region if self.role_last_used else None
+            ),
+            tags=self.tags_flat,
             environmentid=account_node_id(self.account_id),
             created_at=self.create_date.isoformat(),
         )
@@ -155,9 +203,12 @@ class Role(BaseAsset):
     @property
     def _resource_edges(self) -> Iterator[Edge]:
         start = EdgePath(value=self.as_node.id, match_by="id")
-        for resource_type, resource_arn, action, conditions in (
-            self._lookup.principal_permissions(self.arn)
-        ):
+        for (
+            resource_type,
+            resource_arn,
+            action,
+            conditions,
+        ) in self._lookup.principal_permissions(self.arn):
             edge_kind = ACTION_TO_EDGE_KIND.get(action)
             resource_kind = SERVICE_TO_NODE_KIND.get(resource_type, nk.RESOURCE)
             yield Edge(
