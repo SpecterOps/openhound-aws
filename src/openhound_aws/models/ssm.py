@@ -32,6 +32,11 @@ class SSMParameterMetadata(BaseModel):
     data_type: str | None = Field(alias="DataType", default=None)
 
 
+class SSMParameterTags(BaseModel):
+    key: str | None = Field(alias="Key")
+    value: str | None = Field(alias="Value")
+
+
 class SSMManagedInstanceInformation(BaseModel):
     model_config = ConfigDict(populate_by_name=True)
 
@@ -51,6 +56,7 @@ class SSMParameterProperties(NodeProperties):
         last_modified_date: Last modified timestamp.
         description: Parameter description.
         data_type: Parameter data type metadata.
+        tags: SSM parameter tags formatted as `key=value` strings.
     """
 
     parameter_type: str | None = None
@@ -59,6 +65,7 @@ class SSMParameterProperties(NodeProperties):
     last_modified_date: str | None = None
     description: str | None = None
     data_type: str | None = None
+    tags: list[str] | None = None
 
 
 @app.asset(
@@ -88,6 +95,13 @@ class SSMParameter(BaseAsset):
     account_id: str = Field(alias="AccountId")
     region: str = Field(alias="Region")
     parameter: SSMParameterMetadata = Field(alias="Parameter")
+    tags: list[SSMParameterTags] = Field(alias="Tags", default_factory=list)
+
+    @property
+    def tags_flat(self) -> list[str] | None:
+        if not self.tags:
+            return None
+        return [f"{tag.key}={tag.value}" for tag in self.tags]
 
     @property
     def arn(self) -> str:
@@ -120,6 +134,7 @@ class SSMParameter(BaseAsset):
             ),
             description=self.parameter.description,
             data_type=self.parameter.data_type,
+            tags=self.tags_flat,
         )
         return AWSNode(kinds=[nk.SSM_PARAMETER], properties=properties)
 

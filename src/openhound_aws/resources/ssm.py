@@ -1,3 +1,5 @@
+import dlt
+from botocore.exceptions import ClientError
 from dlt.extract import DltResource
 
 from ..auth import AWSAuth
@@ -11,7 +13,7 @@ def ssm_parameters(region: AWSRegion, auth: AWSAuth):
     """DLT transformer, fetches SSM Parameter Store metadata for a region.
 
     Yields:
-        (SSMParameter): SSM parameter metadata records.
+        (SSMParameter): SSM parameter metadata and tag records.
     """
     ctx = auth[region.account_id]
     region_name = region.region_name
@@ -19,15 +21,33 @@ def ssm_parameters(region: AWSRegion, auth: AWSAuth):
         "ssm", region_name=region_name, endpoint_url=ctx.endpoint_url
     )
     paginator = ssm.get_paginator("describe_parameters")
+
+    def _get_tags(parameter_name: str):
+        try:
+            response = ssm.list_tags_for_resource(
+                ResourceType="Parameter",
+                ResourceId=parameter_name,
+            )
+            return response.get("TagList", [])
+        except ClientError:
+            return []
+
+    @dlt.defer
+    def _get_details(parameter: dict):
+        parameter_name = parameter["Parameter"]["Name"]
+        return {**parameter, "Tags": _get_tags(parameter_name)}
+
     for page in paginator.paginate():
         for parameter in page.get("Parameters", []):
             if not parameter.get("Name"):
                 continue
-            yield {
-                "AccountId": ctx.account_id,
-                "Region": region_name,
-                "Parameter": parameter,
-            }
+            yield _get_details(
+                {
+                    "AccountId": ctx.account_id,
+                    "Region": region_name,
+                    "Parameter": parameter,
+                }
+            )
 
 
 @app.transformer(
