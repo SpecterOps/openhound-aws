@@ -5,6 +5,7 @@ from ..auth import AWSAuth
 from ..main import app
 from ..models import (
     Account,
+    AWSResource,
     ResourcePolicyAsset,
     S3AccountPublicAccessBlock,
     S3Bucket,

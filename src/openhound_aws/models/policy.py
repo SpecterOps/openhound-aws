@@ -2,7 +2,9 @@ from collections.abc import Iterator
 from dataclasses import dataclass
 from datetime import datetime
 import fnmatch
+from typing import ClassVar
 
+from dlt.common.libs.pydantic import DltConfig
 from openhound.core.asset import BaseAsset, EdgeDef, NodeDef
 from pydantic import ConfigDict, Field
 
@@ -109,6 +111,9 @@ class PolicyProperties(NodeProperties):
 )
 class Policy(BaseAsset):
     model_config = ConfigDict(populate_by_name=True)
+    dlt_config: ClassVar[DltConfig] = {"return_validated_models": True}
+    service: ClassVar[str] = "iam"
+    resource_type: ClassVar[str] = "iam:policy"
 
     policy_name: str = Field(alias="PolicyName")
     policy_id: str = Field(alias="PolicyId")

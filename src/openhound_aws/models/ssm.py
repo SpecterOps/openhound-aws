@@ -1,7 +1,9 @@
 from collections.abc import Iterator
 from dataclasses import dataclass
 from datetime import datetime
+from typing import ClassVar
 
+from dlt.common.libs.pydantic import DltConfig
 from openhound.core.asset import BaseAsset, EdgeDef, NodeDef
 from pydantic import BaseModel, ConfigDict, Field
 
@@ -79,6 +81,9 @@ class SSMParameterProperties(NodeProperties):
 )
 class SSMParameter(BaseAsset):
     model_config = ConfigDict(populate_by_name=True)
+    dlt_config: ClassVar[DltConfig] = {"return_validated_models": True}
+    service: ClassVar[str] = "ssm"
+    resource_type: ClassVar[str] = "ssm:parameter"
 
     account_id: str = Field(alias="AccountId")
     region: str = Field(alias="Region")

@@ -111,6 +111,8 @@ class LambdaFunctionProperties(NodeProperties):
 class LambdaFunction(BaseAsset):
     model_config = ConfigDict(populate_by_name=True)
     dlt_config: ClassVar[DltConfig] = {"return_validated_models": True}
+    service: ClassVar[str] = "lambda"
+    resource_type: ClassVar[str] = "lambda:function"
 
     account_id: str = Field(alias="AccountId")
     region: str = Field(alias="Region")

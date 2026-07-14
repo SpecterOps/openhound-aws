@@ -72,6 +72,8 @@ class S3BucketProperties(NodeProperties):
 class S3Bucket(BaseAsset):
     model_config = ConfigDict(populate_by_name=True)
     dlt_config: ClassVar[DltConfig] = {"return_validated_models": True}
+    service: ClassVar[str] = "s3"
+    resource_type: ClassVar[str] = "s3:bucket"
 
     account_id: str = Field(alias="AccountId")
     arn: str = Field(alias="Arn")
@@ -142,6 +144,8 @@ class S3ObjectProperties(NodeProperties):
 class S3Object(BaseAsset):
     model_config = ConfigDict(populate_by_name=True)
     dlt_config: ClassVar[DltConfig] = {"return_validated_models": True}
+    service: ClassVar[str] = "s3"
+    resource_type: ClassVar[str] = "s3:object"
 
     account_id: str = Field(alias="AccountId")
     region: str = Field(alias="Region")

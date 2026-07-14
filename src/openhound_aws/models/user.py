@@ -52,6 +52,8 @@ class UserProperties(NodeProperties):
 class User(BaseAsset):
     model_config = ConfigDict(populate_by_name=True)
     dlt_config: ClassVar[DltConfig] = {"return_validated_models": True}
+    service: ClassVar[str] = "iam"
+    resource_type: ClassVar[str] = "iam:user"
 
     user_name: str = Field(alias="UserName")
     user_id: str = Field(alias="UserId")

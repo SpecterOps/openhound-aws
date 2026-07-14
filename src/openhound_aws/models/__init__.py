@@ -26,7 +26,7 @@ from .pod_identity import EKSPodIdentity
 from .policy import Policy
 from .policy_attachments import PolicyAttachment
 from .region import AWSRegion
-from .resource import Resource
+from .resource import AWSResource, Resource
 from .role import Role
 from .s3 import (
     S3AccountPublicAccessBlock,
@@ -54,6 +54,7 @@ __all__ = [
     "AADPolicy",
     "PrincipalPermissionsBoundary",
     "Policy",
+    "AWSResource",
     "OIDCProvider",
     "SAMLProvider",
     "PolicyAttachment",

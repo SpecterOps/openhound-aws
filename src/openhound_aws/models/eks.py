@@ -3,6 +3,7 @@ from dataclasses import dataclass
 from datetime import datetime
 from typing import ClassVar
 
+from dlt.common.libs.pydantic import DltConfig
 from openhound.core.asset import BaseAsset, EdgeDef, NodeDef
 from pydantic import BaseModel, ConfigDict, Field
 
@@ -75,6 +76,9 @@ class EKSClusterProperties(NodeProperties):
 )
 class EKSCluster(BaseAsset):
     model_config = ConfigDict(extra="allow", populate_by_name=True)
+    dlt_config: ClassVar[DltConfig] = {"return_validated_models": True}
+    service: ClassVar[str] = "eks"
+    resource_type: ClassVar[str] = "eks:cluster"
 
     name: str = Field(alias="name")
     arn: str = Field(alias="arn")

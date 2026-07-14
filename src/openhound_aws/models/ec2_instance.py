@@ -1,8 +1,9 @@
 from collections.abc import Iterator
 from dataclasses import dataclass
 from datetime import datetime
-from typing import Any
+from typing import Any, ClassVar
 
+from dlt.common.libs.pydantic import DltConfig
 from openhound.core.asset import BaseAsset, EdgeDef, NodeDef
 from pydantic import BaseModel, ConfigDict, Field
 
@@ -95,6 +96,9 @@ class EC2InstanceProperties(NodeProperties):
 )
 class EC2Instance(BaseAsset):
     model_config = ConfigDict(populate_by_name=True)
+    dlt_config: ClassVar[DltConfig] = {"return_validated_models": True}
+    service: ClassVar[str] = "ec2"
+    resource_type: ClassVar[str] = "ec2:instance"
 
     account_id: str = Field(alias="AccountId")
     region: str = Field(alias="Region")

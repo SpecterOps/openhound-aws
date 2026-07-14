@@ -120,6 +120,8 @@ class CloudFormationStackProperties(NodeProperties):
 class CloudFormationStack(BaseAsset):
     model_config = ConfigDict(populate_by_name=True)
     dlt_config: ClassVar[DltConfig] = {"return_validated_models": True}
+    service: ClassVar[str] = "cloudformation"
+    resource_type: ClassVar[str] = "cloudformation:stack"
 
     account_id: str = Field(alias="AccountId")
     region: str = Field(alias="Region")
@@ -211,12 +213,18 @@ class CloudFormationStack(BaseAsset):
 )
 class CloudFormationStackSet(BaseAsset):
     model_config = ConfigDict(extra="allow", populate_by_name=True)
-    dlt_config: DltConfig = {"return_validated_models": True}
+    dlt_config: ClassVar[DltConfig] = {"return_validated_models": True}
+    service: ClassVar[str] = "cloudformation"
+    resource_type: ClassVar[str] = "cloudformation:stackset"
 
     account_id: str = Field(alias="AccountId")
     region: str = Field(alias="Region")
     stack_set: CloudFormationStackSetData = Field(alias="StackSet")
     properties: CloudFormationStackSetProperties | None = None
+
+    @property
+    def arn(self) -> str:
+        return self.stack_set.stack_set_arn
 
     @property
     def as_node(self) -> AWSNode:

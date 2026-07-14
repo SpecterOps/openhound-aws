@@ -4,6 +4,7 @@ from .cloudformation import (
     cloudformation_stack_sets,
     cloudformation_stacks,
 )
+from .common import resource_identity
 from .ec2 import ec2_instances
 from .eks import (
     eks,
@@ -78,6 +79,7 @@ __all__ = [
     "policies",
     "policy_attachments",
     "regions",
+    "resource_identity",
     "resource_control_policies",
     # "resources",
     "roles",

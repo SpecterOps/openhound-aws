@@ -1,7 +1,9 @@
 from collections.abc import Iterator
 from dataclasses import dataclass
 from datetime import datetime
+from typing import ClassVar
 
+from dlt.common.libs.pydantic import DltConfig
 from openhound.core.asset import BaseAsset, EdgeDef, NodeDef
 from pydantic import ConfigDict, Field
 
@@ -56,6 +58,9 @@ class OIDCProviderProperties(NodeProperties):
 )
 class OIDCProvider(BaseAsset):
     model_config = ConfigDict(populate_by_name=True)
+    dlt_config: ClassVar[DltConfig] = {"return_validated_models": True}
+    service: ClassVar[str] = "iam"
+    resource_type: ClassVar[str] = "iam:oidc-provider"
 
     arn: str = Field(alias="Arn")
     account_id: str | None = Field(alias="AccountId", default=None)

@@ -34,18 +34,20 @@ def eks(account: Account, auth: AWSAuth):
 @app.transformer(
     name="eks_cluster_access_entries", columns=EKSAccessEntry, parallelized=True
 )
-def eks_cluster_access_entries(cluster: dict, auth: AWSAuth):
+def eks_cluster_access_entries(cluster: EKSCluster, auth: AWSAuth):
     """DLT transformer, fetches EKS access entries for a cluster.
 
     Args:
-        cluster (dict): EKS cluster record from the eks resource.
+        cluster (EKSCluster): EKS cluster record from the eks resource.
     Yields:
         (EKSAccessEntry): Access entries and associated policies.
     """
+    cluster_data = cluster.model_dump(by_alias=True)
+
     # CONFIG_MAP based authentication is not supported yet.
-    if cluster["accessConfig"]["authenticationMode"] == "CONFIG_MAP":
+    if cluster_data["accessConfig"]["authenticationMode"] == "CONFIG_MAP":
         return
-    ctx = auth[cluster["accountId"]]
+    ctx = auth[cluster.account_id]
 
     @dlt.defer
     def _describe_access_entry(cluster_data, principal):
@@ -65,22 +67,23 @@ def eks_cluster_access_entries(cluster: dict, auth: AWSAuth):
             "policies": associated["associatedAccessPolicies"],
         }
 
-    eks_client = ctx.session.client("eks", region_name=cluster["region"])
-    access_entries = eks_client.list_access_entries(clusterName=cluster["name"])
+    eks_client = ctx.session.client("eks", region_name=cluster.region)
+    access_entries = eks_client.list_access_entries(clusterName=cluster.name)
     for principal in access_entries["accessEntries"]:
-        yield _describe_access_entry(cluster, principal)
+        yield _describe_access_entry(cluster_data, principal)
 
 
 @app.transformer(name="eks_node_groups", columns=EKSNodeGroup, parallelized=True)
-def eks_node_groups(cluster: dict, auth: AWSAuth):
+def eks_node_groups(cluster: EKSCluster, auth: AWSAuth):
     """DLT transformer, fetches EKS managed node groups for a cluster.
 
     Args:
-        cluster (dict): EKS cluster record from the eks resource.
+        cluster (EKSCluster): EKS cluster record from the eks resource.
     Yields:
         (EKSNodeGroup): Node group records enriched with account, region, and cluster ARN.
     """
-    ctx = auth[cluster["accountId"]]
+    cluster_data = cluster.model_dump(by_alias=True)
+    ctx = auth[cluster.account_id]
 
     @dlt.defer
     def _describe_node_group(cluster_data, node_group_name):
@@ -95,25 +98,26 @@ def eks_node_groups(cluster: dict, auth: AWSAuth):
         node_group["clusterArn"] = cluster_data.get("arn")
         return node_group
 
-    eks_client = ctx.session.client("eks", region_name=cluster["region"])
+    eks_client = ctx.session.client("eks", region_name=cluster.region)
     paginator = eks_client.get_paginator("list_nodegroups")
-    for page in paginator.paginate(clusterName=cluster["name"]):
+    for page in paginator.paginate(clusterName=cluster.name):
         for node_group_name in page.get("nodegroups", []):
-            yield _describe_node_group(cluster, node_group_name)
+            yield _describe_node_group(cluster_data, node_group_name)
 
 
 @app.transformer(
     name="eks_pod_identity_associations", columns=EKSPodIdentity, parallelized=True
 )
-def eks_pod_identity_associations(cluster: dict, auth: AWSAuth):
+def eks_pod_identity_associations(cluster: EKSCluster, auth: AWSAuth):
     """DLT transformer, fetches EKS pod identity associations for a cluster.
 
     Args:
-        cluster (dict): EKS cluster record from the eks resource.
+        cluster (EKSCluster): EKS cluster record from the eks resource.
     Yields:
         (EKSPodIdentity): Pod identity association records.
     """
-    ctx = auth[cluster["accountId"]]
+    cluster_data = cluster.model_dump(by_alias=True)
+    ctx = auth[cluster.account_id]
 
     @dlt.defer
     def _describe_pod_assoc(cluster_data, assoc):
@@ -126,9 +130,9 @@ def eks_pod_identity_associations(cluster: dict, auth: AWSAuth):
         association["clusterName"] = cluster_data["name"]
         return association
 
-    eks_client = ctx.session.client("eks", region_name=cluster["region"])
+    eks_client = ctx.session.client("eks", region_name=cluster.region)
     pod_associations = eks_client.list_pod_identity_associations(
-        clusterName=cluster["name"]
+        clusterName=cluster.name
     )
     for assoc in pod_associations["associations"]:
-        yield _describe_pod_assoc(cluster, assoc)
+        yield _describe_pod_assoc(cluster_data, assoc)

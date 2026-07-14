@@ -42,6 +42,7 @@ def preproc(ctx: PreProcContext):
         "lambda_functions": "lambda_functions",
         "kms_keys": "kms_keys",
         "cloudformation_stacks": "cloudformation_stacks",
+        "resources_with_identities": "resources_with_identities",
         "inline_policies": "inline_policies",
         "policy_attachments": "policy_attachments",
         "permission_boundaries": "permission_boundaries",

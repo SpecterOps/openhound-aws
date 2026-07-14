@@ -86,6 +86,8 @@ class KMSKeyProperties(NodeProperties):
 class KMSKey(BaseAsset):
     model_config = ConfigDict(populate_by_name=True)
     dlt_config: ClassVar[DltConfig] = {"return_validated_models": True}
+    service: ClassVar[str] = "kms"
+    resource_type: ClassVar[str] = "kms:key"
 
     account_id: str = Field(alias="AccountId")
     region: str = Field(alias="Region")

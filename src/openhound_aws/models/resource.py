@@ -1,5 +1,10 @@
 from collections.abc import Iterator
-from pydantic import BaseModel, ConfigDict, computed_field, Field
+from dataclasses import dataclass
+from datetime import datetime
+
+from openhound.core.asset import BaseAsset, EdgeDef, NodeDef
+from pydantic import BaseModel, ConfigDict, Field, computed_field
+
 from openhound_aws.graph import (
     AWSNode,
     Edge,
@@ -7,12 +12,17 @@ from openhound_aws.graph import (
     account_contains,
     account_node_id,
 )
-from openhound.core.asset import BaseAsset, EdgeDef, NodeDef
 from openhound_aws.kinds import edges as ek
 from openhound_aws.kinds import nodes as nk
 from openhound_aws.main import app
-from dataclasses import dataclass
-from datetime import datetime
+
+
+class AWSResource(BaseModel):
+    arn: str
+    owning_account_id: str
+    resource_type: str
+    service: str
+    region: str | None = "global"
 
 
 @dataclass
