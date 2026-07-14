@@ -44,6 +44,7 @@ class RoleProperties(NodeProperties):
         last_used_date: Timestamp when the role was last used.
         last_used_region: AWS region in which the role was last used.
         tags: IAM tags formatted as `key=value` strings.
+        permissions_boundary_arn: ARN of the permissions boundary applied to the role.
     """
 
     role_id: str
@@ -54,6 +55,7 @@ class RoleProperties(NodeProperties):
     last_used_date: str | None = None
     last_used_region: str | None = None
     tags: list[str] | None = None
+    permissions_boundary_arn: str | None = None
 
 
 @app.asset(
@@ -194,6 +196,7 @@ class Role(BaseAsset):
                 self.role_last_used.region if self.role_last_used else None
             ),
             tags=self.tags_flat,
+            permissions_boundary_arn=self._lookup.permission_boundary(self.arn),
             environmentid=account_node_id(self.account_id),
             created_at=self.create_date.isoformat(),
         )
