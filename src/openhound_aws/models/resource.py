@@ -82,11 +82,10 @@ class Resource(BaseAsset):
         node_properties = ResourceNodeProperties(
             name=self.name,
             displayname=self.name,
-            aws_account_id=self.owning_account_id,
-            aws_region=self.region,
+            account_id=self.owning_account_id,
+            region=self.region,
             arn=self.arn,
             environmentid=account_node_id(self.owning_account_id),
-            created_at=None,
         )
 
         node = AWSNode(kinds=[nk.RESOURCE], properties=node_properties)
