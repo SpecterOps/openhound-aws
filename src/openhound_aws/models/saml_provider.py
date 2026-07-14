@@ -92,7 +92,6 @@ class SAMLProvider(BaseAsset):
             arn=self.arn,
             create_date=self.create_date.isoformat() if self.create_date else None,
             valid_until=(self.valid_until.isoformat() if self.valid_until else None),
-            collected=True,
             tags=self.tags_flat,
             environmentid=account_node_id(self.account_id),
         )

@@ -103,7 +103,6 @@ class OIDCProvider(BaseAsset):
             url=provider_url,
             client_id_list=self.client_id_list,
             thumbprint_list=self.thumbprint_list,
-            collected=True,
             tags=self.tags_flat,
             environmentid=account_node_id(self.account_id),
         )
