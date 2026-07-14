@@ -1,0 +1,122 @@
+-- This file mirrors the ordered transformations in notebooks/lookup.py.
+
+CREATE OR REPLACE TEMP MACRO unnest_policy_statements(source_table) AS TABLE (
+            SELECT
+                policies.* EXCLUDE (policy_document),
+                statement.key::VARCHAR AS statement_index,
+                statement.value AS statement_json,
+                statement.value ->> '$.Effect' AS effect,
+                json_type(statement.value, '$.Action') IS NOT NULL AS has_action,
+                json_type(statement.value, '$.NotAction') IS NOT NULL AS has_not_action,
+                json_type(statement.value, '$.Resource') IS NOT NULL AS has_resource,
+                json_type(statement.value, '$.NotResource') IS NOT NULL AS has_not_resource,
+                CASE
+                    WHEN coalesce(json_type(statement.value, '$.Principal'), 'NULL') != 'NULL'
+                        THEN json_extract(statement.value, '$.Principal')
+                END AS principal_json,
+                CASE
+                    WHEN coalesce(json_type(statement.value, '$.Condition'), 'NULL') != 'NULL'
+                        THEN json_extract(statement.value, '$.Condition')
+                END AS condition
+            FROM query_table(source_table) policies,
+                 json_each(
+                     CASE json_type(policies.policy_document, '$.Statement')
+                         WHEN 'ARRAY' THEN json_extract(policies.policy_document, '$.Statement')
+                         WHEN 'OBJECT' THEN json_array(json_extract(policies.policy_document, '$.Statement'))
+                         ELSE '[]'::JSON
+                     END
+                 ) statement
+            WHERE policies.policy_document IS NOT NULL
+        );
+
+CREATE OR REPLACE TEMP MACRO policy_statement_patterns(
+            source_table, selector_name
+        ) AS TABLE (
+            SELECT
+                statements.statement_id,
+                statements.policy_eval_type,
+                statements.effect,
+                statements.has_action,
+                statements.has_not_action,
+                statements.has_resource,
+                statements.has_not_resource,
+                statements.condition,
+                json_extract_string(item.value, '$') AS pattern
+            FROM query_table(source_table) statements,
+                 json_each(
+                     CASE
+                         WHEN json_type(statements.statement_json, '$.' || selector_name) = 'ARRAY'
+                             THEN json_extract(statements.statement_json, '$.' || selector_name)
+                         WHEN json_type(statements.statement_json, '$.' || selector_name) IS NOT NULL
+                             THEN json_array(json_extract(statements.statement_json, '$.' || selector_name))
+                         ELSE '[]'::JSON
+                     END
+                 ) item
+        );
+
+CREATE OR REPLACE TEMP MACRO match_policy_statements(
+            source_table,
+            action_patterns_table,
+            not_action_patterns_table,
+            resource_patterns_table,
+            not_resource_patterns_table
+        ) AS TABLE (
+            SELECT pairs.*
+            FROM query_table(source_table) pairs
+            WHERE (
+                (pairs.has_action AND EXISTS (
+                    SELECT 1 FROM query_table(action_patterns_table) patterns
+                    WHERE patterns.statement_id = pairs.constraint_statement_id
+                      AND (patterns.action_pattern = '*'
+                           OR pairs.candidate_action GLOB patterns.action_pattern)
+                ))
+                OR
+                (pairs.has_not_action AND NOT EXISTS (
+                    SELECT 1 FROM query_table(not_action_patterns_table) patterns
+                    WHERE patterns.statement_id = pairs.constraint_statement_id
+                      AND (patterns.not_action_pattern = '*'
+                           OR pairs.candidate_action GLOB patterns.not_action_pattern)
+                ))
+            )
+            AND (
+                (pairs.has_resource AND EXISTS (
+                    SELECT 1 FROM query_table(resource_patterns_table) patterns
+                    WHERE patterns.statement_id = pairs.constraint_statement_id
+                      AND (patterns.resource_pattern = '*'
+                           OR pairs.candidate_resource_arn GLOB patterns.resource_pattern)
+                ))
+                OR
+                (pairs.has_not_resource AND NOT EXISTS (
+                    SELECT 1 FROM query_table(not_resource_patterns_table) patterns
+                    WHERE patterns.statement_id = pairs.constraint_statement_id
+                      AND (patterns.not_resource_pattern = '*'
+                           OR pairs.candidate_resource_arn GLOB patterns.not_resource_pattern)
+                ))
+            )
+        );
+
+CREATE OR REPLACE TEMP MACRO extract_condition_atoms(source_table) AS TABLE (
+            WITH condition_operators AS (
+                SELECT
+                    statements.policy_eval_type,
+                    statements.statement_id,
+                    statements.principal_arn,
+                    operator.key AS operator,
+                    operator.value AS condition_entries
+                FROM query_table(source_table) statements,
+                     json_each(statements.condition) operator
+                WHERE statements.condition IS NOT NULL
+            )
+            SELECT
+                policy_eval_type,
+                statement_id,
+                principal_arn,
+                operator,
+                condition_entry.key AS context_key,
+                CASE json_type(condition_entry.value)
+                    WHEN 'ARRAY' THEN condition_entry.value
+                    ELSE json_array(condition_entry.value)
+                END AS policy_values
+            FROM condition_operators,
+                 json_each(condition_entries) condition_entry
+        );
