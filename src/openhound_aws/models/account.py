@@ -6,14 +6,32 @@ from dlt.common.libs.pydantic import DltConfig
 from openhound.core.asset import BaseAsset, NodeDef
 from pydantic import ConfigDict, Field
 
-from openhound_aws.graph import AWSNode, Edge, NodeProperties, account_node_id
+from openhound_aws.graph import (
+    AWSNode,
+    Edge,
+    NodeProperties,
+    account_arn,
+    account_node_id,
+)
 from openhound_aws.kinds import nodes as nk
 from openhound_aws.main import app
 
 
 @dataclass
 class AccountProperties(NodeProperties):
+    """Properties for an AWS account node.
+
+    Attributes:
+        account_id: Native AWS account identifier.
+        org_id: AWS Organizations organization ID containing the account.
+        org_path: PrincipalOrgPaths-style hierarchy for the account.
+        management_account_id: Management account ID for the organization.
+    """
+
     account_id: str
+    org_id: str | None = None
+    org_path: str | None = None
+    management_account_id: str | None = None
 
 
 @app.asset(
@@ -35,15 +53,21 @@ class Account(BaseAsset):
 
     @property
     def as_node(self) -> AWSNode:
+        org_id, org_path, management_account_id = self._lookup.account_organization(
+            self.account_id
+        )
         properties = AccountProperties(
             name=self.account_id,
             displayname=self.account_id,
             aws_account_id=self.account_id,
             aws_region="global",
-            arn=None,
+            arn=account_arn(self.account_id),
             environmentid=account_node_id(self.account_id),
             created_at=None,
             account_id=self.account_id,
+            org_id=org_id,
+            org_path=org_path,
+            management_account_id=management_account_id,
         )
         return AWSNode(kinds=[nk.ACCOUNT], properties=properties)
 
