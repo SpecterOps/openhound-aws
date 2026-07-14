@@ -186,10 +186,7 @@ class Policy(BaseAsset):
                 if rec["resource_type"] != "iam:role":
                     continue
 
-                end_path = ConditionalEdgePath(
-                    kind=nk.ROLE,
-                    property_matchers=[PropertyMatch(key="arn", value=rec["arn"])],
-                )
+                end_path = EdgePath(value=rec["arn"], match_by="id")
                 yield Edge(kind=ek.ALLOWS_ASSUME, start=start_path, end=end_path)
 
     @property

@@ -1230,14 +1230,16 @@ def organization_policies(ctx: SourceContext):
     @dlt.defer
     def _get_policy_content(inner_policy: dict, policy_id: str):
         policy_content = organizations_client.describe_policy(PolicyId=policy_id)
-        inner_policy["Content"] = policy_content.get("Content")
+        policy_top = policy_content.get("Policy", {})
+        if policy_top is not {}:
+            inner_policy["Content"] = policy_top.get("Content", {})
         yield _get_policy_targets(inner_policy, policy_id)
 
     try:
         policy_paginator = organizations_client.get_paginator("list_policies")
 
         for policy_page in policy_paginator.paginate(Filter="SERVICE_CONTROL_POLICY"):
-            for policy in policy_page:
+            for policy in policy_page.get("Policies", []):
                 yield _get_policy_content(policy, policy.get("Id"))
     except (
         organizations_client.exceptions.AWSOrganizationsNotInUseException,
