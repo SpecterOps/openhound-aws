@@ -82,9 +82,8 @@ def cloudformation_stack_sets(region: AWSRegion, auth: AWSAuth):
         endpoint_url=ctx.endpoint_url,
     )
     paginator = cloudformation.get_paginator("list_stack_sets")
-
     try:
-        for page in paginator.paginate():
+        for page in paginator.paginate(Status="ACTIVE"):
             for summary in page.get("Summaries", []):
                 stack_set_name = summary.get("StackSetName")
                 if not stack_set_name:
