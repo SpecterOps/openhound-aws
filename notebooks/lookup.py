@@ -71,6 +71,15 @@ def _(mo):
     return
 
 
+@app.cell(hide_code=True)
+def _(mo):
+    mo.md(r"""
+    ### Macros
+    Re-usable functions for DuckDB
+    """)
+    return
+
+
 @app.cell
 def _(mo):
     _df = mo.sql(
@@ -116,7 +125,7 @@ def _(mo):
     _df = mo.sql(
         f"""
         CREATE OR REPLACE TEMP MACRO policy_statement_patterns (source_table, selector_name) AS TABLE (
-            -- Register a macro which pwhich parses/unnests actions, notActions, resources and notResources based on the statement table source
+            -- Register a macro which which parses/unnests actions, notActions, resources and notResources based on the statement table source
 
             SELECT
                 statements.statement_id,
@@ -156,7 +165,7 @@ def _(mo):
             resource_patterns_table,
             not_resource_patterns_table
         ) AS TABLE (
-            -- Register a macro which checks if the source principal has any matching constrains for actions, notActions, resources and notResources
+            -- Register a macro which checks if the source principal has any matching constraints for actions, notActions, resources and notResources
             SELECT
                 pairs.*
             FROM
@@ -236,125 +245,394 @@ def _(mo):
 def _(mo):
     _df = mo.sql(
         f"""
-        CREATE OR REPLACE TEMP MACRO resolve_static_condition (
-            condition_json,
-            principal_arn,
-            principal_account_id,
-            resource_account_id,
-            principal_org_id,
-            resource_org_id
-        ) AS (
-            CASE
-                WHEN condition_json IS NULL THEN TRUE
-                ELSE (
-                    WITH
-                        condition_atoms AS (
-                            SELECT
-                                operator.key AS operator_name,
-                                condition_key.value AS policy_values,
-                                CASE lower(condition_key.key)
-                                    WHEN 'aws:principalarn' THEN principal_arn
-                                    WHEN 'aws:principalaccount' THEN principal_account_id
-                                    WHEN 'aws:resourceaccount' THEN resource_account_id
-                                    WHEN 'aws:principalorgid' THEN principal_org_id
-                                    WHEN 'aws:resourceorgid' THEN resource_org_id
-                                END AS actual_value,
-                                lower(condition_key.key) IN (
-                                    'aws:principalarn',
-                                    'aws:principalaccount',
-                                    'aws:resourceaccount',
-                                    'aws:principalorgid',
-                                    'aws:resourceorgid'
-                                ) AS supported_key
-                            FROM
-                                json_each(condition_json) operator,
-                                json_each(operator.value) condition_key
-                        ),
-                        atom_resolutions AS (
-                            SELECT
-                                CASE
-                                    WHEN NOT supported_key OR actual_value IS NULL THEN NULL
-                                    WHEN operator_name NOT IN (
-                                        'StringEquals',
-                                        'StringNotEquals',
-                                        'StringEqualsIgnoreCase',
-                                        'StringNotEqualsIgnoreCase',
-                                        'StringLike',
-                                        'StringNotLike',
-                                        'ArnEquals',
-                                        'ArnNotEquals',
-                                        'ArnLike',
-                                        'ArnNotLike'
-                                    ) THEN NULL
-                                    WHEN EXISTS (
-                                        SELECT 1
-                                        FROM json_each(
-                                            CASE json_type(policy_values)
-                                                WHEN 'ARRAY' THEN policy_values
-                                                ELSE json_array(policy_values)
-                                            END
-                                        ) expected
-                                        WHERE strpos(json_extract_string(expected.value, '$'), '$' || chr(123)) > 0
-                                    ) THEN NULL
-                                    WHEN EXISTS (
-                                        SELECT 1
-                                        FROM json_each(
-                                            CASE json_type(policy_values)
-                                                WHEN 'ARRAY' THEN policy_values
-                                                ELSE json_array(policy_values)
-                                            END
-                                        ) expected
-                                        WHERE
-                                            CASE
-                                                WHEN operator_name IN (
-                                                    'StringEquals',
-                                                    'StringNotEquals',
-                                                    'ArnEquals',
-                                                    'ArnNotEquals'
-                                                ) THEN actual_value = json_extract_string(expected.value, '$')
-                                                WHEN operator_name IN (
-                                                    'StringEqualsIgnoreCase',
-                                                    'StringNotEqualsIgnoreCase'
-                                                ) THEN lower(actual_value) = lower(json_extract_string(expected.value, '$'))
-                                                WHEN operator_name IN (
-                                                    'StringLike',
-                                                    'StringNotLike',
-                                                    'ArnLike',
-                                                    'ArnNotLike'
-                                                ) THEN actual_value GLOB json_extract_string(expected.value, '$')
-                                            END
-                                    ) THEN operator_name NOT IN (
-                                        'StringNotEquals',
-                                        'StringNotEqualsIgnoreCase',
-                                        'StringNotLike',
-                                        'ArnNotEquals',
-                                        'ArnNotLike'
-                                    )
-                                    ELSE operator_name IN (
-                                        'StringNotEquals',
-                                        'StringNotEqualsIgnoreCase',
-                                        'StringNotLike',
-                                        'ArnNotEquals',
-                                        'ArnNotLike'
-                                    )
-                                END AS atom_resolution
-                            FROM
-                                condition_atoms
-                        )
+        CREATE OR REPLACE TEMP MACRO extract_condition_atoms (source_table) AS TABLE (
+            -- Register a macro to unnest/parse conditions and create 1 row per condition, operator and entry
+            WITH
+                condition_operators AS (
                     SELECT
-                        CASE
-                            WHEN count(*) = 0 THEN NULL
-                            WHEN count_if(atom_resolution = FALSE) > 0 THEN FALSE
-                            WHEN count_if(atom_resolution IS NULL) > 0 THEN NULL
-                            ELSE TRUE
-                        END
+                        statements.policy_eval_type,
+                        statements.statement_id,
+            			statements.principal_arn,
+                        operator.key AS operator,
+                        operator.value AS condition_entries
                     FROM
-                        atom_resolutions
+                        query_table (source_table) statements,
+                        json_each (statements.condition) operator
+                    WHERE
+                        statements.condition IS NOT NULL
                 )
-            END
+            SELECT
+                policy_eval_type,
+                statement_id,
+            	principal_arn,
+                operator,
+                condition_entry.key AS context_key,
+                CASE json_type(condition_entry.value)
+                    WHEN 'ARRAY' THEN condition_entry.value
+                    ELSE json_array(condition_entry.value)
+                END AS policy_values
+            FROM
+                condition_operators,
+                json_each (condition_entries) condition_entry
         )
         """
     )
+    return
+
+
+@app.cell
+def _(mo):
+    _df = mo.sql(
+        f"""
+        CREATE OR REPLACE TEMP MACRO resolve_condition_key (condition_key, condition_context) AS (
+            (
+                WITH
+                    resolved AS (
+                        SELECT
+                            CASE lower(condition_key)
+                                WHEN 'aws:principalarn' THEN struct_extract(condition_context, 'principal_arn')
+                                WHEN 'aws:principalaccount' THEN struct_extract(condition_context, 'principal_account_id')
+                                WHEN 'aws:principalorgid' THEN struct_extract(condition_context, 'principal_org_id')
+                                WHEN 'aws:principalorgpaths' THEN struct_extract(condition_context, 'principal_org_paths')
+                                WHEN 'aws:principaltype' THEN struct_extract(condition_context, 'principal_type')
+                                WHEN 'aws:username' THEN struct_extract(condition_context, 'username')
+                                WHEN 'aws:userid' THEN struct_extract(condition_context, 'userid')
+                                WHEN 'aws:resourceaccount' THEN struct_extract(condition_context, 'resource_account_id')
+                                WHEN 'aws:resourceorgid' THEN struct_extract(condition_context, 'resource_org_id')
+                                WHEN 'aws:resourceorgpaths' THEN struct_extract(condition_context, 'resource_org_paths')
+                            END::VARCHAR AS resolved_value,
+                            CASE lower(condition_key)
+                                WHEN 'aws:principalarn' THEN CASE
+                                    WHEN struct_extract(condition_context, 'principal_arn') IS NOT NULL THEN 'present'
+                                    ELSE 'unknown'
+                                END
+                                WHEN 'aws:principalaccount' THEN CASE
+                                    WHEN struct_extract(condition_context, 'principal_account_id') IS NOT NULL THEN 'present'
+                                    ELSE 'unknown'
+                                END
+                                WHEN 'aws:principalorgid' THEN CASE
+                                    WHEN struct_extract(condition_context, 'principal_org_id') IS NOT NULL THEN 'present'
+                                    WHEN struct_extract(condition_context, 'principal_org_known') THEN 'absent'
+                                    ELSE 'unknown'
+                                END
+                                WHEN 'aws:principalorgpaths' THEN CASE
+                                    WHEN struct_extract(condition_context, 'principal_org_paths') IS NOT NULL THEN 'present'
+                                    WHEN struct_extract(condition_context, 'principal_org_known') THEN 'absent'
+                                    ELSE 'unknown'
+                                END
+                                WHEN 'aws:principaltype' THEN CASE
+                                    WHEN struct_extract(condition_context, 'principal_type') IS NOT NULL THEN 'present'
+                                    ELSE 'unknown'
+                                END
+                                WHEN 'aws:username' THEN CASE
+                                    WHEN struct_extract(condition_context, 'username') IS NOT NULL THEN 'present'
+                                    WHEN struct_extract(condition_context, 'principal_known') THEN 'absent'
+                                    ELSE 'unknown'
+                                END
+                                WHEN 'aws:userid' THEN CASE
+                                    WHEN struct_extract(condition_context, 'userid') IS NOT NULL THEN 'present'
+                                    ELSE 'unknown'
+                                END
+                                WHEN 'aws:resourceaccount' THEN CASE
+                                    WHEN struct_extract(condition_context, 'resource_account_id') IS NOT NULL THEN 'present'
+                                    WHEN struct_extract(condition_context, 'resource_account_known') THEN 'absent'
+                                    ELSE 'unknown'
+                                END
+                                WHEN 'aws:resourceorgid' THEN CASE
+                                    WHEN struct_extract(condition_context, 'resource_org_id') IS NOT NULL THEN 'present'
+                                    WHEN struct_extract(condition_context, 'resource_org_known') THEN 'absent'
+                                    ELSE 'unknown'
+                                END
+                                WHEN 'aws:resourceorgpaths' THEN CASE
+                                    WHEN struct_extract(condition_context, 'resource_org_paths') IS NOT NULL THEN 'present'
+                                    WHEN struct_extract(condition_context, 'resource_org_known') THEN 'absent'
+                                    ELSE 'unknown'
+                                END
+                                ELSE 'unknown'
+                            END AS state
+                    )
+                SELECT
+                    struct_pack(
+                        state := state,
+                        resolved_values := (
+                            CASE
+                                WHEN state = 'present' THEN [resolved_value]::VARCHAR[]
+                                ELSE []::VARCHAR[]
+                            END
+                        )
+                    )
+                FROM
+                    resolved
+            )
+        )
+        """
+    )
+    return
+
+
+@app.cell
+def _(mo):
+    _df = mo.sql(
+        f"""
+        CREATE OR REPLACE TEMP MACRO evaluate_condition_operator (
+            base_operator,
+            set_operator,
+            if_exists,
+            key_resolution,
+            policy_values
+        ) AS (
+            CASE
+                WHEN struct_extract(key_resolution, 'state') = 'unknown' THEN NULL::BOOLEAN
+                -- Policy-variable substitution is not implemented yet.
+                WHEN EXISTS (
+                    SELECT
+                        1
+                    FROM
+                        unnest(policy_values::VARCHAR[])
+                    values
+                        (expected)
+                    WHERE
+                        contains(expected, '$' || chr(123))
+                ) THEN NULL::BOOLEAN
+                WHEN base_operator = 'Null' THEN (
+                    SELECT
+                        coalesce(
+                            bool_or(
+                                lower(expected) = CASE
+                                    WHEN struct_extract(key_resolution, 'state') = 'absent' THEN 'true'
+                                    ELSE 'false'
+                                END
+                            ),
+                            FALSE
+                        )
+                    FROM
+                        unnest(policy_values::VARCHAR[])
+                    values
+                        (expected)
+                )
+                WHEN struct_extract(key_resolution, 'state') = 'absent' THEN CASE
+                    WHEN if_exists
+                    OR set_operator = 'ForAllValues' THEN TRUE
+                    WHEN base_operator IN (
+                        'StringNotEquals',
+                        'StringNotEqualsIgnoreCase',
+                        'StringNotLike',
+                        'ArnNotEquals',
+                        'ArnNotLike'
+                    ) THEN TRUE
+                    ELSE FALSE
+                END
+                WHEN base_operator NOT IN (
+                    'StringEquals',
+                    'StringNotEquals',
+                    'StringEqualsIgnoreCase',
+                    'StringNotEqualsIgnoreCase',
+                    'StringLike',
+                    'StringNotLike',
+                    'ArnEquals',
+                    'ArnNotEquals',
+                    'ArnLike',
+                    'ArnNotLike',
+                    'Bool'
+                ) THEN NULL::BOOLEAN
+                ELSE (
+                    WITH
+                        operator_settings AS (
+                            SELECT
+                                base_operator IN (
+                                    'StringNotEquals',
+                                    'StringNotEqualsIgnoreCase',
+                                    'StringNotLike',
+                                    'ArnNotEquals',
+                                    'ArnNotLike'
+                                ) AS negated
+                        ),
+                        value_results AS (
+                            SELECT
+                                actual,
+                                coalesce(
+                                    bool_or(
+                                        CASE
+                                            WHEN base_operator IN (
+                                                'StringEquals',
+                                                'StringNotEquals',
+                                                'ArnEquals',
+                                                'ArnNotEquals'
+                                            ) THEN actual = expected
+                                            WHEN base_operator IN (
+                                                'StringEqualsIgnoreCase',
+                                                'StringNotEqualsIgnoreCase',
+                                                'Bool'
+                                            ) THEN lower(actual) = lower(expected)
+                                            WHEN base_operator IN (
+                                                'StringLike',
+                                                'StringNotLike',
+                                                'ArnLike',
+                                                'ArnNotLike'
+                                            ) THEN actual GLOB expected
+                                            ELSE FALSE
+                                        END
+                                    ),
+                                    FALSE
+                                ) AS base_matches
+                            FROM
+                                unnest(struct_extract(key_resolution, 'resolved_values')) context (actual)
+                                LEFT JOIN unnest(policy_values::VARCHAR[]) policy (expected) ON TRUE
+                            GROUP BY
+                                actual
+                        )
+                    SELECT
+                        CASE
+                            WHEN set_operator = 'ForAllValues' THEN bool_and(
+                                CASE
+                                    WHEN negated THEN NOT base_matches
+                                    ELSE base_matches
+                                END
+                            )
+                            ELSE bool_or(
+                                CASE
+                                    WHEN negated THEN NOT base_matches
+                                    ELSE base_matches
+                                END
+                            )
+                        END
+                    FROM
+                        value_results
+                        CROSS JOIN operator_settings
+                )
+            END
+        );
+        """
+    )
+    return
+
+
+@app.cell
+def _(
+    account_organization_context,
+    mo,
+    policy_condition_atoms,
+    principal_condition_context,
+):
+    _df = mo.sql(
+        f"""
+        CREATE OR REPLACE TEMP MACRO evaluate_policy_statement_conditions (source_table) AS TABLE (
+            WITH
+                statements AS (
+                    SELECT
+                        *
+                    FROM
+                        query_table (source_table)
+                ),
+                matched_atoms AS (
+                    SELECT
+                        statements.principal_arn,
+                        statements.principal_account_id,
+                        statements.action,
+                        statements.resource_arn,
+                        statements.resource_account_id,
+                        statements.evaluation_type,
+                        statements.statement_id,
+                        atoms.set_operator,
+                        atoms.base_operator,
+                        atoms.if_exists,
+                        atoms.context_key,
+                        atoms.policy_values,
+                        struct_pack(
+                            principal_arn := statements.principal_arn,
+                            principal_account_id := statements.principal_account_id,
+                            principal_org_id := principal_organization.org_id,
+                            principal_org_paths := principal_organization.org_path,
+                            principal_type := principal_context.principal_type,
+                            username := principal_context.username,
+                            userid := principal_context.userid,
+                            resource_account_id := statements.resource_account_id,
+                            resource_org_id := resource_organization.org_id,
+                            resource_org_paths := resource_organization.org_path,
+                            principal_known := (principal_context.principal_arn IS NOT NULL),
+                            principal_org_known := (principal_organization.account_id IS NOT NULL),
+                            resource_account_known := (statements.resource_account_id IS NOT NULL),
+                            resource_org_known := (resource_organization.account_id IS NOT NULL)
+                        ) AS condition_context
+                    FROM
+                        statements
+                        JOIN policy_condition_atoms atoms ON atoms.policy_eval_type = statements.evaluation_type
+                        AND atoms.statement_id = statements.statement_id
+                        LEFT JOIN principal_condition_context principal_context ON principal_context.principal_arn = statements.principal_arn
+                        LEFT JOIN account_organization_context principal_organization ON principal_organization.account_id = statements.principal_account_id
+                        LEFT JOIN account_organization_context resource_organization ON resource_organization.account_id = statements.resource_account_id
+                    WHERE
+                        statements.condition IS NOT NULL
+                ),
+                atom_results AS (
+                    SELECT
+                        principal_arn,
+                        action,
+                        resource_arn,
+                        evaluation_type,
+                        statement_id,
+                        evaluate_condition_operator (
+                            base_operator,
+                            set_operator,
+                            if_exists,
+                            resolve_condition_key (context_key, condition_context),
+                            policy_values
+                        ) AS atom_result
+                    FROM
+                        matched_atoms
+                ),
+                conditioned_statements AS (
+                    SELECT
+                        principal_arn,
+                        action,
+                        resource_arn,
+                        evaluation_type,
+                        statement_id,
+                        CASE
+                            WHEN count(*) FILTER(
+                                WHERE
+                                    atom_result IS FALSE
+                            ) > 0 THEN FALSE
+                            WHEN count(*) FILTER(
+                                WHERE
+                                    atom_result IS NULL
+                            ) > 0 THEN NULL::BOOLEAN
+                            ELSE TRUE
+                        END AS condition_result
+                    FROM
+                        atom_results
+                    GROUP BY
+                        principal_arn,
+                        action,
+                        resource_arn,
+                        evaluation_type,
+                        statement_id
+                )
+            SELECT
+                statements.*,
+                CASE
+                    WHEN statements.condition IS NULL THEN TRUE
+                    ELSE conditioned.condition_result
+                END AS condition_result
+            FROM
+                statements
+                LEFT JOIN conditioned_statements conditioned ON conditioned.principal_arn = statements.principal_arn
+                AND conditioned.action = statements.action
+                AND conditioned.resource_arn = statements.resource_arn
+                AND conditioned.evaluation_type = statements.evaluation_type
+                AND conditioned.statement_id = statements.statement_id
+        )
+        """
+    )
+    return
+
+
+@app.cell(hide_code=True)
+def _(mo):
+    mo.md(r"""
+    ### Catalogues
+    Creates helper tables containing all aws actions, services and policy conditions
+    """)
     return
 
 
@@ -493,7 +771,10 @@ def _(mo):
 def _(mo):
     _df = mo.sql(
         f"""
-        select * from aws.resources_with_identities
+        SELECT
+            *
+        FROM
+            aws.resources_with_identities
         """
     )
     return
@@ -502,7 +783,7 @@ def _(mo):
 @app.cell(hide_code=True)
 def _(mo):
     mo.md(r"""
-    ## Organization policy scope
+    ## Normalizing Organization SCP/RCP
     Expand each organization entity to the accounts beneath it, then resolve direct
     SCP and RCP attachments to their effective account scope.
     """)
@@ -642,7 +923,7 @@ def _(mo):
 @app.cell(hide_code=True)
 def _(mo):
     mo.md(r"""
-    ### Unnesting organiation statements and patterns
+    ### Unnesting organization statements and patterns
     Unnest each statement and create temporary tables for each action, notAction, resource and notResource
     """)
     return
@@ -760,7 +1041,7 @@ def _(mo):
 @app.cell(hide_code=True)
 def _(mo):
     mo.md(r"""
-    ### SCP/RCP Action Patterns
+    #### SCP/RCP Action Patterns
     Show how many distinct action patterns are used vs. the total for organizational boundaries (RCP/SCP)
     """)
     return
@@ -833,7 +1114,7 @@ def _(
 @app.cell(hide_code=True)
 def _(mo):
     mo.md(r"""
-    ### SCP/RCP Resource Patterns
+    #### SCP/RCP Resource Patterns
     Show how many distinct resource patterns are used vs. the total for organizational boundaries (RCP/SCP)
     """)
     return
@@ -906,7 +1187,16 @@ def _(
 @app.cell(hide_code=True)
 def _(mo):
     mo.md(r"""
-    ## Permission boundaries
+    ## Normalizing Permission boundaries
+    """)
+    return
+
+
+@app.cell(hide_code=True)
+def _(mo):
+    mo.md(r"""
+    ### Unnesting permission boundaries statements and patterns
+    Unnest each statement and create temporary tables for each action, notAction, resource and notResource
     """)
     return
 
@@ -1039,7 +1329,7 @@ def _(mo):
 @app.cell(hide_code=True)
 def _(mo):
     mo.md(r"""
-    ### Boundary Action Patterns
+    #### Boundary Action Patterns
     Show how many distinct action patterns are used vs. the total for permission boundaries
     """)
     return
@@ -1106,7 +1396,7 @@ def _(boundary_action_pattern_stats, boundary_not_action_pattern_stats, mo):
 @app.cell(hide_code=True)
 def _(mo):
     mo.md(r"""
-    ### Boundary Resource Patterns
+    #### Boundary Resource Patterns
     Show how many distinct resource patterns are used vs. the total for permission boundaries
     """)
     return
@@ -1177,7 +1467,7 @@ def _(
 @app.cell(hide_code=True)
 def _(mo):
     mo.md(r"""
-    ## Principal policy scope
+    ## Normalizing Principal Policies
     All policies/statements related to principals, ie. users and roles. Groups are automatically expanded/inherited.
     """)
     return
@@ -1383,7 +1673,7 @@ def _(mo):
 @app.cell(hide_code=True)
 def _(mo):
     mo.md(r"""
-    ### Principal Action Patterns
+    #### Principal Action Patterns
     Show how many distinct action patterns are used vs. the total
     """)
     return
@@ -1440,7 +1730,7 @@ def _(action_pattern_stats, mo, not_action_pattern_stats):
 @app.cell(hide_code=True)
 def _(mo):
     mo.md(r"""
-    ### Principal Resource Selectors
+    #### Principal Resource Selectors
     Show how many distinct resource patterns are used vs. the total.
     """)
     return
@@ -1775,7 +2065,7 @@ def _(
 def _(mo, statement_permission_triples):
     _df = mo.sql(
         f"""
-        SELECT * FROM statement_permission_triples;
+        SELECT * FROM statement_permission_triples
         """
     )
     return
@@ -1785,97 +2075,18 @@ def _(mo, statement_permission_triples):
 def _(mo, statement_permission_triples):
     _df = mo.sql(
         f"""
-        CREATE OR REPLACE TEMP TABLE condition_evaluated_statement_permission_triples AS
-        WITH
-            account_organizations AS (
-                SELECT DISTINCT
-                    target_account_id AS account_id,
-                    organization_id
-                FROM
-                    aws.organization_entity_accounts
-            ),
-            candidate_context AS (
-                SELECT
-                    triples.*,
-                    principal_org.organization_id AS principal_org_id,
-                    resource_org.organization_id AS resource_org_id
-                FROM
-                    statement_permission_triples triples
-                    LEFT JOIN account_organizations principal_org ON principal_org.account_id = triples.principal_account_id
-                    LEFT JOIN account_organizations resource_org ON resource_org.account_id = triples.resource_account_id
-            ),
-            resolved AS (
-                SELECT
-                    *,
-                    resolve_static_condition(
-                        condition,
-                        principal_arn,
-                        principal_account_id,
-                        resource_account_id,
-                        principal_org_id,
-                        resource_org_id
-                    ) AS condition_resolution
-                FROM
-                    candidate_context
-            )
-        SELECT
-            *,
-            condition IS NOT NULL
-            AND condition_resolution IS NULL AS condition_defaulted
+        CREATE OR REPLACE TEMP TABLE permission_candidates AS
+        SELECT DISTINCT
+            principal_arn,
+            principal_account_id,
+            action,
+            resource_arn,
+            resource_account_id,
+            resource_type
         FROM
-            resolved
-        """
-    )
-    return
-
-
-@app.cell
-def _(condition_evaluated_statement_permission_triples, mo):
-    _df = mo.sql(
-        f"""
-        CREATE OR REPLACE TEMP TABLE identity_allowed_triples AS
-        -- Filter for only allowed statements
-        SELECT
-            *
-        FROM
-            condition_evaluated_statement_permission_triples
+            statement_permission_triples
         WHERE
             effect = 'Allow'
-            AND condition_resolution IS NOT FALSE
-        """
-    )
-    return
-
-
-@app.cell
-def _(condition_evaluated_statement_permission_triples, mo):
-    _df = mo.sql(
-        f"""
-        CREATE OR REPLACE TEMP TABLE identity_denied_triples AS
-        -- Filter for only denied statements
-        SELECT
-            *
-        FROM
-            condition_evaluated_statement_permission_triples
-        WHERE
-            effect = 'Deny'
-            AND condition_resolution IS TRUE
-        """
-    )
-    return
-
-
-@app.cell
-def _(identity_allowed_triples, mo):
-    _df = mo.sql(
-        f"""
-        CREATE OR REPLACE TEMP TABLE identity_effective_triples AS
-        SELECT a.*
-        FROM identity_allowed_triples a
-        ANTI JOIN identity_denied_triples d
-            ON d.principal_arn = a.principal_arn
-            AND d.action = a.action
-            AND d.resource_arn = a.resource_arn;
         """
     )
     return
@@ -1884,33 +2095,297 @@ def _(identity_allowed_triples, mo):
 @app.cell(hide_code=True)
 def _(mo):
     mo.md(r"""
-    ## Evaluate permission boundaries
+    ## Conditions
     """)
     return
 
 
 @app.cell
-def _(identity_effective_triples, mo):
+def _(mo):
+    _df = mo.sql(
+        f"""
+        CREATE OR REPLACE TEMP VIEW policy_statements_with_conditions AS
+        -- Create a table with all statements that contain a condition from policies, boundaries and SCP/RCP
+        WITH
+            policy_statements AS (
+                SELECT
+                    policy_eval_type,
+                    statement_id,
+                    principal_arn,
+                    condition
+                FROM
+                    aws.policy_statements
+                UNION ALL
+                SELECT
+                    policy_eval_type,
+                    statement_id,
+                    principal_arn,
+                    condition
+                FROM
+                    aws.permission_boundary_statements
+                UNION ALL
+                SELECT
+                    policy_eval_type,
+                    statement_id,
+                    NULL::VARCHAR AS principal_arn,
+                    condition
+                FROM
+                    aws.organization_policy_statements
+            )
+        SELECT
+            *
+        FROM
+            policy_statements
+        WHERE
+            condition IS NOT NULL
+        """
+    )
+    return
+
+
+@app.cell
+def _(mo):
+    _df = mo.sql(
+        f"""
+        CREATE OR REPLACE TEMP TABLE policy_condition_atoms AS
+        -- Unnest/normalize all conditions from the combined statements
+        WITH
+            statement_conditions AS (
+                SELECT
+                    *
+                FROM
+                    extract_condition_atoms ('policy_statements_with_conditions')
+            )
+        SELECT
+            policy_eval_type,
+            statement_id,
+            principal_arn,
+            operator,
+            nullif(
+                regexp_extract(operator, '^(ForAnyValue|ForAllValues):', 1),
+                ''
+            ) AS set_operator,
+            regexp_replace(
+                regexp_replace(operator, '^(ForAnyValue|ForAllValues):', ''),
+                'IfExists$',
+                ''
+            ) AS base_operator,
+            ends_with(operator, 'IfExists') AS if_exists,
+            context_key,
+            policy_values
+        FROM
+            statement_conditions
+        """
+    )
+    return
+
+
+@app.cell(hide_code=True)
+def _(mo):
+    _df = mo.sql(
+        f"""
+        CREATE OR REPLACE TEMP VIEW principal_condition_context AS
+        SELECT
+            arn AS principal_arn,
+            account_id,
+            'IAMUser' AS principal_type,
+            user_name AS username,
+            user_id AS userid,
+            NULL::VARCHAR AS userid_prefix
+        FROM
+            lookup.aws.users
+        UNION ALL
+        SELECT
+            arn AS principal_arn,
+            account_id,
+            'AssumedRole' AS principal_type,
+            NULL::VARCHAR AS username,
+            NULL::VARCHAR AS userid,
+            role_id || ':' AS userid_prefix
+        FROM
+            lookup.aws.roles
+        """
+    )
+    return
+
+
+@app.cell(hide_code=True)
+def _(mo):
+    _df = mo.sql(
+        f"""
+        CREATE OR REPLACE TEMP VIEW account_organization_context AS
+        WITH
+            account_paths AS (
+                SELECT
+                    target_account_id AS account_id,
+                    organization_id,
+                    string_agg(
+                        entity_id,
+                        '/'
+                        ORDER BY
+                            distance_to_account DESC
+                    ) FILTER(
+                        WHERE
+                            entity_type <> 'ACCOUNT'
+                    ) AS hierarchy
+                FROM
+                    aws.organization_entity_accounts
+                GROUP BY
+                    target_account_id,
+                    organization_id
+            )
+        SELECT
+            account_id,
+            organization_id AS org_id,
+            organization_id || '/' || hierarchy || '/' AS org_path
+        FROM
+            account_paths;
+        """
+    )
+    return
+
+
+@app.cell(hide_code=True)
+def _(mo):
+    mo.md(r"""
+    ## Evaluating conditions
+    """)
+    return
+
+
+@app.cell(hide_code=True)
+def _(mo):
+    mo.md(r"""
+    ### Evaluate principal policies
+    """)
+    return
+
+
+@app.cell
+def _(mo, statement_permission_triples):
+    _df = mo.sql(
+        f"""
+        CREATE OR REPLACE TEMP VIEW identity_policy_statement_matches AS
+        SELECT
+            principal_arn,
+            principal_account_id,
+            action,
+            resource_arn,
+            resource_account_id,
+            resource_type,
+            policy_eval_type AS evaluation_type,
+            'identity' AS evaluation_scope,
+            statement_id,
+            policy_identifier,
+            effect,
+            condition
+        FROM
+            statement_permission_triples
+        """
+    )
+    return
+
+
+@app.cell
+def _(mo):
+    _df = mo.sql(
+        f"""
+        CREATE OR REPLACE TEMP TABLE identity_statement_resolutions AS
+        SELECT
+            *
+        FROM
+            evaluate_policy_statement_conditions ('identity_policy_statement_matches')
+        """
+    )
+    return
+
+
+app._unparsable_cell(
+    r"""
+    CREATE OR REPLACE TEMP TABLE identity_effective_candidates AS
+    WITH
+        applicable_denies AS (
+            SELECT
+                principal_arn,
+                action,
+                resource_arn
+            FROM
+                identity_statement_resolutions
+            WHERE
+                effect = 'Deny'
+                AND condition_result IS TRUE
+        )
+    SELECT DISTINCT
+        allowed.principal_arn,
+        allowed.principal_account_id,
+        allowed.action,
+        allowed.resource_arn,
+        allowed.resource_account_id,
+        allowed.resource_type
+    FROM
+        identity_statement_resolutions allowed
+        ANTI JOIN applicable_denies denied ON denied.principal_arn = allowed.principal_arn
+        AND denied.action = allowed.action
+        AND denied.resource_arn = allowed.resource_arn
+    WHERE
+        allowed.effect = 'Allow'
+        AND allowed.condition_result IS NOT FALSE
+    """,
+    name="_"
+)
+
+
+@app.cell(hide_code=True)
+def _(identity_statement_resolutions, mo):
+    _df = mo.sql(
+        f"""
+        SELECT
+            effect,
+            condition_result,
+            count(*) AS statement_count
+        FROM
+            identity_statement_resolutions
+        GROUP BY
+            effect,
+            condition_result
+        ORDER BY
+            effect,
+            condition_result
+        """
+    )
+    return
+
+
+@app.cell(hide_code=True)
+def _(mo):
+    mo.md(r"""
+    ### Evaluate permission boundaries
+    """)
+    return
+
+
+@app.cell
+def _(identity_effective_candidates, mo):
     _df = mo.sql(
         f"""
         CREATE OR REPLACE TEMP VIEW boundary_candidate_statements AS
         SELECT
-            ie.*,
-            ie.action AS candidate_action,
-            ie.resource_arn AS candidate_resource_arn,
+            candidates.*,
+            candidates.action AS candidate_action,
+            candidates.resource_arn AS candidate_resource_arn,
             'permissions_boundary' AS constraint_type,
-            bs.statement_id AS constraint_statement_id,
-            bs.policy_identifier AS constraint_policy_identifier,
+            statements.statement_id AS constraint_statement_id,
+            statements.policy_identifier AS constraint_policy_identifier,
             NULL::VARCHAR AS constraint_level_id,
-            bs.effect AS constraint_effect,
-            bs.condition AS constraint_condition,
-            bs.has_action,
-            bs.has_not_action,
-            bs.has_resource,
-            bs.has_not_resource
+            statements.effect AS constraint_effect,
+            statements.condition AS constraint_condition,
+            statements.has_action,
+            statements.has_not_action,
+            statements.has_resource,
+            statements.has_not_resource
         FROM
-            identity_effective_triples ie
-            JOIN aws.permission_boundary_statements bs ON bs.principal_arn = ie.principal_arn
+            identity_effective_candidates candidates
+            JOIN aws.permission_boundary_statements statements ON statements.principal_arn = candidates.principal_arn
         """
     )
     return
@@ -1921,88 +2396,140 @@ def _(mo):
     _df = mo.sql(
         f"""
         CREATE OR REPLACE TEMP TABLE boundary_statement_matches AS
-        WITH
-            matched AS (
-                SELECT
-                    *
-                FROM
-                    match_policy_statements (
-                        'boundary_candidate_statements',
-                        'boundary_action_patterns',
-                        'boundary_not_action_patterns',
-                        'boundary_resource_patterns',
-                        'boundary_not_resource_patterns'
-                    )
-            ),
-            resolved AS (
-                SELECT
-                    *,
-                    resolve_static_condition(
-                        constraint_condition,
-                        principal_arn,
-                        principal_account_id,
-                        resource_account_id,
-                        principal_org_id,
-                        resource_org_id
-                    ) AS constraint_condition_resolution
-                FROM
-                    matched
-            )
         SELECT
-            *,
-            constraint_condition IS NOT NULL
-            AND constraint_condition_resolution IS NULL AS constraint_condition_defaulted
+            *
         FROM
-            resolved
+            match_policy_statements (
+                'boundary_candidate_statements',
+                'boundary_action_patterns',
+                'boundary_not_action_patterns',
+                'boundary_resource_patterns',
+                'boundary_not_resource_patterns'
+            )
         """
     )
     return
 
 
 @app.cell
-def _(boundary_statement_matches, identity_effective_triples, mo):
+def _(boundary_statement_matches, mo):
     _df = mo.sql(
         f"""
-        CREATE OR REPLACE TEMP TABLE boundary_effective_triples AS
-        -- Create a table with effective permissions if they're not denied by our permission boundaries
+        CREATE OR REPLACE TEMP VIEW boundary_policy_statement_matches AS
         SELECT
-            ie.*
+            principal_arn,
+            principal_account_id,
+            action,
+            resource_arn,
+            resource_account_id,
+            resource_type,
+            constraint_type AS evaluation_type,
+            constraint_policy_identifier AS evaluation_scope,
+            constraint_statement_id AS statement_id,
+            constraint_policy_identifier AS policy_identifier,
+            constraint_effect AS effect,
+            constraint_condition AS condition
         FROM
-            identity_effective_triples ie
-        WHERE
-            NOT EXISTS (
+            boundary_statement_matches
+        """
+    )
+    return
+
+
+@app.cell
+def _(mo):
+    _df = mo.sql(
+        f"""
+        CREATE OR REPLACE TEMP TABLE boundary_statement_resolutions AS
+        SELECT
+            *
+        FROM
+            evaluate_policy_statement_conditions ('boundary_policy_statement_matches')
+        """
+    )
+    return
+
+
+@app.cell(hide_code=True)
+def _(
+    boundary_statement_matches,
+    identity_effective_candidates,
+    mo,
+    permission_candidates,
+):
+    _df = mo.sql(
+        f"""
+        SELECT
+            (
                 SELECT
-                    1
+                    count(*)
                 FROM
-                    aws.permission_boundary_policies bp
+                    permission_candidates
+            ) AS initial_candidates,
+            (
+                SELECT
+                    count(*)
+                FROM
+                    identity_effective_candidates
+            ) AS identity_candidates,
+            (
+                SELECT
+                    count(*)
+                FROM
+                    boundary_statement_matches
+            ) AS boundary_matches
+        """
+    )
+    return
+
+
+@app.cell
+def _(boundary_statement_resolutions, identity_effective_candidates, mo):
+    _df = mo.sql(
+        f"""
+        CREATE OR REPLACE TEMP TABLE boundary_effective_candidates AS
+        WITH
+            known_boundary_principals AS (
+                SELECT DISTINCT
+                    principal_arn
+                FROM
+                    aws.permission_boundary_policies
                 WHERE
-                    bp.principal_arn = ie.principal_arn
+                    policy_document IS NOT NULL
+            ),
+            boundary_decisions AS (
+                SELECT
+                    principal_arn,
+                    action,
+                    resource_arn,
+                    bool_or(
+                        effect = 'Allow'
+                        AND condition_result IS NOT FALSE
+                    ) AS has_allow,
+                    bool_or(
+                        effect = 'Deny'
+                        AND condition_result IS TRUE
+                    ) AS has_deny
+                FROM
+                    boundary_statement_resolutions
+                GROUP BY
+                    principal_arn,
+                    action,
+                    resource_arn
             )
+        SELECT
+            candidates.*
+        FROM
+            identity_effective_candidates candidates
+            LEFT JOIN known_boundary_principals boundaries ON boundaries.principal_arn = candidates.principal_arn
+            LEFT JOIN boundary_decisions decisions ON decisions.principal_arn = candidates.principal_arn
+            AND decisions.action = candidates.action
+            AND decisions.resource_arn = candidates.resource_arn
+        WHERE
+            boundaries.principal_arn IS NULL
             OR (
-                EXISTS (
-                    SELECT
-                        1
-                    FROM
-                        boundary_statement_matches bm
-                    WHERE
-                        bm.statement_id = ie.statement_id
-                        AND bm.action = ie.action
-                        AND bm.resource_arn = ie.resource_arn
-                        AND bm.constraint_effect = 'Allow'
-                        AND bm.constraint_condition_resolution IS NOT FALSE
-                )
-                AND NOT EXISTS (
-                    SELECT
-                        1
-                    FROM
-                        boundary_statement_matches bm
-                    WHERE
-                        bm.statement_id = ie.statement_id
-                        AND bm.action = ie.action
-                        AND bm.resource_arn = ie.resource_arn
-                        AND bm.constraint_effect = 'Deny'
-                        AND bm.constraint_condition_resolution IS TRUE
-                )
+                coalesce(decisions.has_allow, FALSE)
+                AND NOT coalesce(decisions.has_deny, FALSE)
             )
         """
     )
@@ -2012,40 +2539,34 @@ def _(boundary_statement_matches, identity_effective_triples, mo):
 @app.cell(hide_code=True)
 def _(mo):
     mo.md(r"""
-    ## Evaluate organizational boundaries (Scp/rcp)
+    ### Evaluate organizational SCP boundaries
     """)
     return
 
 
 @app.cell
-def _(boundary_effective_triples, mo):
+def _(boundary_effective_candidates, mo):
     _df = mo.sql(
         f"""
-        CREATE OR REPLACE TEMP VIEW organization_candidate_statements AS
+        CREATE OR REPLACE TEMP VIEW scp_candidate_statements AS
         SELECT
-            be.*,
-            be.action AS candidate_action,
-            be.resource_arn AS candidate_resource_arn,
-            os.policy_eval_type AS constraint_type,
-            os.statement_id AS constraint_statement_id,
-            os.policy_id AS constraint_policy_identifier,
-            os.attachment_target_id AS constraint_level_id,
-            os.effect AS constraint_effect,
-            os.condition AS constraint_condition,
-            os.has_action,
-            os.has_not_action,
-            os.has_resource,
-            os.has_not_resource
+            candidates.*,
+            candidates.action AS candidate_action,
+            candidates.resource_arn AS candidate_resource_arn,
+            statements.policy_eval_type AS constraint_type,
+            statements.statement_id AS constraint_statement_id,
+            statements.policy_id AS constraint_policy_identifier,
+            statements.attachment_target_id AS constraint_level_id,
+            statements.effect AS constraint_effect,
+            statements.condition AS constraint_condition,
+            statements.has_action,
+            statements.has_not_action,
+            statements.has_resource,
+            statements.has_not_resource
         FROM
-            boundary_effective_triples be
-            JOIN aws.organization_policy_statements os ON (
-                os.policy_eval_type = 'scp'
-                AND os.target_account_id = be.principal_account_id
-            )
-            OR (
-                os.policy_eval_type = 'rcp'
-                AND os.target_account_id = be.resource_account_id
-            )
+            boundary_effective_candidates candidates
+            JOIN aws.organization_policy_statements statements ON statements.target_account_id = candidates.principal_account_id
+            AND statements.policy_eval_type = 'scp'
         """
     )
     return
@@ -2055,205 +2576,332 @@ def _(boundary_effective_triples, mo):
 def _(mo):
     _df = mo.sql(
         f"""
-        CREATE OR REPLACE TEMP TABLE organization_statement_matches AS
-        WITH
-            matched AS (
-                SELECT
-                    *
-                FROM
-                    match_policy_statements (
-                        'organization_candidate_statements',
-                        'organization_action_patterns',
-                        'organization_not_action_patterns',
-                        'organization_resource_patterns',
-                        'organization_not_resource_patterns'
-                    )
-            ),
-            resolved AS (
-                SELECT
-                    *,
-                    resolve_static_condition(
-                        constraint_condition,
-                        principal_arn,
-                        principal_account_id,
-                        resource_account_id,
-                        principal_org_id,
-                        resource_org_id
-                    ) AS constraint_condition_resolution
-                FROM
-                    matched
-            )
-        SELECT
-            *,
-            constraint_condition IS NOT NULL
-            AND constraint_condition_resolution IS NULL AS constraint_condition_defaulted
-        FROM
-            resolved
-        """
-    )
-    return
-
-
-@app.cell
-def _(boundary_effective_triples, mo, organization_statement_matches):
-    _df = mo.sql(
-        f"""
-        CREATE OR REPLACE TEMP TABLE organization_effective_triples AS
-        WITH
-            applicable_levels AS (
-                SELECT DISTINCT
-                    be.statement_id,
-                    be.action,
-                    be.resource_arn,
-                    policies.policy_eval_type,
-                    policies.attachment_target_id
-                FROM
-                    boundary_effective_triples be
-                    JOIN aws.effective_organization_policy_accounts policies ON (
-                        policies.policy_eval_type = 'scp'
-                        AND policies.target_account_id = be.principal_account_id
-                    )
-                    OR (
-                        policies.policy_eval_type = 'rcp'
-                        AND policies.target_account_id = be.resource_account_id
-                    )
-            )
-        SELECT
-            be.*
-        FROM
-            boundary_effective_triples be
-        WHERE
-            NOT EXISTS (
-                SELECT
-                    1
-                FROM
-                    organization_statement_matches om
-                WHERE
-                    om.statement_id = be.statement_id
-                    AND om.action = be.action
-                    AND om.resource_arn = be.resource_arn
-                    AND om.constraint_effect = 'Deny'
-                    AND om.constraint_condition_resolution IS TRUE
-            )
-            AND NOT EXISTS (
-                SELECT
-                    1
-                FROM
-                    applicable_levels level
-                WHERE
-                    level.statement_id = be.statement_id
-                    AND level.action = be.action
-                    AND level.resource_arn = be.resource_arn
-                    AND NOT EXISTS (
-                        SELECT
-                            1
-                        FROM
-                            organization_statement_matches om
-                        WHERE
-                            om.statement_id = be.statement_id
-                            AND om.action = be.action
-                            AND om.resource_arn = be.resource_arn
-                            AND om.constraint_type = level.policy_eval_type
-                            AND om.constraint_level_id = level.attachment_target_id
-                            AND om.constraint_effect = 'Allow'
-                            AND om.constraint_condition_resolution IS NOT FALSE
-                    )
-            )
-        """
-    )
-    return
-
-
-@app.cell
-def _(mo, organization_effective_triples):
-    _df = mo.sql(
-        f"""
-        CREATE OR REPLACE TEMP TABLE final_permission_triples AS
+        CREATE OR REPLACE TEMP TABLE scp_statement_matches AS
         SELECT
             *
         FROM
-            organization_effective_triples
+            match_policy_statements (
+                'scp_candidate_statements',
+                'organization_action_patterns',
+                'organization_not_action_patterns',
+                'organization_resource_patterns',
+                'organization_not_resource_patterns'
+            )
         """
     )
     return
 
 
-@app.cell(hide_code=True)
-def _(final_permission_triples, mo):
+@app.cell
+def _(mo, scp_statement_matches):
     _df = mo.sql(
         f"""
-        SELECT * FROM final_permission_triples
-        """
-    )
-    return
-
-
-@app.cell(hide_code=True)
-def _(final_permission_triples, mo):
-    _df = mo.sql(
-        f"""
-        CREATE OR REPLACE TABLE aws.final_permissions2 AS
+        CREATE OR REPLACE TEMP VIEW scp_policy_statement_matches AS
         SELECT
             principal_arn,
+            principal_account_id,
+            action,
             resource_arn,
+            resource_account_id,
             resource_type,
-            list_sort(list_distinct(array_agg(action))) AS effective_permissions
+            constraint_type AS evaluation_type,
+            constraint_level_id AS evaluation_scope,
+            constraint_statement_id AS statement_id,
+            constraint_policy_identifier AS policy_identifier,
+            constraint_effect AS effect,
+            constraint_condition AS condition
         FROM
-            final_permission_triples
-        GROUP BY
-            principal_arn,
-            resource_arn,
-            resource_type;
+            scp_statement_matches;
+
+        CREATE OR REPLACE TEMP TABLE scp_statement_resolutions AS
+        SELECT
+            *
+        FROM
+            evaluate_policy_statement_conditions ('scp_policy_statement_matches')
         """
     )
     return
 
 
-@app.cell(hide_code=True)
-def _(mo):
+@app.cell
+def _(boundary_effective_candidates, mo, scp_statement_resolutions):
     _df = mo.sql(
         f"""
-        select * from aws.final_permissions2;
-        """
-    )
-    return
-
-
-@app.cell(hide_code=True)
-def _(mo):
-    distinct_principals = mo.sql(
-        f"""
-        SELECT distinct(principal_arn) FROM aws.final_permissions2;
-        """,
-        output=False
-    )
-    return (distinct_principals,)
-
-
-@app.cell(hide_code=True)
-def _(distinct_principals, mo):
-    dropdown_principal = mo.ui.dropdown.from_series(
-        distinct_principals["principal_arn"], searchable=True, full_width=True
-    )
-    dropdown_principal
-    return (dropdown_principal,)
-
-
-@app.cell(hide_code=True)
-def _(dropdown_principal, mo):
-    get_permissions = mo.sql(
-        f"""
+        CREATE OR REPLACE TEMP TABLE scp_effective_candidates AS
+        WITH
+            required_scopes AS (
+                SELECT
+                    target_account_id,
+                    count(DISTINCT attachment_target_id) AS required_scope_count
+                FROM
+                    aws.effective_organization_policy_accounts
+                WHERE
+                    policy_eval_type = 'scp'
+                    AND policy_document IS NOT NULL
+                GROUP BY
+                    target_account_id
+            ),
+            scope_decisions AS (
+                SELECT
+                    principal_arn,
+                    action,
+                    resource_arn,
+                    evaluation_scope,
+                    bool_or(
+                        effect = 'Allow'
+                        AND condition_result IS NOT FALSE
+                    ) AS has_allow,
+                    bool_or(
+                        effect = 'Deny'
+                        AND condition_result IS TRUE
+                    ) AS has_deny
+                FROM
+                    scp_statement_resolutions
+                GROUP BY
+                    principal_arn,
+                    action,
+                    resource_arn,
+                    evaluation_scope
+            ),
+            candidate_decisions AS (
+                SELECT
+                    principal_arn,
+                    action,
+                    resource_arn,
+                    count(*) FILTER(
+                        WHERE
+                            has_allow
+                    ) AS allowed_scope_count,
+                    bool_or(has_deny) AS has_deny
+                FROM
+                    scope_decisions
+                GROUP BY
+                    principal_arn,
+                    action,
+                    resource_arn
+            )
         SELECT
-            resource_type,
-            resource_arn,
-            effective_permissions
+            candidates.*
         FROM
-            aws.final_permissions2
+            boundary_effective_candidates candidates
+            LEFT JOIN required_scopes scopes ON scopes.target_account_id = candidates.principal_account_id
+            LEFT JOIN candidate_decisions decisions ON decisions.principal_arn = candidates.principal_arn
+            AND decisions.action = candidates.action
+            AND decisions.resource_arn = candidates.resource_arn
         WHERE
-            principal_arn = '{dropdown_principal.value}'
-        ORDER BY
+            coalesce(scopes.required_scope_count, 0) = 0
+            OR (
+                coalesce(decisions.allowed_scope_count, 0) = scopes.required_scope_count
+                AND NOT coalesce(decisions.has_deny, FALSE)
+            )
+        """
+    )
+    return
+
+
+@app.cell(hide_code=True)
+def _(mo):
+    mo.md(r"""
+    ### Evaluate organizational RCP boundaries
+    """)
+    return
+
+
+@app.cell
+def _(mo, scp_effective_candidates):
+    _df = mo.sql(
+        f"""
+        CREATE OR REPLACE TEMP VIEW rcp_candidate_statements AS
+        SELECT
+            candidates.*,
+            candidates.action AS candidate_action,
+            candidates.resource_arn AS candidate_resource_arn,
+            statements.policy_eval_type AS constraint_type,
+            statements.statement_id AS constraint_statement_id,
+            statements.policy_id AS constraint_policy_identifier,
+            statements.attachment_target_id AS constraint_level_id,
+            statements.effect AS constraint_effect,
+            statements.condition AS constraint_condition,
+            statements.has_action,
+            statements.has_not_action,
+            statements.has_resource,
+            statements.has_not_resource
+        FROM
+            scp_effective_candidates candidates
+            JOIN aws.organization_policy_statements statements ON statements.target_account_id = candidates.resource_account_id
+            AND statements.policy_eval_type = 'rcp'
+        """
+    )
+    return
+
+
+@app.cell
+def _(mo):
+    _df = mo.sql(
+        f"""
+        CREATE OR REPLACE TEMP TABLE rcp_statement_matches AS
+        SELECT
+            *
+        FROM
+            match_policy_statements (
+                'rcp_candidate_statements',
+                'organization_action_patterns',
+                'organization_not_action_patterns',
+                'organization_resource_patterns',
+                'organization_not_resource_patterns'
+            )
+        """
+    )
+    return
+
+
+@app.cell
+def _(mo, rcp_statement_matches):
+    _df = mo.sql(
+        f"""
+        CREATE OR REPLACE TEMP VIEW rcp_policy_statement_matches AS
+        SELECT
+            principal_arn,
+            principal_account_id,
+            action,
+            resource_arn,
+            resource_account_id,
             resource_type,
-            resource_arn;
+            constraint_type AS evaluation_type,
+            constraint_level_id AS evaluation_scope,
+            constraint_statement_id AS statement_id,
+            constraint_policy_identifier AS policy_identifier,
+            constraint_effect AS effect,
+            constraint_condition AS condition
+        FROM
+            rcp_statement_matches
+        """
+    )
+    return
+
+
+@app.cell
+def _(mo):
+    _df = mo.sql(
+        f"""
+        CREATE OR REPLACE TEMP TABLE rcp_statement_resolutions AS
+        SELECT
+            *
+        FROM
+            evaluate_policy_statement_conditions ('rcp_policy_statement_matches')
+        """
+    )
+    return
+
+
+@app.cell
+def _(mo, rcp_statement_resolutions, scp_effective_candidates):
+    _df = mo.sql(
+        f"""
+        CREATE OR REPLACE TEMP TABLE rcp_effective_candidates AS
+        WITH
+            required_scopes AS (
+                SELECT
+                    target_account_id,
+                    count(DISTINCT attachment_target_id) AS required_scope_count
+                FROM
+                    aws.effective_organization_policy_accounts
+                WHERE
+                    policy_eval_type = 'rcp'
+                    AND policy_document IS NOT NULL
+                GROUP BY
+                    target_account_id
+            ),
+            scope_decisions AS (
+                SELECT
+                    principal_arn,
+                    action,
+                    resource_arn,
+                    evaluation_scope,
+                    bool_or(
+                        effect = 'Allow'
+                        AND condition_result IS NOT FALSE
+                    ) AS has_allow,
+                    bool_or(
+                        effect = 'Deny'
+                        AND condition_result IS TRUE
+                    ) AS has_deny
+                FROM
+                    rcp_statement_resolutions
+                GROUP BY
+                    principal_arn,
+                    action,
+                    resource_arn,
+                    evaluation_scope
+            ),
+            candidate_decisions AS (
+                SELECT
+                    principal_arn,
+                    action,
+                    resource_arn,
+                    count(*) FILTER(
+                        WHERE
+                            has_allow
+                    ) AS allowed_scope_count,
+                    bool_or(has_deny) AS has_deny
+                FROM
+                    scope_decisions
+                GROUP BY
+                    principal_arn,
+                    action,
+                    resource_arn
+            )
+        SELECT
+            candidates.*
+        FROM
+            scp_effective_candidates candidates
+            LEFT JOIN required_scopes scopes ON scopes.target_account_id = candidates.resource_account_id
+            LEFT JOIN candidate_decisions decisions ON decisions.principal_arn = candidates.principal_arn
+            AND decisions.action = candidates.action
+            AND decisions.resource_arn = candidates.resource_arn
+        WHERE
+            coalesce(scopes.required_scope_count, 0) = 0
+            OR (
+                coalesce(decisions.allowed_scope_count, 0) = scopes.required_scope_count
+                AND NOT coalesce(decisions.has_deny, FALSE)
+            )
+        """
+    )
+    return
+
+
+@app.cell(hide_code=True)
+def _(mo):
+    mo.md(r"""
+    ## Final output
+    """)
+    return
+
+
+@app.cell(hide_code=True)
+def _(mo, rcp_effective_candidates):
+    _df = mo.sql(
+        f"""
+        CREATE OR REPLACE TABLE aws.final_permission_triples AS
+        SELECT
+            principal_arn,
+            principal_account_id,
+            action,
+            resource_arn,
+            resource_account_id,
+            resource_type
+        FROM
+            rcp_effective_candidates
+        """
+    )
+    return
+
+
+@app.cell(hide_code=True)
+def _(mo):
+    _df = mo.sql(
+        f"""
+        SELECT * FROM aws.final_permission_triples;
         """
     )
     return
