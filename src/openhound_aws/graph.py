@@ -67,8 +67,8 @@ class AWSNode(BaseNode):
         return BaseNode.guid(name, node_type, account_id, scope)
 
     def __post_init__(self):
-        name = self.properties.arn if self.properties.arn else self.properties.name
-        self.id = self.guid(
+        name = self.properties.name
+        self.id = self.properties.arn if self.properties.arn else self.guid(
             name,
             self.kinds[0],
             account_id=self.properties.aws_account_id,

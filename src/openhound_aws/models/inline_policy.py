@@ -149,10 +149,7 @@ class InlinePolicy(BaseAsset):
         for role_arn, role_name, condition, principal in roles:
             match_principal = self.does_role_match(flatten_principals(principal))
             if match_principal:
-                end = ConditionalEdgePath(
-                    kind=nk.ROLE,
-                    property_matchers=[PropertyMatch(key="arn", value=role_arn)],
-                )
+                end = EdgePath(value=role_arn, match_by="id")
                 start_policy = EdgePath(value=self.as_node.id, match_by="id")
                 yield Edge(kind=ek.ALLOWS_ASSUME, start=start_policy, end=end)
 
@@ -169,12 +166,8 @@ class InlinePolicy(BaseAsset):
                 yield from self.verify_roles(get_roles)
 
     @property
-    def _principal_path(self) -> ConditionalEdgePath:
-        node_type = ENTITY_NODE_TYPES[self.entity_type]
-        return ConditionalEdgePath(
-            kind=node_type,
-            property_matchers=[PropertyMatch(key="arn", value=self.entity_arn)],
-        )
+    def _principal_path(self) -> EdgePath:
+        return EdgePath(value=self.entity_arn, match_by="id")
 
     @property
     def _policy_path(self) -> ConditionalEdgePath:

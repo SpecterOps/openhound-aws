@@ -105,11 +105,6 @@ class ServiceControlPolicy(BaseAsset):
         for policy_target in self.targets:
             yield Edge(
                 kind=ek.HAS_SCP,
-                start=ConditionalEdgePath(
-                    kind=nk.ACCOUNT,
-                    property_matchers=[
-                        PropertyMatch(key="arn", value=policy_target.arn)
-                    ]
-                ),
+                start=EdgePath(value=policy_target.arn, match_by="id"),
                 end=policy_path
             )

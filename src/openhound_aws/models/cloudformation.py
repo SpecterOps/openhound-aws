@@ -127,12 +127,8 @@ class CloudFormationStack(BaseAsset):
 
     @property
     def arn(self) -> str:
-        return self.stack.stack_id or AWSNode.guid(
-            self.stack.stack_name,
-            nk.CLOUDFORMATION_STACK,
-            self.account_id,
-            self.region,
-        )
+        # As far as I can tell, there is no real scenario where stack_id shouldn't exist
+        return self.stack.stack_id
 
     @property
     def as_node(self) -> AWSNode:
@@ -177,12 +173,7 @@ class CloudFormationStack(BaseAsset):
             yield Edge(
                 kind=ek.RUNS_AS,
                 start=EdgePath(value=self.as_node.id, match_by="id"),
-                end=ConditionalEdgePath(
-                    kind=nk.ROLE,
-                    property_matchers=[
-                        PropertyMatch(key="arn", value=self.stack.role_arn)
-                    ],
-                ),
+                end=EdgePath(value=self.stack.role_arn, match_by="id")
             )
 
     @property
@@ -216,7 +207,6 @@ class CloudFormationStackSet(BaseAsset):
     account_id: str = Field(alias="AccountId")
     region: str = Field(alias="Region")
     stack_set: CloudFormationStackSetData = Field(alias="StackSet")
-    properties: CloudFormationStackSetProperties
 
     @property
     def as_node(self) -> AWSNode:
@@ -242,10 +232,10 @@ class CloudFormationStackSet(BaseAsset):
             start=ConditionalEdgePath(
                 kind=nk.ACCOUNT,
                 property_matchers=[
-                    PropertyMatch(key="account_id", value=self.properties.aws_account_id)
+                    PropertyMatch(key="account_id", value=self.as_node.properties.aws_account_id)
                 ],
             ),
-            end=EdgePath(value=self.properties.arn, match_by="id"),
+            end=EdgePath(value=self.as_node.properties.arn, match_by="id"),
         )
 
 
