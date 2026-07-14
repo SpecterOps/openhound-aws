@@ -1,5 +1,6 @@
-import json
 import fnmatch
+import json
+from datetime import datetime
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
@@ -17,6 +18,15 @@ class PermissionsBoundary(BaseModel):
     # model_config = ConfigDict(populate_by_name=True)
     permissions_boundary_type: str = Field(alias="PermissionsBoundaryType")
     permissions_boundary_arn: str = Field(alias="PermissionsBoundaryArn")
+
+
+class RoleLastUsed(BaseModel):
+    """Last-used metadata returned for an IAM role."""
+
+    model_config = ConfigDict(populate_by_name=True)
+
+    last_used_date: datetime | None = Field(alias="LastUsedDate", default=None)
+    region: str | None = Field(alias="Region", default=None)
 
 
 class ManagedPolicyReference(BaseModel):
