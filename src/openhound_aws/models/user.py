@@ -46,7 +46,19 @@ class UserProperties(NodeProperties):
             end=nk.USER,
             kind=ek.CONTAINS,
             description="AWS account contains IAM user",
-        )
+        ),
+        EdgeDef(
+            start=nk.USER,
+            end=nk.GROUP,
+            kind=ek.MEMBER_OF,
+            description="IAM user is a member of IAM group",
+        ),
+        EdgeDef(
+            start=nk.GROUP,
+            end=nk.USER,
+            kind=ek.HAS_MEMBER,
+            description="IAM group has IAM user member",
+        ),
     ],
 )
 class User(BaseAsset):
@@ -84,9 +96,12 @@ class User(BaseAsset):
     @property
     def _resource_edges(self) -> Iterator[Edge]:
         start = EdgePath(value=self.as_node.id, match_by="id")
-        for resource_type, resource_arn, action, conditions in (
-            self._lookup.principal_permissions(self.arn)
-        ):
+        for (
+            resource_type,
+            resource_arn,
+            action,
+            conditions,
+        ) in self._lookup.principal_permissions(self.arn):
             edge_kind = ACTION_TO_EDGE_KIND.get(action)
             resource_kind = SERVICE_TO_NODE_KIND.get(resource_type, nk.RESOURCE)
             yield Edge(
@@ -103,6 +118,17 @@ class User(BaseAsset):
             )
 
     @property
+    def _group_membership_edges(self) -> Iterator[Edge]:
+        user_path = EdgePath(value=self.as_node.id, match_by="id")
+        for group_name in self.group_list:
+            group_arn = self._lookup.group(self.account_id, group_name)
+            if group_arn:
+                group_path = EdgePath(value=group_arn, match_by="id")
+                yield Edge(kind=ek.MEMBER_OF, start=user_path, end=group_path)
+                yield Edge(kind=ek.HAS_MEMBER, start=group_path, end=user_path)
+
+    @property
     def edges(self) -> Iterator[Edge]:
         yield account_contains(self.as_node)
+        yield from self._group_membership_edges
         yield from self._resource_edges
