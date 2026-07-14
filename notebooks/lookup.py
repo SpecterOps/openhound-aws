@@ -285,6 +285,7 @@ def _(mo):
     _df = mo.sql(
         f"""
         CREATE OR REPLACE TEMP MACRO resolve_condition_key (condition_key, condition_context) AS (
+        -- Based on the list of static (possible) conditions, extract the corresponding value based on the field mapping
             (
                 WITH
                     resolved AS (
@@ -300,69 +301,28 @@ def _(mo):
                                 WHEN 'aws:resourceaccount' THEN struct_extract(condition_context, 'resource_account_id')
                                 WHEN 'aws:resourceorgid' THEN struct_extract(condition_context, 'resource_org_id')
                                 WHEN 'aws:resourceorgpaths' THEN struct_extract(condition_context, 'resource_org_paths')
-                            END::VARCHAR AS resolved_value,
-                            CASE lower(condition_key)
-                                WHEN 'aws:principalarn' THEN CASE
-                                    WHEN struct_extract(condition_context, 'principal_arn') IS NOT NULL THEN 'present'
-                                    ELSE 'unknown'
-                                END
-                                WHEN 'aws:principalaccount' THEN CASE
-                                    WHEN struct_extract(condition_context, 'principal_account_id') IS NOT NULL THEN 'present'
-                                    ELSE 'unknown'
-                                END
-                                WHEN 'aws:principalorgid' THEN CASE
-                                    WHEN struct_extract(condition_context, 'principal_org_id') IS NOT NULL THEN 'present'
-                                    WHEN struct_extract(condition_context, 'principal_org_known') THEN 'absent'
-                                    ELSE 'unknown'
-                                END
-                                WHEN 'aws:principalorgpaths' THEN CASE
-                                    WHEN struct_extract(condition_context, 'principal_org_paths') IS NOT NULL THEN 'present'
-                                    WHEN struct_extract(condition_context, 'principal_org_known') THEN 'absent'
-                                    ELSE 'unknown'
-                                END
-                                WHEN 'aws:principaltype' THEN CASE
-                                    WHEN struct_extract(condition_context, 'principal_type') IS NOT NULL THEN 'present'
-                                    ELSE 'unknown'
-                                END
-                                WHEN 'aws:username' THEN CASE
-                                    WHEN struct_extract(condition_context, 'username') IS NOT NULL THEN 'present'
-                                    WHEN struct_extract(condition_context, 'principal_known') THEN 'absent'
-                                    ELSE 'unknown'
-                                END
-                                WHEN 'aws:userid' THEN CASE
-                                    WHEN struct_extract(condition_context, 'userid') IS NOT NULL THEN 'present'
-                                    ELSE 'unknown'
-                                END
-                                WHEN 'aws:resourceaccount' THEN CASE
-                                    WHEN struct_extract(condition_context, 'resource_account_id') IS NOT NULL THEN 'present'
-                                    WHEN struct_extract(condition_context, 'resource_account_known') THEN 'absent'
-                                    ELSE 'unknown'
-                                END
-                                WHEN 'aws:resourceorgid' THEN CASE
-                                    WHEN struct_extract(condition_context, 'resource_org_id') IS NOT NULL THEN 'present'
-                                    WHEN struct_extract(condition_context, 'resource_org_known') THEN 'absent'
-                                    ELSE 'unknown'
-                                END
-                                WHEN 'aws:resourceorgpaths' THEN CASE
-                                    WHEN struct_extract(condition_context, 'resource_org_paths') IS NOT NULL THEN 'present'
-                                    WHEN struct_extract(condition_context, 'resource_org_known') THEN 'absent'
-                                    ELSE 'unknown'
-                                END
+                            END::VARCHAR AS resolved_value
+                    ),
+                    classified AS (
+                        SELECT
+                            resolved_value,
+                            CASE
+                                WHEN resolved_value IS NOT NULL THEN 'present'
                                 ELSE 'unknown'
                             END AS state
+                        FROM
+                            resolved
                     )
                 SELECT
                     struct_pack(
                         state := state,
-                        resolved_values := (
-                            CASE
-                                WHEN state = 'present' THEN [resolved_value]::VARCHAR[]
-                                ELSE []::VARCHAR[]
-                            END
-                        )
+                        resolved_values := CASE
+                            WHEN state = 'present' THEN [resolved_value]::VARCHAR[]
+                            ELSE []::VARCHAR[]
+                        END
                     )
                 FROM
-                    resolved
+                    classified
             )
         )
         """
@@ -396,32 +356,12 @@ def _(mo):
                 ) THEN NULL::BOOLEAN
                 WHEN base_operator = 'Null' THEN (
                     SELECT
-                        coalesce(
-                            bool_or(
-                                lower(expected) = CASE
-                                    WHEN struct_extract(key_resolution, 'state') = 'absent' THEN 'true'
-                                    ELSE 'false'
-                                END
-                            ),
-                            FALSE
-                        )
+                        coalesce(bool_or(lower(expected) = 'false'), FALSE)
                     FROM
                         unnest(policy_values::VARCHAR[])
                     values
                         (expected)
                 )
-                WHEN struct_extract(key_resolution, 'state') = 'absent' THEN CASE
-                    WHEN if_exists
-                    OR set_operator = 'ForAllValues' THEN TRUE
-                    WHEN base_operator IN (
-                        'StringNotEquals',
-                        'StringNotEqualsIgnoreCase',
-                        'StringNotLike',
-                        'ArnNotEquals',
-                        'ArnNotLike'
-                    ) THEN TRUE
-                    ELSE FALSE
-                END
                 WHEN base_operator NOT IN (
                     'StringEquals',
                     'StringNotEquals',
@@ -548,11 +488,7 @@ def _(
                             userid := principal_context.userid,
                             resource_account_id := statements.resource_account_id,
                             resource_org_id := resource_organization.org_id,
-                            resource_org_paths := resource_organization.org_path,
-                            principal_known := (principal_context.principal_arn IS NOT NULL),
-                            principal_org_known := (principal_organization.account_id IS NOT NULL),
-                            resource_account_known := (statements.resource_account_id IS NOT NULL),
-                            resource_org_known := (resource_organization.account_id IS NOT NULL)
+                            resource_org_paths := resource_organization.org_path
                         ) AS condition_context
                     FROM
                         statements
