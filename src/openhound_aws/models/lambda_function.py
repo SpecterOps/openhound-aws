@@ -160,12 +160,12 @@ class LambdaFunction(BaseAsset):
             function_url=self.function_url,
             function_url_auth_type=self.function_url_auth_type,
             kms_key_arn=self.function.kms_key_arn,
-            layers=self.function.layers,
-            resource_policy=(
-                self.policy.model_dump(by_alias=True)
-                if self.policy is not None
-                else None
-            ),
+            # layers=self.function.layers,
+            # resource_policy=(
+            #     self.policy.model_dump(by_alias=True)
+            #     if self.policy is not None
+            #     else None
+            # ),
         )
         return AWSNode(kinds=[nk.LAMBDA_FUNCTION], properties=properties)
 

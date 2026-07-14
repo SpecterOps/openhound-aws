@@ -139,7 +139,7 @@ class ServiceControlPolicy(BaseAsset):
             policy_id=self.id,
             policy_name=self.name,
             policy_description=self.description,
-            content=self.content,
+            # content=self.content,
             aws_managed=self.aws_managed,
             policy_type=self.type,
         )
@@ -197,7 +197,7 @@ class ResourceControlPolicy(BaseAsset):
             policy_id=self.id,
             policy_name=self.name,
             policy_description=self.description,
-            content=self.content,
+            # content=self.content,
             aws_managed=self.aws_managed,
             policy_type=self.type,
         )

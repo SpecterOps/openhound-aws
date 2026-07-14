@@ -87,7 +87,7 @@ class OIDCProvider(BaseAsset):
             client_id_list=self.client_id_list,
             thumbprint_list=self.thumbprint_list,
             collected=True,
-            tags=self.tags,
+            # tags=self.tags,
             environmentid=account_node_id(self.account_id),
             created_at=self.create_date.isoformat() if self.create_date else None,
         )
