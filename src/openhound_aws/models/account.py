@@ -30,8 +30,8 @@ class Account(BaseAsset):
     model_config = ConfigDict(populate_by_name=True)
     dlt_config: ClassVar[DltConfig] = {"return_validated_models": True}
 
-    arn: str = Field(alias="Arn")
-    account_id: str | None = Field(alias="AccountId", default=None)
+    arn: str | None = Field(alias="Arn", default=None)
+    account_id: str = Field(alias="AccountId")
 
     @property
     def as_node(self) -> AWSNode:
