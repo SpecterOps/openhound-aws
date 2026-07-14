@@ -31,10 +31,6 @@ from .role import Role
 from .s3 import (
     S3AccountPublicAccessBlock,
     S3Bucket,
-    S3BucketAcl,
-    S3BucketOwnershipControls,
-    S3BucketPublicAccessBlock,
-    S3BucketTag,
     S3Object,
 )
 from .saml_provider import SAMLProvider
@@ -69,10 +65,6 @@ __all__ = [
     "Resource",
     "S3AccountPublicAccessBlock",
     "S3Bucket",
-    "S3BucketAcl",
-    "S3BucketOwnershipControls",
-    "S3BucketPublicAccessBlock",
-    "S3BucketTag",
     "S3Object",
     "SSMManagedInstance",
     "SSMParameter",

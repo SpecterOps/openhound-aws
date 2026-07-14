@@ -39,10 +39,6 @@ from .organizations import (
 # from .resource_explorer import resources
 from .s3 import (
     s3_account_public_access_blocks,
-    s3_bucket_acls,
-    s3_bucket_ownership_controls,
-    s3_bucket_public_access_blocks,
-    s3_bucket_tags,
     s3_buckets,
     s3_objects,
     s3_resource_policies,
@@ -78,10 +74,6 @@ __all__ = [
     # "resources",
     "roles",
     "s3_account_public_access_blocks",
-    "s3_bucket_acls",
-    "s3_bucket_ownership_controls",
-    "s3_bucket_public_access_blocks",
-    "s3_bucket_tags",
     "s3_buckets",
     "s3_objects",
     "s3_resource_policies",

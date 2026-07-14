@@ -1,3 +1,4 @@
+import json
 from collections.abc import Iterator
 from dataclasses import dataclass
 from datetime import datetime
@@ -46,9 +47,24 @@ class S3BucketProperties(NodeProperties):
 
     Attributes:
         bucket_name: Native S3 bucket name.
+        bucket_policy: JSON-encoded S3 bucket policy.
+        acl: JSON-encoded S3 bucket access control list.
+        public_access_block: JSON-encoded bucket public access block configuration.
+        ownership_controls: JSON-encoded S3 bucket ownership controls.
+        tags: S3 bucket tags formatted as `key=value` strings.
     """
 
     bucket_name: str
+    bucket_policy: str | None = None
+    acl: str | None = None
+    public_access_block: str | None = None
+    ownership_controls: str | None = None
+    tags: list[str] | None = None
+
+
+class BucketTags(BaseModel):
+    key: str | None = None
+    value: str | None = None
 
 
 @app.asset(
@@ -80,6 +96,19 @@ class S3Bucket(BaseAsset):
     region: str = Field(alias="Region")
     bucket: S3BucketData = Field(alias="Bucket")
     policy: ResourcePolicy | None = Field(alias="Policy", default=None)
+    acl: dict | None = Field(alias="Acl", default=None)
+    public_access_block: dict | None = Field(
+        alias="PublicAccessBlockConfiguration", default=None
+    )
+    ownership_controls: dict | None = Field(alias="OwnershipControls", default=None)
+    tags: list[BucketTags] = Field(alias="Tags", default_factory=list)
+
+    @property
+    def tags_flat(self) -> list[str] | None:
+        if not self.tags:
+            return None
+
+        return sorted(f"{tag.key}={tag.value}" for tag in self.tags)
 
     @property
     def as_node(self) -> AWSNode:
@@ -96,6 +125,17 @@ class S3Bucket(BaseAsset):
                 else None
             ),
             bucket_name=self.bucket.name,
+            bucket_policy=self.policy.model_dump_json(by_alias=True, exclude_none=True)
+            if self.policy
+            else None,
+            acl=json.dumps(self.acl) if self.acl else None,
+            public_access_block=json.dumps(self.public_access_block)
+            if self.public_access_block
+            else None,
+            ownership_controls=json.dumps(self.ownership_controls)
+            if self.ownership_controls
+            else None,
+            tags=self.tags_flat,
         )
         return AWSNode(kinds=[nk.S3_BUCKET], properties=properties)
 
@@ -110,6 +150,7 @@ class S3ObjectProperties(NodeProperties):
 
     Attributes:
         bucket_name: S3 bucket containing the object.
+        bucket_arn: ARN of the S3 bucket containing the object.
         object_key: S3 object key.
         size: Object size in bytes.
         storage_class: Object storage class.
@@ -117,6 +158,7 @@ class S3ObjectProperties(NodeProperties):
     """
 
     bucket_name: str
+    bucket_arn: str
     object_key: str
     size: int | None = None
     storage_class: str | None = None
@@ -172,6 +214,7 @@ class S3Object(BaseAsset):
                 else None
             ),
             bucket_name=self.bucket_name,
+            bucket_arn=self.bucket_arn,
             object_key=self.object.key,
             size=self.object.size,
             storage_class=self.object.storage_class,
@@ -193,47 +236,6 @@ class S3Object(BaseAsset):
     @property
     def edges(self) -> Iterator[Edge]:
         yield from self._contains_edge
-
-
-class S3BucketSupportAsset(BaseAsset):
-    model_config = ConfigDict(populate_by_name=True)
-
-    account_id: str = Field(alias="AccountId")
-    region: str = Field(alias="Region")
-    bucket_name: str = Field(alias="BucketName")
-    bucket_arn: str = Field(alias="BucketArn")
-
-    @property
-    def as_node(self) -> None:
-        return None
-
-    @property
-    def edges(self) -> Iterator[Edge]:
-        yield from ()
-
-
-@app.asset(description="AWS S3 bucket ACL support asset.")
-class S3BucketAcl(S3BucketSupportAsset):
-    acl: dict[str, Any] | None = Field(alias="Acl", default=None)
-
-
-@app.asset(description="AWS S3 bucket public access block support asset.")
-class S3BucketPublicAccessBlock(S3BucketSupportAsset):
-    public_access_block: dict[str, Any] | None = Field(
-        alias="PublicAccessBlockConfiguration", default=None
-    )
-
-
-@app.asset(description="AWS S3 bucket ownership controls support asset.")
-class S3BucketOwnershipControls(S3BucketSupportAsset):
-    ownership_controls: dict[str, Any] | None = Field(
-        alias="OwnershipControls", default=None
-    )
-
-
-@app.asset(description="AWS S3 bucket tag support asset.")
-class S3BucketTag(S3BucketSupportAsset):
-    tag: dict[str, Any] = Field(alias="Tag")
 
 
 @app.asset(description="AWS S3 account public access block support asset.")

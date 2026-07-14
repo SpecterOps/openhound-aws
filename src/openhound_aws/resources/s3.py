@@ -9,10 +9,6 @@ from ..models import (
     ResourcePolicyAsset,
     S3AccountPublicAccessBlock,
     S3Bucket,
-    S3BucketAcl,
-    S3BucketOwnershipControls,
-    S3BucketPublicAccessBlock,
-    S3BucketTag,
     S3Object,
 )
 from .common import resource_identity
@@ -24,19 +20,55 @@ def s3_buckets(account: Account, auth: AWSAuth):
     ctx = auth[account.account_id]
     s3 = ctx.session.client("s3", endpoint_url=ctx.endpoint_url)
 
-    @dlt.defer
-    def _get_policy(target_bucket: dict):
-        target_bucket_name = target_bucket["Bucket"]["Name"]
+    def _get_acl(s3_client, bucket_name: str):
         try:
-            policy_response = s3.get_bucket_policy(Bucket=target_bucket_name)
-            bucket_with_policy = {
-                **target_bucket,
-                "Policy": policy_response.get("Policy"),
-            }
+            acl = s3_client.get_bucket_acl(Bucket=bucket_name)
+            acl.pop("ResponseMetadata", None)
+            return acl
         except ClientError:
-            bucket_with_policy = {**target_bucket, "Policy": None}
+            return None
 
-        return bucket_with_policy
+    def _get_policy(s3_client, bucket_name: str):
+        try:
+            response = s3_client.get_bucket_policy(Bucket=bucket_name)
+            return response.get("Policy")
+        except ClientError:
+            return None
+
+    def _get_public_access_block(s3_client, bucket_name: str):
+        try:
+            response = s3_client.get_public_access_block(Bucket=bucket_name)
+            return response.get("PublicAccessBlockConfiguration")
+        except ClientError:
+            return None
+
+    def _get_ownership_controls(s3_client, bucket_name: str):
+        try:
+            response = s3_client.get_bucket_ownership_controls(Bucket=bucket_name)
+            return response.get("OwnershipControls")
+        except ClientError:
+            return None
+
+    def _get_tags(s3_client, bucket_name: str):
+        try:
+            response = s3_client.get_bucket_tagging(Bucket=bucket_name)
+            return response.get("TagSet", [])
+        except ClientError:
+            return []
+
+    @dlt.defer
+    def _get_details(target_bucket: dict, bucket_client):
+        bucket_name = target_bucket["Bucket"]["Name"]
+        return {
+            **target_bucket,
+            "Acl": _get_acl(bucket_client, bucket_name),
+            "Policy": _get_policy(bucket_client, bucket_name),
+            "PublicAccessBlockConfiguration": _get_public_access_block(
+                bucket_client, bucket_name
+            ),
+            "OwnershipControls": _get_ownership_controls(bucket_client, bucket_name),
+            "Tags": _get_tags(bucket_client, bucket_name),
+        }
 
     response = s3.list_buckets()
     for bucket in response.get("Buckets", []):
@@ -46,112 +78,18 @@ def s3_buckets(account: Account, auth: AWSAuth):
 
         location = s3.get_bucket_location(Bucket=bucket_name)
         region_name = location.get("LocationConstraint") or "us-east-1"
-        yield _get_policy(
+        bucket_client = ctx.session.client(
+            "s3", region_name=region_name, endpoint_url=ctx.endpoint_url
+        )
+        yield _get_details(
             {
                 "AccountId": ctx.account_id,
                 "Arn": f"arn:aws:s3:::{bucket_name}",
                 "Region": region_name,
                 "Bucket": bucket,
-            }
+            },
+            bucket_client,
         )
-
-
-@app.transformer(name="s3_bucket_acls", parallelized=True, columns=S3BucketAcl)
-def s3_bucket_acls(bucket: S3Bucket, auth: AWSAuth):
-    """DLT transformer, fetches the optional S3 bucket ACL."""
-    ctx = auth[bucket.account_id]
-    s3 = ctx.session.client(
-        "s3", region_name=bucket.region, endpoint_url=ctx.endpoint_url
-    )
-    acl = s3.get_bucket_acl(Bucket=bucket.bucket.name)
-    acl.pop("ResponseMetadata", None)
-    yield {
-        "AccountId": bucket.account_id,
-        "Region": bucket.region,
-        "BucketName": bucket.bucket.name,
-        "BucketArn": bucket.arn,
-        "Acl": acl,
-    }
-
-
-@app.transformer(
-    name="s3_bucket_public_access_blocks",
-    parallelized=True,
-    columns=S3BucketPublicAccessBlock,
-)
-def s3_bucket_public_access_blocks(bucket: S3Bucket, auth: AWSAuth):
-    """DLT transformer, fetches bucket-level public access block settings."""
-    ctx = auth[bucket.account_id]
-    s3 = ctx.session.client(
-        "s3", region_name=bucket.region, endpoint_url=ctx.endpoint_url
-    )
-    try:
-        response = s3.get_public_access_block(Bucket=bucket.bucket.name)
-        config_content = response.get("PublicAccessBlockConfiguration")
-        yield {
-            "AccountId": bucket.account_id,
-            "Region": bucket.region,
-            "BucketName": bucket.bucket.name,
-            "BucketArn": bucket.arn,
-            "PublicAccessBlockConfiguration": config_content
-            if config_content
-            else None,
-        }
-
-    except ClientError as e:
-        error_code = e.response["Error"]["Code"]
-        if error_code == "NoSuchPublicAccessBlockConfiguration":
-            return
-
-
-@app.transformer(
-    name="s3_bucket_ownership_controls",
-    parallelized=True,
-    columns=S3BucketOwnershipControls,
-)
-def s3_bucket_ownership_controls(bucket: S3Bucket, auth: AWSAuth):
-    """DLT transformer, fetches S3 bucket ownership controls."""
-    ctx = auth[bucket.account_id]
-    s3 = ctx.session.client(
-        "s3", region_name=bucket.region, endpoint_url=ctx.endpoint_url
-    )
-    try:
-        response = s3.get_bucket_ownership_controls(Bucket=bucket.bucket.name)
-        ownership_controls = response.get("OwnershipControls")
-        yield {
-            "AccountId": bucket.account_id,
-            "Region": bucket.region,
-            "BucketName": bucket.bucket.name,
-            "BucketArn": bucket.arn,
-            "OwnershipControls": ownership_controls if ownership_controls else None,
-        }
-    except ClientError as e:
-        error_code = e.response["Error"]["Code"]
-        if error_code == "OwnershipControlsNotFoundError":
-            return
-
-
-@app.transformer(name="s3_bucket_tags", parallelized=True, columns=S3BucketTag)
-def s3_bucket_tags(bucket: S3Bucket, auth: AWSAuth):
-    """DLT transformer, fetches S3 bucket tags as one row per tag."""
-    ctx = auth[bucket.account_id]
-    s3 = ctx.session.client(
-        "s3", region_name=bucket.region, endpoint_url=ctx.endpoint_url
-    )
-    try:
-        response = s3.get_bucket_ownership_controls(Bucket=bucket.bucket.name)
-        for tag in response.get("TagSet", []):
-            yield {
-                "AccountId": bucket.account_id,
-                "Region": bucket.region,
-                "BucketName": bucket.bucket.name,
-                "BucketArn": bucket.arn,
-                "Tag": tag,
-            }
-    except ClientError as e:
-        error_code = e.response["Error"]["Code"]
-        if error_code == "OwnershipControlsNotFoundError":
-            return
 
 
 @app.transformer(name="s3_objects", parallelized=True, columns=S3Object)
@@ -233,10 +171,6 @@ def all_resources(
     objects_resource = buckets_resource | s3_objects(auth, max_objects_per_bucket)
     return (
         buckets_resource,
-        buckets_resource | s3_bucket_acls(auth),
-        buckets_resource | s3_bucket_public_access_blocks(auth),
-        buckets_resource | s3_bucket_ownership_controls(auth),
-        buckets_resource | s3_bucket_tags(auth),
         objects_resource,
         accounts_resource | s3_account_public_access_blocks(auth),
         buckets_resource | s3_resource_policies,
