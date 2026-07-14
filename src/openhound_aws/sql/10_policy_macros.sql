@@ -1,6 +1,5 @@
--- This file mirrors the ordered transformations in notebooks/lookup.py.
-
-CREATE OR REPLACE TEMP MACRO unnest_policy_statements(source_table) AS TABLE (
+CREATE
+OR REPLACE TEMP MACRO unnest_policy_statements(source_table) AS TABLE (
             SELECT
                 policies.* EXCLUDE (policy_document),
                 statement.key::VARCHAR AS statement_index,
@@ -29,7 +28,8 @@ CREATE OR REPLACE TEMP MACRO unnest_policy_statements(source_table) AS TABLE (
             WHERE policies.policy_document IS NOT NULL
         );
 
-CREATE OR REPLACE TEMP MACRO policy_statement_patterns(
+CREATE
+OR REPLACE TEMP MACRO policy_statement_patterns(
             source_table, selector_name
         ) AS TABLE (
             SELECT
@@ -54,7 +54,8 @@ CREATE OR REPLACE TEMP MACRO policy_statement_patterns(
                  ) item
         );
 
-CREATE OR REPLACE TEMP MACRO match_policy_statements(
+CREATE
+OR REPLACE TEMP MACRO match_policy_statements(
             source_table,
             action_patterns_table,
             not_action_patterns_table,
@@ -95,7 +96,8 @@ CREATE OR REPLACE TEMP MACRO match_policy_statements(
             )
         );
 
-CREATE OR REPLACE TEMP MACRO extract_condition_atoms(source_table) AS TABLE (
+CREATE
+OR REPLACE TEMP MACRO extract_condition_atoms(source_table) AS TABLE (
             WITH condition_operators AS (
                 SELECT
                     statements.policy_eval_type,

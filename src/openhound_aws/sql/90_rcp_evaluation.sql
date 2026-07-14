@@ -1,58 +1,49 @@
--- This file mirrors the ordered transformations in notebooks/lookup.py.
+CREATE
+OR REPLACE TEMP VIEW rcp_candidate_statements AS
+SELECT candidates.*,
+       candidates.action               AS candidate_action,
+       candidates.resource_arn         AS candidate_resource_arn,
+       statements.policy_eval_type     AS constraint_type,
+       statements.statement_id         AS constraint_statement_id,
+       statements.policy_id            AS constraint_policy_identifier,
+       statements.attachment_target_id AS constraint_level_id,
+       statements.effect               AS constraint_effect,
+       statements.condition            AS constraint_condition,
+       statements.has_action,
+       statements.has_not_action,
+       statements.has_resource,
+       statements.has_not_resource
+FROM scp_effective_candidates candidates
+         JOIN __SCHEMA__.organization_policy_statements statements
+              ON statements.target_account_id = candidates.resource_account_id
+                  AND statements.policy_eval_type = 'rcp';
 
-CREATE OR REPLACE TEMP VIEW rcp_candidate_statements AS
-        SELECT
-            candidates.*,
-            candidates.action AS candidate_action,
-            candidates.resource_arn AS candidate_resource_arn,
-            statements.policy_eval_type AS constraint_type,
-            statements.statement_id AS constraint_statement_id,
-            statements.policy_id AS constraint_policy_identifier,
-            statements.attachment_target_id AS constraint_level_id,
-            statements.effect AS constraint_effect,
-            statements.condition AS constraint_condition,
-            statements.has_action,
-            statements.has_not_action,
-            statements.has_resource,
-            statements.has_not_resource
-        FROM scp_effective_candidates candidates
-        JOIN __SCHEMA__.organization_policy_statements statements
-          ON statements.target_account_id = candidates.resource_account_id
-         AND statements.policy_eval_type = 'rcp';
+CREATE
+OR REPLACE TEMP TABLE rcp_statement_matches AS
+SELECT *
+FROM match_policy_statements(
+        'rcp_candidate_statements',
+        'organization_action_patterns',
+        'organization_not_action_patterns',
+        'organization_resource_patterns',
+        'organization_not_resource_patterns'
+     );
 
-CREATE OR REPLACE TEMP TABLE rcp_statement_matches AS
-        SELECT *
-        FROM match_policy_statements(
-            'rcp_candidate_statements',
-            'organization_action_patterns',
-            'organization_not_action_patterns',
-            'organization_resource_patterns',
-            'organization_not_resource_patterns'
-        );
+CREATE
+OR REPLACE TEMP VIEW rcp_policy_statement_matches AS
+SELECT principal_arn,
+       principal_account_id, action, resource_arn, resource_account_id, resource_type, constraint_type AS evaluation_type, constraint_level_id AS evaluation_scope, constraint_statement_id AS statement_id, constraint_policy_identifier AS policy_identifier, constraint_effect AS effect, constraint_condition AS condition
+FROM rcp_statement_matches;
 
-CREATE OR REPLACE TEMP VIEW rcp_policy_statement_matches AS
-        SELECT
-            principal_arn,
-            principal_account_id,
-            action,
-            resource_arn,
-            resource_account_id,
-            resource_type,
-            constraint_type AS evaluation_type,
-            constraint_level_id AS evaluation_scope,
-            constraint_statement_id AS statement_id,
-            constraint_policy_identifier AS policy_identifier,
-            constraint_effect AS effect,
-            constraint_condition AS condition
-        FROM rcp_statement_matches;
+CREATE
+OR REPLACE TEMP TABLE rcp_statement_resolutions AS
+SELECT *
+FROM evaluate_policy_statement_conditions(
+        'rcp_policy_statement_matches'
+     );
 
-CREATE OR REPLACE TEMP TABLE rcp_statement_resolutions AS
-        SELECT *
-        FROM evaluate_policy_statement_conditions(
-            'rcp_policy_statement_matches'
-        );
-
-CREATE OR REPLACE TEMP TABLE rcp_effective_candidates AS
+CREATE
+OR REPLACE TEMP TABLE rcp_effective_candidates AS
         WITH required_scopes AS (
             SELECT
                 target_account_id,
@@ -87,16 +78,16 @@ CREATE OR REPLACE TEMP TABLE rcp_effective_candidates AS
             FROM scope_decisions
             GROUP BY principal_arn, action, resource_arn
         )
-        SELECT candidates.*
-        FROM scp_effective_candidates candidates
-        LEFT JOIN required_scopes scopes
-          ON scopes.target_account_id = candidates.resource_account_id
-        LEFT JOIN candidate_decisions decisions
-          ON decisions.principal_arn = candidates.principal_arn
-         AND decisions.action = candidates.action
-         AND decisions.resource_arn = candidates.resource_arn
-        WHERE coalesce(scopes.required_scope_count, 0) = 0
-           OR (
-               coalesce(decisions.allowed_scope_count, 0) = scopes.required_scope_count
-               AND NOT coalesce(decisions.has_deny, FALSE)
-           );
+SELECT candidates.*
+FROM scp_effective_candidates candidates
+         LEFT JOIN required_scopes scopes
+                   ON scopes.target_account_id = candidates.resource_account_id
+         LEFT JOIN candidate_decisions decisions
+                   ON decisions.principal_arn = candidates.principal_arn
+                       AND decisions.action = candidates.action
+                       AND decisions.resource_arn = candidates.resource_arn
+WHERE coalesce(scopes.required_scope_count, 0) = 0
+   OR (
+    coalesce(decisions.allowed_scope_count, 0) = scopes.required_scope_count
+        AND NOT coalesce(decisions.has_deny, FALSE)
+    );

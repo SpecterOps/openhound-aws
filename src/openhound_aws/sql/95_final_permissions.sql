@@ -1,16 +1,11 @@
--- This file mirrors the ordered transformations in notebooks/lookup.py.
+CREATE
+OR REPLACE TABLE __SCHEMA__.final_permission_triples AS
+SELECT principal_arn,
+       principal_account_id, action, resource_arn, resource_account_id, resource_type
+FROM rcp_effective_candidates;
 
-CREATE OR REPLACE TABLE __SCHEMA__.final_permission_triples AS
-        SELECT
-            principal_arn,
-            principal_account_id,
-            action,
-            resource_arn,
-            resource_account_id,
-            resource_type
-        FROM rcp_effective_candidates;
-
-CREATE OR REPLACE TABLE __SCHEMA__.final_permission_condition_evidence AS
+CREATE
+OR REPLACE TABLE __SCHEMA__.final_permission_condition_evidence AS
         WITH resolutions AS (
             SELECT * FROM identity_statement_resolutions
             UNION ALL
@@ -46,14 +41,15 @@ CREATE OR REPLACE TABLE __SCHEMA__.final_permission_condition_evidence AS
                     AND resolved.condition_result IS TRUE
               )
         )
-        SELECT DISTINCT evidence.*
-        FROM evidence
-        SEMI JOIN __SCHEMA__.final_permission_triples permissions
-          ON permissions.principal_arn = evidence.principal_arn
-         AND permissions.action = evidence.action
-         AND permissions.resource_arn = evidence.resource_arn;
+SELECT DISTINCT evidence.*
+FROM evidence SEMI
+         JOIN __SCHEMA__.final_permission_triples permissions
+              ON permissions.principal_arn = evidence.principal_arn
+                  AND permissions.action = evidence.action
+                  AND permissions.resource_arn = evidence.resource_arn;
 
-CREATE OR REPLACE TABLE __SCHEMA__.final_permission_condition_metadata AS
+CREATE
+OR REPLACE TABLE __SCHEMA__.final_permission_condition_metadata AS
         WITH scope_evidence AS (
             SELECT
                 principal_arn,
@@ -78,18 +74,12 @@ CREATE OR REPLACE TABLE __SCHEMA__.final_permission_condition_metadata AS
                 evaluation_type,
                 evaluation_scope
         )
-        SELECT
-            principal_arn,
-            action,
-            resource_arn,
-            to_json(
-                list(
-                    struct_pack(
-                        evaluation_type := evaluation_type,
-                        evaluation_scope := evaluation_scope,
-                        alternatives := alternatives
-                    ) ORDER BY evaluation_type, evaluation_scope
-                )
-            )::VARCHAR AS conditions
-        FROM scope_evidence
-        GROUP BY principal_arn, action, resource_arn;
+SELECT principal_arn, action, resource_arn, to_json(
+    list(
+    struct_pack(
+    evaluation_type := evaluation_type, evaluation_scope := evaluation_scope, alternatives := alternatives
+    ) ORDER BY evaluation_type, evaluation_scope
+    )
+    ):: VARCHAR AS conditions
+FROM scope_evidence
+GROUP BY principal_arn, action, resource_arn;

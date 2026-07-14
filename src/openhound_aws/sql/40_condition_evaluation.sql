@@ -1,6 +1,5 @@
--- This file mirrors the ordered transformations in notebooks/lookup.py.
-
-CREATE OR REPLACE TEMP VIEW policy_statements_with_conditions AS
+CREATE
+OR REPLACE TEMP VIEW policy_statements_with_conditions AS
         WITH statements AS (
             SELECT policy_eval_type, statement_id, principal_arn, condition
             FROM __SCHEMA__.policy_statements
@@ -12,50 +11,48 @@ CREATE OR REPLACE TEMP VIEW policy_statements_with_conditions AS
                    NULL::VARCHAR AS principal_arn, condition
             FROM __SCHEMA__.organization_policy_statements
         )
-        SELECT *
-        FROM statements
-        WHERE condition IS NOT NULL;
+SELECT *
+FROM statements
+WHERE condition IS NOT NULL;
 
-CREATE OR REPLACE TEMP TABLE policy_condition_atoms AS
-        SELECT
-            policy_eval_type,
-            statement_id,
-            principal_arn,
-            operator,
-            nullif(
-                regexp_extract(operator, '^(ForAnyValue|ForAllValues):', 1),
-                ''
-            ) AS set_operator,
-            regexp_replace(
-                regexp_replace(operator, '^(ForAnyValue|ForAllValues):', ''),
-                'IfExists$',
-                ''
-            ) AS base_operator,
-            ends_with(operator, 'IfExists') AS if_exists,
-            context_key,
-            policy_values
-        FROM extract_condition_atoms('policy_statements_with_conditions');
+CREATE
+OR REPLACE TEMP TABLE policy_condition_atoms AS
+SELECT policy_eval_type,
+       statement_id,
+       principal_arn,
+       operator,
+       nullif(
+               regexp_extract(operator, '^(ForAnyValue|ForAllValues):', 1),
+               ''
+       )                               AS set_operator,
+       regexp_replace(
+               regexp_replace(operator, '^(ForAnyValue|ForAllValues):', ''),
+               'IfExists$',
+               ''
+       )                               AS base_operator,
+       ends_with(operator, 'IfExists') AS if_exists,
+       context_key,
+       policy_values
+FROM extract_condition_atoms('policy_statements_with_conditions');
 
-CREATE OR REPLACE TEMP VIEW principal_condition_context AS
-        SELECT
-            arn AS principal_arn,
-            account_id,
-            'IAMUser' AS principal_type,
-            user_name AS username,
-            user_id AS userid,
-            NULL::VARCHAR AS userid_prefix
-        FROM __SCHEMA__.users
-        UNION ALL
-        SELECT
-            arn,
-            account_id,
-            'AssumedRole',
-            NULL::VARCHAR,
-            NULL::VARCHAR,
-            role_id || ':'
-        FROM __SCHEMA__.roles;
+CREATE
+OR REPLACE TEMP VIEW principal_condition_context AS
+SELECT arn       AS principal_arn,
+       account_id,
+       'IAMUser' AS principal_type,
+       user_name AS username,
+       user_id   AS userid,
+       NULL::VARCHAR AS userid_prefix
+FROM __SCHEMA__.users
+UNION ALL
+SELECT arn,
+       account_id,
+       'AssumedRole',
+       NULL::VARCHAR, NULL::VARCHAR, role_id || ':'
+FROM __SCHEMA__.roles;
 
-CREATE OR REPLACE TEMP VIEW account_organization_context AS
+CREATE
+OR REPLACE TEMP VIEW account_organization_context AS
         WITH account_paths AS (
             SELECT
                 target_account_id AS account_id,
@@ -67,13 +64,13 @@ CREATE OR REPLACE TEMP VIEW account_organization_context AS
             FROM __SCHEMA__.organization_entity_accounts
             GROUP BY target_account_id, organization_id
         )
-        SELECT
-            account_id,
-            organization_id AS org_id,
-            organization_id || '/' || hierarchy || '/' AS org_path
-        FROM account_paths;
+SELECT account_id,
+       organization_id                            AS org_id,
+       organization_id || '/' || hierarchy || '/' AS org_path
+FROM account_paths;
 
-CREATE OR REPLACE TEMP MACRO resolve_condition_key(
+CREATE
+OR REPLACE TEMP MACRO resolve_condition_key(
             condition_key,
             condition_context
         ) AS (
@@ -112,7 +109,8 @@ CREATE OR REPLACE TEMP MACRO resolve_condition_key(
             )
         );
 
-CREATE OR REPLACE TEMP MACRO evaluate_condition_operator(
+CREATE
+OR REPLACE TEMP MACRO evaluate_condition_operator(
             base_operator,
             set_operator,
             if_exists,
@@ -205,7 +203,8 @@ CREATE OR REPLACE TEMP MACRO evaluate_condition_operator(
             END
         );
 
-CREATE OR REPLACE TEMP MACRO evaluate_policy_statement_conditions(
+CREATE
+OR REPLACE TEMP MACRO evaluate_policy_statement_conditions(
             source_table
         ) AS TABLE (
             WITH statements AS (
