@@ -1,7 +1,7 @@
+import json
 from collections.abc import Iterator
 from dataclasses import dataclass
 from datetime import datetime
-import json
 from typing import ClassVar
 
 from dlt.common.libs.pydantic import DltConfig
@@ -36,6 +36,8 @@ class RoleProperties(NodeProperties):
     """Properties for an IAM role node.
 
     Attributes:
+        role_name: Native IAM role name.
+        create_date: Timestamp when the role was created.
         role_id: Native IAM role identifier.
         path: IAM path assigned to the role.
         description: Role description.
@@ -47,6 +49,8 @@ class RoleProperties(NodeProperties):
         permissions_boundary_arn: ARN of the permissions boundary applied to the role.
     """
 
+    role_name: str
+    create_date: str
     role_id: str
     path: str
     description: str | None = None
@@ -173,18 +177,16 @@ class Role(BaseAsset):
         properties = RoleProperties(
             name=self.role_name,
             displayname=self.role_name,
-            aws_account_id=self.account_id,
+            account_id=self.account_id,
+            role_name=self.role_name,
+            create_date=self.create_date.isoformat(),
             role_id=self.role_id,
-            aws_region="global",
+            region="global",
             arn=self.arn,
             path=self.path,
             description=self.description,
-            assume_role_policy_document=json.dumps(
-                self.assume_role_policy_document.model_dump(
-                    by_alias=True, exclude_none=True
-                ),
-                sort_keys=True,
-                separators=(",", ":"),
+            assume_role_policy_document=self.assume_role_policy_document.model_dump_json(
+                by_alias=True, exclude_none=True
             ),
             max_session_duration=self.max_session_duration,
             last_used_date=(
@@ -198,7 +200,6 @@ class Role(BaseAsset):
             tags=self.tags_flat,
             permissions_boundary_arn=self._lookup.permission_boundary(self.arn),
             environmentid=account_node_id(self.account_id),
-            created_at=self.create_date.isoformat(),
         )
         node = AWSNode(kinds=[nk.ROLE], properties=properties)
         return node
