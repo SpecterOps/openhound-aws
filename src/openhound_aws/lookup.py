@@ -13,7 +13,7 @@ class AWSLookup(LookupManager):
     @lru_cache
     def group(self, group_name: str) -> str | None:
         return self._find_single_object(
-            f"""SELECT
+            f"""SELECT DISTINCT
                 arn
             FROM {self.schema}.groups
             WHERE group_name = ?;
@@ -85,11 +85,16 @@ class AWSLookup(LookupManager):
     def principal_permissions(self, arn: str) -> list[tuple]:
         return self._find_all_objects(
             f"""SELECT
-                resource_type,
-                resource_arn,
-                effective_permissions
-            FROM {self.schema}.final_permissions
-            WHERE principal_arn = ?;""",
+                permissions.resource_type,
+                permissions.resource_arn,
+                permissions.action,
+                coalesce(metadata.conditions, '') AS conditions
+            FROM {self.schema}.final_permission_triples permissions
+            LEFT JOIN {self.schema}.final_permission_condition_metadata metadata
+              ON metadata.principal_arn = permissions.principal_arn
+             AND metadata.action = permissions.action
+             AND metadata.resource_arn = permissions.resource_arn
+            WHERE permissions.principal_arn = ?""",
             [arn],
         )
 
