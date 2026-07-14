@@ -1,3 +1,4 @@
+import json
 from collections.abc import Iterator
 from dataclasses import dataclass
 from typing import ClassVar
@@ -45,7 +46,7 @@ class ServiceControlPolicyProperties(NodeProperties):
     policy_id: str
     policy_name: str
     policy_description: str | None = None
-    content: dict | None = None
+    content: str | None = None
     aws_managed: bool = False
     policy_type: str | None = None
 
@@ -66,7 +67,7 @@ class ResourceControlPolicyProperties(NodeProperties):
     policy_id: str
     policy_name: str
     policy_description: str | None = None
-    content: dict | None = None
+    content: str | None = None
     aws_managed: bool = False
     policy_type: str | None = None
 
@@ -139,7 +140,11 @@ class ServiceControlPolicy(BaseAsset):
             policy_id=self.id,
             policy_name=self.name,
             policy_description=self.description,
-            # content=self.content,
+            content=(
+                json.dumps(self.content)
+                if self.content is not None
+                else None
+            ),
             aws_managed=self.aws_managed,
             policy_type=self.type,
         )
@@ -197,7 +202,11 @@ class ResourceControlPolicy(BaseAsset):
             policy_id=self.id,
             policy_name=self.name,
             policy_description=self.description,
-            # content=self.content,
+            content=(
+                json.dumps(self.content, sort_keys=True, separators=(",", ":"))
+                if self.content is not None
+                else None
+            ),
             aws_managed=self.aws_managed,
             policy_type=self.type,
         )

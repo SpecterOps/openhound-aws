@@ -1,3 +1,4 @@
+import json
 from collections.abc import Iterator
 from dataclasses import dataclass
 from datetime import datetime
@@ -19,6 +20,11 @@ from openhound_aws.kinds import nodes as nk
 from openhound_aws.main import app
 
 
+class EC2InstanceTags(BaseModel):
+    key: str | None = Field(alias="Key")
+    value: str | None = Field(alias="Value")
+
+
 class EC2InstanceData(BaseModel):
     model_config = ConfigDict(populate_by_name=True)
 
@@ -34,7 +40,7 @@ class EC2InstanceData(BaseModel):
     iam_instance_profile: dict[str, Any] | None = Field(
         alias="IamInstanceProfile", default=None
     )
-    tags: list[dict[str, Any]] | None = Field(alias="Tags", default=None)
+    tags: list[EC2InstanceTags] | None = Field(alias="Tags", default=None)
     security_groups: list[dict[str, Any]] | None = Field(
         alias="SecurityGroups", default=None
     )
@@ -71,9 +77,9 @@ class EC2InstanceProperties(NodeProperties):
     private_ip: str | None = None
     public_ip: str | None = None
     iam_instance_profile_arn: str | None = None
-    tags: list[dict[str, Any]] | None = None
-    security_groups: list[dict[str, Any]] | None = None
-    block_device_mappings: list[dict[str, Any]] | None = None
+    tags: list[str] | None = None
+    security_groups: str | None = None
+    block_device_mappings: str | None = None
 
 
 @app.asset(
@@ -106,10 +112,17 @@ class EC2Instance(BaseAsset):
     instance: EC2InstanceData = Field(alias="Instance")
 
     @property
+    def tags_flat(self) -> list[str] | None:
+        if not self.instance.tags:
+            return None
+
+        return [f"{tag.key}={tag.value}" for tag in self.instance.tags]
+
+    @property
     def display_name(self) -> str:
         for tag in self.instance.tags or []:
-            if tag.get("Key") == "Name" and tag.get("Value"):
-                return tag["Value"]
+            if tag.key == "Name" and tag.value:
+                return tag.value
         return self.instance.instance_id
 
     @property
@@ -145,11 +158,14 @@ class EC2Instance(BaseAsset):
             subnet_id=self.instance.subnet_id,
             image_id=self.instance.image_id,
             private_ip=self.instance.private_ip_address,
-            # public_ip=self.instance.public_ip_address,
+            public_ip=self.instance.public_ip_address,
             iam_instance_profile_arn=self.iam_instance_profile_arn,
-            # tags=self.instance.tags,
-            # security_groups=self.instance.security_groups,
-            # block_device_mappings=self.instance.block_device_mappings,
+            tags=self.tags_flat,
+            security_groups=(
+                json.dumps(self.instance.security_groups)
+                if self.instance.security_groups
+                else None
+            ),
         )
         return AWSNode(kinds=[nk.EC2_INSTANCE], properties=properties)
 

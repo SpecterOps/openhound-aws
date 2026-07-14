@@ -37,6 +37,11 @@ class CloudFormationStackSetData(BaseModel):
     execution_role_name: str | None = Field(alias="ExecutionRoleName", default=None)
 
 
+class CloudFormationTags(BaseModel):
+    key: str | None = Field(alias="Key")
+    value: str | None = Field(alias="Value")
+
+
 class CloudFormationStackData(BaseModel):
     model_config = ConfigDict(populate_by_name=True)
 
@@ -48,7 +53,7 @@ class CloudFormationStackData(BaseModel):
     role_arn: str | None = Field(alias="RoleARN", default=None)
     stack_status: str | None = Field(alias="StackStatus", default=None)
     capabilities: list[str] | None = Field(alias="Capabilities", default=None)
-    tags: list[dict[str, Any]] | None = Field(alias="Tags", default=None)
+    tags: list[CloudFormationTags] | None = Field(alias="Tags", default=None)
 
 
 @dataclass
@@ -88,7 +93,7 @@ class CloudFormationStackProperties(NodeProperties):
     stack_status: str | None = None
     role_arn: str | None = None
     capabilities: list[str] | None = None
-    tags: list[dict[str, Any]] | None = None
+    tags: list[str] | None = None
     last_updated_time: str | None = None
     deletion_time: str | None = None
 
@@ -128,6 +133,13 @@ class CloudFormationStack(BaseAsset):
     stack: CloudFormationStackData = Field(alias="Stack")
 
     @property
+    def tags_flat(self) -> list[str] | None:
+        if not self.stack.tags:
+            return None
+
+        return [f"{tag.key}={tag.value}" for tag in self.stack.tags]
+
+    @property
     def arn(self) -> str:
         return self.stack.stack_id or AWSNode.guid(
             self.stack.stack_name,
@@ -154,8 +166,7 @@ class CloudFormationStack(BaseAsset):
             stack_name=self.stack.stack_name,
             stack_status=self.stack.stack_status,
             role_arn=self.stack.role_arn,
-            # capabilities=self.stack.capabilities,
-            # tags=self.stack.tags,
+            tags=self.tags_flat,
             last_updated_time=(
                 self.stack.last_updated_time.isoformat()
                 if self.stack.last_updated_time

@@ -5,7 +5,7 @@ from typing import ClassVar
 
 from dlt.common.libs.pydantic import DltConfig
 from openhound.core.asset import BaseAsset, EdgeDef, NodeDef
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, RootModel
 
 from openhound_aws.graph import (
     AWSNode,
@@ -33,6 +33,22 @@ AWS_EKS_ACCESS_POLICY_GROUPS = {
 }
 
 
+class EKSClusterOIDCIdentity(BaseModel):
+    model_config = ConfigDict(populate_by_name=True)
+
+    issuer: str | None = Field(alias="issuer", default=None)
+
+
+class EKSClusterIdentity(BaseModel):
+    model_config = ConfigDict(populate_by_name=True)
+
+    oidc: EKSClusterOIDCIdentity | None = Field(alias="oidc", default=None)
+
+
+class EKSTags(RootModel[dict[str, str]]):
+    pass
+
+
 @dataclass
 class EKSClusterProperties(NodeProperties):
     """Properties for the EKS cluster node.
@@ -42,12 +58,18 @@ class EKSClusterProperties(NodeProperties):
         status: Current EKS cluster status.
         endpoint: Kubernetes API server endpoint.
         role_arn: IAM role ARN used by the EKS control plane.
+        platform_version: EKS platform version running on the cluster.
+        oidc_issuer: OIDC issuer URL configured for IAM roles for service accounts.
+        tags: AWS tags formatted as `key=value` strings.
     """
 
     version: str | None = None
     status: str | None = None
     endpoint: str | None = None
     role_arn: str | None = None
+    platform_version: str | None = None
+    oidc_issuer: str | None = None
+    tags: list[str] | None = None
 
 
 @app.asset(
@@ -87,8 +109,17 @@ class EKSCluster(BaseAsset):
     created_at: datetime | None = Field(alias="createdAt", default=None)
     endpoint: str | None = Field(alias="endpoint", default=None)
     role_arn: str | None = Field(alias="roleArn", default=None)
+    platform_version: str | None = Field(alias="platformVersion", default=None)
+    identity: EKSClusterIdentity | None = Field(alias="identity", default=None)
+    tags: EKSTags | None = Field(alias="tags", default=None)
     account_id: str | None = Field(alias="accountId", default=None)
     region: str | None = Field(alias="region", default=None)
+
+    @property
+    def tags_flat(self) -> list[str] | None:
+        if not self.tags:
+            return None
+        return [f"{key}={value}" for key, value in self.tags.root.items()]
 
     @property
     def as_node(self) -> AWSNode:
@@ -102,6 +133,13 @@ class EKSCluster(BaseAsset):
             status=self.status,
             endpoint=self.endpoint,
             role_arn=self.role_arn,
+            platform_version=self.platform_version,
+            oidc_issuer=(
+                self.identity.oidc.issuer
+                if self.identity is not None and self.identity.oidc is not None
+                else None
+            ),
+            tags=self.tags_flat,
             environmentid=account_node_id(self.account_id),
             created_at=self.created_at.isoformat() if self.created_at else None,
         )
@@ -158,7 +196,7 @@ class EKSNodeGroupProperties(NodeProperties):
     min_size: int | None = None
     max_size: int | None = None
     desired_size: int | None = None
-    tags: dict[str, str] | None = None
+    tags: list[str] | None = None
 
 
 @app.asset(
@@ -206,9 +244,15 @@ class EKSNodeGroup(BaseAsset):
     scaling_config: EKSNodeGroupScalingConfig | None = Field(
         alias="scalingConfig", default=None
     )
-    tags: dict[str, str] | None = Field(alias="tags", default=None)
+    tags: EKSTags | None = Field(alias="tags", default=None)
     account_id: str | None = Field(alias="accountId", default=None)
     region: str | None = Field(alias="region", default=None)
+
+    @property
+    def tags_flat(self) -> list[str] | None:
+        if not self.tags:
+            return None
+        return [f"{key}={value}" for key, value in self.tags.root.items()]
 
     @property
     def as_node(self) -> AWSNode:
@@ -232,7 +276,7 @@ class EKSNodeGroup(BaseAsset):
             desired_size=(
                 self.scaling_config.desired_size if self.scaling_config else None
             ),
-            tags=self.tags,
+            tags=self.tags_flat,
         )
         return AWSNode(kinds=[nk.EKS_NODE_GROUP], properties=properties)
 

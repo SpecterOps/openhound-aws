@@ -1,3 +1,4 @@
+import json
 from collections.abc import Iterator
 from dataclasses import dataclass
 from typing import Any, ClassVar
@@ -74,8 +75,8 @@ class LambdaFunctionProperties(NodeProperties):
     function_url: str | None = None
     function_url_auth_type: str | None = None
     kms_key_arn: str | None = None
-    layers: list[dict[str, Any]] | None = None
-    resource_policy: dict[str, object] | None = None
+    layers: str | None = None
+    resource_policy: str | None = None
 
 
 @app.asset(
@@ -162,12 +163,12 @@ class LambdaFunction(BaseAsset):
             function_url=self.function_url,
             function_url_auth_type=self.function_url_auth_type,
             kms_key_arn=self.function.kms_key_arn,
-            # layers=self.function.layers,
-            # resource_policy=(
-            #     self.policy.model_dump(by_alias=True)
-            #     if self.policy is not None
-            #     else None
-            # ),
+            layers=(json.dumps(self.function.layers) if self.function.layers else None),
+            resource_policy=(
+                self.policy.model_dump_json(by_alias=True, exclude_none=True)
+                if self.policy is not None
+                else None
+            ),
         )
         return AWSNode(kinds=[nk.LAMBDA_FUNCTION], properties=properties)
 

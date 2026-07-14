@@ -5,7 +5,7 @@ from typing import ClassVar
 
 from dlt.common.libs.pydantic import DltConfig
 from openhound.core.asset import BaseAsset, EdgeDef, NodeDef
-from pydantic import ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field
 
 from openhound_aws.graph import (
     AWSNode,
@@ -19,6 +19,11 @@ from openhound_aws.kinds import nodes as nk
 from openhound_aws.main import app
 
 
+class OIDCProviderTags(BaseModel):
+    key: str | None = Field(alias="Key")
+    value: str | None = Field(alias="Value")
+
+
 @dataclass
 class OIDCProviderProperties(NodeProperties):
     """Properties for the AWS OIDC provider node.
@@ -27,15 +32,13 @@ class OIDCProviderProperties(NodeProperties):
         url: The OIDC issuer URL or host path configured on the provider.
         client_id_list: Client IDs configured on the provider.
         thumbprint_list: Certificate thumbprints configured on the provider.
-        collected: Whether the provider was observed through IAM collection.
         tags: Optional IAM tags attached to the provider.
     """
 
     url: str | None = None
     client_id_list: list[str] | None = None
     thumbprint_list: list[str] | None = None
-    collected: bool = True
-    tags: list[dict[str, str]] | None = None
+    tags: list[str] | None = None
 
 
 @app.asset(
@@ -68,8 +71,14 @@ class OIDCProvider(BaseAsset):
     client_id_list: list[str] | None = Field(alias="ClientIDList", default=None)
     thumbprint_list: list[str] | None = Field(alias="ThumbprintList", default=None)
     create_date: datetime | None = Field(alias="CreateDate", default=None)
-    tags: list[dict[str, str]] | None = Field(alias="Tags", default=None)
+    tags: list[OIDCProviderTags] | None = Field(alias="Tags", default=None)
     uuid: str | None = Field(alias="SAMLProviderUUID", default=None)
+
+    @property
+    def tags_flat(self) -> list[str] | None:
+        if not self.tags:
+            return None
+        return [f"{tag.key}={tag.value}" for tag in self.tags]
 
     @property
     def provider_url(self) -> str | None:
@@ -92,7 +101,7 @@ class OIDCProvider(BaseAsset):
             client_id_list=self.client_id_list,
             thumbprint_list=self.thumbprint_list,
             collected=True,
-            # tags=self.tags,
+            tags=self.tags_flat,
             environmentid=account_node_id(self.account_id),
             created_at=self.create_date.isoformat() if self.create_date else None,
         )

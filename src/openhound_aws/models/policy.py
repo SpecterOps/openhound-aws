@@ -1,7 +1,8 @@
+import fnmatch
+import json
 from collections.abc import Iterator
 from dataclasses import dataclass
 from datetime import datetime
-import fnmatch
 from typing import ClassVar
 
 from dlt.common.libs.pydantic import DltConfig
@@ -52,7 +53,27 @@ def flatten_principals(principal_obj: dict) -> list[str]:
 
 @dataclass
 class PolicyProperties(NodeProperties):
+    """Properties for an IAM managed policy node.
+
+    Attributes:
+        policy_id: Native IAM policy identifier.
+        path: IAM path assigned to the policy.
+        default_version_id: Default policy version identifier.
+        attachment_count: Number of entities attached to the policy.
+        is_aws_managed: Whether AWS owns and manages the policy.
+        is_attachable: Whether the policy can be attached to an IAM principal.
+        update_date: Timestamp when the policy was last updated.
+        policy_document: JSON-encoded default policy document.
+    """
+
+    policy_id: str
+    path: str
+    default_version_id: str
+    attachment_count: int
     is_aws_managed: bool
+    is_attachable: bool | None = None
+    update_date: str | None = None
+    policy_document: str | None = None
 
 
 @app.asset(
@@ -70,7 +91,7 @@ class PolicyProperties(NodeProperties):
             end=nk.POLICY,
             kind=ek.CONTAINS,
             description="AWS account contains IAM policy",
-            ),
+        ),
         EdgeDef(
             start=nk.POLICY,
             end=nk.RESOURCE,
@@ -121,6 +142,7 @@ class Policy(BaseAsset):
     path: str = Field(alias="Path")
     default_version_id: str = Field(alias="DefaultVersionId")
     attachment_count: int = Field(alias="AttachmentCount")
+    is_attachable: bool | None = Field(alias="IsAttachable", default=None)
     create_date: datetime = Field(alias="CreateDate")
     update_date: datetime | None = Field(alias="UpdateDate", default=None)
     account_id: str | None = Field(alias="AccountId", default=None)
@@ -215,8 +237,15 @@ class Policy(BaseAsset):
             aws_region="global",
             arn=self.arn,
             environmentid=account_node_id(self.account_id),
-            created_at=self.create_date,
+            created_at=self.create_date.isoformat(),
+            policy_id=self.policy_id,
+            path=self.path,
+            default_version_id=self.default_version_id,
+            attachment_count=self.attachment_count,
             is_aws_managed=self.is_aws_managed,
+            is_attachable=self.is_attachable,
+            update_date=(self.update_date.isoformat() if self.update_date else None),
+            policy_document=json.dumps(self.policy_document),
         )
         node = AWSNode(kinds=[nk.POLICY], properties=properties)
         return node
