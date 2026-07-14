@@ -54,17 +54,10 @@ class S3BucketProperties(NodeProperties):
         tags: S3 bucket tags formatted as `key=value` strings.
     """
 
-    bucket_name: str
-    bucket_policy: str | None = None
-    acl: str | None = None
-    public_access_block: str | None = None
-    ownership_controls: str | None = None
-    tags: list[str] | None = None
-
 
 class BucketTags(BaseModel):
-    key: str | None = None
-    value: str | None = None
+    key: str | None = Field(alias="Key")
+    value: str | None = Field(alias="Value")
 
 
 @app.asset(
