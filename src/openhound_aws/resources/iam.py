@@ -1,0 +1,280 @@
+import dlt
+
+from ..auth import AWSAuth, SourceContext
+from ..main import app
+from ..models import (
+    AADPolicy,
+    Account,
+    AccountAuthorizationDetails,
+    Group,
+    InlinePolicy,
+    OIDCProvider,
+    Policy,
+    PolicyAttachment,
+    PrincipalPermissionsBoundary,
+    Role,
+    SAMLProvider,
+    User,
+)
+from .common import _account_id
+
+
+def _policy_document(policy: AADPolicy):
+    if policy.policy_document is not None:
+        return policy.policy_document
+
+    for version in policy.policy_version_list:
+        if (
+            version.is_default_version
+            or version.version_id == policy.default_version_id
+        ):
+            return version.document or {}
+
+    return {}
+
+
+def _policy_account_id(policy_arn: str, ctx: SourceContext) -> str:
+    parts = policy_arn.split(":")
+    account_id = parts[4] if len(parts) > 4 else ""
+    return account_id if account_id and account_id != "aws" else ctx.account_id
+
+
+def _with_account(record: dict, ctx: SourceContext) -> dict:
+    record["AccountId"] = ctx.account_id
+    return record
+
+
+def _oidc_url_from_arn(arn: str) -> str | None:
+    if ":oidc-provider/" not in arn:
+        return None
+    return arn.split(":oidc-provider/", 1)[-1]
+
+
+@app.transformer(name="gaad", parallelized=True, columns=AccountAuthorizationDetails)
+def gaad(account: Account, auth: AWSAuth):
+    """DLT resource, fetches IAM GetAccountAuthorizationDetails.
+
+    GAAD is collected once per account and then exploded into the existing
+    OpenHound IAM tables by downstream transformers.
+    """
+    ctx = auth[_account_id(account)]
+    iam = ctx.session.client("iam", endpoint_url=ctx.endpoint_url)
+    paginator = iam.get_paginator("get_account_authorization_details")
+    for page in paginator.paginate():
+        yield _with_account(page, ctx)
+
+
+@app.transformer(name="users", columns=User)
+def users(gaad_row: AccountAuthorizationDetails, auth: AWSAuth):
+    """DLT transformer, emits IAM users from GAAD."""
+    ctx = auth[gaad_row.account_id]
+    for user in gaad_row.user_detail_list:
+        yield _with_account(user.model_dump(by_alias=True), ctx)
+
+
+@app.transformer(name="groups", columns=Group)
+def groups(gaad_row: AccountAuthorizationDetails, auth: AWSAuth):
+    """DLT transformer, emits IAM groups from GAAD."""
+    ctx = auth[gaad_row.account_id]
+    for group in gaad_row.group_detail_list:
+        yield _with_account(group.model_dump(by_alias=True), ctx)
+
+
+@app.transformer(name="roles", columns=Role)
+def roles(gaad_row: AccountAuthorizationDetails, auth: AWSAuth):
+    """DLT transformer, emits IAM roles from GAAD."""
+    ctx = auth[gaad_row.account_id]
+    for role in gaad_row.role_detail_list:
+        yield _with_account(role.model_dump(by_alias=True), ctx)
+
+
+@app.transformer(name="policies", columns=Policy)
+def policies(gaad_row: AccountAuthorizationDetails, auth: AWSAuth):
+    """DLT transformer, emits managed IAM policies from GAAD."""
+    ctx = auth[gaad_row.account_id]
+    for policy in gaad_row.policies:
+        record = policy.model_dump(by_alias=True)
+        record["AccountId"] = _policy_account_id(policy.arn, ctx)
+        record["IsAWSManaged"] = policy.arn.startswith("arn:aws:iam::aws:policy/")
+        record["PolicyDocument"] = _policy_document(policy)
+        yield record
+
+
+@app.transformer(name="inline_policies", columns=InlinePolicy)
+def inline_policies(gaad_row: AccountAuthorizationDetails, auth: AWSAuth):
+    """DLT transformer, emits user, group, and role inline policies from GAAD."""
+    ctx = auth[gaad_row.account_id]
+    for user in gaad_row.user_detail_list:
+        for policy in user.user_policy_list:
+            yield {
+                "EntityType": "User",
+                "EntityName": user.user_name,
+                "EntityId": user.user_id,
+                "EntityArn": user.arn,
+                "PolicyName": policy.policy_name,
+                "PolicyDocument": policy.policy_document,
+                "AccountId": ctx.account_id,
+            }
+
+    for group in gaad_row.group_detail_list:
+        for policy in group.group_policy_list:
+            yield {
+                "EntityType": "Group",
+                "EntityName": group.group_name,
+                "EntityId": group.group_id,
+                "EntityArn": group.arn,
+                "PolicyName": policy.policy_name,
+                "PolicyDocument": policy.policy_document,
+                "AccountId": ctx.account_id,
+            }
+
+    for role in gaad_row.role_detail_list:
+        for policy in role.role_policy_list:
+            yield {
+                "EntityType": "Role",
+                "EntityName": role.role_name,
+                "EntityId": role.role_id,
+                "EntityArn": role.arn,
+                "PolicyName": policy.policy_name,
+                "PolicyDocument": policy.policy_document,
+                "AccountId": ctx.account_id,
+            }
+
+
+@app.transformer(
+    name="permission_boundaries",
+    columns=PrincipalPermissionsBoundary,
+)
+def permission_boundaries(gaad_row: AccountAuthorizationDetails, auth: AWSAuth):
+    ctx = auth[gaad_row.account_id]
+    for user in gaad_row.user_detail_list:
+        if user.permissions_boundary is not None:
+            yield {
+                "PrincipalType": "User",
+                "PrincipalName": user.user_name,
+                "PrincipalArn": user.arn,
+                "BoundaryPolicyArn": user.permissions_boundary.permissions_boundary_arn,
+                "BoundaryPolicyType": user.permissions_boundary.permissions_boundary_type,
+                "AccountId": ctx.account_id,
+            }
+
+    for role in gaad_row.role_detail_list:
+        if role.permissions_boundary is not None:
+            yield {
+                "PrincipalType": "Role",
+                "PrincipalName": role.role_name,
+                "PrincipalArn": role.arn,
+                "BoundaryPolicyArn": role.permissions_boundary.permissions_boundary_arn,
+                "BoundaryPolicyType": role.permissions_boundary.permissions_boundary_type,
+                "AccountId": ctx.account_id,
+            }
+
+
+@app.transformer(name="policy_attachments", columns=PolicyAttachment)
+def policy_attachments(gaad_row: AccountAuthorizationDetails, auth: AWSAuth):
+    """DLT transformer, emits managed policy attachments from GAAD.
+
+    This table remains as policy-evaluation/preproc input. Direct attachment
+    graph edges are emitted by the User, Group, and Role models.
+    """
+    ctx = auth[gaad_row.account_id]
+    for user in gaad_row.user_detail_list:
+        for policy in user.attached_managed_policies:
+            yield {
+                "PolicyArn": policy.policy_arn,
+                "EntityType": "User",
+                "EntityName": user.user_name,
+                "EntityId": user.user_id,
+                "EntityArn": user.arn,
+                "AccountId": ctx.account_id,
+                "PolicyName": policy.policy_name,
+                # "PolicyDocument": policies_by_arn.get(policy.policy_arn) or {},
+            }
+
+    for group in gaad_row.group_detail_list:
+        for policy in group.attached_managed_policies:
+            yield {
+                "PolicyArn": policy.policy_arn,
+                "EntityType": "Group",
+                "EntityName": group.group_name,
+                "EntityId": group.group_id,
+                "EntityArn": group.arn,
+                "AccountId": ctx.account_id,
+                "PolicyName": policy.policy_name,
+                # "PolicyDocument": policies_by_arn.get(policy.policy_arn) or {},
+            }
+
+    for role in gaad_row.role_detail_list:
+        for policy in role.attached_managed_policies:
+            yield {
+                "PolicyArn": policy.policy_arn,
+                "EntityType": "Role",
+                "EntityName": role.role_name,
+                "EntityId": role.role_id,
+                "EntityArn": role.arn,
+                "AccountId": ctx.account_id,
+                "PolicyName": policy.policy_name,
+                # "PolicyDocument": policies_by_arn.get(policy.policy_arn) or {},
+            }
+
+
+@app.transformer(name="saml_providers", parallelized=True, columns=SAMLProvider)
+def saml_providers(account: Account, auth: AWSAuth):
+    """DLT resource, fetches IAM SAML identity providers."""
+    ctx = auth[account.account_id]
+    iam = ctx.session.client("iam", endpoint_url=ctx.endpoint_url)
+    providers = iam.list_saml_providers().get("SAMLProviderList", [])
+
+    @dlt.defer
+    def _get_provider_details(provider_content: dict):
+        detail = iam.get_saml_provider(SAMLProviderArn=provider_content["Arn"])
+        return {
+            **provider_content,
+            "SAMLProviderUUID": detail.get("SAMLProviderUUID"),
+            "Tags": detail.get("Tags"),
+        }
+
+    for entry in providers:
+        arn = entry.get("Arn")
+        record = {
+            "AccountId": ctx.account_id,
+            "Arn": arn,
+            "Name": arn.rsplit("/", 1)[-1],
+            "CreateDate": entry.get("CreateDate"),
+            "ValidUntil": entry.get("ValidUntil"),
+        }
+
+        yield _get_provider_details(record)
+
+
+@app.transformer(name="oidc_providers", parallelized=True, columns=OIDCProvider)
+def oidc_providers(account: Account, auth: AWSAuth):
+    ctx = auth[account.account_id]
+    """DLT resource, fetches IAM OIDC identity providers."""
+    iam = ctx.session.client("iam", endpoint_url=ctx.endpoint_url)
+    providers = iam.list_open_id_connect_providers().get(
+        "OpenIDConnectProviderList", []
+    )
+
+    @dlt.defer
+    def _get_provider_details(provider_content: dict):
+        detail = iam.get_open_id_connect_provider(
+            OpenIDConnectProviderArn=provider_content["Arn"]
+        )
+        return {
+            **provider_content,
+            "ClientIDList": detail.get("ClientIDList"),
+            "ThumbprintList": detail.get("ThumbprintList"),
+            "CreateDate": detail.get("CreateDate"),
+            "Tags": detail.get("Tags"),
+        }
+
+    for entry in providers:
+        arn = entry.get("Arn")
+        record = {
+            "AccountId": ctx.account_id,
+            "Arn": arn,
+            "Url": _oidc_url_from_arn(arn),
+        }
+
+        yield _get_provider_details(record)
