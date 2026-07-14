@@ -1,5 +1,6 @@
 import dlt
 from botocore.exceptions import ClientError
+from dlt.extract import DltResource
 
 from ..auth import AWSAuth
 from ..main import app
@@ -11,6 +12,7 @@ from ..models import (
     KMSKeyTag,
     ResourcePolicyAsset,
 )
+from .common import resource_identity
 
 
 @app.transformer(name="kms_keys", parallelized=True, columns=KMSKey, primary_key="Arn")
@@ -144,3 +146,15 @@ def kms_resource_policies(resource: KMSKey):
             "resource_type": "kms_key",
             "policy": resource.policy.model_dump(by_alias=True),
         }
+
+
+def all_resources(regions_resource: DltResource, auth: AWSAuth):
+    keys_resource = regions_resource | kms_keys(auth)
+    return (
+        keys_resource,
+        keys_resource | kms_key_grants(auth),
+        keys_resource | kms_key_tags(auth),
+        keys_resource | kms_key_rotation_status(auth),
+        keys_resource | kms_resource_policies,
+        keys_resource | resource_identity(resource_type=KMSKey.resource_type),
+    )

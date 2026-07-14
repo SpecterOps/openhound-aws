@@ -1,6 +1,9 @@
+from dlt.extract import DltResource
+
 from ..auth import AWSAuth
 from ..main import app
 from ..models import AWSRegion, SSMManagedInstance, SSMParameter
+from .common import resource_identity
 
 
 @app.transformer(name="ssm_parameters", parallelized=True, columns=SSMParameter)
@@ -49,3 +52,13 @@ def ssm_managed_instances(region: AWSRegion, auth: AWSAuth):
                 "Region": region_name,
                 "InstanceInformation": instance,
             }
+
+
+def all_resources(regions_resource: DltResource, auth: AWSAuth):
+    parameters_resource = regions_resource | ssm_parameters(auth)
+    return (
+        parameters_resource,
+        regions_resource | ssm_managed_instances(auth),
+        parameters_resource
+        | resource_identity(resource_type=SSMParameter.resource_type),
+    )

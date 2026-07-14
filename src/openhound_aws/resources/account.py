@@ -1,3 +1,5 @@
+from dlt.extract import DltResource
+
 from ..auth import AWSAuth
 from ..main import app
 from ..models import Account, AWSRegion
@@ -61,3 +63,12 @@ def regions(account: Account, auth: AWSAuth):
     for region in region_records:
         region["AccountId"] = ctx.account_id
         yield region
+
+
+def all_resources(auth: AWSAuth):
+    accounts_resource = accounts(auth)
+    regions_resource = accounts_resource | regions(auth)
+    return (
+        accounts_resource,
+        regions_resource,
+    )

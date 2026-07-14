@@ -1,4 +1,5 @@
 from botocore.exceptions import ClientError
+from dlt.extract import DltResource
 
 from ..auth import AWSAuth
 from ..main import app
@@ -8,6 +9,7 @@ from ..models import (
     CloudFormationStackResource,
     CloudFormationStackSet,
 )
+from .common import resource_identity
 
 
 @app.transformer(
@@ -121,3 +123,17 @@ def cloudformation_stack_sets(region: AWSRegion, auth: AWSAuth):
         if _expected_stack_set_client_error(error):
             return
         raise
+
+
+def all_resources(regions_resource: DltResource, auth: AWSAuth):
+    stacks_resource = regions_resource | cloudformation_stacks(auth)
+    stack_sets_resource = regions_resource | cloudformation_stack_sets(auth)
+    return (
+        stacks_resource,
+        stacks_resource | cloudformation_stack_resources(auth),
+        stack_sets_resource,
+        stacks_resource
+        | resource_identity(resource_type=CloudFormationStack.resource_type),
+        stack_sets_resource
+        | resource_identity(resource_type=CloudFormationStackSet.resource_type),
+    )

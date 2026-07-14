@@ -1,9 +1,11 @@
 import dlt
 from botocore.exceptions import ClientError
+from dlt.extract import DltResource
 
 from ..auth import AWSAuth
 from ..main import app
 from ..models import AWSRegion, LambdaFunction, ResourcePolicyAsset
+from .common import resource_identity
 
 
 @app.transformer(name="lambda_functions", parallelized=True, columns=LambdaFunction)
@@ -73,3 +75,13 @@ def lambda_resource_policies(resource: LambdaFunction):
             "resource_type": "lambda_function",
             "policy": resource.policy.model_dump(by_alias=True),
         }
+
+
+def all_resources(regions_resource: DltResource, auth: AWSAuth):
+    functions_resource = regions_resource | lambda_functions(auth)
+    return (
+        functions_resource,
+        functions_resource | lambda_resource_policies,
+        functions_resource
+        | resource_identity(resource_type=LambdaFunction.resource_type),
+    )

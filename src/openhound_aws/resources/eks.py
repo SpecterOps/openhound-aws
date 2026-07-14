@@ -1,8 +1,10 @@
 import dlt
+from dlt.extract import DltResource
 
 from ..auth import AWSAuth
 from ..main import app
 from ..models import Account, EKSAccessEntry, EKSCluster, EKSNodeGroup, EKSPodIdentity
+from .common import resource_identity
 
 
 @app.transformer(name="eks", columns=EKSCluster, parallelized=True)
@@ -136,3 +138,14 @@ def eks_pod_identity_associations(cluster: EKSCluster, auth: AWSAuth):
     )
     for assoc in pod_associations["associations"]:
         yield _describe_pod_assoc(cluster_data, assoc)
+
+
+def all_resources(accounts_resource: DltResource, auth: AWSAuth):
+    clusters_resource = accounts_resource | eks(auth)
+    return (
+        clusters_resource,
+        clusters_resource | eks_cluster_access_entries(auth),
+        clusters_resource | eks_node_groups(auth),
+        clusters_resource | eks_pod_identity_associations(auth),
+        clusters_resource | resource_identity(resource_type=EKSCluster.resource_type),
+    )

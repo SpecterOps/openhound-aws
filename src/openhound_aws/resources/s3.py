@@ -1,11 +1,11 @@
 import dlt
 from botocore.exceptions import ClientError
+from dlt.extract import DltResource
 
 from ..auth import AWSAuth
 from ..main import app
 from ..models import (
     Account,
-    AWSResource,
     ResourcePolicyAsset,
     S3AccountPublicAccessBlock,
     S3Bucket,
@@ -15,6 +15,7 @@ from ..models import (
     S3BucketTag,
     S3Object,
 )
+from .common import resource_identity
 
 
 @app.transformer(name="s3_buckets", parallelized=True, columns=S3Bucket)
@@ -223,3 +224,22 @@ def s3_resource_policies(resource: S3Bucket):
             "resource_type": "s3_bucket",
             "policy": resource.policy.model_dump(by_alias=True),
         }
+
+
+def all_resources(
+    accounts_resource: DltResource, auth: AWSAuth, max_objects_per_bucket: int
+):
+    buckets_resource = accounts_resource | s3_buckets(auth)
+    objects_resource = buckets_resource | s3_objects(auth, max_objects_per_bucket)
+    return (
+        buckets_resource,
+        buckets_resource | s3_bucket_acls(auth),
+        buckets_resource | s3_bucket_public_access_blocks(auth),
+        buckets_resource | s3_bucket_ownership_controls(auth),
+        buckets_resource | s3_bucket_tags(auth),
+        objects_resource,
+        accounts_resource | s3_account_public_access_blocks(auth),
+        buckets_resource | s3_resource_policies,
+        buckets_resource | resource_identity(resource_type=S3Bucket.resource_type),
+        objects_resource | resource_identity(resource_type=S3Object.resource_type),
+    )

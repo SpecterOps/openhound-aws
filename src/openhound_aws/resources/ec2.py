@@ -1,6 +1,9 @@
+from dlt.extract import DltResource
+
 from ..auth import AWSAuth
 from ..main import app
 from ..models import AWSRegion, EC2Instance
+from .common import resource_identity
 
 
 @app.transformer(
@@ -33,3 +36,11 @@ def ec2_instances(region: AWSRegion, auth: AWSAuth):
                     ),
                     "Instance": instance,
                 }
+
+
+def all_resources(regions_resource: DltResource, auth: AWSAuth):
+    instances_resource = regions_resource | ec2_instances(auth)
+    return (
+        instances_resource,
+        instances_resource | resource_identity(resource_type=EC2Instance.resource_type),
+    )

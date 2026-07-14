@@ -1,4 +1,5 @@
 import dlt
+from dlt.extract import DltResource
 
 from ..auth import AWSAuth, SourceContext
 from ..main import app
@@ -16,7 +17,7 @@ from ..models import (
     SAMLProvider,
     User,
 )
-from .common import _account_id
+from .common import _account_id, resource_identity
 
 
 def _policy_document(policy: AADPolicy):
@@ -278,3 +279,33 @@ def oidc_providers(account: Account, auth: AWSAuth):
         }
 
         yield _get_provider_details(record)
+
+
+def all_resources(accounts_resource: DltResource, auth: AWSAuth):
+    gaad_resource = accounts_resource | gaad(auth)
+    users_resource = gaad_resource | users(auth)
+    groups_resource = gaad_resource | groups(auth)
+    roles_resource = gaad_resource | roles(auth)
+    policies_resource = gaad_resource | policies(auth)
+    saml_providers_resource = accounts_resource | saml_providers(auth)
+    oidc_providers_resource = accounts_resource | oidc_providers(auth)
+
+    return (
+        saml_providers_resource,
+        oidc_providers_resource,
+        users_resource,
+        groups_resource,
+        roles_resource,
+        policies_resource,
+        gaad_resource | policy_attachments(auth),
+        gaad_resource | inline_policies(auth),
+        gaad_resource | permission_boundaries(auth),
+        groups_resource | resource_identity(resource_type=Group.resource_type),
+        users_resource | resource_identity(resource_type=User.resource_type),
+        roles_resource | resource_identity(resource_type=Role.resource_type),
+        policies_resource | resource_identity(resource_type=Policy.resource_type),
+        oidc_providers_resource
+        | resource_identity(resource_type=OIDCProvider.resource_type),
+        saml_providers_resource
+        | resource_identity(resource_type=SAMLProvider.resource_type),
+    )

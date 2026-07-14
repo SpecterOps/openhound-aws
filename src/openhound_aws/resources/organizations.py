@@ -1,5 +1,6 @@
 import dlt
 from dlt.common.json import json
+from dlt.extract import DltResource
 
 from ..auth import SourceContext
 from ..main import app
@@ -129,3 +130,13 @@ def service_control_policies(ctx: SourceContext):
 )
 def resource_control_policies(ctx: SourceContext):
     yield from _organization_policies(ctx, "RESOURCE_CONTROL_POLICY")
+
+
+def all_resources(ctx: SourceContext):
+    organizations_resource = organizations(ctx)
+    return (
+        organizations_resource,
+        organizations_resource | organization_relationships(ctx),
+        service_control_policies(ctx),
+        resource_control_policies(ctx),
+    )
