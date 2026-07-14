@@ -25,9 +25,6 @@ from .iam import (
     users,
 )
 from .kms import (
-    kms_key_grants,
-    kms_key_rotation_status,
-    kms_key_tags,
     kms_keys,
     kms_resource_policies,
 )
@@ -65,9 +62,6 @@ __all__ = [
     "gaad",
     "groups",
     "inline_policies",
-    "kms_key_grants",
-    "kms_key_rotation_status",
-    "kms_key_tags",
     "kms_keys",
     "kms_resource_policies",
     "lambda_functions",

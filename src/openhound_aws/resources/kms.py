@@ -7,9 +7,6 @@ from ..main import app
 from ..models import (
     AWSRegion,
     KMSKey,
-    KMSKeyGrant,
-    KMSKeyRotationStatus,
-    KMSKeyTag,
     ResourcePolicyAsset,
 )
 from .common import resource_identity
@@ -29,16 +26,47 @@ def kms_keys(region: AWSRegion, auth: AWSAuth):
     )
     aliases_by_key_id: dict[str, list[dict]] = {}
 
-    @dlt.defer
-    def _get_policy(kms_key: dict):
-        key_id = kms_key["KeyMetadata"]["KeyId"]
+    def _rotation_status(key_id: str):
+        try:
+            key_rotation_status = kms_client.get_key_rotation_status(KeyId=key_id)
+            return key_rotation_status.get("KeyRotationEnabled")
+        except ClientError:
+            return None
+
+    def _get_grants(key_id: str):
+        paginator = kms_client.get_paginator("list_grants")
+        kms_grants = []
+        for page in paginator.paginate(KeyId=key_id):
+            for grant in page.get("Grants", []):
+                kms_grants.append(grant)
+        return kms_grants
+
+    def _get_tags(key_id: str):
+        paginator = kms_client.get_paginator("list_resource_tags")
+        kms_tags = []
+        for page in paginator.paginate(KeyId=key_id):
+            for tag in page.get("Tags", []):
+                kms_tags.append(tag)
+        return kms_tags
+
+    # @dlt.defer
+    def _get_policy(key_id: str):
         try:
             key_policy = kms_client.get_key_policy(KeyId=key_id, PolicyName="default")
-            key_with_policy = {**kms_key, "Policy": key_policy.get("Policy")}
+            return key_policy.get("Policy")
         except ClientError:
-            key_with_policy = {**kms_key, "Policy": None}
+            return None
 
-        return key_with_policy
+    @app.defer
+    def _get_details(kms_key: dict):
+        key_id = kms_key["KeyMetadata"]["KeyId"]
+        return {
+            **kms_key,
+            "Tags": _get_tags(key_id),
+            "Policy": _get_policy(key_id),
+            "Grants": _get_grants(key_id),
+            "KeyRotationStatus": _rotation_status(key_id),
+        }
 
     try:
         alias_paginator = kms_client.get_paginator("list_aliases")
@@ -58,7 +86,7 @@ def kms_keys(region: AWSRegion, auth: AWSAuth):
                 continue
 
             metadata = kms_client.describe_key(KeyId=key_id)["KeyMetadata"]
-            yield _get_policy(
+            yield _get_details(
                 {
                     "AccountId": ctx.account_id,
                     "Region": region_name,
@@ -67,71 +95,6 @@ def kms_keys(region: AWSRegion, auth: AWSAuth):
                     "Aliases": aliases_by_key_id.get(key_id, []),
                 }
             )
-
-
-@app.transformer(name="kms_key_grants", columns=KMSKeyGrant, parallelized=True)
-def kms_key_grants(kms_key: KMSKey, auth: AWSAuth):
-    """DLT transformer, fetches KMS grants for a KMS key."""
-    ctx = auth[kms_key.account_id]
-    kms = ctx.session.client(
-        "kms", region_name=kms_key.region, endpoint_url=ctx.endpoint_url
-    )
-    key_id = kms_key.key_metadata.key_id
-    paginator = kms.get_paginator("list_grants")
-    for page in paginator.paginate(KeyId=key_id):
-        for grant in page.get("Grants", []):
-            yield {
-                "AccountId": kms_key.account_id,
-                "Region": kms_key.region,
-                "KeyArn": kms_key.arn,
-                "KeyId": key_id,
-                "Grant": grant,
-            }
-
-
-@app.transformer(name="kms_key_tags", columns=KMSKeyTag, parallelized=True)
-def kms_key_tags(kms_key: KMSKey, auth: AWSAuth):
-    """DLT transformer, fetches KMS tags for a KMS key."""
-    ctx = auth[kms_key.account_id]
-    kms = ctx.session.client(
-        "kms", region_name=kms_key.region, endpoint_url=ctx.endpoint_url
-    )
-    key_id = kms_key.key_metadata.key_id
-    paginator = kms.get_paginator("list_resource_tags")
-    for page in paginator.paginate(KeyId=key_id):
-        for tag in page.get("Tags", []):
-            yield {
-                "AccountId": kms_key.account_id,
-                "Region": kms_key.region,
-                "KeyArn": kms_key.arn,
-                "KeyId": key_id,
-                "Tag": tag,
-            }
-
-
-@app.transformer(
-    name="kms_key_rotation_status",
-    columns=KMSKeyRotationStatus,
-    parallelized=True,
-)
-def kms_key_rotation_status(kms_key: KMSKey, auth: AWSAuth):
-    """DLT transformer, fetches KMS key rotation status for a KMS key."""
-    ctx = auth[kms_key.account_id]
-    kms = ctx.session.client(
-        "kms", region_name=kms_key.region, endpoint_url=ctx.endpoint_url
-    )
-    key_id = kms_key.key_metadata.key_id
-    try:
-        key_rotation_status = kms.get_key_rotation_status(KeyId=key_id)
-    except ClientError:
-        key_rotation_status = None
-    yield {
-        "AccountId": kms_key.account_id,
-        "Region": kms_key.region,
-        "KeyArn": kms_key.arn,
-        "KeyId": key_id,
-        "KeyRotationStatus": key_rotation_status,
-    }
 
 
 @app.transformer(
@@ -152,9 +115,6 @@ def all_resources(regions_resource: DltResource, auth: AWSAuth):
     keys_resource = regions_resource | kms_keys(auth)
     return (
         keys_resource,
-        keys_resource | kms_key_grants(auth),
-        keys_resource | kms_key_tags(auth),
-        keys_resource | kms_key_rotation_status(auth),
         keys_resource | kms_resource_policies,
         keys_resource | resource_identity(resource_type=KMSKey.resource_type),
     )

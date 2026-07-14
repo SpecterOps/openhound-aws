@@ -15,7 +15,7 @@ from .group import Group
 from .iam import ResourcePolicyAsset
 from .identity_provider import IdentityProvider
 from .inline_policy import InlinePolicy
-from .kms import KMSKey, KMSKeyGrant, KMSKeyRotationStatus, KMSKeyTag
+from .kms import KMSKey
 from .lambda_function import LambdaFunction
 from .membership import UserGroupMembership
 from .oidc_provider import OIDCProvider
@@ -64,10 +64,7 @@ __all__ = [
     "Organization",
     "OrganizationRelationship",
     "KMSKey",
-    "KMSKeyGrant",
     "CloudFormationStackSet",
-    "KMSKeyRotationStatus",
-    "KMSKeyTag",
     "LambdaFunction",
     "Resource",
     "S3AccountPublicAccessBlock",
