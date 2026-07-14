@@ -168,10 +168,7 @@ class Policy(BaseAsset):
                 self._statement_values(statement, "Resource")
             )
             for rec in impacted_resources:
-                end_path = ConditionalEdgePath(
-                    kind=RESOURCE_NODE_TYPES.get(rec["resource_type"], nk.RESOURCE),
-                    property_matchers=[PropertyMatch(key="arn", value=rec["arn"])],
-                )
+                end_path = EdgePath(match_by="id", value=rec["arn"])
                 yield Edge(kind=ek.CAN_ACTION, start=start_path, end=end_path)
 
     @property
