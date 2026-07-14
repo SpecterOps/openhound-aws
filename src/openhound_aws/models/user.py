@@ -5,7 +5,7 @@ from typing import ClassVar
 
 from dlt.common.libs.pydantic import DltConfig
 from openhound.core.asset import BaseAsset, EdgeDef, NodeDef
-from pydantic import ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field
 
 from openhound_aws.graph import (
     AWSNode,
@@ -26,9 +26,24 @@ from openhound_aws.main import app
 
 @dataclass
 class UserProperties(NodeProperties):
+    """Properties for an IAM user node.
+
+    Attributes:
+        user_id: Native IAM user identifier.
+        path: IAM path assigned to the user.
+        password_last_used: Timestamp of the user's last console password use.
+        tags: IAM tags formatted as `key=value` strings.
+    """
+
     user_id: str
     path: str
-    password_last_used: datetime | None = None
+    password_last_used: str | None = None
+    tags: list[str] | None = None
+
+
+class UserTags(BaseModel):
+    key: str | None = Field(alias="Key")
+    value: str | None = Field(alias="Value")
 
 
 @app.asset(
@@ -75,6 +90,13 @@ class User(BaseAsset):
     password_last_used: datetime | None = Field(alias="PasswordLastUsed", default=None)
     account_id: str | None = Field(alias="AccountId", default=None)
     group_list: list[str] = Field(alias="GroupList")
+    tags: list[UserTags] | None = Field(alias="Tags", default_factory=list)
+
+    @property
+    def tags_flat(self) -> list[str] | None:
+        if not self.tags:
+            return None
+        return [f"{tag.key}={tag.value}" for tag in self.tags]
 
     @property
     def as_node(self) -> AWSNode:
@@ -86,9 +108,12 @@ class User(BaseAsset):
             user_id=self.user_id,
             arn=self.arn,
             path=self.path,
-            password_last_used=self.password_last_used,
+            password_last_used=(
+                self.password_last_used.isoformat() if self.password_last_used else None
+            ),
+            tags=self.tags_flat,
             environmentid=account_node_id(self.account_id),
-            created_at=self.create_date,
+            created_at=self.create_date.isoformat(),
         )
         node = AWSNode(kinds=[nk.USER], properties=properties)
         return node
