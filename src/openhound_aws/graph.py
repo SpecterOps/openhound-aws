@@ -34,11 +34,33 @@ def account_contains(node: "AWSNode") -> Edge:
 
 @dataclass
 class NodeProperties(BaseProperties):
+    """Properties describing conditions on an effective permission.
+
+    Attributes:
+        arn: The unique AWS Resource Name (ARN)
+        aws_account_id: The AWS account ID of the resource.
+        aws_region: The AWS region of the resource.
+        created_at: Created date/timestamp.
+    """
+
     arn: str | None
     aws_account_id: str | None
     aws_region: str | None
     environmentid: str
     created_at: str | None
+
+
+@dataclass
+class PermissionEdgeProperties(EdgeProperties):
+    """Properties describing conditions on an effective permission.
+
+    Attributes:
+        conditions: JSON-encoded unresolved condition evidence.
+        has_conditions: Whether unresolved condition evidence is present.
+    """
+
+    conditions: str = ""
+    has_conditions: bool = False
 
 
 @dataclass
