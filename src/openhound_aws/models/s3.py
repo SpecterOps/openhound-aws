@@ -54,6 +54,13 @@ class S3BucketProperties(NodeProperties):
         tags: S3 bucket tags formatted as `key=value` strings.
     """
 
+    bucket_name: str
+    bucket_policy: str | None = None
+    acl: str | None = None
+    public_access_block: str | None = None
+    ownership_controls: str | None = None
+    tags: list[str] | None = None
+
 
 class BucketTags(BaseModel):
     key: str | None = Field(alias="Key")
@@ -101,7 +108,7 @@ class S3Bucket(BaseAsset):
         if not self.tags:
             return None
 
-        return sorted(f"{tag.key}={tag.value}" for tag in self.tags)
+        return [f"{tag.key}={tag.value}" for tag in self.tags]
 
     @property
     def as_node(self) -> AWSNode:
