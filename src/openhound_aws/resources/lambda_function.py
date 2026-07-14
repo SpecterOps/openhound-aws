@@ -13,7 +13,7 @@ def lambda_functions(region: AWSRegion, auth: AWSAuth):
     """DLT transformer, fetches Lambda functions for a region.
 
     Yields:
-        (LambdaFunction): Lambda function records with optional policy and URL data.
+        (LambdaFunction): Lambda function records with policy, URL, and tag data.
     """
     ctx = auth[region.account_id]
     region_name = region.region_name
@@ -22,29 +22,35 @@ def lambda_functions(region: AWSRegion, auth: AWSAuth):
     )
     paginator = lambda_client.get_paginator("list_functions")
 
-    @dlt.defer
-    def _get_function_url(function: dict):
-        function_arn = function.get("FunctionArn")
+    def _get_function_url(function_arn: str):
         try:
-            url_config = lambda_client.get_function_url_config(
-                FunctionName=function_arn
-            )
+            return lambda_client.get_function_url_config(FunctionName=function_arn)
         except ClientError:
-            url_config = None
+            return None
 
-        function_with_config = {**function, "FunctionUrlConfig": url_config}
-        return function_with_config
-
-    @dlt.defer
-    def _get_policy(function: dict):
-        function_arn = function.get("FunctionArn")
+    def _get_policy(function_arn: str):
         try:
             policy = lambda_client.get_policy(FunctionName=function_arn)
-            function_with_policy = {**function, "Policy": policy.get("Policy")}
+            return policy.get("Policy")
         except ClientError:
-            function_with_policy = {**function, "Policy": None}
+            return None
 
-        yield _get_function_url(function_with_policy)
+    def _get_tags(function_arn: str):
+        try:
+            response = lambda_client.list_tags(Resource=function_arn)
+            return response.get("Tags", {})
+        except ClientError:
+            return {}
+
+    @dlt.defer
+    def _get_details(function: dict):
+        function_arn = function["FunctionArn"]
+        return {
+            **function,
+            "Policy": _get_policy(function_arn),
+            "FunctionUrlConfig": _get_function_url(function_arn),
+            "Tags": _get_tags(function_arn),
+        }
 
     for page in paginator.paginate():
         for function in page.get("Functions", []):
@@ -53,7 +59,7 @@ def lambda_functions(region: AWSRegion, auth: AWSAuth):
             if not function_arn:
                 continue
 
-            yield _get_policy(
+            yield _get_details(
                 {
                     "AccountId": ctx.account_id,
                     "Region": region_name,

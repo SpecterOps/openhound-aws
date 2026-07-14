@@ -60,6 +60,7 @@ class LambdaFunctionProperties(NodeProperties):
         kms_key_arn: KMS key ARN used by the function, when configured.
         layers: Lambda layer metadata.
         resource_policy: Resource-based Lambda policy, when available.
+        tags: Lambda function tags formatted as `key=value` strings.
     """
 
     runtime: str | None = None
@@ -77,6 +78,7 @@ class LambdaFunctionProperties(NodeProperties):
     kms_key_arn: str | None = None
     layers: str | None = None
     resource_policy: str | None = None
+    tags: list[str] | None = None
 
 
 @app.asset(
@@ -123,6 +125,13 @@ class LambdaFunction(BaseAsset):
     function_url_config: dict[str, Any] | None = Field(
         alias="FunctionUrlConfig", default=None
     )
+    tags: dict[str, str] | None = Field(alias="Tags", default=None)
+
+    @property
+    def tags_flat(self) -> list[str] | None:
+        if self.tags is None:
+            return None
+        return [f"{key}={value}" for key, value in self.tags.items()]
 
     @property
     def function_arn(self) -> str:
@@ -169,6 +178,7 @@ class LambdaFunction(BaseAsset):
                 if self.policy is not None
                 else None
             ),
+            tags=self.tags_flat,
         )
         return AWSNode(kinds=[nk.LAMBDA_FUNCTION], properties=properties)
 
