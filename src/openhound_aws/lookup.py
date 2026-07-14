@@ -11,14 +11,15 @@ class AWSLookup(LookupManager):
         self.client = client
 
     @lru_cache
-    def group(self, group_name: str) -> str | None:
+    def group(self, account_id: str | None, group_name: str) -> str | None:
         return self._find_single_object(
             f"""SELECT DISTINCT
                 arn
             FROM {self.schema}.groups
-            WHERE group_name = ?;
+            WHERE account_id = ?
+              AND group_name = ?;
             """,
-            [group_name],
+            [account_id, group_name],
         )
 
     @lru_cache
