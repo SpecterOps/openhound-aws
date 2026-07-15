@@ -17,6 +17,15 @@ from openhound_aws.graph import (
 from openhound_aws.kinds import edges as ek
 from openhound_aws.kinds import nodes as nk
 from openhound_aws.main import app
+from openhound_aws.permissions import (
+    identity_only_edge_candidates,
+    permission_edge,
+    permission_edge_definitions,
+)
+
+SAML_PROVIDER_PERMISSION_ACTIONS = frozenset(
+    {"iam:DeleteSAMLProvider", "iam:UpdateSAMLProvider"}
+)
 
 
 class SAMLProviderTags(BaseModel):
@@ -56,7 +65,10 @@ class SAMLProviderProperties(NodeProperties):
             end=nk.SAML_PROVIDER,
             kind=ek.CONTAINS,
             description="AWS account contains IAM SAML identity provider",
-        )
+        ),
+        *permission_edge_definitions(
+            "iam:saml-provider", SAML_PROVIDER_PERMISSION_ACTIONS
+        ),
     ],
 )
 class SAMLProvider(BaseAsset):
@@ -98,5 +110,18 @@ class SAMLProvider(BaseAsset):
         return AWSNode(kinds=[nk.SAML_PROVIDER], properties=properties)
 
     @property
-    def edges(self) -> Iterator[Edge]:
+    def _containment_edges(self) -> Iterator[Edge]:
         yield account_contains(self.as_node)
+
+    @property
+    def _permission_edges(self) -> Iterator[Edge]:
+        for candidate in identity_only_edge_candidates(
+            self._lookup.permissions_for_resource(self.arn),
+            SAML_PROVIDER_PERMISSION_ACTIONS,
+        ):
+            yield permission_edge(candidate)
+
+    @property
+    def edges(self) -> Iterator[Edge]:
+        yield from self._containment_edges
+        yield from self._permission_edges
