@@ -13,10 +13,11 @@ SELECT candidates.*,
        statements.has_not_action,
        statements.has_resource,
        statements.has_not_resource
-FROM boundary_effective_candidates candidates
+FROM organization_input_candidates candidates
          JOIN __SCHEMA__.organization_policy_statements statements
               ON statements.target_account_id = candidates.principal_account_id
-                  AND statements.policy_eval_type = 'scp';
+                  AND statements.policy_eval_type = 'scp'
+WHERE NOT is_service_linked_role(candidates.principal_arn);
 
 CREATE
 OR REPLACE TEMP TABLE scp_statement_matches AS
@@ -79,14 +80,15 @@ OR REPLACE TEMP TABLE scp_effective_candidates AS
             GROUP BY principal_arn, action, resource_arn
         )
 SELECT candidates.*
-FROM boundary_effective_candidates candidates
+FROM organization_input_candidates candidates
          LEFT JOIN required_scopes scopes
                    ON scopes.target_account_id = candidates.principal_account_id
          LEFT JOIN candidate_decisions decisions
                    ON decisions.principal_arn = candidates.principal_arn
                        AND decisions.action = candidates.action
                        AND decisions.resource_arn = candidates.resource_arn
-WHERE coalesce(scopes.required_scope_count, 0) = 0
+WHERE is_service_linked_role(candidates.principal_arn)
+   OR coalesce(scopes.required_scope_count, 0) = 0
    OR (
     coalesce(decisions.allowed_scope_count, 0) = scopes.required_scope_count
         AND NOT coalesce(decisions.has_deny, FALSE)

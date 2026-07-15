@@ -17,6 +17,11 @@ from openhound_aws.graph import (
 from openhound_aws.kinds import edges as ek
 from openhound_aws.kinds import nodes as nk
 from openhound_aws.main import app
+from openhound_aws.permission_edges import (
+    PermissionEvaluationContext,
+    condition_allows_context,
+    permission_edge,
+)
 
 
 class SSMParameterMetadata(BaseModel):
@@ -30,6 +35,7 @@ class SSMParameterMetadata(BaseModel):
     last_modified_date: datetime | None = Field(alias="LastModifiedDate", default=None)
     description: str | None = Field(alias="Description", default=None)
     data_type: str | None = Field(alias="DataType", default=None)
+    key_id: str | None = Field(alias="KeyId", default=None)
 
 
 class SSMParameterTags(BaseModel):
@@ -96,6 +102,60 @@ class SSMParameter(BaseAsset):
     region: str = Field(alias="Region")
     parameter: SSMParameterMetadata = Field(alias="Parameter")
     tags: list[SSMParameterTags] = Field(alias="Tags", default_factory=list)
+
+    @staticmethod
+    def evaluate_permissions(
+        context: PermissionEvaluationContext,
+    ) -> Iterator[Edge]:
+        encryption = context.lookup.ssm_parameter_encryption(context.resource_arn)
+        if encryption is None:
+            return
+
+        parameter_type, key_id, key_arn, key_manager = encryption
+        if parameter_type != "SecureString" or not key_id:
+            return
+        if key_manager == "AWS" or key_id == "alias/aws/ssm" or key_id.endswith(
+            ":alias/aws/ssm"
+        ):
+            return
+
+        region = context.resource_arn.split(":", 4)[3]
+        condition_context = {
+            "kms:viaservice": f"ssm.{region}.amazonaws.com",
+        }
+        if context.start_node.properties.account_id:
+            condition_context["kms:calleraccount"] = (
+                context.start_node.properties.account_id
+            )
+
+        required_actions = {
+            "ssm:GetParameter": "kms:Decrypt",
+            "ssm:PutParameter": "kms:Encrypt",
+        }
+        for ssm_action, kms_action in required_actions.items():
+            permission = context.permissions_by_action.get(ssm_action)
+            if permission is None or permission.edge_kind is None:
+                continue
+
+            kms_permission = (
+                context.effective_permissions.get((key_arn, kms_action))
+                if key_arn
+                else None
+            )
+            context.consumed.add(permission.edge_kind)
+            if kms_permission is None or not condition_allows_context(
+                kms_permission.conditions,
+                condition_context,
+            ):
+                continue
+
+            yield permission_edge(
+                permission.edge_kind,
+                context.start,
+                context.end,
+                (permission, kms_permission),
+                composed=True,
+            )
 
     @property
     def tags_flat(self) -> list[str] | None:

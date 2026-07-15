@@ -1,12 +1,13 @@
 from collections.abc import Iterator
 
 from openhound.core.asset import BaseAsset, EdgeDef
+from openhound.core.models.entries_dataclass import ConditionalEdgePath, PropertyMatch
 from pydantic import ConfigDict, Field
 
 from openhound_aws.graph import (
-    ConditionalEdgePath,
     Edge,
-    PropertyMatch,
+    EdgePath,
+    EdgeProperties,
 )
 from openhound_aws.kinds import edges as ek
 from openhound_aws.kinds import nodes as nk
@@ -23,10 +24,10 @@ from openhound_aws.main import app
             description="AWS IAM role runs as Kubernetes service account",
         ),
         EdgeDef(
-            start=nk.K8S_SERVICE_ACCOUNT,
+            start=nk.EKS_CLUSTER,
             end=nk.ROLE,
-            kind=ek.ALLOWS_ASSUME,
-            description="Kube SA allowed to assume AWS IAM role",
+            kind=ek.CAN_ASSUME_ROLE_VIA_POD_IDENTITY,
+            description="EKS cluster workloads can assume an associated IAM role",
         ),
     ],
 )
@@ -34,6 +35,7 @@ class EKSPodIdentity(BaseAsset):
     model_config = ConfigDict(populate_by_name=True)
 
     cluster_name: str = Field(alias="clusterName")
+    cluster_arn: str | None = Field(alias="clusterArn", default=None)
     association_arn: str = Field(alias="associationArn")
     owner_arn: str | None = Field(alias="ownerArn", default=None)
     role_arn: str = Field(alias="roleArn")
@@ -57,11 +59,8 @@ class EKSPodIdentity(BaseAsset):
         )
 
     @property
-    def _role_path(self) -> ConditionalEdgePath:
-        return ConditionalEdgePath(
-            kind=nk.ROLE,
-            property_matchers=[PropertyMatch(key="arn", value=self.role_arn)],
-        )
+    def _role_path(self) -> EdgePath:
+        return EdgePath(value=self.role_arn, match_by="id")
 
     @property
     def _aws_to_kube(self):
@@ -71,11 +70,17 @@ class EKSPodIdentity(BaseAsset):
 
     @property
     def _kube_to_aws(self):
+        if self.cluster_arn is None:
+            return None
         return Edge(
-            kind=ek.ALLOWS_ASSUME, start=self._service_account_path, end=self._role_path
+            kind=ek.CAN_ASSUME_ROLE_VIA_POD_IDENTITY,
+            start=EdgePath(value=self.cluster_arn, match_by="id"),
+            end=self._role_path,
+            properties=EdgeProperties(traversable=True),
         )
 
     @property
     def edges(self) -> Iterator[Edge]:
         yield self._aws_to_kube
-        yield self._kube_to_aws
+        if edge := self._kube_to_aws:
+            yield edge

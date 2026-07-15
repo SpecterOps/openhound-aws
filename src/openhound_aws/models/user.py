@@ -9,19 +9,23 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from openhound_aws.graph import (
     AWSNode,
-    ConditionalEdgePath,
     Edge,
     EdgePath,
     NodeProperties,
-    PermissionEdgeProperties,
-    PropertyMatch,
     account_contains,
     account_node_id,
 )
 from openhound_aws.kinds import edges as ek
 from openhound_aws.kinds import nodes as nk
-from openhound_aws.kinds.mapping import ACTION_TO_EDGE_KIND, SERVICE_TO_NODE_KIND
 from openhound_aws.main import app
+from openhound_aws.models.iam import evaluate_iam_principal_permissions
+from openhound_aws.permission_edges import (
+    PermissionEvaluationContext,
+    PrincipalPermissionEvaluationContext,
+    account_id,
+    compose_permission_edges,
+    permission_edge,
+)
 
 
 @dataclass
@@ -126,29 +130,50 @@ class User(BaseAsset):
         node = AWSNode(kinds=[nk.USER], properties=properties)
         return node
 
+    @staticmethod
+    def evaluate_permissions(
+        context: PermissionEvaluationContext,
+    ) -> Iterator[Edge]:
+        if not context.resource_arn.endswith(":user/*"):
+            return
+
+        user_account_id = account_id(context.resource_arn)
+        if user_account_id is None:
+            return
+
+        # Wildcard ARNs prove new-user coverage but do not identify graph nodes.
+        context.consumed.update(context.permissions_by_kind)
+        create_user = context.permissions_by_action.get("iam:CreateUser")
+        grant_policy = context.permissions_by_action.get(
+            "iam:AttachUserPolicy"
+        ) or context.permissions_by_action.get("iam:PutUserPolicy")
+        credentials = context.permissions_by_action.get(
+            "iam:CreateAccessKey"
+        ) or context.permissions_by_action.get("iam:CreateLoginProfile")
+        if create_user is None or grant_policy is None or credentials is None:
+            return
+
+        yield permission_edge(
+            ek.CAN_CREATE_AND_ACCESS_ADMIN_USER,
+            context.start,
+            EdgePath(value=account_node_id(user_account_id), match_by="id"),
+            (create_user, grant_policy, credentials),
+            composed=True,
+            traversable=True,
+        )
+
+    @staticmethod
+    def evaluate_principal_permissions(
+        context: PrincipalPermissionEvaluationContext,
+    ) -> Iterator[Edge]:
+        yield from evaluate_iam_principal_permissions(context)
+
     @property
     def _resource_edges(self) -> Iterator[Edge]:
-        start = EdgePath(value=self.as_node.id, match_by="id")
-        for (
-            resource_type,
-            resource_arn,
-            action,
-            conditions,
-        ) in self._lookup.principal_permissions(self.arn):
-            edge_kind = ACTION_TO_EDGE_KIND.get(action)
-            resource_kind = SERVICE_TO_NODE_KIND.get(resource_type, nk.RESOURCE)
-            yield Edge(
-                kind=edge_kind,
-                start=start,
-                end=ConditionalEdgePath(
-                    kind=resource_kind,
-                    property_matchers=[PropertyMatch(key="arn", value=resource_arn)],
-                ),
-                properties=PermissionEdgeProperties(
-                    conditions=conditions,
-                    has_conditions=bool(conditions),
-                ),
-            )
+        yield from compose_permission_edges(
+            self.as_node,
+            self._lookup,
+        )
 
     @property
     def _group_membership_edges(self) -> Iterator[Edge]:

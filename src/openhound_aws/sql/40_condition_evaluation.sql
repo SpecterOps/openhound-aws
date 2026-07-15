@@ -10,6 +10,10 @@ OR REPLACE TEMP VIEW policy_statements_with_conditions AS
             SELECT policy_eval_type, statement_id,
                    NULL::VARCHAR AS principal_arn, condition
             FROM __SCHEMA__.organization_policy_statements
+            UNION ALL
+            SELECT policy_eval_type, statement_id,
+                   NULL::VARCHAR AS principal_arn, condition
+            FROM __SCHEMA__.resource_policy_statements
         )
 SELECT *
 FROM statements
@@ -42,32 +46,47 @@ SELECT arn       AS principal_arn,
        'IAMUser' AS principal_type,
        user_name AS username,
        user_id   AS userid,
-       NULL::VARCHAR AS userid_prefix
+       NULL::VARCHAR AS userid_prefix,
+       coalesce(
+           json_extract(to_json(users), '$.tags'),
+           json('[]')
+       ) AS tags,
+       TRUE AS principal_tags_known
 FROM __SCHEMA__.users
 UNION ALL
 SELECT arn,
        account_id,
        'AssumedRole',
-       NULL::VARCHAR, NULL::VARCHAR, role_id || ':'
+       NULL::VARCHAR, NULL::VARCHAR, role_id || ':',
+       coalesce(
+           json_extract(to_json(roles), '$.tags'),
+           json('[]')
+       ),
+       FALSE
 FROM __SCHEMA__.roles;
 
 CREATE
-OR REPLACE TEMP VIEW account_organization_context AS
-        WITH account_paths AS (
-            SELECT
-                target_account_id AS account_id,
-                organization_id,
-                string_agg(
-                    entity_id,
-                    '/' ORDER BY distance_to_account DESC
-                ) FILTER (WHERE entity_type <> 'ACCOUNT') AS hierarchy
-            FROM __SCHEMA__.organization_entity_accounts
-            GROUP BY target_account_id, organization_id
-        )
-SELECT account_id,
-       organization_id                            AS org_id,
-       organization_id || '/' || hierarchy || '/' AS org_path
-FROM account_paths;
+OR REPLACE TABLE __SCHEMA__.account_organization_context AS
+WITH account_paths AS (
+    SELECT target_account_id AS account_id,
+           organization_id,
+           string_agg(
+               entity_id,
+               '/' ORDER BY distance_to_account DESC
+           ) FILTER (WHERE entity_type <> 'ACCOUNT') AS hierarchy
+    FROM __SCHEMA__.organization_entity_accounts
+    GROUP BY target_account_id, organization_id
+)
+SELECT paths.account_id,
+       paths.organization_id AS org_id,
+       paths.organization_id || '/' || paths.hierarchy || '/' AS org_path,
+       coalesce(
+           organizations.organization ->> '$.ManagementAccountId',
+           organizations.organization ->> '$.MasterAccountId'
+       ) AS management_account_id
+FROM account_paths paths
+LEFT JOIN __SCHEMA__.organizations organizations
+  ON organizations.organization ->> '$.Id' = paths.organization_id;
 
 CREATE
 OR REPLACE TEMP MACRO resolve_condition_key(
@@ -75,8 +94,9 @@ OR REPLACE TEMP MACRO resolve_condition_key(
             condition_context
         ) AS (
             (
-                WITH resolved AS (
+                WITH classified AS (
                     SELECT
+                        lower(condition_key) AS normalized_key,
                         CASE lower(condition_key)
                             WHEN 'aws:principalarn' THEN struct_extract(condition_context, 'principal_arn')
                             WHEN 'aws:principalaccount' THEN struct_extract(condition_context, 'principal_account_id')
@@ -89,23 +109,106 @@ OR REPLACE TEMP MACRO resolve_condition_key(
                             WHEN 'aws:resourceorgid' THEN struct_extract(condition_context, 'resource_org_id')
                             WHEN 'aws:resourceorgpaths' THEN struct_extract(condition_context, 'resource_org_paths')
                         END::VARCHAR AS resolved_value
-                ), classified AS (
+                ), resolved AS (
                     SELECT
-                        resolved_value,
                         CASE
-                            WHEN resolved_value IS NOT NULL THEN 'present'
-                            ELSE 'unknown'
-                        END AS state
-                    FROM resolved
+                            WHEN starts_with(normalized_key, 'aws:principaltag/')
+                             AND coalesce(
+                                struct_extract(condition_context, 'principal_tags_known'),
+                                FALSE
+                             ) THEN (
+                                SELECT coalesce(
+                                    list(
+                                        coalesce(
+                                            json_extract_string(tag.value, '$.Value'),
+                                            json_extract_string(tag.value, '$.value')
+                                        )
+                                    ) FILTER (
+                                        WHERE coalesce(
+                                            json_extract_string(tag.value, '$.Value'),
+                                            json_extract_string(tag.value, '$.value')
+                                        ) IS NOT NULL
+                                    ),
+                                    []::VARCHAR[]
+                                )
+                                FROM json_each(
+                                    coalesce(
+                                        struct_extract(condition_context, 'principal_tags'),
+                                        json('[]')
+                                    )
+                                ) tag
+                                WHERE lower(
+                                    coalesce(
+                                        json_extract_string(tag.value, '$.Key'),
+                                        json_extract_string(tag.value, '$.key')
+                                    )
+                                ) = lower(
+                                    substring(
+                                        condition_key,
+                                        strpos(condition_key, '/') + 1
+                                    )
+                                )
+                             )
+                            WHEN starts_with(normalized_key, 'aws:resourcetag/')
+                             AND coalesce(
+                                struct_extract(condition_context, 'resource_tags_known'),
+                                FALSE
+                             ) THEN (
+                                SELECT coalesce(
+                                    list(
+                                        coalesce(
+                                            json_extract_string(tag.value, '$.Value'),
+                                            json_extract_string(tag.value, '$.value')
+                                        )
+                                    ) FILTER (
+                                        WHERE coalesce(
+                                            json_extract_string(tag.value, '$.Value'),
+                                            json_extract_string(tag.value, '$.value')
+                                        ) IS NOT NULL
+                                    ),
+                                    []::VARCHAR[]
+                                )
+                                FROM json_each(
+                                    coalesce(
+                                        struct_extract(condition_context, 'resource_tags'),
+                                        json('[]')
+                                    )
+                                ) tag
+                                WHERE lower(
+                                    coalesce(
+                                        json_extract_string(tag.value, '$.Key'),
+                                        json_extract_string(tag.value, '$.key')
+                                    )
+                                ) = lower(
+                                    substring(
+                                        condition_key,
+                                        strpos(condition_key, '/') + 1
+                                    )
+                                )
+                             )
+                            WHEN resolved_value IS NOT NULL
+                                THEN [resolved_value]::VARCHAR[]
+                        END AS resolved_values,
+                        CASE
+                            WHEN starts_with(normalized_key, 'aws:principaltag/')
+                                THEN coalesce(
+                                    struct_extract(condition_context, 'principal_tags_known'),
+                                    FALSE
+                                )
+                            WHEN starts_with(normalized_key, 'aws:resourcetag/')
+                                THEN coalesce(
+                                    struct_extract(condition_context, 'resource_tags_known'),
+                                    FALSE
+                                )
+                            ELSE resolved_value IS NOT NULL
+                        END AS known
+                    FROM classified
                 )
                 SELECT struct_pack(
-                    state := state,
-                    resolved_values := CASE
-                        WHEN state = 'present' THEN [resolved_value]::VARCHAR[]
-                        ELSE []::VARCHAR[]
-                    END
+                    state := CASE WHEN known THEN 'present' ELSE 'unknown' END,
+                    resolved_values := coalesce(resolved_values, []::VARCHAR[])
                 )
-                FROM classified
+                FROM resolved
             )
         );
 
@@ -115,92 +218,166 @@ OR REPLACE TEMP MACRO evaluate_condition_operator(
             set_operator,
             if_exists,
             key_resolution,
-            policy_values
+            policy_values,
+            condition_context
         ) AS (
-            CASE
-                WHEN struct_extract(key_resolution, 'state') = 'unknown'
-                    THEN NULL::BOOLEAN
-                WHEN EXISTS (
-                    SELECT 1
+            (
+                WITH operator_settings AS (
+                    SELECT base_operator IN (
+                        'StringNotEquals',
+                        'StringNotEqualsIgnoreCase',
+                        'StringNotLike',
+                        'ArnNotEquals',
+                        'ArnNotLike'
+                    ) AS negated
+                ), expected_resolutions AS (
+                    SELECT
+                        expected,
+                        CASE
+                            WHEN starts_with(
+                                expected,
+                                chr(36) || chr(123)
+                            )
+                             AND ends_with(expected, chr(125))
+                             AND length(expected) > 3
+                             AND NOT contains(
+                                substring(expected, 3, length(expected) - 3),
+                                chr(125)
+                             ) THEN resolve_condition_key(
+                                substring(expected, 3, length(expected) - 3),
+                                condition_context
+                            )
+                            WHEN contains(expected, '$' || chr(123)) THEN struct_pack(
+                                state := 'unknown',
+                                resolved_values := []::VARCHAR[]
+                            )
+                            ELSE struct_pack(
+                                state := 'present',
+                                resolved_values := [expected]::VARCHAR[]
+                            )
+                        END AS resolution
                     FROM unnest(policy_values::VARCHAR[]) values(expected)
-                    WHERE contains(expected, '$' || chr(123))
-                ) THEN NULL::BOOLEAN
-                WHEN base_operator = 'Null' THEN (
+                ), expected_summary AS (
                     SELECT coalesce(
-                        bool_or(lower(expected) = 'false'),
+                        bool_or(
+                            struct_extract(resolution, 'state') = 'unknown'
+                        ),
                         FALSE
-                    )
-                    FROM unnest(policy_values::VARCHAR[]) values(expected)
-                )
-                WHEN base_operator NOT IN (
-                    'StringEquals',
-                    'StringNotEquals',
-                    'StringEqualsIgnoreCase',
-                    'StringNotEqualsIgnoreCase',
-                    'StringLike',
-                    'StringNotLike',
-                    'ArnEquals',
-                    'ArnNotEquals',
-                    'ArnLike',
-                    'ArnNotLike',
-                    'Bool'
-                ) THEN NULL::BOOLEAN
-                ELSE (
-                    WITH operator_settings AS (
-                        SELECT base_operator IN (
-                            'StringNotEquals',
-                            'StringNotEqualsIgnoreCase',
-                            'StringNotLike',
-                            'ArnNotEquals',
-                            'ArnNotLike'
-                        ) AS negated
-                    ), value_results AS (
-                        SELECT
-                            actual,
-                            coalesce(
-                                bool_or(
-                                    CASE
-                                        WHEN base_operator IN (
-                                            'StringEquals',
-                                            'StringNotEquals',
-                                            'ArnEquals',
-                                            'ArnNotEquals'
-                                        ) THEN actual = expected
-                                        WHEN base_operator IN (
-                                            'StringEqualsIgnoreCase',
-                                            'StringNotEqualsIgnoreCase',
-                                            'Bool'
-                                        ) THEN lower(actual) = lower(expected)
-                                        WHEN base_operator IN (
-                                            'StringLike',
-                                            'StringNotLike',
-                                            'ArnLike',
-                                            'ArnNotLike'
-                                        ) THEN actual GLOB expected
-                                        ELSE FALSE
-                                    END
-                                ),
-                                FALSE
-                            ) AS base_matches
-                        FROM unnest(
-                            struct_extract(key_resolution, 'resolved_values')
-                        ) context(actual)
-                        LEFT JOIN unnest(policy_values::VARCHAR[]) policy(expected)
-                            ON TRUE
-                        GROUP BY actual
-                    )
+                    ) AS has_unknown
+                    FROM expected_resolutions
+                ), expected_values AS (
+                    SELECT resolved.expected
+                    FROM expected_resolutions
+                    CROSS JOIN unnest(
+                        struct_extract(resolution, 'resolved_values')
+                    ) resolved(expected)
+                ), value_results AS (
+                    SELECT
+                        actual,
+                        coalesce(
+                            bool_or(
+                                CASE
+                                    WHEN base_operator IN (
+                                        'StringEquals',
+                                        'StringNotEquals',
+                                        'ArnEquals',
+                                        'ArnNotEquals'
+                                    ) THEN actual = expected
+                                    WHEN base_operator IN (
+                                        'StringEqualsIgnoreCase',
+                                        'StringNotEqualsIgnoreCase',
+                                        'Bool'
+                                    ) THEN lower(actual) = lower(expected)
+                                    WHEN base_operator IN (
+                                        'StringLike',
+                                        'StringNotLike',
+                                        'ArnLike',
+                                        'ArnNotLike'
+                                    ) THEN actual GLOB expected
+                                    ELSE FALSE
+                                END
+                            ),
+                            FALSE
+                        ) AS known_match,
+                        expected_summary.has_unknown
+                    FROM unnest(
+                        struct_extract(key_resolution, 'resolved_values')
+                    ) context(actual)
+                    LEFT JOIN expected_values ON TRUE
+                    CROSS JOIN expected_summary
+                    GROUP BY actual, expected_summary.has_unknown
+                ), comparison_results AS (
                     SELECT CASE
-                        WHEN set_operator = 'ForAllValues' THEN bool_and(
-                            CASE WHEN negated THEN NOT base_matches ELSE base_matches END
-                        )
-                        ELSE bool_or(
-                            CASE WHEN negated THEN NOT base_matches ELSE base_matches END
-                        )
-                    END
+                        WHEN known_match THEN NOT operator_settings.negated
+                        WHEN has_unknown THEN NULL::BOOLEAN
+                        ELSE operator_settings.negated
+                    END AS comparison_result
                     FROM value_results
                     CROSS JOIN operator_settings
+                ), comparison_summary AS (
+                    SELECT
+                        count(*) FILTER (WHERE comparison_result IS TRUE) AS true_count,
+                        count(*) FILTER (WHERE comparison_result IS FALSE) AS false_count,
+                        count(*) FILTER (WHERE comparison_result IS NULL) AS unknown_count
+                    FROM comparison_results
                 )
-            END
+                SELECT CASE
+                    WHEN struct_extract(key_resolution, 'state') = 'unknown'
+                        THEN NULL::BOOLEAN
+                    WHEN base_operator = 'Null' THEN (
+                        SELECT coalesce(
+                            bool_or(
+                                (lower(expected) = 'true') = (
+                                    len(
+                                        struct_extract(
+                                            key_resolution,
+                                            'resolved_values'
+                                        )
+                                    ) = 0
+                                )
+                            ),
+                            FALSE
+                        )
+                        FROM unnest(policy_values::VARCHAR[]) values(expected)
+                    )
+                    WHEN base_operator NOT IN (
+                        'StringEquals',
+                        'StringNotEquals',
+                        'StringEqualsIgnoreCase',
+                        'StringNotEqualsIgnoreCase',
+                        'StringLike',
+                        'StringNotLike',
+                        'ArnEquals',
+                        'ArnNotEquals',
+                        'ArnLike',
+                        'ArnNotLike',
+                        'Bool'
+                    ) THEN NULL::BOOLEAN
+                    WHEN len(
+                        struct_extract(key_resolution, 'resolved_values')
+                    ) = 0 AND if_exists THEN TRUE
+                    WHEN len(
+                        struct_extract(key_resolution, 'resolved_values')
+                    ) = 0 AND set_operator = 'ForAllValues' THEN TRUE
+                    WHEN len(
+                        struct_extract(key_resolution, 'resolved_values')
+                    ) = 0 AND set_operator = 'ForAnyValue' THEN FALSE
+                    WHEN len(
+                        struct_extract(key_resolution, 'resolved_values')
+                    ) = 0 THEN (SELECT negated FROM operator_settings)
+                    WHEN set_operator = 'ForAllValues' THEN CASE
+                        WHEN false_count > 0 THEN FALSE
+                        WHEN unknown_count > 0 THEN NULL::BOOLEAN
+                        ELSE TRUE
+                    END
+                    ELSE CASE
+                        WHEN true_count > 0 THEN TRUE
+                        WHEN unknown_count > 0 THEN NULL::BOOLEAN
+                        ELSE FALSE
+                    END
+                END
+                FROM comparison_summary
+            )
         );
 
 CREATE
@@ -232,9 +409,13 @@ OR REPLACE TEMP MACRO evaluate_policy_statement_conditions(
                         principal_type := principal_context.principal_type,
                         username := principal_context.username,
                         userid := principal_context.userid,
+                        principal_tags := principal_context.tags,
+                        principal_tags_known := principal_context.principal_tags_known,
                         resource_account_id := statements.resource_account_id,
                         resource_org_id := resource_organization.org_id,
-                        resource_org_paths := resource_organization.org_path
+                        resource_org_paths := resource_organization.org_path,
+                        resource_tags := resource_context.tags,
+                        resource_tags_known := resource_context.principal_arn IS NOT NULL
                     ) AS condition_context
                 FROM statements
                 JOIN policy_condition_atoms atoms
@@ -242,9 +423,11 @@ OR REPLACE TEMP MACRO evaluate_policy_statement_conditions(
                  AND atoms.statement_id = statements.statement_id
                 LEFT JOIN principal_condition_context principal_context
                   ON principal_context.principal_arn = statements.principal_arn
-                LEFT JOIN account_organization_context principal_organization
+                LEFT JOIN principal_condition_context resource_context
+                  ON resource_context.principal_arn = statements.resource_arn
+                LEFT JOIN __SCHEMA__.account_organization_context principal_organization
                   ON principal_organization.account_id = statements.principal_account_id
-                LEFT JOIN account_organization_context resource_organization
+                LEFT JOIN __SCHEMA__.account_organization_context resource_organization
                   ON resource_organization.account_id = statements.resource_account_id
                 WHERE statements.condition IS NOT NULL
             ), atom_results AS (
@@ -259,7 +442,8 @@ OR REPLACE TEMP MACRO evaluate_policy_statement_conditions(
                         set_operator,
                         if_exists,
                         resolve_condition_key(context_key, condition_context),
-                        policy_values
+                        policy_values,
+                        condition_context
                     ) AS atom_result
                 FROM matched_atoms
             ), conditioned_statements AS (

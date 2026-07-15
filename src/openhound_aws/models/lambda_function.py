@@ -9,11 +9,9 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from openhound_aws.graph import (
     AWSNode,
-    ConditionalEdgePath,
     Edge,
     EdgePath,
     NodeProperties,
-    PropertyMatch,
     account_contains,
     account_node_id,
 )
@@ -187,12 +185,7 @@ class LambdaFunction(BaseAsset):
             yield Edge(
                 kind=ek.RUNS_AS,
                 start=EdgePath(value=self.as_node.id, match_by="id"),
-                end=ConditionalEdgePath(
-                    kind=nk.ROLE,
-                    property_matchers=[
-                        PropertyMatch(key="arn", value=self.function.role_arn)
-                    ],
-                ),
+                end=EdgePath(value=self.function.role_arn, match_by="id"),
             )
 
     @property
@@ -201,12 +194,7 @@ class LambdaFunction(BaseAsset):
             yield Edge(
                 kind=ek.USES_KEY,
                 start=EdgePath(value=self.as_node.id, match_by="id"),
-                end=ConditionalEdgePath(
-                    kind=nk.KMS_KEY,
-                    property_matchers=[
-                        PropertyMatch(key="arn", value=self.function.kms_key_arn)
-                    ],
-                ),
+                end=EdgePath(value=self.function.kms_key_arn, match_by="id"),
             )
 
     @property

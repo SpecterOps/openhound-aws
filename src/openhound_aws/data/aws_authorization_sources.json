@@ -1,0 +1,62 @@
+[
+  {
+    "policy_eval_type": "resource",
+    "policy_resource_type": "lambda:function",
+    "resource_type": "lambda:function",
+    "policy_resource_scope": "self",
+    "action": "lambda:InvokeFunction",
+    "action_scope": "action",
+    "authorization_source": "resource_policy",
+    "allow_wildcard_principal": true,
+    "user_boundary_mode": "deny_only",
+    "role_boundary_mode": "require_allow"
+  },
+  {
+    "policy_eval_type": "role_trust",
+    "policy_resource_type": "iam:role",
+    "resource_type": "iam:role",
+    "policy_resource_scope": "self",
+    "action": "sts:AssumeRole",
+    "action_scope": "action",
+    "authorization_source": "resource_policy",
+    "allow_wildcard_principal": false,
+    "user_boundary_mode": "require_allow",
+    "role_boundary_mode": "require_allow"
+  },
+  {
+    "policy_eval_type": "resource",
+    "policy_resource_type": "kms:key",
+    "resource_type": "kms:key",
+    "policy_resource_scope": "self",
+    "action": null,
+    "action_scope": "resource_type",
+    "authorization_source": "key_policy",
+    "allow_wildcard_principal": true,
+    "user_boundary_mode": "deny_only",
+    "role_boundary_mode": "require_allow"
+  },
+  {
+    "policy_eval_type": "resource",
+    "policy_resource_type": "s3:bucket",
+    "resource_type": "s3:bucket",
+    "policy_resource_scope": "self",
+    "action": null,
+    "action_scope": "resource_type",
+    "authorization_source": "resource_policy",
+    "allow_wildcard_principal": true,
+    "user_boundary_mode": "deny_only",
+    "role_boundary_mode": "require_allow"
+  },
+  {
+    "policy_eval_type": "resource",
+    "policy_resource_type": "s3:bucket",
+    "resource_type": "s3:object",
+    "policy_resource_scope": "descendant",
+    "action": null,
+    "action_scope": "resource_type",
+    "authorization_source": "resource_policy",
+    "allow_wildcard_principal": true,
+    "user_boundary_mode": "deny_only",
+    "role_boundary_mode": "require_allow"
+  }
+]

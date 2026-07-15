@@ -10,17 +10,32 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from openhound_aws.graph import (
     AWSNode,
-    ConditionalEdgePath,
     Edge,
     EdgePath,
     NodeProperties,
-    PropertyMatch,
     account_contains,
     account_node_id,
 )
 from openhound_aws.kinds import edges as ek
 from openhound_aws.kinds import nodes as nk
 from openhound_aws.main import app
+from openhound_aws.permission_edges import (
+    PermissionEvaluationContext,
+    permission_edge,
+)
+
+
+EC2_VOLUME_SWAP_ACTIONS = (
+    "ec2:StopInstances",
+    "ec2:DetachVolume",
+    "ec2:AttachVolume",
+    "ec2:StartInstances",
+)
+
+SSM_MANAGED_INSTANCE_ACTIONS = (
+    "ssm:SendCommand",
+    "ssm:StartSession",
+)
 
 
 class EC2InstanceTags(BaseModel):
@@ -154,6 +169,45 @@ class EC2Instance(BaseAsset):
             return self.instance.iam_instance_profile.arn
         return None
 
+    @staticmethod
+    def evaluate_permissions(
+        context: PermissionEvaluationContext,
+    ) -> Iterator[Edge]:
+        for action in SSM_MANAGED_INSTANCE_ACTIONS:
+            permission = context.permissions_by_action.get(action)
+            if permission is None or permission.edge_kind is None:
+                continue
+
+            context.consumed.add(permission.edge_kind)
+            if context.resource_arn not in context.ssm_managed_instance_arns:
+                continue
+
+            yield permission_edge(
+                permission.edge_kind,
+                context.start,
+                context.end,
+                permission,
+                traversable=True,
+            )
+
+        if context.resource_arn not in context.ebs_root_instance_arns or not all(
+            action in context.permissions_by_action
+            for action in EC2_VOLUME_SWAP_ACTIONS
+        ):
+            return
+
+        permissions = [
+            context.permissions_by_action[action] for action in EC2_VOLUME_SWAP_ACTIONS
+        ]
+        yield permission_edge(
+            ek.EC2_CAN_VOLUME_SWAP,
+            context.start,
+            context.end,
+            permissions,
+            composed=True,
+            traversable=True,
+        )
+
     @property
     def as_node(self) -> AWSNode:
         properties = EC2InstanceProperties(
@@ -196,10 +250,7 @@ class EC2Instance(BaseAsset):
                 yield Edge(
                     kind=ek.RUNS_AS,
                     start=EdgePath(value=self.as_node.id, match_by="id"),
-                    end=ConditionalEdgePath(
-                        kind=nk.ROLE,
-                        property_matchers=[PropertyMatch(key="arn", value=role_arn)],
-                    ),
+                    end=EdgePath(value=role_arn, match_by="id"),
                 )
 
     @property

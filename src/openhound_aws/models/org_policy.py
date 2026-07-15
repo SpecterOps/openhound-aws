@@ -9,11 +9,9 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from openhound_aws.graph import (
     AWSNode,
-    ConditionalEdgePath,
     Edge,
     EdgePath,
     NodeProperties,
-    PropertyMatch,
     account_node_id,
 )
 from openhound_aws.kinds import edges as ek
@@ -73,22 +71,14 @@ class ResourceControlPolicyProperties(NodeProperties):
 
 
 def _account_policy_edges(
-    policy_node: AWSNode, targets: list[OrganizationPolicyTarget], edge_kind: str
+    policy_node: AWSNode, account_ids: list[str], edge_kind: str
 ) -> Iterator[Edge]:
     policy_path = EdgePath(value=policy_node.id, match_by="id")
 
-    for policy_target in targets:
-        if policy_target.type.upper() != "ACCOUNT":
-            continue
-
+    for account_id in account_ids:
         yield Edge(
             kind=edge_kind,
-            start=ConditionalEdgePath(
-                kind=nk.ACCOUNT,
-                property_matchers=[
-                    PropertyMatch(key="account_id", value=policy_target.target_id)
-                ],
-            ),
+            start=EdgePath(value=account_node_id(account_id), match_by="id"),
             end=policy_path,
         )
 
@@ -107,7 +97,7 @@ def _account_policy_edges(
             start=nk.ACCOUNT,
             end=nk.SERVICE_CONTROL_POLICY,
             kind=ek.HAS_SCP,
-            description="AWS account has a directly attached service control policy",
+            description="AWS account has a direct or inherited service control policy",
         )
     ],
 )
@@ -151,7 +141,8 @@ class ServiceControlPolicy(BaseAsset):
 
     @property
     def edges(self) -> Iterator[Edge]:
-        yield from _account_policy_edges(self.as_node, self.targets, ek.HAS_SCP)
+        account_ids = self._lookup.organization_policy_accounts("scp", self.id)
+        yield from _account_policy_edges(self.as_node, account_ids, ek.HAS_SCP)
 
 
 @app.asset(
@@ -168,7 +159,7 @@ class ServiceControlPolicy(BaseAsset):
             start=nk.ACCOUNT,
             end=nk.RESOURCE_CONTROL_POLICY,
             kind=ek.HAS_RCP,
-            description="AWS account has a directly attached resource control policy",
+            description="AWS account has a direct or inherited resource control policy",
         )
     ],
 )
@@ -212,4 +203,5 @@ class ResourceControlPolicy(BaseAsset):
 
     @property
     def edges(self) -> Iterator[Edge]:
-        yield from _account_policy_edges(self.as_node, self.targets, ek.HAS_RCP)
+        account_ids = self._lookup.organization_policy_accounts("rcp", self.id)
+        yield from _account_policy_edges(self.as_node, account_ids, ek.HAS_RCP)

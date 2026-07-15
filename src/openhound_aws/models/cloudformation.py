@@ -9,17 +9,25 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from openhound_aws.graph import (
     AWSNode,
-    ConditionalEdgePath,
     Edge,
     EdgePath,
     NodeProperties,
-    PropertyMatch,
     account_contains,
     account_node_id,
 )
 from openhound_aws.kinds import edges as ek
 from openhound_aws.kinds import nodes as nk
 from openhound_aws.main import app
+from openhound_aws.permission_edges import (
+    PermissionEvaluationContext,
+    permission_edge,
+)
+
+
+CLOUDFORMATION_CHANGE_SET_ACTIONS = (
+    "cloudformation:CreateChangeSet",
+    "cloudformation:ExecuteChangeSet",
+)
 
 
 class CloudFormationStackSetData(BaseModel):
@@ -148,6 +156,29 @@ class CloudFormationStack(BaseAsset):
             self.region,
         )
 
+    @staticmethod
+    def evaluate_permissions(
+        context: PermissionEvaluationContext,
+    ) -> Iterator[Edge]:
+        if not all(
+            action in context.permissions_by_action
+            for action in CLOUDFORMATION_CHANGE_SET_ACTIONS
+        ):
+            return
+
+        permissions = [
+            context.permissions_by_action[action]
+            for action in CLOUDFORMATION_CHANGE_SET_ACTIONS
+        ]
+        yield permission_edge(
+            ek.CAN_EXECUTE_CLOUD_FORMATION_CHANGE_SET,
+            context.start,
+            context.end,
+            permissions,
+            composed=True,
+            traversable=True,
+        )
+
     @property
     def as_node(self) -> AWSNode:
         properties = CloudFormationStackProperties(
@@ -185,12 +216,7 @@ class CloudFormationStack(BaseAsset):
             yield Edge(
                 kind=ek.RUNS_AS,
                 start=EdgePath(value=self.as_node.id, match_by="id"),
-                end=ConditionalEdgePath(
-                    kind=nk.ROLE,
-                    property_matchers=[
-                        PropertyMatch(key="arn", value=self.stack.role_arn)
-                    ],
-                ),
+                end=EdgePath(value=self.stack.role_arn, match_by="id"),
             )
 
     @property
@@ -250,7 +276,7 @@ class CloudFormationStackSet(BaseAsset):
 
     @property
     def edges(self) -> Iterator[Edge]:
-        yield from ()
+        yield account_contains(self.as_node)
 
 
 @app.asset(description="AWS CloudFormation stack resource support asset.")

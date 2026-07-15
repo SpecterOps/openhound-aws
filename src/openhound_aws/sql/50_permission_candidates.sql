@@ -134,7 +134,7 @@ OR REPLACE TEMP TABLE matched_resource_patterns AS
         ), matched_patterns AS (
             SELECT patterns.resource_pattern, resources.arn
             FROM distinct_resource_patterns patterns
-            JOIN __SCHEMA__.resources_with_identities resources
+            JOIN policy_resources resources
               ON patterns.resource_pattern = '*'
               OR resources.arn GLOB patterns.resource_pattern
         )
@@ -154,7 +154,7 @@ OR REPLACE TEMP TABLE matched_not_resource_patterns AS
         ), matched_patterns AS (
             SELECT patterns.not_resource_pattern, resources.arn
             FROM distinct_not_resource_patterns patterns
-            JOIN __SCHEMA__.resources_with_identities resources
+            JOIN policy_resources resources
               ON NOT (
                   patterns.not_resource_pattern = '*'
                   OR resources.arn GLOB patterns.not_resource_pattern
@@ -177,23 +177,18 @@ SELECT statement_id, policy_eval_type, effect, not_resource
 FROM matched_not_resource_patterns;
 
 CREATE
-OR REPLACE TEMP TABLE matched_services AS
-SELECT DISTINCT inventory.service
-FROM matched_resources matches
-         JOIN __SCHEMA__.resources_with_identities inventory
-              ON inventory.arn = matches.resource;
-
-CREATE
 OR REPLACE TEMP TABLE matched_action_patterns AS
         WITH distinct_action_patterns AS (
             SELECT DISTINCT action_pattern
             FROM action_patterns
         ), matched_patterns AS (
-            SELECT patterns.action_pattern, actions.action
+            SELECT DISTINCT patterns.action_pattern, actions.action
             FROM distinct_action_patterns patterns
             JOIN __SCHEMA__.action_catalog actions
               ON patterns.action_pattern = '*'
-              OR actions.action GLOB patterns.action_pattern
+              OR lower(actions.action) GLOB lower(patterns.action_pattern)
+            JOIN __SCHEMA__.action_resource_types supported
+              ON supported.action = actions.action
         )
 SELECT patterns.statement_id,
        patterns.policy_eval_type,
@@ -201,9 +196,7 @@ SELECT patterns.statement_id,
        matches.action
 FROM action_patterns patterns
          JOIN matched_patterns matches
-              ON matches.action_pattern = patterns.action_pattern
-         JOIN matched_services services
-              ON services.service = split_part(matches.action, ':', 1);
+              ON matches.action_pattern = patterns.action_pattern;
 
 CREATE
 OR REPLACE TEMP TABLE matched_not_action_patterns AS
@@ -211,13 +204,15 @@ OR REPLACE TEMP TABLE matched_not_action_patterns AS
             SELECT DISTINCT not_action_pattern
             FROM not_action_patterns
         ), matched_patterns AS (
-            SELECT patterns.not_action_pattern, actions.action
+            SELECT DISTINCT patterns.not_action_pattern, actions.action
             FROM distinct_not_action_patterns patterns
             JOIN __SCHEMA__.action_catalog actions
               ON NOT (
                   patterns.not_action_pattern = '*'
-                  OR actions.action GLOB patterns.not_action_pattern
+                  OR lower(actions.action) GLOB lower(patterns.not_action_pattern)
               )
+            JOIN __SCHEMA__.action_resource_types supported
+              ON supported.action = actions.action
         )
 SELECT patterns.statement_id,
        patterns.policy_eval_type,
@@ -225,9 +220,7 @@ SELECT patterns.statement_id,
        matches.action AS not_action
 FROM not_action_patterns patterns
          JOIN matched_patterns matches
-              ON matches.not_action_pattern = patterns.not_action_pattern
-         JOIN matched_services services
-              ON services.service = split_part(matches.action, ':', 1);
+              ON matches.not_action_pattern = patterns.not_action_pattern;
 
 CREATE
 OR REPLACE TABLE __SCHEMA__.identity_statement_matches AS
@@ -244,9 +237,11 @@ OR REPLACE TABLE __SCHEMA__.identity_statement_matches AS
                 matches.effect,
                 matches.resource AS resource_arn,
                 inventory.owning_account_id AS resource_account_id,
-                inventory.resource_type
+                inventory.resource_type,
+                inventory.evaluation_action,
+                inventory.account_local
             FROM matched_resources matches
-            JOIN __SCHEMA__.resources_with_identities inventory
+            JOIN policy_resources inventory
               ON inventory.arn = matches.resource
         )
 SELECT DISTINCT statements.principal_arn,
@@ -271,8 +266,24 @@ FROM statement_actions actions
          JOIN __SCHEMA__.action_resource_types types
               ON types.action = actions.action
                   AND types.resource_type = resources.resource_type
-WHERE split_part(actions.action, ':', 1) != 'iam'
-   OR split_part(statements.principal_arn, ':', 5) = resources.resource_account_id;
+         LEFT JOIN __SCHEMA__.action_target_rules target_rules
+              ON target_rules.action = actions.action
+WHERE (
+      split_part(actions.action, ':', 1) != 'iam'
+      OR split_part(statements.principal_arn, ':', 5) = resources.resource_account_id
+  )
+  AND (
+      NOT resources.account_local
+      OR split_part(statements.principal_arn, ':', 5) = resources.resource_account_id
+  )
+  AND (
+      target_rules.target_mode IS DISTINCT FROM 'account'
+      OR split_part(statements.principal_arn, ':', 5) = resources.resource_account_id
+  )
+  AND (
+      resources.evaluation_action IS NULL
+      OR resources.evaluation_action = actions.action
+  );
 --  ^ This prevents wildcard IAM statements such as Resource: "*" from being expanded across users, roles, and groups in every account. IAM resources are account-local
 
 

@@ -6,21 +6,13 @@ from openhound.core.asset import BaseAsset, EdgeDef
 from pydantic import BaseModel, ConfigDict, Field
 
 from openhound_aws.graph import (
-    ConditionalEdgePath,
     Edge,
+    EdgePath,
     EdgeProperties,
-    PropertyMatch,
 )
 from openhound_aws.kinds import edges as ek
 from openhound_aws.kinds import nodes as nk
 from openhound_aws.main import app
-
-ENTITY_NODE_TYPES = {
-    "User": nk.USER,
-    "Group": nk.GROUP,
-    "Role": nk.ROLE,
-}
-
 
 @dataclass
 class ExtendedAttachmentProperties(EdgeProperties):
@@ -102,37 +94,21 @@ class PolicyAttachment(BaseAsset):
 
     @property
     def _has_policy_edge(self):
-        if self._principal_arn:
+        if principal_arn := self._principal_arn:
             yield Edge(
                 kind=ek.HAS_POLICY,
-                start=ConditionalEdgePath(
-                    kind=ENTITY_NODE_TYPES[self.entity_type],
-                    property_matchers=[
-                        PropertyMatch(key="arn", value=self._principal_arn)
-                    ],
-                ),
-                end=ConditionalEdgePath(
-                    kind=nk.POLICY,
-                    property_matchers=[PropertyMatch(key="arn", value=self.policy_arn)],
-                ),
+                start=EdgePath(value=principal_arn, match_by="id"),
+                end=EdgePath(value=self.policy_arn, match_by="id"),
                 properties=ExtendedAttachmentProperties(entity_type=self.entity_type),
             )
 
     @property
     def _attached_to_edge(self):
-        if self._principal_arn:
+        if principal_arn := self._principal_arn:
             yield Edge(
                 kind=ek.ATTACHED_TO,
-                start=ConditionalEdgePath(
-                    kind=nk.POLICY,
-                    property_matchers=[PropertyMatch(key="arn", value=self.policy_arn)],
-                ),
-                end=ConditionalEdgePath(
-                    kind=ENTITY_NODE_TYPES[self.entity_type],
-                    property_matchers=[
-                        PropertyMatch(key="arn", value=self._principal_arn)
-                    ],
-                ),
+                start=EdgePath(value=self.policy_arn, match_by="id"),
+                end=EdgePath(value=principal_arn, match_by="id"),
                 properties=ExtendedAttachmentProperties(entity_type=self.entity_type),
             )
 

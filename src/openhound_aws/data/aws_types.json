@@ -440,6 +440,14 @@
     "resource_types": ["iam:role"]
   },
   {
+    "action": "sts:GetFederationToken",
+    "resource_types": ["sts:federated-user"]
+  },
+  {
+    "action": "sts:GetSessionToken",
+    "resource_types": ["sts:session-token"]
+  },
+  {
     "action": "ssm:CreateAssociation",
     "resource_types": ["aws:account"]
   },

@@ -89,5 +89,4 @@ class Resource(BaseAsset):
         )
 
         node = AWSNode(kinds=[nk.RESOURCE], properties=node_properties)
-        # node.attach_context(self.owning_account_id)
         return node

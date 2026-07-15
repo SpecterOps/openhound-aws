@@ -5,16 +5,17 @@ OR REPLACE TEMP MACRO unnest_policy_statements(source_table) AS TABLE (
                 statement.key::VARCHAR AS statement_index,
                 statement.value AS statement_json,
                 statement.value ->> '$.Effect' AS effect,
-                json_type(statement.value, '$.Action') IS NOT NULL AS has_action,
-                json_type(statement.value, '$.NotAction') IS NOT NULL AS has_not_action,
-                json_type(statement.value, '$.Resource') IS NOT NULL AS has_resource,
-                json_type(statement.value, '$.NotResource') IS NOT NULL AS has_not_resource,
+                coalesce(json_type(statement.value, '$.Action'), 'NULL') != 'NULL' AS has_action,
+                coalesce(json_type(statement.value, '$.NotAction'), 'NULL') != 'NULL' AS has_not_action,
+                coalesce(json_type(statement.value, '$.Resource'), 'NULL') != 'NULL' AS has_resource,
+                coalesce(json_type(statement.value, '$.NotResource'), 'NULL') != 'NULL' AS has_not_resource,
                 CASE
                     WHEN coalesce(json_type(statement.value, '$.Principal'), 'NULL') != 'NULL'
                         THEN json_extract(statement.value, '$.Principal')
                 END AS principal_json,
                 CASE
                     WHEN coalesce(json_type(statement.value, '$.Condition'), 'NULL') != 'NULL'
+                         AND len(json_keys(statement.value, '$.Condition')) > 0
                         THEN json_extract(statement.value, '$.Condition')
                 END AS condition
             FROM query_table(source_table) policies,
@@ -47,7 +48,10 @@ OR REPLACE TEMP MACRO policy_statement_patterns(
                      CASE
                          WHEN json_type(statements.statement_json, '$.' || selector_name) = 'ARRAY'
                              THEN json_extract(statements.statement_json, '$.' || selector_name)
-                         WHEN json_type(statements.statement_json, '$.' || selector_name) IS NOT NULL
+                         WHEN coalesce(
+                                  json_type(statements.statement_json, '$.' || selector_name),
+                                  'NULL'
+                              ) != 'NULL'
                              THEN json_array(json_extract(statements.statement_json, '$.' || selector_name))
                          ELSE '[]'::JSON
                      END
@@ -69,14 +73,16 @@ OR REPLACE TEMP MACRO match_policy_statements(
                     SELECT 1 FROM query_table(action_patterns_table) patterns
                     WHERE patterns.statement_id = pairs.constraint_statement_id
                       AND (patterns.action_pattern = '*'
-                           OR pairs.candidate_action GLOB patterns.action_pattern)
+                           OR lower(pairs.candidate_action)
+                              GLOB lower(patterns.action_pattern))
                 ))
                 OR
                 (pairs.has_not_action AND NOT EXISTS (
                     SELECT 1 FROM query_table(not_action_patterns_table) patterns
                     WHERE patterns.statement_id = pairs.constraint_statement_id
                       AND (patterns.not_action_pattern = '*'
-                           OR pairs.candidate_action GLOB patterns.not_action_pattern)
+                           OR lower(pairs.candidate_action)
+                              GLOB lower(patterns.not_action_pattern))
                 ))
             )
             AND (
@@ -122,3 +128,65 @@ OR REPLACE TEMP MACRO extract_condition_atoms(source_table) AS TABLE (
             FROM condition_operators,
                  json_each(condition_entries) condition_entry
         );
+
+CREATE
+OR REPLACE TEMP MACRO aws_principal_matches(
+            principal_selector,
+            candidate_principal_arn,
+            candidate_account_id
+        ) AS (
+            coalesce(
+                EXISTS (
+                    SELECT 1
+                    FROM json_each(
+                        CASE
+                            WHEN json_type(principal_selector) = 'VARCHAR'
+                                THEN json_array(principal_selector)
+                            WHEN json_type(principal_selector, '$.AWS') = 'ARRAY'
+                                THEN json_extract(principal_selector, '$.AWS')
+                            WHEN json_type(principal_selector, '$.AWS') IS NOT NULL
+                                THEN json_array(json_extract(principal_selector, '$.AWS'))
+                            ELSE '[]'::JSON
+                        END
+                    ) principals
+                    WHERE json_extract_string(principals.value, '$') = '*'
+                       OR candidate_principal_arn GLOB json_extract_string(principals.value, '$')
+                       OR json_extract_string(principals.value, '$') IN (
+                           candidate_account_id,
+                           'arn:aws:iam::' || candidate_account_id || ':root'
+                       )
+                ),
+                FALSE
+            )
+        );
+
+CREATE
+OR REPLACE TEMP MACRO resource_policy_principal_matches(
+            principal_selector,
+            not_principal_selector,
+            candidate_principal_arn,
+            candidate_account_id
+        ) AS (
+            CASE
+                WHEN principal_selector IS NOT NULL THEN aws_principal_matches(
+                    principal_selector,
+                    candidate_principal_arn,
+                    candidate_account_id
+                )
+                WHEN not_principal_selector IS NOT NULL THEN NOT aws_principal_matches(
+                    not_principal_selector,
+                    candidate_principal_arn,
+                    candidate_account_id
+                )
+                ELSE FALSE
+            END
+        );
+
+-- AWS Organizations control policies do not restrict service-linked roles.
+CREATE
+OR REPLACE TEMP MACRO is_service_linked_role(principal_arn) AS (
+    starts_with(
+        split_part(principal_arn, ':', 6),
+        'role/aws-service-role/'
+    )
+);

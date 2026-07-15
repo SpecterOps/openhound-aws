@@ -5,16 +5,15 @@ from typing import ClassVar
 
 from dlt.common.libs.pydantic import DltConfig
 from openhound.core.asset import BaseAsset, EdgeDef, NodeDef
+from openhound.core.models.entries_dataclass import ConditionalEdgePath, PropertyMatch
 from pydantic import BaseModel, ConfigDict, Field, RootModel
 
 from openhound_aws.graph import (
     AWSNode,
-    ConditionalEdgePath,
     Edge,
     EdgePath,
     NodeProperties,
     PermissionEdgeProperties,
-    PropertyMatch,
     account_contains,
     account_node_id,
 )
@@ -167,10 +166,7 @@ class EKSCluster(BaseAsset):
             yield Edge(
                 kind=ek.CAN_ASSUME_ROLE_VIA_IRSA,
                 start=start,
-                end=ConditionalEdgePath(
-                    kind=nk.ROLE,
-                    property_matchers=[PropertyMatch(key="arn", value=role_arn)],
-                ),
+                end=EdgePath(value=role_arn, match_by="id"),
                 properties=PermissionEdgeProperties(
                     traversable=True,
                     conditions=conditions,
@@ -309,12 +305,7 @@ class EKSNodeGroup(BaseAsset):
         if self.cluster_arn:
             yield Edge(
                 kind=ek.CLUSTER_HAS_NODE_GROUP,
-                start=ConditionalEdgePath(
-                    kind=nk.EKS_CLUSTER,
-                    property_matchers=[
-                        PropertyMatch(key="arn", value=self.cluster_arn)
-                    ],
-                ),
+                start=EdgePath(value=self.cluster_arn, match_by="id"),
                 end=EdgePath(value=self.as_node.id, match_by="id"),
             )
 
@@ -324,10 +315,7 @@ class EKSNodeGroup(BaseAsset):
             yield Edge(
                 kind=ek.NODE_GROUP_HAS_ROLE,
                 start=EdgePath(value=self.as_node.id, match_by="id"),
-                end=ConditionalEdgePath(
-                    kind=nk.ROLE,
-                    property_matchers=[PropertyMatch(key="arn", value=self.node_role)],
-                ),
+                end=EdgePath(value=self.node_role, match_by="id"),
             )
 
     @property
@@ -382,26 +370,9 @@ class EKSAccessEntry(BaseAsset):
     region: str
     username: str
 
-    _ENTITY_NODE_TYPES: ClassVar[dict[str, str]] = {
-        "user": nk.USER,
-        "role": nk.ROLE,
-        "group": nk.GROUP,
-    }
-
     @property
-    def entity_type(self):
-        parts = self.principal_arn.split(":", 5)
-        resource = parts[5]
-        prefix = resource.split("/", 1)[0]
-        return prefix
-
-    @property
-    def principal_path(self) -> ConditionalEdgePath:
-        node_type = self._ENTITY_NODE_TYPES[self.entity_type]
-        return ConditionalEdgePath(
-            kind=node_type,
-            property_matchers=[PropertyMatch(key="arn", value=self.principal_arn)],
-        )
+    def principal_path(self) -> EdgePath:
+        return EdgePath(value=self.principal_arn, match_by="id")
 
     @property
     def as_node(self) -> None:

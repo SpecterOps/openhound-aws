@@ -3,7 +3,7 @@ from collections.abc import Iterator
 from openhound.core.asset import BaseAsset, EdgeDef
 from pydantic import ConfigDict, Field
 
-from openhound_aws.graph import ConditionalEdgePath, Edge, PropertyMatch
+from openhound_aws.graph import Edge, EdgePath
 from openhound_aws.kinds import edges as ek
 from openhound_aws.kinds import nodes as nk
 from openhound_aws.main import app
@@ -44,28 +44,16 @@ class UserGroupMembership(BaseAsset):
     def _member_of_edge(self):
         yield Edge(
             kind=ek.MEMBER_OF,
-            start=ConditionalEdgePath(
-                kind=nk.USER,
-                property_matchers=[PropertyMatch(key="arn", value=self.user_arn)],
-            ),
-            end=ConditionalEdgePath(
-                kind=nk.GROUP,
-                property_matchers=[PropertyMatch(key="arn", value=self.group_arn)],
-            ),
+            start=EdgePath(value=self.user_arn, match_by="id"),
+            end=EdgePath(value=self.group_arn, match_by="id"),
         )
 
     @property
     def _has_member_edge(self):
         yield Edge(
             kind=ek.HAS_MEMBER,
-            start=ConditionalEdgePath(
-                kind=nk.GROUP,
-                property_matchers=[PropertyMatch(key="arn", value=self.group_arn)],
-            ),
-            end=ConditionalEdgePath(
-                kind=nk.USER,
-                property_matchers=[PropertyMatch(key="arn", value=self.user_arn)],
-            ),
+            start=EdgePath(value=self.group_arn, match_by="id"),
+            end=EdgePath(value=self.user_arn, match_by="id"),
         )
 
     @property

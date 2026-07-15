@@ -16,7 +16,8 @@ SELECT candidates.*,
 FROM scp_effective_candidates candidates
          JOIN __SCHEMA__.organization_policy_statements statements
               ON statements.target_account_id = candidates.resource_account_id
-                  AND statements.policy_eval_type = 'rcp';
+                  AND statements.policy_eval_type = 'rcp'
+WHERE NOT is_service_linked_role(candidates.principal_arn);
 
 CREATE
 OR REPLACE TEMP TABLE rcp_statement_matches AS
@@ -86,7 +87,8 @@ FROM scp_effective_candidates candidates
                    ON decisions.principal_arn = candidates.principal_arn
                        AND decisions.action = candidates.action
                        AND decisions.resource_arn = candidates.resource_arn
-WHERE coalesce(scopes.required_scope_count, 0) = 0
+WHERE is_service_linked_role(candidates.principal_arn)
+   OR coalesce(scopes.required_scope_count, 0) = 0
    OR (
     coalesce(decisions.allowed_scope_count, 0) = scopes.required_scope_count
         AND NOT coalesce(decisions.has_deny, FALSE)

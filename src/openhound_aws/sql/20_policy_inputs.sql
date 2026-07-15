@@ -106,3 +106,15 @@ FROM __SCHEMA__.organization_policy_attachments attachments
               ON accounts.organization_id = attachments.organization_id
                   AND accounts.entity_id = attachments.attachment_target_id
 WHERE accounts.target_account_id != attachments.management_account_id;
+
+-- Structural policy edges describe direct and inherited attachments. Unlike
+-- policy enforcement, they also retain management-account coverage.
+CREATE
+OR REPLACE TABLE __SCHEMA__.organization_policy_account_edges AS
+SELECT DISTINCT attachments.policy_eval_type,
+                attachments.policy_id,
+                accounts.target_account_id
+FROM __SCHEMA__.organization_policy_attachments attachments
+JOIN __SCHEMA__.organization_entity_accounts accounts
+  ON accounts.organization_id = attachments.organization_id
+ AND accounts.entity_id = attachments.attachment_target_id;

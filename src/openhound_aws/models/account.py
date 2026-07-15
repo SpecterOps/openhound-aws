@@ -3,16 +3,18 @@ from dataclasses import dataclass
 from typing import ClassVar
 
 from dlt.common.libs.pydantic import DltConfig
-from openhound.core.asset import BaseAsset, NodeDef
+from openhound.core.asset import BaseAsset, EdgeDef, NodeDef
 from pydantic import ConfigDict, Field
 
 from openhound_aws.graph import (
     AWSNode,
     Edge,
+    EdgePath,
     NodeProperties,
     account_arn,
     account_node_id,
 )
+from openhound_aws.kinds import edges as ek
 from openhound_aws.kinds import nodes as nk
 from openhound_aws.main import app
 
@@ -43,6 +45,14 @@ class AccountProperties(NodeProperties):
         icon="cloud",
         color="#FF9900",
     ),
+    edges=[
+        EdgeDef(
+            start=nk.ACCOUNT,
+            end=nk.ACCOUNT,
+            kind=ek.HAS_EXTERNAL_ROLE_TRUST,
+            description="AWS account has a role that trusts another AWS account",
+        )
+    ],
 )
 class Account(BaseAsset):
     model_config = ConfigDict(populate_by_name=True)
@@ -71,4 +81,14 @@ class Account(BaseAsset):
 
     @property
     def edges(self) -> Iterator[Edge]:
-        yield from ()
+        start = EdgePath(value=self.as_node.id, match_by="id")
+        for trusted_account_id in self._lookup.external_role_trust_accounts(
+            self.account_id
+        ):
+            yield Edge(
+                kind=ek.HAS_EXTERNAL_ROLE_TRUST,
+                start=start,
+                end=EdgePath(
+                    value=account_node_id(trusted_account_id), match_by="id"
+                ),
+            )
