@@ -4,6 +4,12 @@ import duckdb
 from duckdb import DuckDBPyConnection
 from openhound.core.lookup import LookupManager, logger
 
+from openhound_aws.permissions import (
+    ProvisionalPermission,
+    ResourcePolicyStatementRow,
+)
+
+
 class AWSLookup(LookupManager):
     def __init__(self, client: DuckDBPyConnection, schema: str = "aws"):
         super().__init__(client, schema)
@@ -25,7 +31,9 @@ class AWSLookup(LookupManager):
             return None
 
     @lru_cache
-    def account_organization(self, account_id: str) -> tuple[str] | None:
+    def account_organization(
+        self, account_id: str
+    ) -> tuple[str | None, str | None, str | None] | None:
         row = self._find_single_row(
             f"""SELECT
                 org_id,
@@ -37,6 +45,22 @@ class AWSLookup(LookupManager):
             [account_id],
         )
         return row
+
+    @lru_cache
+    def principal_condition_values(
+        self, principal_arn: str
+    ) -> tuple[str | None, str | None, str | None, str | None] | None:
+        return self._find_single_row(
+            f"""SELECT
+                account_id,
+                principal_type,
+                username,
+                userid
+            FROM {self.schema}.principal_condition_context
+            WHERE principal_arn = ?;
+            """,
+            [principal_arn],
+        )
 
     @lru_cache
     def external_role_trust_accounts(self, account_id: str) -> list[str]:
@@ -82,78 +106,6 @@ class AWSLookup(LookupManager):
         )
 
     @lru_cache
-    def ebs_root_instance_arns(self) -> frozenset[str]:
-        rows = self._find_all_objects(
-            f"""SELECT instances.arn
-            FROM {self.schema}.ec2_instances instances
-            WHERE EXISTS (
-                SELECT 1
-                FROM json_each(
-                    coalesce(
-                        json_extract(instances.instance, '$.BlockDeviceMappings'),
-                        '[]'::JSON
-                    )
-                ) mappings
-                WHERE json_extract_string(mappings.value, '$.DeviceName') =
-                      json_extract_string(instances.instance, '$.RootDeviceName')
-                  AND json_type(mappings.value, '$.Ebs') = 'OBJECT'
-            )
-            ORDER BY instances.arn;
-            """
-        )
-        return frozenset(row[0] for row in rows)
-
-    @lru_cache
-    def ssm_managed_instance_arns(self) -> frozenset[str]:
-        rows = self._find_all_objects(
-            f"""SELECT concat(
-                'arn:aws:ec2:',
-                region,
-                ':',
-                account_id,
-                ':instance/',
-                coalesce(
-                    json_extract_string(instance_information, '$.InstanceId'),
-                    json_extract_string(instance_information, '$.instance_id')
-                )
-            ) AS instance_arn
-            FROM {self.schema}.ssm_managed_instances
-            WHERE starts_with(
-                coalesce(
-                    json_extract_string(instance_information, '$.InstanceId'),
-                    json_extract_string(instance_information, '$.instance_id')
-                ),
-                'i-'
-            )
-            ORDER BY instance_arn;
-            """
-        )
-        return frozenset(row[0] for row in rows)
-
-    @lru_cache
-    def role_trusted_services(self, role_arn: str) -> list[str]:
-        rows = self._find_all_objects(
-            f"""SELECT DISTINCT
-                json_extract_string(service.value, '$') AS service_principal
-            FROM {self.schema}.role_trust_statements trusts
-            CROSS JOIN json_each(
-                CASE
-                    WHEN json_type(trusts.principal, '$.Service') = 'ARRAY'
-                        THEN json_extract(trusts.principal, '$.Service')
-                    WHEN json_type(trusts.principal, '$.Service') = 'VARCHAR'
-                        THEN json_array(json_extract(trusts.principal, '$.Service'))
-                    ELSE '[]'::JSON
-                END
-            ) service
-            WHERE trusts.arn = ?
-              AND trusts.effect = 'Allow'
-            ORDER BY service_principal;
-            """,
-            [role_arn],
-        )
-        return [row[0] for row in rows]
-
-    @lru_cache
     def eks_irsa_roles(self, cluster_arn: str) -> list[tuple[str, str]]:
         return self._find_all_objects(
             f"""SELECT
@@ -193,19 +145,6 @@ class AWSLookup(LookupManager):
             """,
             [principal_arn],
         )
-
-    @lru_cache
-    def managed_policy_principals(self, policy_arn: str) -> frozenset[str]:
-        rows = self._find_all_objects(
-            f"""SELECT
-                principal_arn
-            FROM {self.schema}.principal_managed_policy_attachments
-            WHERE policy_arn = ?
-            ORDER BY principal_arn;
-            """,
-            [policy_arn],
-        )
-        return frozenset(row[0] for row in rows)
 
     @lru_cache
     def group(self, account_id: str | None, group_name: str) -> str | None:
@@ -252,46 +191,74 @@ class AWSLookup(LookupManager):
             [policy_arn],
         )
 
-    @lru_cache
-    def principal_permissions(self, arn: str) -> list[tuple]:
-        return self._find_all_objects(
+    def _permission_rows(
+        self, where_clause: str, parameters: list[str]
+    ) -> tuple[ProvisionalPermission, ...]:
+        rows = self._find_all_objects(
             f"""SELECT
-                resource_type,
-                resource_arn,
+                principal_arn,
+                principal_account_id,
                 action,
+                resource_arn,
+                resource_account_id,
+                resource_type,
+                resource_has_policy,
+                resource_has_conditions,
                 conditions
             FROM {self.schema}.principal_permission_edges
-            WHERE principal_arn = ?""",
-            [arn],
+            WHERE {where_clause}
+            ORDER BY principal_arn, resource_arn, action""",
+            parameters,
+        )
+        return tuple(ProvisionalPermission(*row) for row in rows)
+
+    @lru_cache
+    def principal_permissions(
+        self, principal_arn: str
+    ) -> tuple[ProvisionalPermission, ...]:
+        return self._permission_rows("principal_arn = ?", [principal_arn])
+
+    @lru_cache
+    def permissions_for_resource(
+        self, resource_arn: str
+    ) -> tuple[ProvisionalPermission, ...]:
+        return self._permission_rows("resource_arn = ?", [resource_arn])
+
+    @lru_cache
+    def permissions_for_account(
+        self, account_id: str
+    ) -> tuple[ProvisionalPermission, ...]:
+        return self._permission_rows(
+            "resource_account_id = ? AND resource_type = 'aws:account'",
+            [account_id],
         )
 
     @lru_cache
-    def ssm_parameter_encryption(
-        self, parameter_arn: str
-    ) -> tuple[str | None, str | None, str | None, str | None] | None:
-        return self._find_single_row(
+    def resource_policy_statements(
+        self, resource_arn: str
+    ) -> tuple[ResourcePolicyStatementRow, ...]:
+        rows = self._find_all_objects(
             f"""SELECT
-                parameter_type,
-                key_id,
-                key_arn,
-                key_manager
-            FROM {self.schema}.ssm_parameter_encryption
-            WHERE parameter_arn = ?;
-            """,
-            [parameter_arn],
+                statement_id,
+                policy_eval_type,
+                policy_resource_arn,
+                resource_type,
+                resource_account_id,
+                statement_json::VARCHAR,
+                effect,
+                principal_json::VARCHAR,
+                condition::VARCHAR,
+                has_action,
+                has_not_action,
+                has_resource,
+                has_not_resource
+            FROM {self.schema}.resource_policy_statements
+            WHERE policy_resource_arn = ?
+               OR starts_with(?, policy_resource_arn || '/')
+            ORDER BY length(policy_resource_arn) DESC, statement_id""",
+            [resource_arn, resource_arn],
         )
-
-    @lru_cache
-    def pretrust_assume_roles(self, principal_arn: str) -> list[tuple[str, str]]:
-        return self._find_all_objects(
-            f"""SELECT
-                role_arn,
-                conditions
-            FROM {self.schema}.pretrust_assume_role_edges
-            WHERE principal_arn = ?
-            ORDER BY role_arn;""",
-            [principal_arn],
-        )
+        return tuple(ResourcePolicyStatementRow(*row) for row in rows)
 
     @lru_cache
     def get_resource_type(self, arn: str) -> str | None:
