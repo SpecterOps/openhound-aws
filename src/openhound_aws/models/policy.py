@@ -1,4 +1,3 @@
-import fnmatch
 import json
 from collections.abc import Iterator
 from dataclasses import dataclass
@@ -11,37 +10,15 @@ from pydantic import ConfigDict, Field
 
 from openhound_aws.graph import (
     AWSNode,
-    ConditionalEdgePath,
     Edge,
-    EdgePath,
     NodeProperties,
-    PropertyMatch,
     account_contains,
     account_node_id,
 )
 from openhound_aws.kinds import edges as ek
 from openhound_aws.kinds import nodes as nk
 
-# from openhound.core.models.entries import Edge, EdgePath
 from openhound_aws.main import app
-
-ENTITY_NODE_TYPES = {
-    "User": nk.USER,
-    "Group": nk.GROUP,
-    "Role": nk.ROLE,
-}
-
-
-def flatten_principals(principal_obj: dict) -> list[str]:
-    principals: list[str] = []
-    for key, value in principal_obj.items():
-        if isinstance(value, list):
-            principals.extend(value)
-        elif isinstance(value, str):
-            principals.append(value)
-        elif isinstance(value, dict):
-            principals.extend(flatten_principals(value))
-    return principals
 
 
 @dataclass
@@ -87,12 +64,6 @@ class PolicyProperties(NodeProperties):
             kind=ek.CONTAINS,
             description="AWS account contains IAM policy",
         ),
-        EdgeDef(
-            start=nk.POLICY,
-            end=nk.ROLE,
-            kind=ek.ALLOWS_ASSUME,
-            description="IAM policy allows assuming IAM role",
-        ),
     ],
 )
 class Policy(BaseAsset):
@@ -113,70 +84,10 @@ class Policy(BaseAsset):
     is_aws_managed: bool = Field(alias="IsAWSManaged")
     policy_document: dict = Field(alias="PolicyDocument")
 
-    def _impacted_resources(self, resources: list[str]) -> list[dict]:
-        all_resources = []
-        for resource in resources:
-            find_resources = self._lookup.allowed_resources(resource)
-            for resource_arn, region, resource_type, account in find_resources:
-                all_resources.append(
-                    {
-                        "arn": resource_arn,
-                        "region": region,
-                        "resource_type": resource_type,
-                        "account": account,
-                    }
-                )
-        return all_resources
-
-    @staticmethod
-    def _statement_values(statement: dict, key: str) -> list[str]:
-        value = statement.get(key)
-        if value is None:
-            return []
-        if isinstance(value, list):
-            return [str(item) for item in value]
-        return [str(value)]
-
-    @property
-    def _statements(self) -> list[dict]:
-        statements = self.policy_document["Statement"]
-        if isinstance(statements, list):
-            return statements
-        return [statements]
-
-    @staticmethod
-    def _allows_action(statement: dict, action: str) -> bool:
-        return any(
-            fnmatch.fnmatch(action.lower(), statement_action.lower())
-            for statement_action in Policy._statement_values(statement, "Action")
-        )
-
-    @property
-    def _assume_roles(self) -> Iterator[Edge]:
-        start_path = EdgePath(value=self.as_node.id, match_by="id")
-        for statement in self._statements:
-            if statement.get("Effect") != "Allow" or not self._allows_action(
-                statement, "sts:AssumeRole"
-            ):
-                continue
-
-            for rec in self._impacted_resources(
-                self._statement_values(statement, "Resource")
-            ):
-                if rec["resource_type"] != "iam:role":
-                    continue
-
-                end_path = ConditionalEdgePath(
-                    kind=nk.ROLE,
-                    property_matchers=[PropertyMatch(key="arn", value=rec["arn"])],
-                )
-                yield Edge(kind=ek.ALLOWS_ASSUME, start=start_path, end=end_path)
-
     @property
     def edges(self) -> Iterator[Edge]:
         if not self.is_aws_managed:
             yield account_contains(self.as_node)
-        yield from self._assume_roles
 
     @property
     def _environment_account_id(self) -> str | None:
