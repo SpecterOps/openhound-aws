@@ -36,7 +36,7 @@ SELECT policy_eval_type,
 FROM extract_condition_atoms('policy_statements_with_conditions');
 
 CREATE
-OR REPLACE TEMP VIEW principal_condition_context AS
+OR REPLACE TABLE __SCHEMA__.principal_condition_context AS
 SELECT arn       AS principal_arn,
        account_id,
        'IAMUser' AS principal_type,
@@ -417,9 +417,9 @@ OR REPLACE TEMP MACRO evaluate_policy_statement_conditions(
                 JOIN policy_condition_atoms atoms
                   ON atoms.policy_eval_type = statements.evaluation_type
                  AND atoms.statement_id = statements.statement_id
-                LEFT JOIN principal_condition_context principal_context
+                LEFT JOIN __SCHEMA__.principal_condition_context principal_context
                   ON principal_context.principal_arn = statements.principal_arn
-                LEFT JOIN principal_condition_context resource_context
+                LEFT JOIN __SCHEMA__.principal_condition_context resource_context
                   ON resource_context.principal_arn = statements.resource_arn
                 LEFT JOIN __SCHEMA__.account_organization_context principal_organization
                   ON principal_organization.account_id = statements.principal_account_id
