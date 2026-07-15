@@ -19,22 +19,23 @@ from openhound_aws.graph import (
 from openhound_aws.kinds import edges as ek
 from openhound_aws.kinds import nodes as nk
 from openhound_aws.main import app
-from openhound_aws.permission_edges import (
-    PermissionEvaluationContext,
+from openhound_aws.permissions import (
+    identity_only_edge_candidates,
     permission_edge,
+    permission_edge_definitions,
 )
 
-
-EC2_VOLUME_SWAP_ACTIONS = (
-    "ec2:StopInstances",
-    "ec2:DetachVolume",
-    "ec2:AttachVolume",
-    "ec2:StartInstances",
-)
-
-SSM_MANAGED_INSTANCE_ACTIONS = (
-    "ssm:SendCommand",
-    "ssm:StartSession",
+EC2_INSTANCE_PERMISSION_ACTIONS = frozenset(
+    {
+        "ec2:AssociateIamInstanceProfile",
+        "ec2:CreateImage",
+        "ec2:CreateSnapshot",
+        "ec2:DisassociateIamInstanceProfile",
+        "ec2:GetPasswordData",
+        "ec2:ModifyInstanceAttribute",
+        "ec2:ReplaceIamInstanceProfileAssociation",
+        "ec2:TerminateInstances",
+    }
 )
 
 
@@ -130,6 +131,9 @@ class EC2InstanceProperties(NodeProperties):
             kind=ek.RUNS_AS,
             description="EC2 instance executes as IAM instance profile role",
         ),
+        *permission_edge_definitions(
+            "ec2:instance", EC2_INSTANCE_PERMISSION_ACTIONS
+        ),
     ],
 )
 class EC2Instance(BaseAsset):
@@ -169,45 +173,6 @@ class EC2Instance(BaseAsset):
             return self.instance.iam_instance_profile.arn
         return None
 
-    @staticmethod
-    def evaluate_permissions(
-        context: PermissionEvaluationContext,
-    ) -> Iterator[Edge]:
-        for action in SSM_MANAGED_INSTANCE_ACTIONS:
-            permission = context.permissions_by_action.get(action)
-            if permission is None or permission.edge_kind is None:
-                continue
-
-            context.consumed.add(permission.edge_kind)
-            if context.resource_arn not in context.ssm_managed_instance_arns:
-                continue
-
-            yield permission_edge(
-                permission.edge_kind,
-                context.start,
-                context.end,
-                permission,
-                traversable=True,
-            )
-
-        if context.resource_arn not in context.ebs_root_instance_arns or not all(
-            action in context.permissions_by_action
-            for action in EC2_VOLUME_SWAP_ACTIONS
-        ):
-            return
-
-        permissions = [
-            context.permissions_by_action[action] for action in EC2_VOLUME_SWAP_ACTIONS
-        ]
-        yield permission_edge(
-            ek.EC2_CAN_VOLUME_SWAP,
-            context.start,
-            context.end,
-            permissions,
-            composed=True,
-            traversable=True,
-        )
-
     @property
     def as_node(self) -> AWSNode:
         properties = EC2InstanceProperties(
@@ -241,7 +206,11 @@ class EC2Instance(BaseAsset):
         return AWSNode(kinds=[nk.EC2_INSTANCE], properties=properties)
 
     @property
-    def _runs_as_edge(self):
+    def _containment_edges(self) -> Iterator[Edge]:
+        yield account_contains(self.as_node)
+
+    @property
+    def _runs_as_edges(self) -> Iterator[Edge]:
         if self.iam_instance_profile_arn:
             role_arn = self._lookup.instance_profile_role(
                 self.account_id, self.iam_instance_profile_arn
@@ -254,6 +223,15 @@ class EC2Instance(BaseAsset):
                 )
 
     @property
+    def _permission_edges(self) -> Iterator[Edge]:
+        for candidate in identity_only_edge_candidates(
+            self._lookup.permissions_for_resource(self.arn),
+            EC2_INSTANCE_PERMISSION_ACTIONS,
+        ):
+            yield permission_edge(candidate)
+
+    @property
     def edges(self) -> Iterator[Edge]:
-        yield account_contains(self.as_node)
-        yield from self._runs_as_edge
+        yield from self._containment_edges
+        yield from self._runs_as_edges
+        yield from self._permission_edges
