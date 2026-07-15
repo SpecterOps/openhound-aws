@@ -13,6 +13,7 @@ from openhound_aws.graph import (
     Edge,
     EdgePath,
     NodeProperties,
+    PermissionEdgeProperties,
     PropertyMatch,
     account_contains,
     account_node_id,
@@ -94,6 +95,12 @@ class EKSClusterProperties(NodeProperties):
             kind=ek.K8S_MANAGED_BY,
             description="Kubernetes cluster is managed by AWS EKS cluster",
         ),
+        EdgeDef(
+            start=nk.EKS_CLUSTER,
+            end=nk.ROLE,
+            kind=ek.CAN_ASSUME_ROLE_VIA_IRSA,
+            description="EKS cluster workloads can assume an IAM role through IRSA",
+        ),
     ],
 )
 class EKSCluster(BaseAsset):
@@ -154,9 +161,28 @@ class EKSCluster(BaseAsset):
         yield Edge(start=start, end=end, kind=ek.K8S_MANAGED_BY)
 
     @property
+    def _irsa_roles(self) -> Iterator[Edge]:
+        start = EdgePath(value=self.as_node.id, match_by="id")
+        for role_arn, conditions in self._lookup.eks_irsa_roles(self.arn):
+            yield Edge(
+                kind=ek.CAN_ASSUME_ROLE_VIA_IRSA,
+                start=start,
+                end=ConditionalEdgePath(
+                    kind=nk.ROLE,
+                    property_matchers=[PropertyMatch(key="arn", value=role_arn)],
+                ),
+                properties=PermissionEdgeProperties(
+                    traversable=True,
+                    conditions=conditions,
+                    has_conditions=bool(conditions),
+                ),
+            )
+
+    @property
     def edges(self) -> Iterator[Edge]:
         yield account_contains(self.as_node)
         yield from self._managed_by
+        yield from self._irsa_roles
 
 
 class EKSNodeGroupScalingConfig(BaseModel):

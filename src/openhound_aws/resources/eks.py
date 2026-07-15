@@ -130,6 +130,7 @@ def eks_pod_identity_associations(cluster: EKSCluster, auth: AWSAuth):
         )
         association = detail["association"]
         association["clusterName"] = cluster_data["name"]
+        association["clusterArn"] = cluster_data["arn"]
         return association
 
     eks_client = ctx.session.client("eks", region_name=cluster.region)
