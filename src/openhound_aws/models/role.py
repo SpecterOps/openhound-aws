@@ -1,3 +1,4 @@
+import json
 from collections.abc import Iterator
 from dataclasses import dataclass
 from datetime import datetime
@@ -5,7 +6,7 @@ from typing import ClassVar
 
 from dlt.common.libs.pydantic import DltConfig
 from openhound.core.asset import BaseAsset, EdgeDef, NodeDef
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
 from openhound_aws.graph import (
     AWSNode,
@@ -23,6 +24,37 @@ from openhound_aws.models.iam import (
     InstanceProfileReference,
     RoleLastUsed,
 )
+from openhound_aws.models.statements import (
+    ConditionResult,
+    EvaluationContext,
+    Statement,
+)
+from openhound_aws.permissions import (
+    PermissionEdgeCandidate,
+    ProvisionalPermission,
+    ResourcePolicyStatementRow,
+    merge_condition_evidence,
+    permission_edge,
+    permission_edge_definitions,
+    primitive_edge_candidate,
+)
+
+ROLE_MANAGEMENT_PERMISSION_ACTIONS = frozenset(
+    {
+        "iam:AttachRolePolicy",
+        "iam:DeleteRole",
+        "iam:DeleteRolePermissionsBoundary",
+        "iam:DeleteRolePolicy",
+        "iam:DetachRolePolicy",
+        "iam:PutRolePermissionsBoundary",
+        "iam:PutRolePolicy",
+        "iam:UpdateAssumeRolePolicy",
+    }
+)
+ROLE_ASSUME_PERMISSION_ACTION = "sts:AssumeRole"
+ROLE_PERMISSION_ACTIONS = ROLE_MANAGEMENT_PERMISSION_ACTIONS | {
+    ROLE_ASSUME_PERMISSION_ACTION
+}
 
 
 class RoleTags(BaseModel):
@@ -137,6 +169,7 @@ class RoleProperties(NodeProperties):
             kind=ek.CAN_ASSUME_ROLE_WITH_WEB_IDENTITY,
             description="OIDC identity provider can assume AWS role",
         ),
+        *permission_edge_definitions("iam:role", ROLE_PERMISSION_ACTIONS),
     ],
 )
 class Role(BaseAsset):
@@ -200,6 +233,10 @@ class Role(BaseAsset):
         node = AWSNode(kinds=[nk.ROLE], properties=properties)
         return node
 
+
+    @property
+    def _containment_edges(self) -> Iterator[Edge]:
+        yield account_contains(self.as_node)
 
     @staticmethod
     def _account_id_from_principal(principal: str) -> str | None:
@@ -289,8 +326,121 @@ class Role(BaseAsset):
                         end=role_path,
                     )
 
+    def _parsed_trust_statements(
+        self,
+    ) -> tuple[tuple[ResourcePolicyStatementRow, Statement], ...]:
+        parsed: list[tuple[ResourcePolicyStatementRow, Statement]] = []
+        for row in self._lookup.resource_policy_statements(self.arn):
+            if row.policy_eval_type != "role_trust":
+                continue
+            try:
+                statement = Statement.model_validate_json(row.statement_json)
+            except ValidationError:
+                continue
+            parsed.append((row, statement))
+        return tuple(parsed)
+
+    @staticmethod
+    def _unresolved_trust_evidence(
+        row: ResourcePolicyStatementRow,
+    ) -> str:
+        try:
+            condition: object = json.loads(row.condition) if row.condition else None
+        except json.JSONDecodeError:
+            condition = row.condition
+        return json.dumps(
+            [
+                {
+                    "evaluation_type": row.policy_eval_type,
+                    "evaluation_scope": row.policy_resource_arn,
+                    "statement_id": row.statement_id,
+                    "condition": condition,
+                    "resolution": "unknown",
+                    "defaulted": True,
+                }
+            ]
+        )
+
+    def _assume_role_candidate(
+        self,
+        permission: ProvisionalPermission,
+        statements: tuple[tuple[ResourcePolicyStatementRow, Statement], ...],
+    ) -> PermissionEdgeCandidate | None:
+        context = EvaluationContext.from_principal(
+            self._lookup,
+            permission.principal_arn,
+            self.account_id,
+        )
+        has_allow = False
+        unresolved_evidence: list[str] = []
+
+        for row, statement in statements:
+            if not statement.matches_action(ROLE_ASSUME_PERMISSION_ACTION):
+                continue
+            if not statement.matches_principal(permission.principal_arn):
+                continue
+
+            condition_result = statement.evaluate_conditions(context)
+            if statement.is_deny:
+                if condition_result == ConditionResult.TRUE:
+                    return None
+                if condition_result == ConditionResult.UNKNOWN:
+                    unresolved_evidence.append(
+                        self._unresolved_trust_evidence(row)
+                    )
+                continue
+
+            if not statement.is_allow:
+                continue
+            if condition_result == ConditionResult.TRUE:
+                has_allow = True
+            elif condition_result == ConditionResult.UNKNOWN:
+                has_allow = True
+                unresolved_evidence.append(self._unresolved_trust_evidence(row))
+
+        if not has_allow:
+            return None
+
+        return PermissionEdgeCandidate(
+            principal_arn=permission.principal_arn,
+            resource_arn=self.arn,
+            resource_type=self.resource_type,
+            kind=ek.CAN_ASSUME_ROLE,
+            conditions=merge_condition_evidence(
+                permission.conditions,
+                *unresolved_evidence,
+            ),
+        )
+
+    @property
+    def _management_permission_edges(self) -> Iterator[Edge]:
+        for permission in self._lookup.permissions_for_resource(self.arn):
+            if permission.action not in ROLE_MANAGEMENT_PERMISSION_ACTIONS:
+                continue
+            candidate = primitive_edge_candidate(permission)
+            if candidate is not None:
+                yield permission_edge(candidate)
+
+    @property
+    def _assume_role_permission_edges(self) -> Iterator[Edge]:
+        permissions = tuple(
+            permission
+            for permission in self._lookup.permissions_for_resource(self.arn)
+            if permission.action == ROLE_ASSUME_PERMISSION_ACTION
+        )
+        if not permissions:
+            return
+
+        statements = self._parsed_trust_statements()
+        for permission in permissions:
+            candidate = self._assume_role_candidate(permission, statements)
+            if candidate is not None:
+                yield permission_edge(candidate)
+
     @property
     def edges(self) -> Iterator[Edge]:
-        yield account_contains(self.as_node)
+        yield from self._containment_edges
         yield from self._aws_principal_trust_edges
         yield from self._federated_provider_edges
+        yield from self._management_permission_edges
+        yield from self._assume_role_permission_edges
