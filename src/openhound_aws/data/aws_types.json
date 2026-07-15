@@ -316,6 +316,10 @@
     "resource_types": ["aws:account"]
   },
   {
+    "action": "cloudformation:CreateStackInstances",
+    "resource_types": ["aws:account"]
+  },
+  {
     "action": "cloudformation:UpdateStack",
     "resource_types": ["cloudformation:stack"]
   },
@@ -328,6 +332,10 @@
     "resource_types": ["ec2:instance"]
   },
   {
+    "action": "ec2:AttachVolume",
+    "resource_types": ["ec2:instance"]
+  },
+  {
     "action": "ec2:CreateImage",
     "resource_types": ["ec2:instance"]
   },
@@ -337,6 +345,10 @@
   },
   {
     "action": "ec2:DisassociateIamInstanceProfile",
+    "resource_types": ["ec2:instance"]
+  },
+  {
+    "action": "ec2:DetachVolume",
     "resource_types": ["ec2:instance"]
   },
   {
@@ -358,6 +370,14 @@
   {
     "action": "ec2:RunInstances",
     "resource_types": ["aws:account"]
+  },
+  {
+    "action": "ec2:StartInstances",
+    "resource_types": ["ec2:instance"]
+  },
+  {
+    "action": "ec2:StopInstances",
+    "resource_types": ["ec2:instance"]
   },
   {
     "action": "ec2:TerminateInstances",
