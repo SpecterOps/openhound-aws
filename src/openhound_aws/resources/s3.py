@@ -53,8 +53,10 @@ def s3_buckets(account: Account, auth: AWSAuth):
         try:
             response = s3_client.get_bucket_tagging(Bucket=bucket_name)
             return response.get("TagSet", [])
-        except ClientError:
-            return []
+        except ClientError as error:
+            if error.response.get("Error", {}).get("Code") == "NoSuchTagSet":
+                return []
+            raise
 
     @dlt.defer
     def _get_details(target_bucket: dict, bucket_client):

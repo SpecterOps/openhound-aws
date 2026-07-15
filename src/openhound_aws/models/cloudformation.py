@@ -53,7 +53,7 @@ class CloudFormationTags(BaseModel):
 class CloudFormationStackData(BaseModel):
     model_config = ConfigDict(populate_by_name=True)
 
-    stack_id: str | None = Field(alias="StackId", default=None)
+    stack_id: str = Field(alias="StackId")
     stack_name: str = Field(alias="StackName")
     creation_time: datetime | None = Field(alias="CreationTime", default=None)
     last_updated_time: datetime | None = Field(alias="LastUpdatedTime", default=None)
@@ -147,15 +147,6 @@ class CloudFormationStack(BaseAsset):
 
         return [f"{tag.key}={tag.value}" for tag in self.stack.tags]
 
-    @property
-    def arn(self) -> str:
-        return self.stack.stack_id or AWSNode.guid(
-            self.stack.stack_name,
-            nk.CLOUDFORMATION_STACK,
-            self.account_id,
-            self.region,
-        )
-
     @staticmethod
     def evaluate_permissions(
         context: PermissionEvaluationContext,
@@ -186,7 +177,7 @@ class CloudFormationStack(BaseAsset):
             displayname=self.stack.stack_name,
             account_id=self.account_id,
             region=self.region,
-            arn=self.arn,
+            arn=self.stack.stack_id,
             environmentid=account_node_id(self.account_id),
             stack_id=self.stack.stack_id,
             stack_name=self.stack.stack_name,
@@ -252,7 +243,6 @@ class CloudFormationStackSet(BaseAsset):
     account_id: str = Field(alias="AccountId")
     region: str = Field(alias="Region")
     stack_set: CloudFormationStackSetData = Field(alias="StackSet")
-    properties: CloudFormationStackSetProperties | None = None
 
     @property
     def arn(self) -> str:
@@ -285,9 +275,9 @@ class CloudFormationStackResource(BaseAsset):
 
     account_id: str = Field(alias="AccountId")
     region: str = Field(alias="Region")
-    stack_id: str | None = Field(alias="StackId", default=None)
+    stack_id: str = Field(alias="StackId")
     stack_name: str = Field(alias="StackName")
-    stack_arn: str | None = Field(alias="StackArn", default=None)
+    stack_arn: str = Field(alias="StackArn")
     resource: dict[str, Any] = Field(alias="Resource")
 
     @property

@@ -20,6 +20,9 @@ def organizations(ctx: SourceContext):
     )
     try:
         organization = organizations_client.describe_organization().get("Organization")
+        if not organization or not organization.get("Arn"):
+            return
+
         roots = organizations_client.list_roots().get("Roots", [])
         yield {
             "AccountId": ctx.account_id,

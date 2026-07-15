@@ -27,6 +27,8 @@ def cloudformation_stacks(region: AWSRegion, auth: AWSAuth):
     paginator = cloudformation.get_paginator("describe_stacks")
     for page in paginator.paginate():
         for stack in page.get("Stacks", []):
+            if not stack or not stack.get("StackId"):
+                continue
             yield {
                 "AccountId": ctx.account_id,
                 "Region": region_name,
@@ -46,9 +48,7 @@ def cloudformation_stack_resources(stack: CloudFormationStack, auth: AWSAuth):
         "cloudformation", region_name=stack.region, endpoint_url=ctx.endpoint_url
     )
     paginator = cloudformation.get_paginator("list_stack_resources")
-    for page in paginator.paginate(
-        StackName=stack.stack.stack_id or stack.stack.stack_name
-    ):
+    for page in paginator.paginate(StackName=stack.stack.stack_id):
         for resource in page.get("StackResourceSummaries", []):
             yield {
                 "AccountId": stack.account_id,
@@ -106,17 +106,6 @@ def cloudformation_stack_sets(region: AWSRegion, auth: AWSAuth):
                     "Region": region_name,
                     "StackSet": detail,
                 }
-
-    except ClientError as e:
-        error_code = e.response["Error"]["Code"]
-        if error_code in {
-            "AccessDenied",
-            "AccessDeniedException",
-            "StackSetNotFoundException",
-        }:
-            return
-
-        raise
 
     except ClientError as error:
         if _expected_stack_set_client_error(error):
