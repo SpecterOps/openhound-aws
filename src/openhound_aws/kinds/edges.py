@@ -2,7 +2,6 @@
 ATTACHES_POLICY = "AWS_AttachesPolicy"
 ALLOWS_ASSUME = "AWS_AllowsAssume"
 USES_KEY = "AWS_UsesKey"
-CAN_ACTION = "AWS_CanAction"
 
 # Generic / IAM metadata
 BELONGS_TO = "AWS_BelongsTo"
