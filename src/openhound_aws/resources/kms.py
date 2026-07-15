@@ -105,7 +105,7 @@ def kms_resource_policies(resource: KMSKey):
     if resource.policy:
         yield {
             "resource_arn": resource.arn,
-            "resource_type": "kms_key",
+            "resource_type": resource.resource_type,
             "policy": resource.policy.model_dump(by_alias=True),
         }
 

@@ -78,7 +78,7 @@ def lambda_resource_policies(resource: LambdaFunction):
     if resource.policy:
         yield {
             "resource_arn": resource.arn,
-            "resource_type": "lambda_function",
+            "resource_type": resource.resource_type,
             "policy": resource.policy.model_dump(by_alias=True),
         }
 

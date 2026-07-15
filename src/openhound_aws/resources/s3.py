@@ -159,7 +159,7 @@ def s3_resource_policies(resource: S3Bucket):
     if resource.policy:
         yield {
             "resource_arn": resource.arn,
-            "resource_type": "s3_bucket",
+            "resource_type": resource.resource_type,
             "policy": resource.policy.model_dump(by_alias=True),
         }
 
