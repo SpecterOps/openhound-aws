@@ -14,11 +14,6 @@ SELECT *
 FROM read_json_auto('__AWS_ACTION_TARGETS_PATH__');
 
 CREATE
-OR REPLACE TABLE __SCHEMA__.authorization_source_rules AS
-SELECT *
-FROM read_json_auto('__AWS_AUTHORIZATION_SOURCES_PATH__');
-
-CREATE
 OR REPLACE TEMP VIEW account_evaluation_policy_resources AS
 SELECT
     'arn:aws:' || rules.evaluation_service || '::' || accounts.account_id
