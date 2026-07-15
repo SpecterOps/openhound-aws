@@ -44,6 +44,7 @@ class EC2InstanceData(BaseModel):
     vpc_id: str | None = Field(alias="VpcId", default=None)
     subnet_id: str | None = Field(alias="SubnetId", default=None)
     image_id: str | None = Field(alias="ImageId", default=None)
+    root_device_name: str | None = Field(alias="RootDeviceName", default=None)
     state: dict[str, Any] | None = Field(alias="State", default=None)
     iam_instance_profile: EC2InstanceProfile | None = Field(
         alias="IamInstanceProfile", default=None
