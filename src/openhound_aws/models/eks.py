@@ -20,6 +20,15 @@ from openhound_aws.graph import (
 from openhound_aws.kinds import edges as ek
 from openhound_aws.kinds import nodes as nk
 from openhound_aws.main import app
+from openhound_aws.permissions import (
+    identity_only_edge_candidates,
+    permission_edge,
+    permission_edge_definitions,
+)
+
+EKS_CLUSTER_PERMISSION_ACTIONS = frozenset(
+    {"eks:CreatePodIdentityAssociation"}
+)
 
 AWS_EKS_ACCESS_POLICY_GROUPS = {
     "AmazonEKSClusterAdminPolicy": ["system:masters", "system:authenticated"],
@@ -100,6 +109,9 @@ class EKSClusterProperties(NodeProperties):
             kind=ek.CAN_ASSUME_ROLE_VIA_IRSA,
             description="EKS cluster workloads can assume an IAM role through IRSA",
         ),
+        *permission_edge_definitions(
+            "eks:cluster", EKS_CLUSTER_PERMISSION_ACTIONS
+        ),
     ],
 )
 class EKSCluster(BaseAsset):
@@ -151,7 +163,11 @@ class EKSCluster(BaseAsset):
         return AWSNode(kinds=[nk.EKS_CLUSTER], properties=properties)
 
     @property
-    def _managed_by(self) -> Iterator[Edge]:
+    def _containment_edges(self) -> Iterator[Edge]:
+        yield account_contains(self.as_node)
+
+    @property
+    def _managed_by_edges(self) -> Iterator[Edge]:
         start = ConditionalEdgePath(
             kind=nk.K8S_CLUSTER,
             property_matchers=[PropertyMatch(key="name", value=self.name.upper())],
@@ -160,7 +176,7 @@ class EKSCluster(BaseAsset):
         yield Edge(start=start, end=end, kind=ek.K8S_MANAGED_BY)
 
     @property
-    def _irsa_roles(self) -> Iterator[Edge]:
+    def _irsa_role_edges(self) -> Iterator[Edge]:
         start = EdgePath(value=self.as_node.id, match_by="id")
         for role_arn, conditions in self._lookup.eks_irsa_roles(self.arn):
             yield Edge(
@@ -175,10 +191,19 @@ class EKSCluster(BaseAsset):
             )
 
     @property
+    def _permission_edges(self) -> Iterator[Edge]:
+        for candidate in identity_only_edge_candidates(
+            self._lookup.permissions_for_resource(self.arn),
+            EKS_CLUSTER_PERMISSION_ACTIONS,
+        ):
+            yield permission_edge(candidate)
+
+    @property
     def edges(self) -> Iterator[Edge]:
-        yield account_contains(self.as_node)
-        yield from self._managed_by
-        yield from self._irsa_roles
+        yield from self._containment_edges
+        yield from self._managed_by_edges
+        yield from self._irsa_role_edges
+        yield from self._permission_edges
 
 
 class EKSNodeGroupScalingConfig(BaseModel):
@@ -301,7 +326,11 @@ class EKSNodeGroup(BaseAsset):
         return AWSNode(kinds=[nk.EKS_NODE_GROUP], properties=properties)
 
     @property
-    def _cluster_edge(self) -> Iterator[Edge]:
+    def _containment_edges(self) -> Iterator[Edge]:
+        yield account_contains(self.as_node)
+
+    @property
+    def _cluster_edges(self) -> Iterator[Edge]:
         if self.cluster_arn:
             yield Edge(
                 kind=ek.CLUSTER_HAS_NODE_GROUP,
@@ -310,7 +339,7 @@ class EKSNodeGroup(BaseAsset):
             )
 
     @property
-    def _role_edge(self) -> Iterator[Edge]:
+    def _role_edges(self) -> Iterator[Edge]:
         if self.node_role:
             yield Edge(
                 kind=ek.NODE_GROUP_HAS_ROLE,
@@ -320,9 +349,9 @@ class EKSNodeGroup(BaseAsset):
 
     @property
     def edges(self) -> Iterator[Edge]:
-        yield account_contains(self.as_node)
-        yield from self._cluster_edge
-        yield from self._role_edge
+        yield from self._containment_edges
+        yield from self._cluster_edges
+        yield from self._role_edges
 
 
 class AccessScope(BaseModel):
@@ -379,7 +408,7 @@ class EKSAccessEntry(BaseAsset):
         return None
 
     @property
-    def access_policies(self) -> Iterator[Edge]:
+    def _access_policy_edges(self) -> Iterator[Edge]:
         for policy in self.policies:
             eks_groups = AWS_EKS_ACCESS_POLICY_GROUPS.get(
                 policy.policy_arn.split("/")[-1], ["system:authenticated"]
@@ -396,4 +425,4 @@ class EKSAccessEntry(BaseAsset):
 
     @property
     def edges(self) -> Iterator[Edge]:
-        yield from self.access_policies
+        yield from self._access_policy_edges
