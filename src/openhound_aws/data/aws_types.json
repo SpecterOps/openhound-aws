@@ -320,6 +320,14 @@
     "resource_types": ["aws:account"]
   },
   {
+    "action": "cloudformation:CreateChangeSet",
+    "resource_types": ["cloudformation:stack"]
+  },
+  {
+    "action": "cloudformation:ExecuteChangeSet",
+    "resource_types": ["cloudformation:stack"]
+  },
+  {
     "action": "cloudformation:UpdateStack",
     "resource_types": ["cloudformation:stack"]
   },
