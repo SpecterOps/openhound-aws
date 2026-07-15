@@ -44,7 +44,6 @@ class AADPolicy(BaseModel):
     arn: str = Field(alias="Arn")
     path: str = Field(alias="Path")
     default_version_id: str = Field(alias="DefaultVersionId")
-    attachment_count: int = Field(alias="AttachmentCount")
     is_attachable: bool | None = Field(alias="IsAttachable", default=None)
     create_date: datetime = Field(alias="CreateDate")
     update_date: datetime | None = Field(alias="UpdateDate", default=None)
