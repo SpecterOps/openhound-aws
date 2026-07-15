@@ -129,58 +129,6 @@ OR REPLACE TEMP MACRO extract_condition_atoms(source_table) AS TABLE (
                  json_each(condition_entries) condition_entry
         );
 
-CREATE
-OR REPLACE TEMP MACRO aws_principal_matches(
-            principal_selector,
-            candidate_principal_arn,
-            candidate_account_id
-        ) AS (
-            coalesce(
-                EXISTS (
-                    SELECT 1
-                    FROM json_each(
-                        CASE
-                            WHEN json_type(principal_selector) = 'VARCHAR'
-                                THEN json_array(principal_selector)
-                            WHEN json_type(principal_selector, '$.AWS') = 'ARRAY'
-                                THEN json_extract(principal_selector, '$.AWS')
-                            WHEN json_type(principal_selector, '$.AWS') IS NOT NULL
-                                THEN json_array(json_extract(principal_selector, '$.AWS'))
-                            ELSE '[]'::JSON
-                        END
-                    ) principals
-                    WHERE json_extract_string(principals.value, '$') = '*'
-                       OR candidate_principal_arn GLOB json_extract_string(principals.value, '$')
-                       OR json_extract_string(principals.value, '$') IN (
-                           candidate_account_id,
-                           'arn:aws:iam::' || candidate_account_id || ':root'
-                       )
-                ),
-                FALSE
-            )
-        );
-
-CREATE
-OR REPLACE TEMP MACRO resource_policy_principal_matches(
-            principal_selector,
-            not_principal_selector,
-            candidate_principal_arn,
-            candidate_account_id
-        ) AS (
-            CASE
-                WHEN principal_selector IS NOT NULL THEN aws_principal_matches(
-                    principal_selector,
-                    candidate_principal_arn,
-                    candidate_account_id
-                )
-                WHEN not_principal_selector IS NOT NULL THEN NOT aws_principal_matches(
-                    not_principal_selector,
-                    candidate_principal_arn,
-                    candidate_account_id
-                )
-                ELSE FALSE
-            END
-        );
 
 -- AWS Organizations control policies do not restrict service-linked roles.
 CREATE
