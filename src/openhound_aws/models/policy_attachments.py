@@ -3,12 +3,12 @@ from dataclasses import dataclass
 from typing import Literal
 
 from openhound.core.asset import BaseAsset, EdgeDef
-from openhound.core.models.entries import EdgePath
 from pydantic import BaseModel, ConfigDict, Field
 
 from openhound_aws.graph import (
     ConditionalEdgePath,
     Edge,
+    EdgePath,
     EdgeProperties,
     PropertyMatch,
 )

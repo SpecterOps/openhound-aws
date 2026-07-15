@@ -1,12 +1,12 @@
 from collections.abc import Iterator
 
 from openhound.core.asset import BaseAsset, EdgeDef
-from openhound.core.models.entries import EdgePath
 from pydantic import ConfigDict, Field
 
 from openhound_aws.graph import (
     ConditionalEdgePath,
     Edge,
+    EdgePath,
     PropertyMatch,
 )
 from openhound_aws.kinds import edges as ek
