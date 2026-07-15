@@ -1207,6 +1207,15 @@ def cloudformation_stack_resources(stack: CloudFormationStack, ctx: SourceContex
             }
 
 
+def _expected_stack_set_client_error(error: ClientError) -> bool:
+    code = error.response.get("Error", {}).get("Code")
+    return code in {
+        "AccessDenied",
+        "AccessDeniedException",
+        "StackSetNotFoundException",
+    }
+
+
 @app.transformer(
     name="cloudformation_stack_sets",
     parallelized=True,
@@ -1215,7 +1224,7 @@ def cloudformation_stack_resources(stack: CloudFormationStack, ctx: SourceContex
 def cloudformation_stack_sets(
     region: AWSRegion,
     ctx: SourceContext,
-) -> Iterator[dict[str, Any]]:
+):
     """DLT transformer, fetches CloudFormation StackSets for a region."""
     region_name = region.region_name
     cloudformation = ctx.session.client(
@@ -1412,5 +1421,5 @@ def source(
         cloudformation_stacks_resource | cloudformation_stack_resources(ctx),
         cloudformation_stack_sets_resource,
         organizations_resource,
-        organization_policies_resource
+        organization_policies_resource,
     )
