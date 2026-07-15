@@ -1,0 +1,87 @@
+from collections.abc import Iterator
+from dataclasses import dataclass
+from datetime import datetime
+
+from openhound.core.asset import BaseAsset, EdgeDef, NodeDef
+from pydantic import ConfigDict, Field
+
+from openhound_aws.graph import (
+    AWSNode,
+    Edge,
+    NodeProperties,
+    account_contains,
+    account_node_id,
+)
+from openhound_aws.kinds import edges as ek
+from openhound_aws.kinds import nodes as nk
+from openhound_aws.main import app
+
+
+@dataclass
+class SAMLProviderProperties(NodeProperties):
+    """Properties for the AWS SAML provider node.
+
+    Attributes:
+        provider_name: The provider name derived from the provider ARN.
+        valid_until: The optional SAML provider expiration timestamp.
+        collected: Whether the provider was observed through IAM collection.
+        tags: Optional IAM tags attached to the provider.
+    """
+
+    provider_name: str
+    valid_until: datetime | None = None
+    collected: bool = True
+    tags: list[dict[str, str]] | None = None
+
+
+@app.asset(
+    description="AWS SAML provider asset, returns a node representing an IAM SAML identity provider.",
+    node=NodeDef(
+        kind=nk.SAML_PROVIDER,
+        properties=SAMLProviderProperties,
+        description="AWS SAML identity provider node",
+        icon="id-badge",
+        color="#22D3EE",
+    ),
+    edges=[
+        EdgeDef(
+            start=nk.ACCOUNT,
+            end=nk.SAML_PROVIDER,
+            kind=ek.CONTAINS,
+            description="AWS account contains IAM SAML identity provider",
+        )
+    ],
+)
+class SAMLProvider(BaseAsset):
+    model_config = ConfigDict(extra="allow", populate_by_name=True)
+
+    arn: str = Field(alias="Arn")
+    account_id: str | None = Field(alias="AccountId", default=None)
+    create_date: datetime | None = Field(alias="CreateDate", default=None)
+    valid_until: datetime | None = Field(alias="ValidUntil", default=None)
+    tags: list[dict[str, str]] | None = Field(alias="Tags", default=None)
+
+    @property
+    def provider_name(self) -> str:
+        return self.arn.rsplit("/", 1)[-1]
+
+    @property
+    def as_node(self) -> AWSNode:
+        properties = SAMLProviderProperties(
+            name=self.provider_name,
+            displayname=self.provider_name,
+            aws_account_id=self.account_id,
+            provider_name=self.provider_name,
+            aws_region="global",
+            arn=self.arn,
+            valid_until=self.valid_until,
+            collected=True,
+            tags=self.tags,
+            environmentid=account_node_id(self.account_id),
+            created_at=self.create_date.isoformat() if self.create_date else None,
+        )
+        return AWSNode(kinds=[nk.SAML_PROVIDER], properties=properties)
+
+    @property
+    def edges(self) -> Iterator[Edge]:
+        yield account_contains(self.as_node)
