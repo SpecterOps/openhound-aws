@@ -37,7 +37,7 @@ def _policy_document(policy: AADPolicy):
 def _policy_account_id(policy_arn: str, ctx: SourceContext) -> str:
     parts = policy_arn.split(":")
     account_id = parts[4] if len(parts) > 4 else ""
-    return account_id if account_id and account_id != "aws" else ctx.account_id
+    return account_id or ctx.account_id
 
 
 def _with_account(record: dict, ctx: SourceContext) -> dict:
@@ -49,6 +49,22 @@ def _oidc_url_from_arn(arn: str) -> str | None:
     if ":oidc-provider/" not in arn:
         return None
     return arn.split(":oidc-provider/", 1)[-1]
+
+
+def _unique_aws_managed_policies():
+    seen_arns: set[str] = set()
+
+    def keep(policy: dict) -> bool:
+        if not policy["IsAWSManaged"]:
+            return True
+
+        if policy["Arn"] in seen_arns:
+            return False
+
+        seen_arns.add(policy["Arn"])
+        return True
+
+    return keep
 
 
 @app.transformer(name="gaad", parallelized=True, columns=AccountAuthorizationDetails)
@@ -96,6 +112,7 @@ def policies(gaad_row: AccountAuthorizationDetails, auth: AWSAuth):
     for policy in gaad_row.policies:
         record = policy.model_dump(by_alias=True)
         record["AccountId"] = _policy_account_id(policy.arn, ctx)
+        record["SourceAccountId"] = ctx.account_id
         record["IsAWSManaged"] = policy.arn.startswith("arn:aws:iam::aws:policy/")
         record["PolicyDocument"] = _policy_document(policy)
         yield record
@@ -286,7 +303,10 @@ def all_resources(accounts_resource: DltResource, auth: AWSAuth):
     users_resource = gaad_resource | users(auth)
     groups_resource = gaad_resource | groups(auth)
     roles_resource = gaad_resource | roles(auth)
+
     policies_resource = gaad_resource | policies(auth)
+    policies_resource.add_filter(_unique_aws_managed_policies())
+
     saml_providers_resource = accounts_resource | saml_providers(auth)
     oidc_providers_resource = accounts_resource | oidc_providers(auth)
 
