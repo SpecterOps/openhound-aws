@@ -75,10 +75,6 @@ SELECT concat_ws(':', resource_arn, statement_index) AS statement_id,
        statement_json,
        effect,
        principal_json,
-       CASE
-           WHEN coalesce(json_type(statement_json, '$.NotPrincipal'), 'NULL') != 'NULL'
-               THEN json_extract(statement_json, '$.NotPrincipal')
-       END AS not_principal_json,
        condition,
        has_action,
        has_not_action,
@@ -95,19 +91,3 @@ CREATE
 OR REPLACE TABLE __SCHEMA__.resource_policy_not_action_patterns AS
 SELECT statement_id, pattern AS not_action_pattern
 FROM policy_statement_patterns('__SCHEMA__.resource_policy_statements', 'NotAction');
-
-CREATE
-OR REPLACE TABLE __SCHEMA__.resource_policy_resource_patterns AS
-SELECT statement_id, pattern AS resource_pattern
-FROM policy_statement_patterns('__SCHEMA__.resource_policy_statements', 'Resource')
-UNION ALL
-SELECT statement_id, policy_resource_arn
-FROM __SCHEMA__.resource_policy_statements
-WHERE policy_eval_type = 'role_trust'
-  AND NOT has_resource
-  AND NOT has_not_resource;
-
-CREATE
-OR REPLACE TABLE __SCHEMA__.resource_policy_not_resource_patterns AS
-SELECT statement_id, pattern AS not_resource_pattern
-FROM policy_statement_patterns('__SCHEMA__.resource_policy_statements', 'NotResource');
