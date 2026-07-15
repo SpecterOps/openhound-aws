@@ -270,7 +270,11 @@ FROM statement_actions actions
               ON statements.statement_id = actions.statement_id
          JOIN __SCHEMA__.action_resource_types types
               ON types.action = actions.action
-                  AND types.resource_type = resources.resource_type;
+                  AND types.resource_type = resources.resource_type
+WHERE split_part(actions.action, ':', 1) != 'iam'
+   OR split_part(statements.principal_arn, ':', 5) = resources.resource_account_id;
+--  ^ This prevents wildcard IAM statements such as Resource: "*" from being expanded across users, roles, and groups in every account. IAM resources are account-local
+
 
 CREATE
 OR REPLACE VIEW __SCHEMA__.statement_permission_triples AS
