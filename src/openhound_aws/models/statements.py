@@ -5,8 +5,7 @@ from typing import Annotated, Literal
 
 from pydantic import BaseModel, Field, field_validator
 
-
-MULTIPLIER_RE = r"^((?P<modifier>ForAnyValue|ForAllValues):)?(?P<condition>.*)$"
+MODIFIER_RE = r"^((?P<modifier>ForAnyValue|ForAllValues):)?(?P<condition>.*)$"
 type CONDITION_KEYS = Literal[
     "aws:PrincipalAccount",
     "aws:PrincipalArn",
@@ -19,7 +18,26 @@ type CONDITION_KEYS = Literal[
     "aws:userid",
     "aws:username",
 ]
-type MULTIPLIERS = Literal["ForAnyValue", "ForAllValues"]
+type MODIFIERS = Literal["ForAnyValue", "ForAllValues"]
+
+CONDITION_KEY_FIELDS: dict[CONDITION_KEYS, str] = {
+    "aws:PrincipalAccount": "principal_account_id",
+    "aws:PrincipalArn": "principal_arn",
+    "aws:PrincipalOrgID": "principal_org_id",
+    "aws:PrincipalOrgPaths": "principal_org_paths",
+    "aws:PrincipalType": "principal_type",
+    "aws:ResourceAccount": "resource_account_id",
+    "aws:ResourceOrgID": "resource_org_id",
+    "aws:ResourceOrgPaths": "resource_org_paths",
+    "aws:userid": "user_id",
+    "aws:username": "username",
+}
+
+
+class ConditionResult(StrEnum):
+    TRUE = "true"
+    FALSE = "false"
+    UNKNOWN = "unknown"
 
 
 class EvaluationContext(BaseModel):
@@ -33,6 +51,14 @@ class EvaluationContext(BaseModel):
     resource_account_id: str | None = None
     resource_org_id: str | None = None
     resource_org_paths: list[str] | None = None
+
+    def values_for(self, key: CONDITION_KEYS) -> list[str] | None:
+        value = getattr(self, CONDITION_KEY_FIELDS[key])
+        if value is None:
+            return None
+        if isinstance(value, list):
+            return value
+        return [value]
 
 
 class ConditionModifier(StrEnum):
@@ -60,6 +86,44 @@ class Condition(BaseModel):
             all_patterns.append({"key": match_key, "value": match_value})
 
         return all_patterns
+
+    def match_value(
+        self,
+        actual: str,
+        expected: list[str],
+    ) -> bool:
+        raise NotImplementedError
+
+    def evaluate_pattern(
+        self,
+        pattern: Pattern,
+        context: EvaluationContext,
+    ) -> ConditionResult:
+        actual = context.values_for(pattern.key)
+        if actual is None:
+            return ConditionResult.UNKNOWN
+
+        expected = pattern.value if isinstance(pattern.value, list) else [pattern.value]
+        matches = [self.match_value(value, expected) for value in actual]
+
+        if self.modifier == ConditionModifier.FOR_ALL_VALUES:
+            result = all(matches)
+        elif self.modifier in (None, ConditionModifier.FOR_ANY_VALUE):
+            result = any(matches)
+        else:
+            return ConditionResult.UNKNOWN
+
+        return ConditionResult.TRUE if result else ConditionResult.FALSE
+
+    def evaluate(self, context: EvaluationContext) -> ConditionResult:
+        result = ConditionResult.TRUE
+        for pattern in self.patterns:
+            pattern_result = self.evaluate_pattern(pattern, context)
+            if pattern_result == ConditionResult.FALSE:
+                return ConditionResult.FALSE
+            if pattern_result == ConditionResult.UNKNOWN:
+                result = ConditionResult.UNKNOWN
+        return result
 
 
 class StringEqualsCondition(Condition):
@@ -96,9 +160,7 @@ class StringEqualsIgnoreCaseCondition(Condition):
 
 
 class StringNotEqualsIgnoreCaseCondition(Condition):
-    condition: Literal["StringNotEqualsIgnoreCase"] = (
-        "StringNotEqualsIgnoreCase"
-    )
+    condition: Literal["StringNotEqualsIgnoreCase"] = "StringNotEqualsIgnoreCase"
 
     def match_value(
         self,
@@ -230,8 +292,8 @@ class Statement(BaseModel):
 
         all_conditions = []
         for condition, patterns in value.items():
-            check_multiplier = re.search(MULTIPLIER_RE, condition)
-            matched = check_multiplier.groupdict()
+            check_modifier = re.search(MODIFIER_RE, condition)
+            matched = check_modifier.groupdict()
             all_conditions.append(
                 {
                     "condition": matched["condition"],
@@ -240,3 +302,16 @@ class Statement(BaseModel):
                 }
             )
         return all_conditions
+
+    def evaluate_conditions(self, context: EvaluationContext) -> ConditionResult:
+        if self.conditions is None:
+            return ConditionResult.TRUE
+
+        result = ConditionResult.TRUE
+        for condition in self.conditions:
+            condition_result = condition.evaluate(context)
+            if condition_result == ConditionResult.FALSE:
+                return ConditionResult.FALSE
+            if condition_result == ConditionResult.UNKNOWN:
+                result = ConditionResult.UNKNOWN
+        return result
