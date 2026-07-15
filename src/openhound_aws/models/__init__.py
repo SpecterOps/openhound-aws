@@ -1,5 +1,9 @@
 from .account import Account
-from .cloudformation import CloudFormationStack, CloudFormationStackResource
+from .cloudformation import (
+    CloudFormationStack,
+    CloudFormationStackResource,
+    CloudFormationStackSet,
+)
 from .ec2_instance import EC2Instance
 from .eks import (
     EKSAccessEntry,
@@ -39,6 +43,7 @@ __all__ = [
     "AccountAuthorizationDetails",
     "CloudFormationStack",
     "CloudFormationStackResource",
+    "CloudFormationStackSet",
     "EC2Instance",
     "Group",
     "UserGroupMembership",
@@ -72,5 +77,5 @@ __all__ = [
     "EKSPodIdentity",
     "EKSCluster",
     "EKSAccessEntry",
-    "ServiceControlPolicy"
+    "ServiceControlPolicy",
 ]

@@ -177,12 +177,8 @@ class EKSAccessEntry(BaseAsset):
         return prefix
 
     @property
-    def principal_path(self) -> ConditionalEdgePath:
-        node_type = self._ENTITY_NODE_TYPES[self.entity_type]
-        return ConditionalEdgePath(
-            kind=node_type,
-            property_matchers=[PropertyMatch(key="arn", value=self.principal_arn)],
-        )
+    def principal_path(self) -> EdgePath:
+        return EdgePath(value=self.principal_arn, match_by="id")
 
     @property
     def as_node(self) -> None:

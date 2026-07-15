@@ -1,5 +1,6 @@
 import logging
 from dataclasses import dataclass
+from typing import Any
 
 import boto3
 import dlt
@@ -15,6 +16,7 @@ from .models import (
     AWSRegion,
     CloudFormationStack,
     CloudFormationStackResource,
+    CloudFormationStackSet,
     EC2Instance,
     EKSAccessEntry,
     EKSCluster,
@@ -929,7 +931,14 @@ def s3_bucket_tags(bucket: S3Bucket, ctx: SourceContext):
     s3 = ctx.session.client(
         "s3", region_name=bucket.region, endpoint_url=ctx.endpoint_url
     )
-    response = s3.get_bucket_ownership_controls(Bucket=bucket.bucket.name)
+    try:
+        response = s3.get_bucket_tagging(Bucket=bucket.bucket.name)
+    except ClientError as error:
+        code = error.response.get("Error", {}).get("Code")
+        if code == "NoSuchTagSet":
+            return
+        raise
+
     for tag in response.get("TagSet", []):
         yield {
             "AccountId": ctx.account_id,
@@ -1164,6 +1173,8 @@ def cloudformation_stacks(region: AWSRegion, ctx: SourceContext):
     paginator = cloudformation.get_paginator("describe_stacks")
     for page in paginator.paginate():
         for stack in page.get("Stacks", []):
+            if not stack or not stack.get("StackId"):
+                continue
             yield {
                 "AccountId": ctx.account_id,
                 "Region": region_name,
@@ -1196,6 +1207,54 @@ def cloudformation_stack_resources(stack: CloudFormationStack, ctx: SourceContex
             }
 
 
+@app.transformer(
+    name="cloudformation_stack_sets",
+    parallelized=True,
+    columns=CloudFormationStackSet,
+)
+def cloudformation_stack_sets(
+    region: AWSRegion,
+    ctx: SourceContext,
+) -> Iterator[dict[str, Any]]:
+    """DLT transformer, fetches CloudFormation StackSets for a region."""
+    region_name = region.region_name
+    cloudformation = ctx.session.client(
+        "cloudformation",
+        region_name=region_name,
+        endpoint_url=ctx.endpoint_url,
+    )
+    paginator = cloudformation.get_paginator("list_stack_sets")
+
+    try:
+        for page in paginator.paginate():
+            for summary in page.get("Summaries", []):
+                stack_set_name = summary.get("StackSetName")
+                if not stack_set_name:
+                    continue
+
+                try:
+                    detail = cloudformation.describe_stack_set(
+                        StackSetName=stack_set_name
+                    ).get("StackSet", {})
+                except ClientError as error:
+                    if _expected_stack_set_client_error(error):
+                        continue
+                    raise
+
+                if not detail.get("StackSetARN"):
+                    continue
+
+                yield {
+                    "AccountId": ctx.account_id,
+                    "Region": region_name,
+                    "StackSet": detail,
+                }
+    except ClientError as error:
+        if _expected_stack_set_client_error(error):
+            return
+        raise
+
+
 @app.resource(name="organizations", parallelized=True, columns=Organization)
 def organizations(ctx: SourceContext):
     """DLT resource, fetches AWS Organizations metadata and roots."""
@@ -1204,6 +1263,9 @@ def organizations(ctx: SourceContext):
     )
     try:
         organization = organizations_client.describe_organization().get("Organization")
+        # Guard against organizations that dont return an ARN for some reason, shouldn't happen
+        if not organization or not organization.get("Arn"):
+            return
         roots = organizations_client.list_roots().get("Roots", [])
         yield {
             "AccountId": ctx.account_id,
@@ -1242,14 +1304,16 @@ def organization_policies(ctx: SourceContext):
     @dlt.defer
     def _get_policy_content(inner_policy: dict, policy_id: str):
         policy_content = organizations_client.describe_policy(PolicyId=policy_id)
-        inner_policy["Content"] = policy_content.get("Content")
+        policy_top = policy_content.get("Policy", {})
+        if policy_top is not {}:
+            inner_policy["Content"] = policy_top.get("Content", {})
         yield _get_policy_targets(inner_policy, policy_id)
 
     try:
         policy_paginator = organizations_client.get_paginator("list_policies")
 
         for policy_page in policy_paginator.paginate(Filter="SERVICE_CONTROL_POLICY"):
-            for policy in policy_page:
+            for policy in policy_page.get("Policies", []):
                 yield _get_policy_content(policy, policy.get("Id"))
     except (
         organizations_client.exceptions.AWSOrganizationsNotInUseException,
@@ -1304,7 +1368,11 @@ def source(
     kms_keys_resource = regions_resource | kms_keys(ctx)
     s3_buckets_resource = s3_buckets(ctx)
     cloudformation_stacks_resource = regions_resource | cloudformation_stacks(ctx)
+    cloudformation_stack_sets_resource = regions_resource | cloudformation_stack_sets(
+        ctx
+    )
     organizations_resource = organizations(ctx)
+    organization_policies_resource = organization_policies(ctx)
 
     return (
         accounts_resource,
@@ -1342,5 +1410,7 @@ def source(
         eks_resource | eks_pod_identity_associations(ctx),
         cloudformation_stacks_resource,
         cloudformation_stacks_resource | cloudformation_stack_resources(ctx),
+        cloudformation_stack_sets_resource,
         organizations_resource,
+        organization_policies_resource
     )

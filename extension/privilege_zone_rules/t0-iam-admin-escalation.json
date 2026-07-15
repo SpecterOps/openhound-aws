@@ -1,0 +1,8 @@
+{
+  "name": "AWS: Tier Zero IAM Admin-Escalation Principals",
+  "description": "Principals with a guaranteed escalation to administrative control: creating and assuming/passing an admin role, or rewriting a policy/trust to assume admin. Possession of any of these is admin-equivalent.",
+  "cypher": "MATCH (n)-[:AWS_CanCreateAndAssumeAdminRole|AWS_CanCreateAndPassAdminRole|AWS_CanCreateAndAccessAdminUser|AWS_CanUpdateSelfPolicy|AWS_CanUpdateOtherPolicy|AWS_CanUpdateAssumeRolePolicyAndAssume]->()\nRETURN n",
+  "enabled": true,
+  "zone": "Tier Zero",
+  "allow_disable": true
+}

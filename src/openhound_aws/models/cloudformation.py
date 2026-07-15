@@ -25,7 +25,7 @@ from openhound_aws.main import app
 class CloudFormationStackData(BaseModel):
     model_config = ConfigDict(extra="allow", populate_by_name=True)
 
-    stack_id: str | None = Field(alias="StackId", default=None)
+    stack_id: str = Field(alias="StackId")
     stack_name: str = Field(alias="StackName")
     creation_time: datetime | None = Field(alias="CreationTime", default=None)
     last_updated_time: datetime | None = Field(alias="LastUpdatedTime", default=None)
@@ -34,6 +34,21 @@ class CloudFormationStackData(BaseModel):
     stack_status: str | None = Field(alias="StackStatus", default=None)
     capabilities: list[str] | None = Field(alias="Capabilities", default=None)
     tags: list[dict[str, Any]] | None = Field(alias="Tags", default=None)
+
+
+class CloudFormationStackSetData(BaseModel):
+    model_config = ConfigDict(extra="allow", populate_by_name=True)
+
+    stack_set_name: str = Field(alias="StackSetName")
+    stack_set_id: str | None = Field(alias="StackSetId", default=None)
+    stack_set_arn: str = Field(alias="StackSetARN")
+    permission_model: str | None = Field(alias="PermissionModel", default=None)
+    status: str | None = Field(alias="Status", default=None)
+    administration_role_arn: str | None = Field(
+        alias="AdministrationRoleARN",
+        default=None,
+    )
+    execution_role_name: str | None = Field(alias="ExecutionRoleName", default=None)
 
 
 @dataclass
@@ -59,6 +74,23 @@ class CloudFormationStackProperties(NodeProperties):
     tags: list[dict[str, Any]] | None = None
     last_updated_time: str | None = None
     deletion_time: str | None = None
+
+
+@dataclass
+class CloudFormationStackSetProperties(NodeProperties):
+    """Properties for the CloudFormation StackSet node.
+
+    Attributes:
+        permission_model: StackSet permission model, such as SELF_MANAGED.
+        status: Current StackSet status.
+        administration_role_arn: IAM administration role ARN for self-managed StackSets.
+        execution_role_name: IAM execution role name used in target accounts.
+    """
+
+    permission_model: str | None = None
+    status: str | None = None
+    administration_role_arn: str | None = None
+    execution_role_name: str | None = None
 
 
 @app.asset(
@@ -94,22 +126,13 @@ class CloudFormationStack(BaseAsset):
     stack: CloudFormationStackData = Field(alias="Stack")
 
     @property
-    def arn(self) -> str:
-        return self.stack.stack_id or AWSNode.guid(
-            self.stack.stack_name,
-            nk.CLOUDFORMATION_STACK,
-            self.account_id,
-            self.region,
-        )
-
-    @property
     def as_node(self) -> AWSNode:
         properties = CloudFormationStackProperties(
             name=self.stack.stack_name,
             displayname=self.stack.stack_name,
             aws_account_id=self.account_id,
             aws_region=self.region,
-            arn=self.arn,
+            arn=self.stack.stack_id,
             environmentid=account_node_id(self.account_id),
             created_at=(
                 self.stack.creation_time.isoformat()
@@ -145,18 +168,70 @@ class CloudFormationStack(BaseAsset):
             yield Edge(
                 kind=ek.RUNS_AS,
                 start=EdgePath(value=self.as_node.id, match_by="id"),
-                end=ConditionalEdgePath(
-                    kind=nk.ROLE,
-                    property_matchers=[
-                        PropertyMatch(key="arn", value=self.stack.role_arn)
-                    ],
-                ),
+                end=EdgePath(value=self.stack.role_arn, match_by="id")
             )
 
     @property
     def edges(self) -> Iterator[Edge]:
         yield from self._runs_as_edge
         yield from self._contains_edge
+
+
+@app.asset(
+    description="AWS CloudFormation StackSet asset, returns a node representing a CloudFormation StackSet.",
+    node=NodeDef(
+        kind=nk.CLOUDFORMATION_STACK_SET,
+        properties=CloudFormationStackSetProperties,
+        description="An AWS CloudFormation StackSet that deploys stacks across multiple accounts and regions via an administration/execution role pair",
+        icon="layer-group",
+        color="#E7157B",
+    ),
+    edges=[
+        EdgeDef(
+            start=nk.ACCOUNT,
+            end=nk.CLOUDFORMATION_STACK_SET,
+            kind=ek.CONTAINS,
+            description="AWS account contains CloudFormation StackSet",
+        )
+    ],
+)
+class CloudFormationStackSet(BaseAsset):
+    model_config = ConfigDict(extra="allow", populate_by_name=True)
+    dlt_config: DltConfig = {"return_validated_models": True}
+
+    account_id: str = Field(alias="AccountId")
+    region: str = Field(alias="Region")
+    stack_set: CloudFormationStackSetData = Field(alias="StackSet")
+
+    @property
+    def as_node(self) -> AWSNode:
+        properties = CloudFormationStackSetProperties(
+            name=f"{self.account_id}:{self.stack_set.stack_set_name}",
+            displayname=self.stack_set.stack_set_name,
+            aws_account_id=self.account_id,
+            aws_region=self.region,
+            arn=self.stack_set.stack_set_arn,
+            environmentid=account_node_id(self.account_id),
+            created_at=None,
+            permission_model=self.stack_set.permission_model,
+            status=self.stack_set.status,
+            administration_role_arn=self.stack_set.administration_role_arn,
+            execution_role_name=self.stack_set.execution_role_name,
+        )
+        return AWSNode(kinds=[nk.CLOUDFORMATION_STACK_SET], properties=properties)
+
+    @property
+    def edges(self) -> Iterator[Edge]:
+        yield Edge(
+            kind=ek.CONTAINS,
+            start=ConditionalEdgePath(
+                kind=nk.ACCOUNT,
+                property_matchers=[
+                    PropertyMatch(key="account_id", value=self.as_node.properties.aws_account_id)
+                ],
+            ),
+            end=EdgePath(value=self.as_node.properties.arn, match_by="id"),
+        )
 
 
 @app.asset(description="AWS CloudFormation stack resource support asset.")

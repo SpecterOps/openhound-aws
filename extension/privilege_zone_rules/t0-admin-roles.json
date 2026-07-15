@@ -1,0 +1,8 @@
+{
+  "name": "AWS: Tier Zero Roles (AdministratorAccess)",
+  "description": "IAM roles with the AWS-managed AdministratorAccess policy attached have full administrative control of the account and are Tier Zero.",
+  "cypher": "MATCH (n:AWS_Role)-[:AWS_HasPolicy]->(:AWS_Policy {arn: \"arn:aws:iam::aws:policy/AdministratorAccess\"})\nRETURN n",
+  "enabled": true,
+  "zone": "Tier Zero",
+  "allow_disable": true
+}

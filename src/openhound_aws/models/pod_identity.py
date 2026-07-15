@@ -1,6 +1,7 @@
 from collections.abc import Iterator
 
 from openhound.core.asset import BaseAsset, EdgeDef
+from openhound.core.models.entries import EdgePath
 from pydantic import ConfigDict, Field
 
 from openhound_aws.graph import (
@@ -57,11 +58,8 @@ class EKSPodIdentity(BaseAsset):
         )
 
     @property
-    def _role_path(self) -> ConditionalEdgePath:
-        return ConditionalEdgePath(
-            kind=nk.ROLE,
-            property_matchers=[PropertyMatch(key="arn", value=self.role_arn)],
-        )
+    def _role_path(self) -> EdgePath:
+        return EdgePath(value=self.role_arn, match_by="id")
 
     @property
     def _aws_to_kube(self):

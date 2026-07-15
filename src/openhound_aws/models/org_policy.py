@@ -43,6 +43,12 @@ class ServiceControlPolicyProperties(NodeProperties):
     aws_managed: bool = False
 
 
+class ServiceControlPolicyTarget(BaseModel):
+    arn: str = Field(alias="Arn")
+    name: str = Field(alias="Name")
+    target_id:str = Field(alias="TargetId")
+    type: str = Field(alias="Type")
+
 @app.asset(
     description="AWS Organizations service control policy asset.",
     node=NodeDef(
@@ -61,13 +67,6 @@ class ServiceControlPolicyProperties(NodeProperties):
         )
     ],
 )
-
-class ServiceControlPolicyTarget(BaseModel):
-    arn: str = Field(alias="Arn")
-    name: str = Field(alias="Name")
-    target_id:str = Field(alias="TargetId")
-    type: str = Field(alias="Type")
-
 class ServiceControlPolicy(BaseAsset):
     model_config = ConfigDict(extra="allow", populate_by_name=True)
     dlt_config: ClassVar[DltConfig] = {"return_validated_models": True}
@@ -105,11 +104,6 @@ class ServiceControlPolicy(BaseAsset):
         for policy_target in self.targets:
             yield Edge(
                 kind=ek.HAS_SCP,
-                start=ConditionalEdgePath(
-                    kind=nk.ACCOUNT,
-                    property_matchers=[
-                        PropertyMatch(key="arn", value=policy_target.arn)
-                    ]
-                ),
+                start=EdgePath(value=policy_target.arn, match_by="id"),
                 end=policy_path
             )

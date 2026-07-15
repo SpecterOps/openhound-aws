@@ -19,7 +19,7 @@ from openhound_aws.main import app
 class OrganizationData(BaseModel):
     model_config = ConfigDict(extra="allow", populate_by_name=True)
     organization_id: str = Field(alias="Id")
-    arn: str | None = Field(alias="Arn", default=None)
+    arn: str = Field(alias="Arn")
     feature_set: str | None = Field(alias="FeatureSet", default=None)
     master_account_id: str | None = Field(alias="MasterAccountId", default=None)
     management_account_id: str | None = Field(alias="ManagementAccountId", default=None)
