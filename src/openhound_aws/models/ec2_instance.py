@@ -10,8 +10,11 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from openhound_aws.graph import (
     AWSNode,
+    ConditionalEdgePath,
     Edge,
+    EdgePath,
     NodeProperties,
+    PropertyMatch,
     account_contains,
     account_node_id,
 )
@@ -23,6 +26,11 @@ from openhound_aws.main import app
 class EC2InstanceTags(BaseModel):
     key: str | None = Field(alias="Key")
     value: str | None = Field(alias="Value")
+
+
+class EC2InstanceProfile(BaseModel):
+    arn: str | None = Field(alias="Arn", default=None)
+    id: str | None = Field(alias="Id", default=None)
 
 
 class EC2InstanceData(BaseModel):
@@ -37,7 +45,7 @@ class EC2InstanceData(BaseModel):
     subnet_id: str | None = Field(alias="SubnetId", default=None)
     image_id: str | None = Field(alias="ImageId", default=None)
     state: dict[str, Any] | None = Field(alias="State", default=None)
-    iam_instance_profile: dict[str, Any] | None = Field(
+    iam_instance_profile: EC2InstanceProfile | None = Field(
         alias="IamInstanceProfile", default=None
     )
     tags: list[EC2InstanceTags] | None = Field(alias="Tags", default=None)
@@ -99,7 +107,13 @@ class EC2InstanceProperties(NodeProperties):
             end=nk.EC2_INSTANCE,
             kind=ek.CONTAINS,
             description="AWS account contains EC2 instance",
-        )
+        ),
+        EdgeDef(
+            start=nk.EC2_INSTANCE,
+            end=nk.ROLE,
+            kind=ek.RUNS_AS,
+            description="EC2 instance executes as IAM instance profile role",
+        ),
     ],
 )
 class EC2Instance(BaseAsset):
@@ -136,7 +150,7 @@ class EC2Instance(BaseAsset):
     @property
     def iam_instance_profile_arn(self) -> str | None:
         if self.instance.iam_instance_profile:
-            return self.instance.iam_instance_profile.get("Arn")
+            return self.instance.iam_instance_profile.arn
         return None
 
     @property
@@ -172,5 +186,22 @@ class EC2Instance(BaseAsset):
         return AWSNode(kinds=[nk.EC2_INSTANCE], properties=properties)
 
     @property
+    def _runs_as_edge(self):
+        if self.iam_instance_profile_arn:
+            role_arn = self._lookup.instance_profile_role(
+                self.account_id, self.iam_instance_profile_arn
+            )
+            if role_arn:
+                yield Edge(
+                    kind=ek.RUNS_AS,
+                    start=EdgePath(value=self.as_node.id, match_by="id"),
+                    end=ConditionalEdgePath(
+                        kind=nk.ROLE,
+                        property_matchers=[PropertyMatch(key="arn", value=role_arn)],
+                    ),
+                )
+
+    @property
     def edges(self) -> Iterator[Edge]:
         yield account_contains(self.as_node)
+        yield from self._runs_as_edge
