@@ -112,12 +112,7 @@ def test_cloudformation_stack_set_node_properties() -> None:
     node = stack_set.as_node
 
     assert node.kinds == [nk.CLOUDFORMATION_STACK_SET]
-    assert node.id == AWSNode.guid(
-        STACK_SET_ARN,
-        nk.CLOUDFORMATION_STACK_SET,
-        ACCOUNT_ID,
-        REGION,
-    )
+    assert node.id == STACK_SET_ARN
     assert node.properties.name == f"{ACCOUNT_ID}:orgwide"
     assert node.properties.displayname == "orgwide"
     assert node.properties.aws_account_id == ACCOUNT_ID

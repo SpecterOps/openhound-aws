@@ -1,6 +1,7 @@
 from collections.abc import Iterator
 
 from openhound.core.asset import BaseAsset, EdgeDef
+from openhound.core.models.entries import EdgePath
 from pydantic import ConfigDict, Field
 
 from openhound_aws.graph import ConditionalEdgePath, Edge, PropertyMatch
@@ -36,12 +37,6 @@ class UserGroupMembership(BaseAsset):
 
     @property
     def edges(self) -> Iterator[Edge]:
-        start = ConditionalEdgePath(
-            kind=nk.USER,
-            property_matchers=[PropertyMatch(key="arn", value=self.user_arn)],
-        )
-        end = ConditionalEdgePath(
-            kind=nk.GROUP,
-            property_matchers=[PropertyMatch(key="arn", value=self.group_arn)],
-        )
+        start = EdgePath(value=self.user_arn, match_by="id")
+        end = EdgePath(value=self.group_arn, match_by="id")
         yield Edge(kind=ek.MEMBER_OF, start=start, end=end)

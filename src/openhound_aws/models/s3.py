@@ -177,10 +177,7 @@ class S3Object(BaseAsset):
     def _contains_edge(self):
         yield Edge(
             kind=ek.CONTAINS,
-            start=ConditionalEdgePath(
-                kind=nk.S3_BUCKET,
-                property_matchers=[PropertyMatch(key="arn", value=self.bucket_arn)],
-            ),
+            start=EdgePath(value=self.bucket_arn, match_by="id"),
             end=EdgePath(value=self.as_node.id, match_by="id"),
         )
 

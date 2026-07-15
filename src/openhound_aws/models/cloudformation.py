@@ -25,7 +25,7 @@ from openhound_aws.main import app
 class CloudFormationStackData(BaseModel):
     model_config = ConfigDict(extra="allow", populate_by_name=True)
 
-    stack_id: str | None = Field(alias="StackId", default=None)
+    stack_id: str = Field(alias="StackId")
     stack_name: str = Field(alias="StackName")
     creation_time: datetime | None = Field(alias="CreationTime", default=None)
     last_updated_time: datetime | None = Field(alias="LastUpdatedTime", default=None)
@@ -126,22 +126,13 @@ class CloudFormationStack(BaseAsset):
     stack: CloudFormationStackData = Field(alias="Stack")
 
     @property
-    def arn(self) -> str:
-        return self.stack.stack_id or AWSNode.guid(
-            self.stack.stack_name,
-            nk.CLOUDFORMATION_STACK,
-            self.account_id,
-            self.region,
-        )
-
-    @property
     def as_node(self) -> AWSNode:
         properties = CloudFormationStackProperties(
             name=self.stack.stack_name,
             displayname=self.stack.stack_name,
             aws_account_id=self.account_id,
             aws_region=self.region,
-            arn=self.arn,
+            arn=self.stack.stack_id,
             environmentid=account_node_id(self.account_id),
             created_at=(
                 self.stack.creation_time.isoformat()
@@ -177,12 +168,7 @@ class CloudFormationStack(BaseAsset):
             yield Edge(
                 kind=ek.RUNS_AS,
                 start=EdgePath(value=self.as_node.id, match_by="id"),
-                end=ConditionalEdgePath(
-                    kind=nk.ROLE,
-                    property_matchers=[
-                        PropertyMatch(key="arn", value=self.stack.role_arn)
-                    ],
-                ),
+                end=EdgePath(value=self.stack.role_arn, match_by="id")
             )
 
     @property
@@ -216,7 +202,6 @@ class CloudFormationStackSet(BaseAsset):
     account_id: str = Field(alias="AccountId")
     region: str = Field(alias="Region")
     stack_set: CloudFormationStackSetData = Field(alias="StackSet")
-    properties: CloudFormationStackSetProperties
 
     @property
     def as_node(self) -> AWSNode:
@@ -242,10 +227,10 @@ class CloudFormationStackSet(BaseAsset):
             start=ConditionalEdgePath(
                 kind=nk.ACCOUNT,
                 property_matchers=[
-                    PropertyMatch(key="account_id", value=self.properties.aws_account_id)
+                    PropertyMatch(key="account_id", value=self.as_node.properties.aws_account_id)
                 ],
             ),
-            end=EdgePath(value=self.properties.arn, match_by="id"),
+            end=EdgePath(value=self.as_node.properties.arn, match_by="id"),
         )
 
 

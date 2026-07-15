@@ -202,6 +202,11 @@ class PolicyProperties(NodeProperties):
 Build nodes in an `as_node` property and let `AWSNode` generate the node ID. Do
 not manually assign node IDs outside shared graph helpers.
 
+Use raw AWS ARNs as primary OpenGraph node IDs whenever the AWS resource has a
+stable ARN. Do not wrap ARNs in synthetic GUIDs. Use `BaseNode.guid(...)` only
+for graph nodes that do not have a native ARN or other stable global provider ID,
+such as synthetic support nodes.
+
 ```python
 @property
 def as_node(self) -> AWSNode:
@@ -222,6 +227,12 @@ Emit graph edges from an `edges` property typed as `Iterator[Edge]`. Use
 `yield`, `yield from`, and shared helper functions such as `account_contains`
 instead of building intermediate lists unless the list is needed for ordering or
 deduplication.
+
+When an edge endpoint ARN is known and that ARN is the target node ID, prefer an
+ID match with `EdgePath(value=target_arn, match_by="id")` over a property match.
+Reserve `ConditionalEdgePath` with `PropertyMatch` for cases where the exact
+target node ID is not known, the target is not ARN-backed, or multiple stable
+properties are needed to identify the node.
 
 ```python
 @property

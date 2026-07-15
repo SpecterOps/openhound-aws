@@ -3,6 +3,7 @@ from dataclasses import dataclass
 from typing import Literal
 
 from openhound.core.asset import BaseAsset, EdgeDef
+from openhound.core.models.entries import EdgePath
 from pydantic import BaseModel, ConfigDict, Field
 
 from openhound_aws.graph import (
@@ -85,13 +86,7 @@ class PolicyAttachment(BaseAsset):
         if principal_arn is None:
             return
 
-        start = ConditionalEdgePath(
-            kind=ENTITY_NODE_TYPES[self.entity_type],
-            property_matchers=[PropertyMatch(key="arn", value=principal_arn)],
-        )
-        end = ConditionalEdgePath(
-            kind=nk.POLICY,
-            property_matchers=[PropertyMatch(key="arn", value=self.policy_arn)],
-        )
+        start = EdgePath(value=principal_arn, match_by="id")
+        end = EdgePath(value=self.policy_arn, match_by="id")
         properties = ExtendedAttachmentProperties(entity_type=self.entity_type)
         yield Edge(kind=ek.ATTACHES_POLICY, start=start, end=end, properties=properties)
