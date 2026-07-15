@@ -1,6 +1,4 @@
 # Edges that are not present in AWSHound
-ATTACHES_POLICY = "AWS_AttachesPolicy"
-ALLOWS_ASSUME = "AWS_AllowsAssume"
 USES_KEY = "AWS_UsesKey"
 
 # Generic / IAM metadata
@@ -96,6 +94,7 @@ CAN_DELETE_OIDC_PROVIDER = "AWS_CanDeleteOIDCProvider"
 CAN_PASS_ROLE_TO_SERVICE = "AWS_CanPassRoleToService"
 
 # S3
+## Raw permission edges
 CAN_DELETE_BUCKET = "AWS_CanDeleteBucket"
 CAN_DELETE_BUCKET_POLICY = "AWS_CanDeleteBucketPolicy"
 CAN_DELETE_OBJECT = "AWS_CanDeleteObject"
@@ -112,15 +111,17 @@ CAN_PUT_BUCKET_POLICY = "AWS_CanPutBucketPolicy"
 CAN_PUT_BUCKET_PUBLIC_ACCESS_BLOCK = "AWS_CanPutBucketPublicAccessBlock"
 CAN_PUT_OBJECT = "AWS_CanPutObject"
 CAN_PUT_OBJECT_ACL = "AWS_CanPutObjectACL"
+## Composite/meta edges
 S3_OBJECT_READ = "AWS_S3ObjectRead"
 S3_OBJECT_WRITE = "AWS_S3ObjectWrite"
 S3_OBJECT_ALL = "AWS_S3ObjectAll"
 S3_BUCKET_READ = "AWS_S3BucketRead"
 S3_BUCKET_WRITE = "AWS_S3BucketWrite"
 S3_BUCKET_ALL = "AWS_S3BucketAll"
-CAN_LIST_KMS_KEYS = "AWS_CanListKMSKeys"
 
 # KMS
+## Raw permission edges
+CAN_LIST_KMS_KEYS = "AWS_CanListKMSKeys"
 CAN_CREATE_KMS_GRANT = "AWS_CanCreateKMSGrant"
 CAN_DECRYPT_KMS_KEY = "AWS_CanDecryptKMSKey"
 CAN_DISABLE_KMS_KEY = "AWS_CanDisableKMSKey"
@@ -129,6 +130,7 @@ CAN_GENERATE_KMS_DATA_KEY = "AWS_CanGenerateKMSDataKey"
 CAN_MODIFY_KMS_KEY_POLICY = "AWS_CanModifyKMSKeyPolicy"
 CAN_SCHEDULE_KMS_KEY_DELETION = "AWS_CanScheduleKMSKeyDeletion"
 CAN_SELF_GRANT_KMS_OPS = "AWS_CanSelfGrantKMSOps"
+## Composite/meta edges
 KMS_KEY_READ = "AWS_KMSKeyRead"
 KMS_KEY_ALL = "AWS_KMSKeyAll"
 
@@ -143,6 +145,7 @@ SSM_CAN_SEND_COMMAND = "AWS_SSMCanSendCommand"
 SSM_CAN_START_SESSION = "AWS_SSMCanStartSession"
 
 # Lambda
+## Raw permission edges
 CAN_ADD_LAMBDA_PERMISSION = "AWS_CanAddLambdaPermission"
 CAN_CREATE_LAMBDA_EVENT_SOURCE = "AWS_CanCreateLambdaEventSource"
 CAN_DELETE_LAMBDA_FUNCTION = "AWS_CanDeleteLambdaFunction"
@@ -152,8 +155,9 @@ CAN_UPDATE_LAMBDA_CODE = "AWS_CanUpdateLambdaCode"
 CAN_UPDATE_LAMBDA_CONFIGURATION = "AWS_CanUpdateLambdaConfiguration"
 CAN_UPDATE_LAMBDA_URL_CONFIG = "AWS_CanUpdateLambdaURLConfig"
 CAN_CREATE_LAMBDA_FUNCTION = "AWS_CanCreateLambdaFunction"
-LAMBDA_FUNCTION_WRITE = "AWS_LambdaFunctionWrite"
+## Compisite/meta edges
 LAMBDA_FUNCTION_ALL = "AWS_LambdaFunctionAll"
+LAMBDA_FUNCTION_WRITE = "AWS_LambdaFunctionWrite"
 
 # EC2
 CAN_MODIFY_EC2_INSTANCE_ATTRIBUTE = "AWS_CanModifyEC2InstanceAttribute"
