@@ -18,15 +18,17 @@ from openhound_aws.graph import (
 from openhound_aws.kinds import edges as ek
 from openhound_aws.kinds import nodes as nk
 from openhound_aws.main import app
-from openhound_aws.permission_edges import (
-    PermissionEvaluationContext,
+from openhound_aws.permissions import (
+    identity_only_edge_candidates,
     permission_edge,
+    permission_edge_definitions,
 )
 
-
-CLOUDFORMATION_CHANGE_SET_ACTIONS = (
-    "cloudformation:CreateChangeSet",
-    "cloudformation:ExecuteChangeSet",
+CLOUDFORMATION_STACK_PERMISSION_ACTIONS = frozenset(
+    {"cloudformation:UpdateStack"}
+)
+CLOUDFORMATION_STACK_SET_PERMISSION_ACTIONS = frozenset(
+    {"cloudformation:UpdateStackSet"}
 )
 
 
@@ -128,6 +130,9 @@ class CloudFormationStackProperties(NodeProperties):
             kind=ek.RUNS_AS,
             description="CloudFormation stack executes as IAM role",
         ),
+        *permission_edge_definitions(
+            "cloudformation:stack", CLOUDFORMATION_STACK_PERMISSION_ACTIONS
+        ),
     ],
 )
 class CloudFormationStack(BaseAsset):
@@ -150,29 +155,6 @@ class CloudFormationStack(BaseAsset):
             return None
 
         return [f"{tag.key}={tag.value}" for tag in self.stack.tags]
-
-    @staticmethod
-    def evaluate_permissions(
-        context: PermissionEvaluationContext,
-    ) -> Iterator[Edge]:
-        if not all(
-            action in context.permissions_by_action
-            for action in CLOUDFORMATION_CHANGE_SET_ACTIONS
-        ):
-            return
-
-        permissions = [
-            context.permissions_by_action[action]
-            for action in CLOUDFORMATION_CHANGE_SET_ACTIONS
-        ]
-        yield permission_edge(
-            ek.CAN_EXECUTE_CLOUD_FORMATION_CHANGE_SET,
-            context.start,
-            context.end,
-            permissions,
-            composed=True,
-            traversable=True,
-        )
 
     @property
     def as_node(self) -> AWSNode:
@@ -202,11 +184,11 @@ class CloudFormationStack(BaseAsset):
         return AWSNode(kinds=[nk.CLOUDFORMATION_STACK], properties=properties)
 
     @property
-    def _contains_edge(self):
+    def _containment_edges(self) -> Iterator[Edge]:
         yield account_contains(self.as_node)
 
     @property
-    def _runs_as_edge(self):
+    def _runs_as_edges(self) -> Iterator[Edge]:
         if self.stack.role_arn:
             yield Edge(
                 kind=ek.RUNS_AS,
@@ -215,9 +197,18 @@ class CloudFormationStack(BaseAsset):
             )
 
     @property
+    def _permission_edges(self) -> Iterator[Edge]:
+        for candidate in identity_only_edge_candidates(
+            self._lookup.permissions_for_resource(self.arn),
+            CLOUDFORMATION_STACK_PERMISSION_ACTIONS,
+        ):
+            yield permission_edge(candidate)
+
+    @property
     def edges(self) -> Iterator[Edge]:
-        yield from self._runs_as_edge
-        yield from self._contains_edge
+        yield from self._containment_edges
+        yield from self._runs_as_edges
+        yield from self._permission_edges
 
 
 @app.asset(
@@ -235,7 +226,11 @@ class CloudFormationStack(BaseAsset):
             end=nk.CLOUDFORMATION_STACK_SET,
             kind=ek.CONTAINS,
             description="AWS account contains CloudFormation StackSet",
-        )
+        ),
+        *permission_edge_definitions(
+            "cloudformation:stackset",
+            CLOUDFORMATION_STACK_SET_PERMISSION_ACTIONS,
+        ),
     ],
 )
 class CloudFormationStackSet(BaseAsset):
@@ -269,8 +264,21 @@ class CloudFormationStackSet(BaseAsset):
         return AWSNode(kinds=[nk.CLOUDFORMATION_STACK_SET], properties=properties)
 
     @property
-    def edges(self) -> Iterator[Edge]:
+    def _containment_edges(self) -> Iterator[Edge]:
         yield account_contains(self.as_node)
+
+    @property
+    def _permission_edges(self) -> Iterator[Edge]:
+        for candidate in identity_only_edge_candidates(
+            self._lookup.permissions_for_resource(self.arn),
+            CLOUDFORMATION_STACK_SET_PERMISSION_ACTIONS,
+        ):
+            yield permission_edge(candidate)
+
+    @property
+    def edges(self) -> Iterator[Edge]:
+        yield from self._containment_edges
+        yield from self._permission_edges
 
 
 @app.asset(description="AWS CloudFormation stack resource support asset.")
