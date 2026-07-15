@@ -1,9 +1,12 @@
 import re
 from enum import StrEnum
 from fnmatch import fnmatchcase
-from typing import Annotated, Literal
+from typing import TYPE_CHECKING, Annotated, Literal, Self
 
 from pydantic import BaseModel, Field, field_validator
+
+if TYPE_CHECKING:
+    from openhound_aws.lookup import AWSLookup
 
 MODIFIER_RE = r"^((?P<modifier>ForAnyValue|ForAllValues):)?(?P<condition>.*)$"
 type CONDITION_KEYS = Literal[
@@ -51,10 +54,57 @@ class EvaluationContext(BaseModel):
     resource_account_id: str | None = None
     resource_org_id: str | None = None
     resource_org_paths: list[str] | None = None
+    known_absent: set[CONDITION_KEYS] = Field(default_factory=set)
+
+    @classmethod
+    def from_principal(
+        cls,
+        lookup: "AWSLookup",
+        principal_arn: str,
+        resource_account_id: str | None = None,
+    ) -> Self:
+        principal_values = lookup.principal_condition_values(principal_arn)
+        principal_account_id = principal_values[0] if principal_values else None
+        principal_type = principal_values[1] if principal_values else None
+        username = principal_values[2] if principal_values else None
+        user_id = principal_values[3] if principal_values else None
+        principal_organization = (
+            lookup.account_organization(principal_account_id)
+            if principal_account_id
+            else None
+        )
+        resource_organization = (
+            lookup.account_organization(resource_account_id)
+            if resource_account_id
+            else None
+        )
+
+        return cls(
+            principal_arn=principal_arn,
+            principal_account_id=principal_account_id,
+            principal_org_id=principal_organization[0]
+            if principal_organization
+            else None,
+            principal_org_paths=[principal_organization[1]]
+            if principal_organization and principal_organization[1]
+            else None,
+            principal_type=principal_type,
+            user_id=user_id,
+            username=username,
+            resource_account_id=resource_account_id,
+            resource_org_id=resource_organization[0]
+            if resource_organization
+            else None,
+            resource_org_paths=[resource_organization[1]]
+            if resource_organization and resource_organization[1]
+            else None,
+        )
 
     def values_for(self, key: CONDITION_KEYS) -> list[str] | None:
         value = getattr(self, CONDITION_KEY_FIELDS[key])
         if value is None:
+            if key in self.known_absent:
+                return []
             return None
         if isinstance(value, list):
             return value
@@ -73,6 +123,7 @@ class Pattern(BaseModel):
 
 class Condition(BaseModel):
     modifier: str | None = None
+    if_exists: bool = False
     patterns: list[Pattern]
 
     @field_validator("patterns", mode="before")
@@ -94,6 +145,9 @@ class Condition(BaseModel):
     ) -> bool:
         raise NotImplementedError
 
+    def match_missing(self, expected: list[str]) -> bool:
+        return False
+
     def evaluate_pattern(
         self,
         pattern: Pattern,
@@ -104,6 +158,21 @@ class Condition(BaseModel):
             return ConditionResult.UNKNOWN
 
         expected = pattern.value if isinstance(pattern.value, list) else [pattern.value]
+        if not actual:
+            if isinstance(self, NullCondition):
+                result = self.match_missing(expected)
+            elif self.if_exists:
+                result = True
+            elif self.modifier == ConditionModifier.FOR_ALL_VALUES:
+                result = True
+            elif self.modifier == ConditionModifier.FOR_ANY_VALUE:
+                result = False
+            elif self.modifier is None:
+                result = self.match_missing(expected)
+            else:
+                return ConditionResult.UNKNOWN
+            return ConditionResult.TRUE if result else ConditionResult.FALSE
+
         matches = [self.match_value(value, expected) for value in actual]
 
         if self.modifier == ConditionModifier.FOR_ALL_VALUES:
@@ -147,6 +216,9 @@ class StringNotEqualsCondition(Condition):
     ) -> bool:
         return actual not in expected
 
+    def match_missing(self, expected: list[str]) -> bool:
+        return True
+
 
 class StringEqualsIgnoreCaseCondition(Condition):
     condition: Literal["StringEqualsIgnoreCase"] = "StringEqualsIgnoreCase"
@@ -168,6 +240,9 @@ class StringNotEqualsIgnoreCaseCondition(Condition):
         expected: list[str],
     ) -> bool:
         return actual.casefold() not in {value.casefold() for value in expected}
+
+    def match_missing(self, expected: list[str]) -> bool:
+        return True
 
 
 class StringLikeCondition(Condition):
@@ -191,6 +266,9 @@ class StringNotLikeCondition(Condition):
     ) -> bool:
         return all(not fnmatchcase(actual, pattern) for pattern in expected)
 
+    def match_missing(self, expected: list[str]) -> bool:
+        return True
+
 
 class ArnEqualsCondition(Condition):
     condition: Literal["ArnEquals"] = "ArnEquals"
@@ -212,6 +290,9 @@ class ArnNotEqualsCondition(Condition):
         expected: list[str],
     ) -> bool:
         return actual not in expected
+
+    def match_missing(self, expected: list[str]) -> bool:
+        return True
 
 
 class ArnLikeCondition(Condition):
@@ -235,6 +316,9 @@ class ArnNotLikeCondition(Condition):
     ) -> bool:
         return all(not fnmatchcase(actual, pattern) for pattern in expected)
 
+    def match_missing(self, expected: list[str]) -> bool:
+        return True
+
 
 class BoolCondition(Condition):
     condition: Literal["Bool"] = "Bool"
@@ -256,6 +340,9 @@ class NullCondition(Condition):
         expected: list[str],
     ) -> bool:
         return "false" in {value.casefold() for value in expected}
+
+    def match_missing(self, expected: list[str]) -> bool:
+        return "true" in {value.casefold() for value in expected}
 
 
 ConditionType = Annotated[
@@ -294,11 +381,16 @@ class Statement(BaseModel):
         for condition, patterns in value.items():
             check_modifier = re.search(MODIFIER_RE, condition)
             matched = check_modifier.groupdict()
+            base_condition = matched["condition"]
+            if_exists = base_condition.endswith("IfExists")
+            if if_exists:
+                base_condition = base_condition.removesuffix("IfExists")
             all_conditions.append(
                 {
-                    "condition": matched["condition"],
+                    "condition": base_condition,
                     "patterns": patterns,
                     "modifier": matched["modifier"],
+                    "if_exists": if_exists,
                 }
             )
         return all_conditions
