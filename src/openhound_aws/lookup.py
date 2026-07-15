@@ -5,6 +5,7 @@ from duckdb import DuckDBPyConnection
 from openhound.core.lookup import LookupManager, logger
 
 from openhound_aws.permissions import (
+    ConstraintPolicyStatementRow,
     ProvisionalPermission,
     ResourcePolicyStatementRow,
 )
@@ -259,6 +260,75 @@ class AWSLookup(LookupManager):
             [resource_arn, resource_arn],
         )
         return tuple(ResourcePolicyStatementRow(*row) for row in rows)
+
+    @lru_cache
+    def principal_constraint_statements(
+        self, principal_arn: str
+    ) -> tuple[ConstraintPolicyStatementRow, ...]:
+        rows = self._find_all_objects(
+            f"""SELECT
+                statement_id,
+                policy_eval_type,
+                policy_identifier AS evaluation_scope,
+                policy_identifier,
+                statement_json::VARCHAR,
+                condition::VARCHAR
+            FROM {self.schema}.policy_statements
+            WHERE principal_arn = ?
+            UNION ALL
+            SELECT
+                statement_id,
+                policy_eval_type,
+                policy_identifier AS evaluation_scope,
+                policy_identifier,
+                statement_json::VARCHAR,
+                condition::VARCHAR
+            FROM {self.schema}.permission_boundary_statements
+            WHERE principal_arn = ?
+            ORDER BY policy_eval_type, evaluation_scope, statement_id""",
+            [principal_arn, principal_arn],
+        )
+        return tuple(ConstraintPolicyStatementRow(*row) for row in rows)
+
+    @lru_cache
+    def organization_constraint_statements(
+        self,
+        policy_eval_type: str,
+        account_id: str,
+    ) -> tuple[ConstraintPolicyStatementRow, ...]:
+        rows = self._find_all_objects(
+            f"""SELECT
+                statement_id,
+                policy_eval_type,
+                attachment_target_id AS evaluation_scope,
+                policy_id AS policy_identifier,
+                statement_json::VARCHAR,
+                condition::VARCHAR
+            FROM {self.schema}.organization_policy_statements
+            WHERE policy_eval_type = ?
+              AND target_account_id = ?
+            ORDER BY evaluation_scope, policy_identifier, statement_id""",
+            [policy_eval_type, account_id],
+        )
+        return tuple(ConstraintPolicyStatementRow(*row) for row in rows)
+
+    @lru_cache
+    def organization_policy_scopes(
+        self,
+        policy_eval_type: str,
+        account_id: str,
+    ) -> tuple[str, ...]:
+        rows = self._find_all_objects(
+            f"""SELECT DISTINCT
+                attachment_target_id
+            FROM {self.schema}.effective_organization_policy_accounts
+            WHERE policy_eval_type = ?
+              AND target_account_id = ?
+              AND policy_document IS NOT NULL
+            ORDER BY attachment_target_id""",
+            [policy_eval_type, account_id],
+        )
+        return tuple(row[0] for row in rows)
 
     @lru_cache
     def get_resource_type(self, arn: str) -> str | None:
