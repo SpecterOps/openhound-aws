@@ -6,6 +6,7 @@ from pydantic import BaseModel, ConfigDict, Field, JsonValue
 
 from .iam import (
     AssumeRolePolicyDocument,
+    InstanceProfileReference,
     ManagedPolicyReference,
     PermissionsBoundary,
     RoleLastUsed,
@@ -116,6 +117,9 @@ class AADRole(BaseModel):
     permissions_boundary: PermissionsBoundary | None = Field(
         alias="PermissionsBoundary",
         default=None,
+    )
+    instance_profile_list: list[InstanceProfileReference] = Field(
+        alias="InstanceProfileList", default_factory=list
     )
 
 
