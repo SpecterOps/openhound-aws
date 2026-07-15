@@ -869,7 +869,14 @@ def s3_bucket_tags(bucket: S3Bucket, ctx: SourceContext):
     s3 = ctx.session.client(
         "s3", region_name=bucket.region, endpoint_url=ctx.endpoint_url
     )
-    response = s3.get_bucket_ownership_controls(Bucket=bucket.bucket.name)
+    try:
+        response = s3.get_bucket_tagging(Bucket=bucket.bucket.name)
+    except ClientError as error:
+        code = error.response.get("Error", {}).get("Code")
+        if code == "NoSuchTagSet":
+            return
+        raise
+
     for tag in response.get("TagSet", []):
         yield {
             "AccountId": ctx.account_id,
@@ -1104,6 +1111,8 @@ def cloudformation_stacks(region: AWSRegion, ctx: SourceContext):
     paginator = cloudformation.get_paginator("describe_stacks")
     for page in paginator.paginate():
         for stack in page.get("Stacks", []):
+            if not stack or not stack.get("StackId"):
+                continue
             yield {
                 "AccountId": ctx.account_id,
                 "Region": region_name,
@@ -1192,6 +1201,9 @@ def organizations(ctx: SourceContext):
     )
     try:
         organization = organizations_client.describe_organization().get("Organization")
+        # Guard against organizations that dont return an ARN for some reason, shouldn't happen
+        if not organization or not organization.get("Arn"):
+            return
         roots = organizations_client.list_roots().get("Roots", [])
         yield {
             "AccountId": ctx.account_id,
@@ -1296,6 +1308,7 @@ def source(
         ctx
     )
     organizations_resource = organizations(ctx)
+    organization_policies_resource = organization_policies(ctx)
 
     return (
         accounts_resource,
@@ -1333,4 +1346,5 @@ def source(
         cloudformation_stacks_resource | cloudformation_stack_resources(ctx),
         cloudformation_stack_sets_resource,
         organizations_resource,
+        organization_policies_resource
     )

@@ -25,7 +25,7 @@ from openhound_aws.main import app
 class CloudFormationStackData(BaseModel):
     model_config = ConfigDict(extra="allow", populate_by_name=True)
 
-    stack_id: str = Field(alias="StackId", default=None)
+    stack_id: str = Field(alias="StackId")
     stack_name: str = Field(alias="StackName")
     creation_time: datetime | None = Field(alias="CreationTime", default=None)
     last_updated_time: datetime | None = Field(alias="LastUpdatedTime", default=None)
@@ -126,18 +126,13 @@ class CloudFormationStack(BaseAsset):
     stack: CloudFormationStackData = Field(alias="Stack")
 
     @property
-    def arn(self) -> str:
-        # As far as I can tell, there is no real scenario where stack_id shouldn't exist
-        return self.stack.stack_id
-
-    @property
     def as_node(self) -> AWSNode:
         properties = CloudFormationStackProperties(
             name=self.stack.stack_name,
             displayname=self.stack.stack_name,
             aws_account_id=self.account_id,
             aws_region=self.region,
-            arn=self.arn,
+            arn=self.stack.stack_id,
             environmentid=account_node_id(self.account_id),
             created_at=(
                 self.stack.creation_time.isoformat()
