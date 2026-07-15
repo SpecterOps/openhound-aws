@@ -112,7 +112,6 @@ def policies(gaad_row: AccountAuthorizationDetails, auth: AWSAuth):
     for policy in gaad_row.policies:
         record = policy.model_dump(by_alias=True)
         record["AccountId"] = _policy_account_id(policy.arn, ctx)
-        record["SourceAccountId"] = ctx.account_id
         record["IsAWSManaged"] = policy.arn.startswith("arn:aws:iam::aws:policy/")
         record["PolicyDocument"] = _policy_document(policy)
         yield record
