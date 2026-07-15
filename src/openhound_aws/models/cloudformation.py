@@ -141,6 +141,10 @@ class CloudFormationStack(BaseAsset):
     stack: CloudFormationStackData = Field(alias="Stack")
 
     @property
+    def arn(self) -> str:
+        return self.stack.stack_id
+
+    @property
     def tags_flat(self) -> list[str] | None:
         if not self.stack.tags:
             return None
