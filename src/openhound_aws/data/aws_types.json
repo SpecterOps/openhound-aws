@@ -306,5 +306,141 @@
   {
     "action": "s3:PutObjectAcl",
     "resource_types": ["s3:object"]
+  },
+  {
+    "action": "cloudformation:CreateStack",
+    "resource_types": ["aws:account"]
+  },
+  {
+    "action": "cloudformation:CreateStackSet",
+    "resource_types": ["aws:account"]
+  },
+  {
+    "action": "cloudformation:UpdateStack",
+    "resource_types": ["cloudformation:stack"]
+  },
+  {
+    "action": "cloudformation:UpdateStackSet",
+    "resource_types": ["cloudformation:stackset"]
+  },
+  {
+    "action": "ec2:AssociateIamInstanceProfile",
+    "resource_types": ["ec2:instance"]
+  },
+  {
+    "action": "ec2:CreateImage",
+    "resource_types": ["ec2:instance"]
+  },
+  {
+    "action": "ec2:CreateSnapshot",
+    "resource_types": ["ec2:instance"]
+  },
+  {
+    "action": "ec2:DisassociateIamInstanceProfile",
+    "resource_types": ["ec2:instance"]
+  },
+  {
+    "action": "ec2:GetPasswordData",
+    "resource_types": ["ec2:instance"]
+  },
+  {
+    "action": "ec2:ModifyInstanceAttribute",
+    "resource_types": ["ec2:instance"]
+  },
+  {
+    "action": "ec2:ReplaceIamInstanceProfileAssociation",
+    "resource_types": ["ec2:instance"]
+  },
+  {
+    "action": "ec2:RequestSpotInstances",
+    "resource_types": ["aws:account"]
+  },
+  {
+    "action": "ec2:RunInstances",
+    "resource_types": ["aws:account"]
+  },
+  {
+    "action": "ec2:TerminateInstances",
+    "resource_types": ["ec2:instance"]
+  },
+  {
+    "action": "eks:CreateNodegroup",
+    "resource_types": ["aws:account"]
+  },
+  {
+    "action": "eks:CreatePodIdentityAssociation",
+    "resource_types": ["eks:cluster"]
+  },
+  {
+    "action": "iam:AddClientIDToOpenIDConnectProvider",
+    "resource_types": ["iam:oidc-provider"]
+  },
+  {
+    "action": "iam:CreateOpenIDConnectProvider",
+    "resource_types": ["iam:oidc-provider"]
+  },
+  {
+    "action": "iam:CreateSAMLProvider",
+    "resource_types": ["iam:saml-provider"]
+  },
+  {
+    "action": "iam:DeleteOpenIDConnectProvider",
+    "resource_types": ["iam:oidc-provider"]
+  },
+  {
+    "action": "iam:DeleteSAMLProvider",
+    "resource_types": ["iam:saml-provider"]
+  },
+  {
+    "action": "iam:RemoveClientIDFromOpenIDConnectProvider",
+    "resource_types": ["iam:oidc-provider"]
+  },
+  {
+    "action": "iam:UpdateOpenIDConnectProviderThumbprint",
+    "resource_types": ["iam:oidc-provider"]
+  },
+  {
+    "action": "iam:UpdateSAMLProvider",
+    "resource_types": ["iam:saml-provider"]
+  },
+  {
+    "action": "iam:UpdateSSHPublicKey",
+    "resource_types": ["iam:user"]
+  },
+  {
+    "action": "sts:AssumeRole",
+    "resource_types": ["iam:role"]
+  },
+  {
+    "action": "ssm:CreateAssociation",
+    "resource_types": ["aws:account"]
+  },
+  {
+    "action": "ssm:CreateDocument",
+    "resource_types": ["aws:account"]
+  },
+  {
+    "action": "ssm:DeleteParameter",
+    "resource_types": ["ssm:parameter"]
+  },
+  {
+    "action": "ssm:GetParameter",
+    "resource_types": ["ssm:parameter"]
+  },
+  {
+    "action": "ssm:PutParameter",
+    "resource_types": ["ssm:parameter"]
+  },
+  {
+    "action": "ssm:SendCommand",
+    "resource_types": ["ec2:instance"]
+  },
+  {
+    "action": "ssm:StartAutomationExecution",
+    "resource_types": ["aws:account"]
+  },
+  {
+    "action": "ssm:StartSession",
+    "resource_types": ["ec2:instance"]
   }
 ]
