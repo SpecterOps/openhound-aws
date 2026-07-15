@@ -17,6 +17,33 @@ from openhound_aws.graph import (
 from openhound_aws.kinds import edges as ek
 from openhound_aws.kinds import nodes as nk
 from openhound_aws.main import app
+from openhound_aws.permissions import (
+    identity_only_edge_candidates,
+    permission_edge,
+    permission_edge_definitions,
+)
+
+ACCOUNT_PERMISSION_ACTIONS = frozenset(
+    {
+        "cloudformation:CreateStack",
+        "cloudformation:CreateStackSet",
+        "ec2:RequestSpotInstances",
+        "ec2:RunInstances",
+        "eks:CreateNodegroup",
+        "iam:CreateGroup",
+        "iam:CreateOpenIDConnectProvider",
+        "iam:CreateRole",
+        "iam:CreateSAMLProvider",
+        "iam:CreateUser",
+        "kms:ListKeys",
+        "lambda:CreateFunction",
+        "s3:ListAllMyBuckets",
+        "s3:PutAccountPublicAccessBlock",
+        "ssm:CreateAssociation",
+        "ssm:CreateDocument",
+        "ssm:StartAutomationExecution",
+    }
+)
 
 
 @dataclass
@@ -51,12 +78,15 @@ class AccountProperties(NodeProperties):
             end=nk.ACCOUNT,
             kind=ek.HAS_EXTERNAL_ROLE_TRUST,
             description="AWS account has a role that trusts another AWS account",
-        )
+        ),
+        *permission_edge_definitions("aws:account", ACCOUNT_PERMISSION_ACTIONS),
     ],
 )
 class Account(BaseAsset):
     model_config = ConfigDict(populate_by_name=True)
     dlt_config: ClassVar[DltConfig] = {"return_validated_models": True}
+    service: ClassVar[str] = "aws"
+    resource_type: ClassVar[str] = "aws:account"
 
     arn: str | None = Field(alias="Arn", default=None)
     account_id: str = Field(alias="AccountId")
@@ -80,7 +110,7 @@ class Account(BaseAsset):
         return AWSNode(kinds=[nk.ACCOUNT], properties=properties)
 
     @property
-    def edges(self) -> Iterator[Edge]:
+    def _external_role_trust_edges(self) -> Iterator[Edge]:
         start = EdgePath(value=self.as_node.id, match_by="id")
         for trusted_account_id in self._lookup.external_role_trust_accounts(
             self.account_id
@@ -92,3 +122,16 @@ class Account(BaseAsset):
                     value=account_node_id(trusted_account_id), match_by="id"
                 ),
             )
+
+    @property
+    def _permission_edges(self) -> Iterator[Edge]:
+        for candidate in identity_only_edge_candidates(
+            self._lookup.permissions_for_account(self.account_id),
+            ACCOUNT_PERMISSION_ACTIONS,
+        ):
+            yield permission_edge(candidate)
+
+    @property
+    def edges(self) -> Iterator[Edge]:
+        yield from self._external_role_trust_edges
+        yield from self._permission_edges
