@@ -19,18 +19,6 @@ from openhound_aws.kinds import edges as ek
 from openhound_aws.kinds import nodes as nk
 from openhound_aws.main import app
 from openhound_aws.models.iam import ResourcePolicy
-from openhound_aws.permission_edges import PermissionEvaluationContext
-
-
-VIA_SERVICE_PRESENCE_OPERATORS = frozenset(
-    {
-        "ArnEquals",
-        "ArnLike",
-        "StringEquals",
-        "StringEqualsIgnoreCase",
-        "StringLike",
-    }
-)
 
 
 class KMSKeyMetadata(BaseModel):
@@ -146,64 +134,6 @@ class KMSKey(BaseAsset):
             return None
 
         return [f"{tag.tag_key}={tag.tag_value}" for tag in self.tags]
-
-    @staticmethod
-    def evaluate_permissions(
-        context: PermissionEvaluationContext,
-    ) -> Iterator[Edge]:
-        for permission in context.permissions_by_kind.values():
-            if permission.edge_kind and KMSKey._requires_via_service(
-                permission.conditions
-            ):
-                context.consumed.add(permission.edge_kind)
-        return iter(())
-
-    @staticmethod
-    def _requires_via_service(conditions: str) -> bool:
-        if not conditions:
-            return False
-        try:
-            scopes = json.loads(conditions)
-        except (json.JSONDecodeError, TypeError):
-            return False
-        if not isinstance(scopes, list):
-            return False
-
-        for scope in scopes:
-            alternatives = (
-                scope.get("alternatives") if isinstance(scope, dict) else None
-            )
-            if alternatives and all(
-                KMSKey._alternative_requires_via_service(alternative)
-                for alternative in alternatives
-            ):
-                return True
-        return False
-
-    @staticmethod
-    def _alternative_requires_via_service(alternative: object) -> bool:
-        if not isinstance(alternative, dict):
-            return False
-        condition = alternative.get("condition")
-        if not isinstance(condition, dict):
-            return False
-
-        for operator, entries in condition.items():
-            if not isinstance(operator, str) or not isinstance(entries, dict):
-                continue
-            base_operator = operator.rsplit(":", 1)[-1]
-            if operator.startswith("ForAllValues:") or base_operator.endswith(
-                "IfExists"
-            ):
-                continue
-            if base_operator not in VIA_SERVICE_PRESENCE_OPERATORS:
-                continue
-            if any(
-                isinstance(key, str) and key.casefold() == "kms:viaservice"
-                for key in entries
-            ):
-                return True
-        return False
 
     @property
     def as_node(self) -> AWSNode:
