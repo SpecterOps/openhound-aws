@@ -1,3 +1,5 @@
+"""Typed AWS policy statement and condition evaluation contracts."""
+
 import re
 from enum import StrEnum
 from fnmatch import fnmatchcase
