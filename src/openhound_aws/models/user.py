@@ -1,5 +1,5 @@
 from collections.abc import Iterator
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import datetime
 from typing import ClassVar
 
@@ -18,13 +18,42 @@ from openhound_aws.graph import (
 from openhound_aws.kinds import edges as ek
 from openhound_aws.kinds import nodes as nk
 from openhound_aws.main import app
-from openhound_aws.models.iam import evaluate_iam_principal_permissions
-from openhound_aws.permission_edges import (
-    PermissionEvaluationContext,
-    PrincipalPermissionEvaluationContext,
-    account_id,
-    compose_permission_edges,
+from openhound_aws.permissions import (
+    identity_only_edge_candidates,
     permission_edge,
+    permission_edge_definitions,
+)
+
+USER_PERMISSION_ACTIONS = frozenset(
+    {
+        "iam:AttachUserPolicy",
+        "iam:CreateAccessKey",
+        "iam:CreateLoginProfile",
+        "iam:CreateServiceSpecificCredential",
+        "iam:CreateVirtualMFADevice",
+        "iam:DeactivateMFADevice",
+        "iam:DeleteAccessKey",
+        "iam:DeleteLoginProfile",
+        "iam:DeleteSSHPublicKey",
+        "iam:DeleteServiceSpecificCredential",
+        "iam:DeleteUser",
+        "iam:DeleteUserPermissionsBoundary",
+        "iam:DeleteUserPolicy",
+        "iam:DeleteVirtualMFADevice",
+        "iam:DetachUserPolicy",
+        "iam:EnableMFADevice",
+        "iam:PutUserPermissionsBoundary",
+        "iam:PutUserPolicy",
+        "iam:ResetServiceSpecificCredential",
+        "iam:ResyncMFADevice",
+        "iam:UpdateAccessKey",
+        "iam:UpdateLoginProfile",
+        "iam:UpdateSSHPublicKey",
+        "iam:UploadSSHPublicKey",
+    }
+)
+USER_SELF_PERMISSION_ACTIONS = frozenset(
+    {"sts:GetFederationToken", "sts:GetSessionToken"}
 )
 
 
@@ -84,6 +113,19 @@ class UserTags(BaseModel):
             kind=ek.HAS_MEMBER,
             description="IAM group has IAM user member",
         ),
+        EdgeDef(
+            start=nk.USER,
+            end=nk.USER,
+            kind=ek.CAN_GET_FEDERATION_TOKEN,
+            description="IAM user can request a federated user token",
+        ),
+        EdgeDef(
+            start=nk.USER,
+            end=nk.USER,
+            kind=ek.CAN_GET_SESSION_TOKEN,
+            description="IAM user can request a session token",
+        ),
+        *permission_edge_definitions("iam:user", USER_PERMISSION_ACTIONS),
     ],
 )
 class User(BaseAsset):
@@ -130,50 +172,9 @@ class User(BaseAsset):
         node = AWSNode(kinds=[nk.USER], properties=properties)
         return node
 
-    @staticmethod
-    def evaluate_permissions(
-        context: PermissionEvaluationContext,
-    ) -> Iterator[Edge]:
-        if not context.resource_arn.endswith(":user/*"):
-            return
-
-        user_account_id = account_id(context.resource_arn)
-        if user_account_id is None:
-            return
-
-        # Wildcard ARNs prove new-user coverage but do not identify graph nodes.
-        context.consumed.update(context.permissions_by_kind)
-        create_user = context.permissions_by_action.get("iam:CreateUser")
-        grant_policy = context.permissions_by_action.get(
-            "iam:AttachUserPolicy"
-        ) or context.permissions_by_action.get("iam:PutUserPolicy")
-        credentials = context.permissions_by_action.get(
-            "iam:CreateAccessKey"
-        ) or context.permissions_by_action.get("iam:CreateLoginProfile")
-        if create_user is None or grant_policy is None or credentials is None:
-            return
-
-        yield permission_edge(
-            ek.CAN_CREATE_AND_ACCESS_ADMIN_USER,
-            context.start,
-            EdgePath(value=account_node_id(user_account_id), match_by="id"),
-            (create_user, grant_policy, credentials),
-            composed=True,
-            traversable=True,
-        )
-
-    @staticmethod
-    def evaluate_principal_permissions(
-        context: PrincipalPermissionEvaluationContext,
-    ) -> Iterator[Edge]:
-        yield from evaluate_iam_principal_permissions(context)
-
     @property
-    def _resource_edges(self) -> Iterator[Edge]:
-        yield from compose_permission_edges(
-            self.as_node,
-            self._lookup,
-        )
+    def _containment_edges(self) -> Iterator[Edge]:
+        yield account_contains(self.as_node)
 
     @property
     def _group_membership_edges(self) -> Iterator[Edge]:
@@ -186,7 +187,30 @@ class User(BaseAsset):
                 yield Edge(kind=ek.HAS_MEMBER, start=group_path, end=user_path)
 
     @property
+    def _resource_permission_edges(self) -> Iterator[Edge]:
+        for candidate in identity_only_edge_candidates(
+            self._lookup.permissions_for_resource(self.arn),
+            USER_PERMISSION_ACTIONS,
+        ):
+            yield permission_edge(candidate)
+
+    @property
+    def _sts_self_permission_edges(self) -> Iterator[Edge]:
+        for candidate in identity_only_edge_candidates(
+            self._lookup.principal_permissions(self.arn),
+            USER_SELF_PERMISSION_ACTIONS,
+        ):
+            yield permission_edge(
+                replace(
+                    candidate,
+                    resource_arn=self.arn,
+                    resource_type=self.resource_type,
+                )
+            )
+
+    @property
     def edges(self) -> Iterator[Edge]:
-        yield account_contains(self.as_node)
+        yield from self._containment_edges
         yield from self._group_membership_edges
-        yield from self._resource_edges
+        yield from self._resource_permission_edges
+        yield from self._sts_self_permission_edges
