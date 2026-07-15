@@ -13,7 +13,7 @@ SELECT candidates.*,
        statements.has_not_action,
        statements.has_resource,
        statements.has_not_resource
-FROM organization_input_candidates candidates
+FROM boundary_effective_candidates candidates
          JOIN __SCHEMA__.organization_policy_statements statements
               ON statements.target_account_id = candidates.principal_account_id
                   AND statements.policy_eval_type = 'scp'
@@ -80,7 +80,7 @@ OR REPLACE TEMP TABLE scp_effective_candidates AS
             GROUP BY principal_arn, action, resource_arn
         )
 SELECT candidates.*
-FROM organization_input_candidates candidates
+FROM boundary_effective_candidates candidates
          LEFT JOIN required_scopes scopes
                    ON scopes.target_account_id = candidates.principal_account_id
          LEFT JOIN candidate_decisions decisions
