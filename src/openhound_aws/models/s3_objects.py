@@ -19,10 +19,11 @@ from openhound_aws.models._s3_permissions import (
     s3_identity_permission_candidates,
     s3_policy_is_public,
     s3_policy_statement_rows,
+    s3_wildcard_policy_candidates,
 )
 from openhound_aws.permissions import (
     PermissionEdgeCandidate,
-    consolidate_permission_candidates,
+    finalize_permission_candidates,
     permission_edge,
     permission_edge_definitions,
 )
@@ -122,7 +123,7 @@ class S3Object(BaseAsset):
             self.bucket_arn,
             self.account_id,
         )
-        sources = (
+        for source_candidates in (
             s3_identity_permission_candidates(
                 self._lookup,
                 statements,
@@ -138,12 +139,13 @@ class S3Object(BaseAsset):
                 statements,
                 self._permission_targets(),
             ),
-        )
-        yield from consolidate_permission_candidates(
-            candidate
-            for source_candidates in sources
-            for candidate in source_candidates
-        )
+            s3_wildcard_policy_candidates(
+                self._lookup,
+                statements,
+                self._permission_targets(),
+            ),
+        ):
+            yield from source_candidates
 
     @property
     def as_node(self) -> AWSNode:
@@ -178,7 +180,9 @@ class S3Object(BaseAsset):
 
     @property
     def _permission_edges(self) -> Iterator[Edge]:
-        for candidate in self._permission_candidates():
+        for candidate in finalize_permission_candidates(
+            self._permission_candidates()
+        ):
             yield permission_edge(candidate)
 
     @property
