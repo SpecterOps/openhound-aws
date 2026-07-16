@@ -47,20 +47,144 @@ class AWSLookup(LookupManager):
         )
         return row
 
-    @lru_cache
+    @lru_cache(maxsize=None)
     def principal_condition_values(
         self, principal_arn: str
-    ) -> tuple[str | None, str | None, str | None, str | None] | None:
+    ) -> tuple[
+        str | None,
+        str | None,
+        str | None,
+        str | None,
+        str,
+        bool,
+    ] | None:
         return self._find_single_row(
             f"""SELECT
                 account_id,
                 principal_type,
                 username,
-                userid
-            FROM {self.schema}.principal_condition_context
+                userid,
+                coalesce(
+                    json_extract(to_json(context), '$.tags'),
+                    json('[]')
+                )::VARCHAR,
+                coalesce(
+                    try_cast(
+                        json_extract_string(
+                            to_json(context),
+                            '$.principal_tags_known'
+                        ) AS BOOLEAN
+                    ),
+                    FALSE
+                )
+            FROM {self.schema}.principal_condition_context context
             WHERE principal_arn = ?;
             """,
             [principal_arn],
+        )
+
+    @lru_cache
+    def iam_principals(self) -> tuple[tuple[str, str, str], ...]:
+        rows = self._find_all_objects(
+            f"""SELECT
+                principal_arn,
+                account_id,
+                principal_type
+            FROM {self.schema}.principal_condition_context
+            ORDER BY principal_arn;
+            """
+        )
+        return tuple(rows)
+
+    @lru_cache
+    def is_ssm_managed_instance(
+        self,
+        account_id: str,
+        region: str,
+        instance_id: str,
+    ) -> bool:
+        row = self._find_single_row(
+            f"""SELECT EXISTS (
+                SELECT 1
+                FROM {self.schema}.ssm_managed_instances
+                WHERE account_id = ?
+                  AND region = ?
+                  AND json_extract_string(
+                      instance_information,
+                      '$.InstanceId'
+                  ) = ?
+            );
+            """,
+            [account_id, region, instance_id],
+        )
+        return bool(row and row[0])
+
+    @lru_cache
+    def s3_bucket_authorization_context(
+        self,
+        bucket_arn: str,
+        account_id: str,
+    ) -> tuple[str | None, bool, bool, bool, bool] | None:
+        return self._find_single_row(
+            f"""WITH account_settings AS (
+                SELECT
+                    bool_or(coalesce(try_cast(json_extract_string(
+                        to_json(blocks),
+                        '$.public_access_block_configuration.BlockPublicAcls'
+                    ) AS BOOLEAN), FALSE)) AS block_public_acls,
+                    bool_or(coalesce(try_cast(json_extract_string(
+                        to_json(blocks),
+                        '$.public_access_block_configuration.IgnorePublicAcls'
+                    ) AS BOOLEAN), FALSE)) AS ignore_public_acls,
+                    bool_or(coalesce(try_cast(json_extract_string(
+                        to_json(blocks),
+                        '$.public_access_block_configuration.BlockPublicPolicy'
+                    ) AS BOOLEAN), FALSE)) AS block_public_policy,
+                    bool_or(coalesce(try_cast(json_extract_string(
+                        to_json(blocks),
+                        '$.public_access_block_configuration.RestrictPublicBuckets'
+                    ) AS BOOLEAN), FALSE)) AS restrict_public_buckets
+                FROM {self.schema}.s3_account_public_access_blocks blocks
+                WHERE json_extract_string(to_json(blocks), '$.account_id') = ?
+            ), bucket_settings AS (
+                SELECT
+                    json_extract_string(
+                        to_json(buckets),
+                        '$.ownership_controls.Rules[0].ObjectOwnership'
+                    ) AS object_ownership,
+                    coalesce(try_cast(json_extract_string(
+                        to_json(buckets),
+                        '$.public_access_block_configuration.BlockPublicAcls'
+                    ) AS BOOLEAN), FALSE) AS block_public_acls,
+                    coalesce(try_cast(json_extract_string(
+                        to_json(buckets),
+                        '$.public_access_block_configuration.IgnorePublicAcls'
+                    ) AS BOOLEAN), FALSE) AS ignore_public_acls,
+                    coalesce(try_cast(json_extract_string(
+                        to_json(buckets),
+                        '$.public_access_block_configuration.BlockPublicPolicy'
+                    ) AS BOOLEAN), FALSE) AS block_public_policy,
+                    coalesce(try_cast(json_extract_string(
+                        to_json(buckets),
+                        '$.public_access_block_configuration.RestrictPublicBuckets'
+                    ) AS BOOLEAN), FALSE) AS restrict_public_buckets
+                FROM {self.schema}.s3_buckets buckets
+                WHERE json_extract_string(to_json(buckets), '$.arn') = ?
+            )
+            SELECT
+                buckets.object_ownership,
+                buckets.block_public_acls
+                    OR coalesce(accounts.block_public_acls, FALSE),
+                buckets.ignore_public_acls
+                    OR coalesce(accounts.ignore_public_acls, FALSE),
+                buckets.block_public_policy
+                    OR coalesce(accounts.block_public_policy, FALSE),
+                buckets.restrict_public_buckets
+                    OR coalesce(accounts.restrict_public_buckets, FALSE)
+            FROM bucket_settings buckets
+            CROSS JOIN account_settings accounts;
+            """,
+            [account_id, bucket_arn],
         )
 
     @lru_cache
@@ -137,6 +261,18 @@ class AWSLookup(LookupManager):
         )
 
     @lru_cache
+    def account_exists(self, account_id: str) -> bool:
+        row = self._find_single_row(
+            f"""SELECT EXISTS (
+                SELECT 1
+                FROM {self.schema}.accounts
+                WHERE account_id = ?
+            );""",
+            [account_id],
+        )
+        return bool(row and row[0])
+
+    @lru_cache(maxsize=None)
     def permission_boundary(self, principal_arn: str) -> str | None:
         return self._find_single_object(
             f"""SELECT
@@ -145,6 +281,20 @@ class AWSLookup(LookupManager):
             WHERE principal_arn = ?;
             """,
             [principal_arn],
+        )
+
+    @lru_cache
+    def managed_policy_principals(self, policy_arn: str) -> frozenset[str]:
+        return frozenset(
+            row[0]
+            for row in self._find_all_objects(
+                f"""SELECT DISTINCT entity_arn
+                FROM {self.schema}.policy_attachments
+                WHERE policy_arn = ?
+                  AND entity_type IN ('User', 'Role')
+                ORDER BY entity_arn""",
+                [policy_arn],
+            )
         )
 
     @lru_cache
@@ -235,6 +385,34 @@ class AWSLookup(LookupManager):
         )
 
     @lru_cache
+    def kms_key(
+        self,
+        key_id: str,
+        account_id: str,
+        region: str,
+    ) -> tuple[str, str | None] | None:
+        return self._find_single_row(
+            f"""SELECT
+                json_extract_string(key_metadata, '$.Arn'),
+                json_extract_string(key_metadata, '$.KeyManager')
+            FROM {self.schema}.kms_keys keys
+            WHERE account_id = ?
+              AND region = ?
+              AND (
+                  json_extract_string(key_metadata, '$.Arn') = ?
+                  OR json_extract_string(key_metadata, '$.KeyId') = ?
+                  OR EXISTS (
+                      SELECT 1
+                      FROM json_each(keys.aliases) aliases
+                      WHERE json_extract_string(aliases.value, '$.AliasName') = ?
+                         OR json_extract_string(aliases.value, '$.AliasArn') = ?
+                  )
+              )
+            LIMIT 1;""",
+            [account_id, region, key_id, key_id, key_id, key_id],
+        )
+
+    @lru_cache
     def resource_policy_statements(
         self, resource_arn: str
     ) -> tuple[ResourcePolicyStatementRow, ...]:
@@ -261,7 +439,7 @@ class AWSLookup(LookupManager):
         )
         return tuple(ResourcePolicyStatementRow(*row) for row in rows)
 
-    @lru_cache
+    @lru_cache(maxsize=None)
     def principal_constraint_statements(
         self, principal_arn: str
     ) -> tuple[ConstraintPolicyStatementRow, ...]:
