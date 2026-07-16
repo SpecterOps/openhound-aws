@@ -18,6 +18,10 @@ from openhound_aws.graph import (
 from openhound_aws.kinds import edges as ek
 from openhound_aws.kinds import nodes as nk
 from openhound_aws.main import app
+from openhound_aws.principal_permissions import (
+    principal_composite_edge_definitions,
+    principal_composite_edges,
+)
 from openhound_aws.permissions import (
     identity_only_edge_candidates,
     permission_edge,
@@ -125,6 +129,7 @@ class UserTags(BaseModel):
             kind=ek.CAN_GET_SESSION_TOKEN,
             description="IAM user can request a session token",
         ),
+        *principal_composite_edge_definitions(nk.USER),
         *permission_edge_definitions("iam:user", USER_PERMISSION_ACTIONS),
     ],
 )
@@ -209,8 +214,17 @@ class User(BaseAsset):
             )
 
     @property
+    def _principal_composite_edges(self) -> Iterator[Edge]:
+        yield from principal_composite_edges(
+            self._lookup,
+            self.arn,
+            self._lookup.principal_permissions(self.arn),
+        )
+
+    @property
     def edges(self) -> Iterator[Edge]:
         yield from self._containment_edges
         yield from self._group_membership_edges
         yield from self._resource_permission_edges
         yield from self._sts_self_permission_edges
+        yield from self._principal_composite_edges
