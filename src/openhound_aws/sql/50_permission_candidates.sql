@@ -277,6 +277,10 @@ WHERE (
       OR split_part(statements.principal_arn, ':', 5) = resources.resource_account_id
   )
   AND (
+      resources.resource_type != 'aws:account'
+      OR split_part(statements.principal_arn, ':', 5) = resources.resource_account_id
+  )
+  AND (
       target_rules.target_mode IS DISTINCT FROM 'account'
       OR split_part(statements.principal_arn, ':', 5) = resources.resource_account_id
   )
