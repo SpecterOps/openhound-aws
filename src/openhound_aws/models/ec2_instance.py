@@ -20,6 +20,8 @@ from openhound_aws.kinds import edges as ek
 from openhound_aws.kinds import nodes as nk
 from openhound_aws.main import app
 from openhound_aws.permissions import (
+    PermissionEdgeCandidate,
+    identity_only_composite_edge_candidates,
     identity_only_edge_candidates,
     permission_edge,
     permission_edge_definitions,
@@ -36,6 +38,17 @@ EC2_INSTANCE_PERMISSION_ACTIONS = frozenset(
         "ec2:ReplaceIamInstanceProfileAssociation",
         "ec2:TerminateInstances",
     }
+)
+EC2_VOLUME_SWAP_ACTIONS = frozenset(
+    {
+        "ec2:AttachVolume",
+        "ec2:DetachVolume",
+        "ec2:StartInstances",
+        "ec2:StopInstances",
+    }
+)
+SSM_MANAGED_INSTANCE_ACTIONS = frozenset(
+    {"ssm:SendCommand", "ssm:StartSession"}
 )
 
 
@@ -134,6 +147,18 @@ class EC2InstanceProperties(NodeProperties):
         *permission_edge_definitions(
             "ec2:instance", EC2_INSTANCE_PERMISSION_ACTIONS
         ),
+        *permission_edge_definitions(
+            "ec2:instance", SSM_MANAGED_INSTANCE_ACTIONS
+        ),
+        *(
+            EdgeDef(
+                start=principal_kind,
+                end=nk.EC2_INSTANCE,
+                kind=ek.EC2_CAN_VOLUME_SWAP,
+                description="AWS principal can replace the EC2 root volume",
+            )
+            for principal_kind in (nk.USER, nk.ROLE)
+        ),
     ],
 )
 class EC2Instance(BaseAsset):
@@ -172,6 +197,18 @@ class EC2Instance(BaseAsset):
         if self.instance.iam_instance_profile:
             return self.instance.iam_instance_profile.arn
         return None
+
+    @property
+    def has_ebs_root_volume(self) -> bool:
+        root_device_name = self.instance.root_device_name
+        if root_device_name is None:
+            return False
+        for mapping in self.instance.block_device_mappings or []:
+            if mapping.get("DeviceName") != root_device_name:
+                continue
+            ebs = mapping.get("Ebs")
+            return isinstance(ebs, dict) and bool(ebs.get("VolumeId"))
+        return False
 
     @property
     def as_node(self) -> AWSNode:
@@ -224,9 +261,47 @@ class EC2Instance(BaseAsset):
 
     @property
     def _permission_edges(self) -> Iterator[Edge]:
+        permissions = self._lookup.permissions_for_resource(self.arn)
         for candidate in identity_only_edge_candidates(
-            self._lookup.permissions_for_resource(self.arn),
+            permissions,
             EC2_INSTANCE_PERMISSION_ACTIONS,
+        ):
+            yield permission_edge(candidate)
+
+    @property
+    def _ssm_permission_edges(self) -> Iterator[Edge]:
+        candidates = tuple(
+            identity_only_edge_candidates(
+                self._lookup.permissions_for_resource(self.arn),
+                SSM_MANAGED_INSTANCE_ACTIONS,
+            )
+        )
+        if not candidates or not self._lookup.is_ssm_managed_instance(
+            self.account_id,
+            self.region,
+            self.instance.instance_id,
+        ):
+            return
+        for candidate in candidates:
+            yield permission_edge(
+                PermissionEdgeCandidate(
+                    principal_arn=candidate.principal_arn,
+                    resource_arn=candidate.resource_arn,
+                    resource_type=candidate.resource_type,
+                    kind=candidate.kind,
+                    conditions=candidate.conditions,
+                    traversable=True,
+                )
+            )
+
+    @property
+    def _volume_swap_edges(self) -> Iterator[Edge]:
+        if not self.has_ebs_root_volume:
+            return
+        for candidate in identity_only_composite_edge_candidates(
+            self._lookup.permissions_for_resource(self.arn),
+            EC2_VOLUME_SWAP_ACTIONS,
+            ek.EC2_CAN_VOLUME_SWAP,
         ):
             yield permission_edge(candidate)
 
@@ -235,3 +310,5 @@ class EC2Instance(BaseAsset):
         yield from self._containment_edges
         yield from self._runs_as_edges
         yield from self._permission_edges
+        yield from self._ssm_permission_edges
+        yield from self._volume_swap_edges
