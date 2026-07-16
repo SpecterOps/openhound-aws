@@ -18,9 +18,9 @@ from openhound_aws.kinds import edges as ek
 from openhound_aws.kinds import nodes as nk
 from openhound_aws.main import app
 from openhound_aws.permissions import (
-    identity_only_edge_candidates,
     permission_edge,
     permission_edge_definitions,
+    primitive_edge_candidate,
 )
 
 ACCOUNT_PERMISSION_ACTIONS = frozenset(
@@ -125,11 +125,15 @@ class Account(BaseAsset):
 
     @property
     def _permission_edges(self) -> Iterator[Edge]:
-        for candidate in identity_only_edge_candidates(
-            self._lookup.permissions_for_account(self.account_id),
-            ACCOUNT_PERMISSION_ACTIONS,
-        ):
-            yield permission_edge(candidate)
+        for permission in self._lookup.permissions_for_account(self.account_id):
+            if (
+                permission.action not in ACCOUNT_PERMISSION_ACTIONS
+                or permission.principal_account_id != self.account_id
+            ):
+                continue
+            candidate = primitive_edge_candidate(permission)
+            if candidate is not None:
+                yield permission_edge(candidate)
 
     @property
     def edges(self) -> Iterator[Edge]:
