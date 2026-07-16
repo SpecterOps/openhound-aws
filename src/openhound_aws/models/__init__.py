@@ -28,11 +28,8 @@ from .policy_attachments import PolicyAttachment
 from .region import AWSRegion
 from .resource import AWSResource, Resource
 from .role import Role
-from .s3 import (
-    S3AccountPublicAccessBlock,
-    S3Bucket,
-    S3Object,
-)
+from .s3_bucket import S3AccountPublicAccessBlock, S3Bucket
+from .s3_objects import S3Object
 from .saml_provider import SAMLProvider
 from .ssm import SSMManagedInstance, SSMParameter
 from .user import User
