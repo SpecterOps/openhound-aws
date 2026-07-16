@@ -19,6 +19,7 @@ from openhound_aws.kinds import edges as ek
 from openhound_aws.kinds import nodes as nk
 from openhound_aws.main import app
 from openhound_aws.permissions import (
+    identity_only_composite_edge_candidates,
     identity_only_edge_candidates,
     permission_edge,
     permission_edge_definitions,
@@ -26,6 +27,12 @@ from openhound_aws.permissions import (
 
 CLOUDFORMATION_STACK_PERMISSION_ACTIONS = frozenset(
     {"cloudformation:UpdateStack"}
+)
+CLOUDFORMATION_CHANGE_SET_ACTIONS = frozenset(
+    {
+        "cloudformation:CreateChangeSet",
+        "cloudformation:ExecuteChangeSet",
+    }
 )
 CLOUDFORMATION_STACK_SET_PERMISSION_ACTIONS = frozenset(
     {"cloudformation:UpdateStackSet"}
@@ -133,6 +140,18 @@ class CloudFormationStackProperties(NodeProperties):
         *permission_edge_definitions(
             "cloudformation:stack", CLOUDFORMATION_STACK_PERMISSION_ACTIONS
         ),
+        *(
+            EdgeDef(
+                start=principal_kind,
+                end=nk.CLOUDFORMATION_STACK,
+                kind=ek.CAN_EXECUTE_CLOUD_FORMATION_CHANGE_SET,
+                description=(
+                    "AWS principal can create and execute a CloudFormation "
+                    "change set"
+                ),
+            )
+            for principal_kind in (nk.USER, nk.ROLE)
+        ),
     ],
 )
 class CloudFormationStack(BaseAsset):
@@ -198,9 +217,16 @@ class CloudFormationStack(BaseAsset):
 
     @property
     def _permission_edges(self) -> Iterator[Edge]:
+        permissions = self._lookup.permissions_for_resource(self.arn)
         for candidate in identity_only_edge_candidates(
-            self._lookup.permissions_for_resource(self.arn),
+            permissions,
             CLOUDFORMATION_STACK_PERMISSION_ACTIONS,
+        ):
+            yield permission_edge(candidate)
+        for candidate in identity_only_composite_edge_candidates(
+            permissions,
+            CLOUDFORMATION_CHANGE_SET_ACTIONS,
+            ek.CAN_EXECUTE_CLOUD_FORMATION_CHANGE_SET,
         ):
             yield permission_edge(candidate)
 
