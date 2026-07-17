@@ -19,36 +19,16 @@ from openhound_aws.graph import (
 from openhound_aws.kinds import edges as ek
 from openhound_aws.kinds import nodes as nk
 from openhound_aws.main import app
+from openhound_aws.permissions.ec2_permissions import (
+    EC2_INSTANCE_PERMISSION_ACTIONS,
+    SSM_MANAGED_INSTANCE_ACTIONS,
+    EC2InstancePermissions,
+)
 from openhound_aws.permissions import (
     PermissionEdgeCandidate,
-    identity_only_composite_edge_candidates,
-    identity_only_edge_candidates,
+    finalize_permission_candidates,
     permission_edge,
     permission_edge_definitions,
-)
-
-EC2_INSTANCE_PERMISSION_ACTIONS = frozenset(
-    {
-        "ec2:AssociateIamInstanceProfile",
-        "ec2:CreateImage",
-        "ec2:CreateSnapshot",
-        "ec2:DisassociateIamInstanceProfile",
-        "ec2:GetPasswordData",
-        "ec2:ModifyInstanceAttribute",
-        "ec2:ReplaceIamInstanceProfileAssociation",
-        "ec2:TerminateInstances",
-    }
-)
-EC2_VOLUME_SWAP_ACTIONS = frozenset(
-    {
-        "ec2:AttachVolume",
-        "ec2:DetachVolume",
-        "ec2:StartInstances",
-        "ec2:StopInstances",
-    }
-)
-SSM_MANAGED_INSTANCE_ACTIONS = frozenset(
-    {"ssm:SendCommand", "ssm:StartSession"}
 )
 
 
@@ -144,12 +124,8 @@ class EC2InstanceProperties(NodeProperties):
             kind=ek.RUNS_AS,
             description="EC2 instance executes as IAM instance profile role",
         ),
-        *permission_edge_definitions(
-            "ec2:instance", EC2_INSTANCE_PERMISSION_ACTIONS
-        ),
-        *permission_edge_definitions(
-            "ec2:instance", SSM_MANAGED_INSTANCE_ACTIONS
-        ),
+        *permission_edge_definitions("ec2:instance", EC2_INSTANCE_PERMISSION_ACTIONS),
+        *permission_edge_definitions("ec2:instance", SSM_MANAGED_INSTANCE_ACTIONS),
         *(
             EdgeDef(
                 start=principal_kind,
@@ -259,50 +235,20 @@ class EC2Instance(BaseAsset):
                     end=EdgePath(value=role_arn, match_by="id"),
                 )
 
-    @property
-    def _permission_edges(self) -> Iterator[Edge]:
-        permissions = self._lookup.permissions_for_resource(self.arn)
-        for candidate in identity_only_edge_candidates(
-            permissions,
-            EC2_INSTANCE_PERMISSION_ACTIONS,
-        ):
-            yield permission_edge(candidate)
-
-    @property
-    def _ssm_permission_edges(self) -> Iterator[Edge]:
-        candidates = tuple(
-            identity_only_edge_candidates(
-                self._lookup.permissions_for_resource(self.arn),
-                SSM_MANAGED_INSTANCE_ACTIONS,
-            )
-        )
-        if not candidates or not self._lookup.is_ssm_managed_instance(
+    def _permission_candidates(self) -> Iterator[PermissionEdgeCandidate]:
+        permissions = EC2InstancePermissions(
+            self.arn,
             self.account_id,
             self.region,
             self.instance.instance_id,
-        ):
-            return
-        for candidate in candidates:
-            yield permission_edge(
-                PermissionEdgeCandidate(
-                    principal_arn=candidate.principal_arn,
-                    resource_arn=candidate.resource_arn,
-                    resource_type=candidate.resource_type,
-                    kind=candidate.kind,
-                    conditions=candidate.conditions,
-                    traversable=True,
-                )
-            )
+            self.has_ebs_root_volume,
+            self._lookup,
+        )
+        yield from permissions.permission_candidates
 
     @property
-    def _volume_swap_edges(self) -> Iterator[Edge]:
-        if not self.has_ebs_root_volume:
-            return
-        for candidate in identity_only_composite_edge_candidates(
-            self._lookup.permissions_for_resource(self.arn),
-            EC2_VOLUME_SWAP_ACTIONS,
-            ek.EC2_CAN_VOLUME_SWAP,
-        ):
+    def _permission_edges(self) -> Iterator[Edge]:
+        for candidate in finalize_permission_candidates(self._permission_candidates()):
             yield permission_edge(candidate)
 
     @property
@@ -310,5 +256,3 @@ class EC2Instance(BaseAsset):
         yield from self._containment_edges
         yield from self._runs_as_edges
         yield from self._permission_edges
-        yield from self._ssm_permission_edges
-        yield from self._volume_swap_edges

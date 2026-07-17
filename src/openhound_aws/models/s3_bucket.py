@@ -18,7 +18,7 @@ from openhound_aws.graph import (
 from openhound_aws.kinds import edges as ek
 from openhound_aws.kinds import nodes as nk
 from openhound_aws.main import app
-from openhound_aws.models._s3_permissions import (
+from openhound_aws.permissions.s3_permissions import (
     S3_BUCKET_PERMISSION_ACTIONS,
     S3AuthorizationContext,
     S3Permissions,

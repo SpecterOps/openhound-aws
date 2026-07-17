@@ -17,18 +17,15 @@ from openhound_aws.graph import (
 from openhound_aws.kinds import edges as ek
 from openhound_aws.kinds import nodes as nk
 from openhound_aws.main import app
+from openhound_aws.permissions.ssm_permissions import (
+    SSM_PARAMETER_PERMISSION_ACTIONS,
+    SSMParameterPermissions,
+)
 from openhound_aws.permissions import (
-    identity_only_edge_candidates,
+    PermissionEdgeCandidate,
+    finalize_permission_candidates,
     permission_edge,
     permission_edge_definitions,
-)
-
-SSM_PARAMETER_DELETE_ACTIONS = frozenset({"ssm:DeleteParameter"})
-SSM_PARAMETER_DATA_ACTIONS = frozenset(
-    {"ssm:GetParameter", "ssm:PutParameter"}
-)
-SSM_PARAMETER_PERMISSION_ACTIONS = (
-    SSM_PARAMETER_DELETE_ACTIONS | SSM_PARAMETER_DATA_ACTIONS
 )
 
 
@@ -98,9 +95,7 @@ class SSMParameterProperties(NodeProperties):
             kind=ek.CONTAINS,
             description="AWS account contains SSM parameter",
         ),
-        *permission_edge_definitions(
-            "ssm:parameter", SSM_PARAMETER_PERMISSION_ACTIONS
-        ),
+        *permission_edge_definitions("ssm:parameter", SSM_PARAMETER_PERMISSION_ACTIONS),
     ],
 )
 class SSMParameter(BaseAsset):
@@ -155,42 +150,30 @@ class SSMParameter(BaseAsset):
         return AWSNode(kinds=[nk.SSM_PARAMETER], properties=properties)
 
     @property
-    def requires_kms_permission(self) -> bool:
-        if self.parameter.parameter_type != "SecureString":
-            return False
-        if not self.parameter.key_id:
-            return False
-        return self.parameter.key_id != "alias/aws/ssm" and not (
-            self.parameter.key_id.endswith(":alias/aws/ssm")
-        )
-
-    @property
     def _containment_edges(self) -> Iterator[Edge]:
         yield account_contains(self.as_node)
 
-    @property
-    def _delete_permission_edges(self) -> Iterator[Edge]:
-        for candidate in identity_only_edge_candidates(
-            self._lookup.permissions_for_resource(self.arn),
-            SSM_PARAMETER_DELETE_ACTIONS,
-        ):
-            yield permission_edge(candidate)
+    def _permission_candidates(self) -> Iterator[PermissionEdgeCandidate]:
+        permissions = SSMParameterPermissions(
+            self.arn,
+            self.account_id,
+            self.resource_type,
+            self.region,
+            self.parameter.parameter_type,
+            self.parameter.key_id,
+            self._lookup,
+        )
+        yield from permissions.permission_candidates
 
     @property
-    def _data_permission_edges(self) -> Iterator[Edge]:
-        if self.requires_kms_permission:
-            return
-        for candidate in identity_only_edge_candidates(
-            self._lookup.permissions_for_resource(self.arn),
-            SSM_PARAMETER_DATA_ACTIONS,
-        ):
+    def _permission_edges(self) -> Iterator[Edge]:
+        for candidate in finalize_permission_candidates(self._permission_candidates()):
             yield permission_edge(candidate)
 
     @property
     def edges(self) -> Iterator[Edge]:
         yield from self._containment_edges
-        yield from self._delete_permission_edges
-        yield from self._data_permission_edges
+        yield from self._permission_edges
 
 
 @app.asset(

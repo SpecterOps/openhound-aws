@@ -11,15 +11,9 @@ from openhound_aws.graph import AWSNode, Edge, EdgePath, NodeProperties, account
 from openhound_aws.kinds import edges as ek
 from openhound_aws.kinds import nodes as nk
 from openhound_aws.main import app
-from openhound_aws.models._s3_permissions import (
+from openhound_aws.permissions.s3_permissions import (
     S3_OBJECT_PERMISSION_ACTIONS,
-    S3AuthorizationContext,
-    S3PermissionTarget,
-    s3_direct_policy_candidates,
-    s3_identity_permission_candidates,
-    s3_policy_is_public,
-    s3_policy_statement_rows,
-    s3_wildcard_policy_candidates,
+    S3Permissions,
 )
 from openhound_aws.permissions import (
     PermissionEdgeCandidate,
@@ -78,9 +72,7 @@ class S3ObjectProperties(NodeProperties):
             kind=ek.CONTAINS,
             description="S3 bucket contains object",
         ),
-        *permission_edge_definitions(
-            "s3:object", S3_OBJECT_PERMISSION_ACTIONS
-        ),
+        *permission_edge_definitions("s3:object", S3_OBJECT_PERMISSION_ACTIONS),
     ],
 )
 class S3Object(BaseAsset):
@@ -99,53 +91,14 @@ class S3Object(BaseAsset):
     def arn(self) -> str:
         return f"{self.bucket_arn}/{self.object.key}"
 
-    def _permission_target(self, action: str) -> S3PermissionTarget | None:
-        if action not in S3_OBJECT_PERMISSION_ACTIONS:
-            return None
-        return S3PermissionTarget(
-            action=action,
-            evaluation_arn=self.arn,
-            edge_arn=self.arn,
-            account_id=self.account_id,
-            resource_type=self.resource_type,
-        )
-
-    def _permission_targets(self) -> Iterator[S3PermissionTarget]:
-        for action in sorted(S3_OBJECT_PERMISSION_ACTIONS):
-            target = self._permission_target(action)
-            if target is not None:
-                yield target
-
     def _permission_candidates(self) -> Iterator[PermissionEdgeCandidate]:
-        statements = s3_policy_statement_rows(self._lookup, self.arn)
-        context = S3AuthorizationContext.from_bucket(
-            self._lookup,
-            self.bucket_arn,
+        permissions = S3Permissions(
+            self.arn,
             self.account_id,
+            self.resource_type,
+            self._lookup,
         )
-        for source_candidates in (
-            s3_identity_permission_candidates(
-                self._lookup,
-                statements,
-                self._lookup.permissions_for_resource(self.arn),
-                self._permission_target,
-                restrict_cross_account=(
-                    context.restrict_public_buckets
-                    and s3_policy_is_public(statements)
-                ),
-            ),
-            s3_direct_policy_candidates(
-                self._lookup,
-                statements,
-                self._permission_targets(),
-            ),
-            s3_wildcard_policy_candidates(
-                self._lookup,
-                statements,
-                self._permission_targets(),
-            ),
-        ):
-            yield from source_candidates
+        yield from permissions.permission_candidates
 
     @property
     def as_node(self) -> AWSNode:
@@ -180,9 +133,7 @@ class S3Object(BaseAsset):
 
     @property
     def _permission_edges(self) -> Iterator[Edge]:
-        for candidate in finalize_permission_candidates(
-            self._permission_candidates()
-        ):
+        for candidate in finalize_permission_candidates(self._permission_candidates()):
             yield permission_edge(candidate)
 
     @property

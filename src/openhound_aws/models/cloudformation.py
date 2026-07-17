@@ -18,22 +18,18 @@ from openhound_aws.graph import (
 from openhound_aws.kinds import edges as ek
 from openhound_aws.kinds import nodes as nk
 from openhound_aws.main import app
+from openhound_aws.permissions.cloudformation_permissions import (
+    CLOUDFORMATION_STACK_PERMISSION_ACTIONS,
+    CloudFormationStackPermissions,
+)
 from openhound_aws.permissions import (
-    identity_only_composite_edge_candidates,
+    PermissionEdgeCandidate,
+    finalize_permission_candidates,
     identity_only_edge_candidates,
     permission_edge,
     permission_edge_definitions,
 )
 
-CLOUDFORMATION_STACK_PERMISSION_ACTIONS = frozenset(
-    {"cloudformation:UpdateStack"}
-)
-CLOUDFORMATION_CHANGE_SET_ACTIONS = frozenset(
-    {
-        "cloudformation:CreateChangeSet",
-        "cloudformation:ExecuteChangeSet",
-    }
-)
 CLOUDFORMATION_STACK_SET_PERMISSION_ACTIONS = frozenset(
     {"cloudformation:UpdateStackSet"}
 )
@@ -146,8 +142,7 @@ class CloudFormationStackProperties(NodeProperties):
                 end=nk.CLOUDFORMATION_STACK,
                 kind=ek.CAN_EXECUTE_CLOUD_FORMATION_CHANGE_SET,
                 description=(
-                    "AWS principal can create and execute a CloudFormation "
-                    "change set"
+                    "AWS principal can create and execute a CloudFormation change set"
                 ),
             )
             for principal_kind in (nk.USER, nk.ROLE)
@@ -215,19 +210,13 @@ class CloudFormationStack(BaseAsset):
                 end=EdgePath(value=self.stack.role_arn, match_by="id"),
             )
 
+    def _permission_candidates(self) -> Iterator[PermissionEdgeCandidate]:
+        permissions = CloudFormationStackPermissions(self.arn, self._lookup)
+        yield from permissions.permission_candidates
+
     @property
     def _permission_edges(self) -> Iterator[Edge]:
-        permissions = self._lookup.permissions_for_resource(self.arn)
-        for candidate in identity_only_edge_candidates(
-            permissions,
-            CLOUDFORMATION_STACK_PERMISSION_ACTIONS,
-        ):
-            yield permission_edge(candidate)
-        for candidate in identity_only_composite_edge_candidates(
-            permissions,
-            CLOUDFORMATION_CHANGE_SET_ACTIONS,
-            ek.CAN_EXECUTE_CLOUD_FORMATION_CHANGE_SET,
-        ):
+        for candidate in finalize_permission_candidates(self._permission_candidates()):
             yield permission_edge(candidate)
 
     @property
