@@ -1,3 +1,35 @@
+-- Organizations collection is optional for standalone accounts. Empty source
+-- tables preserve the normal policy pipeline without inventing organization
+-- membership or constraints.
+CREATE TABLE IF NOT EXISTS __SCHEMA__.organization_relationships (
+    organization_id VARCHAR,
+    parent_id VARCHAR,
+    parent_type VARCHAR,
+    child_id VARCHAR,
+    child_type VARCHAR
+);
+
+CREATE TABLE IF NOT EXISTS __SCHEMA__.organizations (
+    account_id VARCHAR,
+    organization JSON
+);
+
+CREATE TABLE IF NOT EXISTS __SCHEMA__.service_control_policies (
+    account_id VARCHAR,
+    id VARCHAR,
+    name VARCHAR,
+    content JSON,
+    targets JSON
+);
+
+CREATE TABLE IF NOT EXISTS __SCHEMA__.resource_control_policies (
+    account_id VARCHAR,
+    id VARCHAR,
+    name VARCHAR,
+    content JSON,
+    targets JSON
+);
+
 CREATE
 OR REPLACE TABLE __SCHEMA__.principal_policies AS
         WITH memberships AS (
