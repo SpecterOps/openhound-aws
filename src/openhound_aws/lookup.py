@@ -7,7 +7,6 @@ from openhound.core.lookup import LookupManager, logger
 from openhound_aws.permissions import (
     ConstraintPolicyStatementRow,
     ProvisionalPermission,
-    ResourcePolicyStatementRow,
 )
 
 
@@ -47,17 +46,22 @@ class AWSLookup(LookupManager):
         )
         return row
 
+    # Wildcard resource policies revisit every principal for multiple actions.
+    # Cache this small, finite principal inventory to avoid LRU thrashing.
     @lru_cache(maxsize=None)
     def principal_condition_values(
         self, principal_arn: str
-    ) -> tuple[
-        str | None,
-        str | None,
-        str | None,
-        str | None,
-        str,
-        bool,
-    ] | None:
+    ) -> (
+        tuple[
+            str | None,
+            str | None,
+            str | None,
+            str | None,
+            str,
+            bool,
+        ]
+        | None
+    ):
         return self._find_single_row(
             f"""SELECT
                 account_id,
@@ -120,71 +124,41 @@ class AWSLookup(LookupManager):
         return bool(row and row[0])
 
     @lru_cache
+    def s3_bucket_authorization_context2(
+        self,
+        bucket_arn: str,
+    ) -> tuple[str | None, bool, bool, bool, bool] | None:
+        return self._find_single_row(
+            f"""SELECT
+                    object_ownership,
+                    block_public_acls,
+                    ignore_public_acls,
+                    block_public_policy,
+                    restrict_public_buckets
+                FROM {self.schema}.s3_bucket_authorization_context
+                WHERE bucket_arn = ?
+                """,
+            [bucket_arn],
+        )
+
+    @lru_cache
     def s3_bucket_authorization_context(
         self,
         bucket_arn: str,
         account_id: str,
     ) -> tuple[str | None, bool, bool, bool, bool] | None:
         return self._find_single_row(
-            f"""WITH account_settings AS (
-                SELECT
-                    bool_or(coalesce(try_cast(json_extract_string(
-                        to_json(blocks),
-                        '$.public_access_block_configuration.BlockPublicAcls'
-                    ) AS BOOLEAN), FALSE)) AS block_public_acls,
-                    bool_or(coalesce(try_cast(json_extract_string(
-                        to_json(blocks),
-                        '$.public_access_block_configuration.IgnorePublicAcls'
-                    ) AS BOOLEAN), FALSE)) AS ignore_public_acls,
-                    bool_or(coalesce(try_cast(json_extract_string(
-                        to_json(blocks),
-                        '$.public_access_block_configuration.BlockPublicPolicy'
-                    ) AS BOOLEAN), FALSE)) AS block_public_policy,
-                    bool_or(coalesce(try_cast(json_extract_string(
-                        to_json(blocks),
-                        '$.public_access_block_configuration.RestrictPublicBuckets'
-                    ) AS BOOLEAN), FALSE)) AS restrict_public_buckets
-                FROM {self.schema}.s3_account_public_access_blocks blocks
-                WHERE json_extract_string(to_json(blocks), '$.account_id') = ?
-            ), bucket_settings AS (
-                SELECT
-                    json_extract_string(
-                        to_json(buckets),
-                        '$.ownership_controls.Rules[0].ObjectOwnership'
-                    ) AS object_ownership,
-                    coalesce(try_cast(json_extract_string(
-                        to_json(buckets),
-                        '$.public_access_block_configuration.BlockPublicAcls'
-                    ) AS BOOLEAN), FALSE) AS block_public_acls,
-                    coalesce(try_cast(json_extract_string(
-                        to_json(buckets),
-                        '$.public_access_block_configuration.IgnorePublicAcls'
-                    ) AS BOOLEAN), FALSE) AS ignore_public_acls,
-                    coalesce(try_cast(json_extract_string(
-                        to_json(buckets),
-                        '$.public_access_block_configuration.BlockPublicPolicy'
-                    ) AS BOOLEAN), FALSE) AS block_public_policy,
-                    coalesce(try_cast(json_extract_string(
-                        to_json(buckets),
-                        '$.public_access_block_configuration.RestrictPublicBuckets'
-                    ) AS BOOLEAN), FALSE) AS restrict_public_buckets
-                FROM {self.schema}.s3_buckets buckets
-                WHERE json_extract_string(to_json(buckets), '$.arn') = ?
-            )
-            SELECT
-                buckets.object_ownership,
-                buckets.block_public_acls
-                    OR coalesce(accounts.block_public_acls, FALSE),
-                buckets.ignore_public_acls
-                    OR coalesce(accounts.ignore_public_acls, FALSE),
-                buckets.block_public_policy
-                    OR coalesce(accounts.block_public_policy, FALSE),
-                buckets.restrict_public_buckets
-                    OR coalesce(accounts.restrict_public_buckets, FALSE)
-            FROM bucket_settings buckets
-            CROSS JOIN account_settings accounts;
+            f"""SELECT
+                object_ownership,
+                block_public_acls,
+                ignore_public_acls,
+                block_public_policy,
+                restrict_public_buckets
+            FROM {self.schema}.s3_bucket_authorization_context
+            WHERE bucket_arn = ?
+              AND account_id = ?;
             """,
-            [account_id, bucket_arn],
+            [bucket_arn, account_id],
         )
 
     @lru_cache
@@ -343,7 +317,10 @@ class AWSLookup(LookupManager):
         )
 
     def _permission_rows(
-        self, where_clause: str, parameters: list[str]
+        self,
+        where_clause: str,
+        parameters: list[object],
+        table_name: str = "principal_permission_edges",
     ) -> tuple[ProvisionalPermission, ...]:
         rows = self._find_all_objects(
             f"""SELECT
@@ -356,20 +333,49 @@ class AWSLookup(LookupManager):
                 resource_has_policy,
                 resource_has_conditions,
                 conditions
-            FROM {self.schema}.principal_permission_edges
-            WHERE {where_clause}
-            ORDER BY principal_arn, resource_arn, action""",
+            FROM {self.schema}.{table_name}
+            WHERE {where_clause}""",
             parameters,
         )
         return tuple(ProvisionalPermission(*row) for row in rows)
 
-    @lru_cache
+    @lru_cache(maxsize=2)
+    def resource_permissions(self, resource_arn: str):
+        return self._find_all_objects(
+            f"""SELECT
+            principal_arn,
+            principal_account_id,
+            action,
+            resource_account_id,
+            resource_type,
+            resource_has_policy,
+            resource_has_conditions,
+            conditions
+        FROM {self.schema}.principal_permission_edges
+        WHERE resource_arn = ?""",
+            [resource_arn],
+        )
+
+    # Permission tuples can be large. Callers only need the current asset's
+    # results to be reused across its edge generators.
+    @lru_cache(maxsize=2)
     def principal_permissions(
         self, principal_arn: str
     ) -> tuple[ProvisionalPermission, ...]:
         return self._permission_rows("principal_arn = ?", [principal_arn])
 
-    @lru_cache
+    @lru_cache(maxsize=2)
+    def principal_evaluation_permissions(
+        self,
+        principal_arn: str,
+    ) -> tuple[ProvisionalPermission, ...]:
+        return self._permission_rows(
+            "principal_arn = ?",
+            [principal_arn],
+            "principal_evaluation_permissions",
+        )
+
+    @lru_cache(maxsize=2)
     def permissions_for_resource(
         self, resource_arn: str
     ) -> tuple[ProvisionalPermission, ...]:
@@ -413,10 +419,8 @@ class AWSLookup(LookupManager):
         )
 
     @lru_cache
-    def resource_policy_statements(
-        self, resource_arn: str
-    ) -> tuple[ResourcePolicyStatementRow, ...]:
-        rows = self._find_all_objects(
+    def resource_policy_statements(self, resource_arn: str):
+        return self._find_all_objects(
             f"""SELECT
                 statement_id,
                 policy_eval_type,
@@ -433,11 +437,9 @@ class AWSLookup(LookupManager):
                 has_not_resource
             FROM {self.schema}.resource_policy_statements
             WHERE policy_resource_arn = ?
-               OR starts_with(?, policy_resource_arn || '/')
-            ORDER BY length(policy_resource_arn) DESC, statement_id""",
+               OR starts_with(?, policy_resource_arn || '/')""",
             [resource_arn, resource_arn],
         )
-        return tuple(ResourcePolicyStatementRow(*row) for row in rows)
 
     @lru_cache(maxsize=None)
     def principal_constraint_statements(
@@ -484,8 +486,7 @@ class AWSLookup(LookupManager):
                 condition::VARCHAR
             FROM {self.schema}.organization_policy_statements
             WHERE policy_eval_type = ?
-              AND target_account_id = ?
-            ORDER BY evaluation_scope, policy_identifier, statement_id""",
+              AND target_account_id = ?""",
             [policy_eval_type, account_id],
         )
         return tuple(ConstraintPolicyStatementRow(*row) for row in rows)
@@ -502,8 +503,7 @@ class AWSLookup(LookupManager):
             FROM {self.schema}.effective_organization_policy_accounts
             WHERE policy_eval_type = ?
               AND target_account_id = ?
-              AND policy_document IS NOT NULL
-            ORDER BY attachment_target_id""",
+              AND policy_document IS NOT NULL""",
             [policy_eval_type, account_id],
         )
         return tuple(row[0] for row in rows)
