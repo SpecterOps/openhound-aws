@@ -23,7 +23,6 @@ class SourceContext:
 
 @configspec
 class AWSCredentials(CredentialsConfiguration, ABC):
-    auth: str = ""
     region_name: str | None = "us-east-1"
     endpoint_url: str | None = None
 
@@ -38,8 +37,7 @@ class AWSCredentials(CredentialsConfiguration, ABC):
 
 @configspec
 class AWSProfileCredentials(AWSCredentials):
-    auth: Literal["profile"] = "profile"
-    profile_name: str | None = None
+    profile_name: str = None
 
     @property
     def session(self) -> Session:
@@ -51,10 +49,8 @@ class AWSProfileCredentials(AWSCredentials):
 
 @configspec
 class AWSOrganizationProfileCredentials(AWSCredentials):
-    auth: Literal["organization_profile"] = "organization_profile"
-
-    profile_name: str | None = None
-    org_role_name: str = AWS_ORG_ACCESS_ROLE
+    profile_name: str = None
+    org_role_name: str = None
     org_role_session_name: str = "openhound-aws-org-collection"
     include_management_account: bool = False
 
