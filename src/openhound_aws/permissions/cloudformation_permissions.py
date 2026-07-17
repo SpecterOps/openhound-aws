@@ -2,8 +2,8 @@ from collections.abc import Iterator
 from typing import TYPE_CHECKING
 
 from openhound_aws.kinds import edges as ek
-from openhound_aws.permissions import (
-    Permissions,
+from openhound_aws.permissions.base import Permissions
+from openhound_aws.permissions.core import (
     PermissionEdgeCandidate,
     identity_only_composite_edge_candidates,
     identity_only_edge_candidates,

@@ -1,14 +1,14 @@
 from collections.abc import Iterator
 from typing import TYPE_CHECKING
 
-from openhound_aws.models._kms_permissions import KMSPermissions
-from openhound_aws.permissions import (
-    Permissions,
+from openhound_aws.permissions.base import Permissions
+from openhound_aws.permissions.core import (
     PermissionEdgeCandidate,
     ProvisionalPermission,
     identity_only_edge_candidates,
     merge_condition_evidence,
 )
+from openhound_aws.permissions.kms_permissions import KMSPermissions
 from openhound_aws.statements import EvaluationContext
 
 if TYPE_CHECKING:

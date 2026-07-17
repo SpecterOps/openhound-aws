@@ -5,12 +5,12 @@ from typing import TYPE_CHECKING
 from pydantic import ValidationError
 
 from openhound_aws.kinds.mapping import ACTION_TO_EDGE_KIND
-from openhound_aws.permissions import (
+from openhound_aws.permissions.base import ResourcePolicyPermissions
+from openhound_aws.permissions.core import (
     BoundaryMode,
     PermissionEdgeCandidate,
     PermissionRequest,
     ProvisionalPermission,
-    ResourcePolicyPermissions,
     ResourcePolicyStatementRow,
     evaluate_direct_resource_policy_grant,
     evaluate_resource_policy_statements,

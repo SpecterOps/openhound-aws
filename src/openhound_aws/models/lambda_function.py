@@ -18,37 +18,17 @@ from openhound_aws.graph import (
 from openhound_aws.kinds import edges as ek
 from openhound_aws.kinds import nodes as nk
 from openhound_aws.main import app
+from openhound_aws.permissions.lambda_permissions import (
+    LAMBDA_PERMISSION_ACTIONS,
+    LambdaPermissions,
+)
 from openhound_aws.models.iam import ResourcePolicy
 from openhound_aws.permissions import (
-    BoundaryMode,
     PermissionEdgeCandidate,
-    PermissionRequest,
-    ProvisionalPermission,
-    ResourcePolicyStatementRow,
-    evaluate_direct_grant_constraints,
-    evaluate_resource_policy_statements,
-    exact_resource_policy_principals,
-    merge_condition_evidence,
+    finalize_permission_candidates,
     permission_edge,
     permission_edge_definitions,
-    primitive_edge_candidate,
 )
-
-LAMBDA_MANAGEMENT_PERMISSION_ACTIONS = frozenset(
-    {
-        "lambda:AddPermission",
-        "lambda:CreateEventSourceMapping",
-        "lambda:DeleteFunction",
-        "lambda:RemovePermission",
-        "lambda:UpdateFunctionCode",
-        "lambda:UpdateFunctionConfiguration",
-        "lambda:UpdateFunctionUrlConfig",
-    }
-)
-LAMBDA_INVOKE_PERMISSION_ACTION = "lambda:InvokeFunction"
-LAMBDA_PERMISSION_ACTIONS = LAMBDA_MANAGEMENT_PERMISSION_ACTIONS | {
-    LAMBDA_INVOKE_PERMISSION_ACTION
-}
 
 
 class LambdaFunctionConfiguration(BaseModel):
@@ -137,9 +117,7 @@ class LambdaFunctionProperties(NodeProperties):
             kind=ek.USES_KEY,
             description="Lambda function uses KMS key",
         ),
-        *permission_edge_definitions(
-            "lambda:function", LAMBDA_PERMISSION_ACTIONS
-        ),
+        *permission_edge_definitions("lambda:function", LAMBDA_PERMISSION_ACTIONS),
     ],
 )
 class LambdaFunction(BaseAsset):
@@ -234,148 +212,23 @@ class LambdaFunction(BaseAsset):
                 end=EdgePath(value=self.function.kms_key_arn, match_by="id"),
             )
 
-    def _resource_policy_statement_rows(
-        self,
-    ) -> tuple[ResourcePolicyStatementRow, ...]:
-        return tuple(
-            row
-            for row in self._lookup.resource_policy_statements(self.function_arn)
-            if row.policy_eval_type == "resource"
-            and row.resource_type == self.resource_type
-        )
-
-    def _invoke_candidate(
-        self,
-        permission: ProvisionalPermission,
-        statements: tuple[ResourcePolicyStatementRow, ...],
-    ) -> PermissionEdgeCandidate | None:
-        decision = evaluate_resource_policy_statements(
-            self._lookup,
-            statements,
-            PermissionRequest(
-                principal_arn=permission.principal_arn,
-                principal_account_id=permission.principal_account_id,
-                action=LAMBDA_INVOKE_PERMISSION_ACTION,
-                resource_arn=self.function_arn,
-                resource_account_id=self.account_id,
-            ),
-            require_allow=permission.principal_account_id != self.account_id,
-        )
-        if not decision.allowed:
-            return None
-        return PermissionEdgeCandidate(
-            principal_arn=permission.principal_arn,
-            resource_arn=self.function_arn,
-            resource_type=self.resource_type,
-            kind=ek.CAN_INVOKE_LAMBDA_FUNCTION,
-            conditions=merge_condition_evidence(
-                permission.conditions,
-                decision.conditions,
-            ),
-        )
-
-    @property
-    def _management_permission_edges(self) -> Iterator[Edge]:
-        for permission in self._lookup.permissions_for_resource(
-            self.function_arn
-        ):
-            if permission.action not in LAMBDA_MANAGEMENT_PERMISSION_ACTIONS:
-                continue
-            candidate = primitive_edge_candidate(permission)
-            if candidate is not None:
-                yield permission_edge(candidate)
-
-    @property
-    def _identity_invoke_permission_edges(self) -> Iterator[Edge]:
-        permissions = tuple(
-            permission
-            for permission in self._lookup.permissions_for_resource(
-                self.function_arn
-            )
-            if permission.action == LAMBDA_INVOKE_PERMISSION_ACTION
-        )
-        if not permissions:
-            return
-
-        statements = self._resource_policy_statement_rows()
-        for permission in permissions:
-            candidate = self._invoke_candidate(permission, statements)
-            if candidate is not None:
-                yield permission_edge(candidate)
-
-    @property
-    def _direct_invoke_permission_edges(self) -> Iterator[Edge]:
-        statements = self._resource_policy_statement_rows()
-        identity_principals = {
-            permission.principal_arn
-            for permission in self._lookup.permissions_for_resource(
-                self.function_arn
-            )
-            if permission.action == LAMBDA_INVOKE_PERMISSION_ACTION
-        }
-        for principal_arn in exact_resource_policy_principals(
-            statements,
-            LAMBDA_INVOKE_PERMISSION_ACTION,
+    def _permission_candidates(self) -> Iterator[PermissionEdgeCandidate]:
+        permissions = LambdaPermissions(
             self.function_arn,
-        ):
-            if principal_arn in identity_principals:
-                continue
-            principal_values = self._lookup.principal_condition_values(
-                principal_arn
-            )
-            principal_account_id = principal_values[0] if principal_values else None
-            if (
-                principal_account_id is None
-                or principal_account_id != self.account_id
-            ):
-                continue
+            self.account_id,
+            self.resource_type,
+            self._lookup,
+        )
+        yield from permissions.permission_candidates
 
-            request = PermissionRequest(
-                principal_arn=principal_arn,
-                principal_account_id=principal_account_id,
-                action=LAMBDA_INVOKE_PERMISSION_ACTION,
-                resource_arn=self.function_arn,
-                resource_account_id=self.account_id,
-            )
-            policy_decision = evaluate_resource_policy_statements(
-                self._lookup,
-                statements,
-                request,
-                require_allow=True,
-            )
-            if not policy_decision.allowed:
-                continue
-            boundary_mode = (
-                BoundaryMode.REQUIRE_ALLOW
-                if ":role/" in principal_arn
-                else BoundaryMode.DENY_ONLY
-            )
-            constraint_decision = evaluate_direct_grant_constraints(
-                self._lookup,
-                request,
-                boundary_mode,
-            )
-            if not constraint_decision.allowed:
-                continue
-
-            yield permission_edge(
-                PermissionEdgeCandidate(
-                    principal_arn=principal_arn,
-                    resource_arn=self.function_arn,
-                    resource_type=self.resource_type,
-                    kind=ek.CAN_INVOKE_LAMBDA_FUNCTION,
-                    conditions=merge_condition_evidence(
-                        policy_decision.conditions,
-                        constraint_decision.conditions,
-                    ),
-                )
-            )
+    @property
+    def _permission_edges(self) -> Iterator[Edge]:
+        for candidate in finalize_permission_candidates(self._permission_candidates()):
+            yield permission_edge(candidate)
 
     @property
     def edges(self) -> Iterator[Edge]:
         yield from self._containment_edges
         yield from self._runs_as_edges
-        yield from self._kms_edges
-        yield from self._management_permission_edges
-        yield from self._identity_invoke_permission_edges
-        yield from self._direct_invoke_permission_edges
+        # yield from self._kms_edges
+        yield from self._permission_edges
