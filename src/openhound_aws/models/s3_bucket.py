@@ -21,19 +21,13 @@ from openhound_aws.main import app
 from openhound_aws.models._s3_permissions import (
     S3_BUCKET_PERMISSION_ACTIONS,
     S3AuthorizationContext,
-    S3PermissionTarget,
-    s3_direct_policy_candidates,
-    s3_identity_permission_candidates,
+    S3Permissions,
     s3_independent_source_candidate,
-    s3_policy_is_public,
-    s3_policy_statement_rows,
-    s3_wildcard_policy_candidates,
 )
 from openhound_aws.models.iam import ResourcePolicy
 from openhound_aws.permissions import (
     BoundaryMode,
     PermissionEdgeCandidate,
-    ResourcePolicyStatementRow,
     finalize_permission_candidates,
     permission_edge,
     permission_edge_definitions,
@@ -107,9 +101,7 @@ class BucketTags(BaseModel):
             kind=ek.CONTAINS,
             description="AWS account contains S3 bucket",
         ),
-        *permission_edge_definitions(
-            "s3:bucket", S3_BUCKET_PERMISSION_ACTIONS
-        ),
+        *permission_edge_definitions("s3:bucket", S3_BUCKET_PERMISSION_ACTIONS),
     ],
 )
 class S3Bucket(BaseAsset):
@@ -136,25 +128,6 @@ class S3Bucket(BaseAsset):
             return None
 
         return [f"{tag.key}={tag.value}" for tag in self.tags]
-
-    def _permission_target(self, action: str) -> S3PermissionTarget | None:
-        if action not in S3_BUCKET_PERMISSION_ACTIONS:
-            return None
-        return S3PermissionTarget(
-            action=action,
-            evaluation_arn=(
-                f"{self.arn}/*" if action == "s3:PutObject" else self.arn
-            ),
-            edge_arn=self.arn,
-            account_id=self.account_id,
-            resource_type=self.resource_type,
-        )
-
-    def _permission_targets(self) -> Iterator[S3PermissionTarget]:
-        for action in sorted(S3_BUCKET_PERMISSION_ACTIONS):
-            target = self._permission_target(action)
-            if target is not None:
-                yield target
 
     def _acl_actions(self, context: S3AuthorizationContext) -> frozenset[str]:
         if (
@@ -183,24 +156,23 @@ class S3Bucket(BaseAsset):
 
     def _acl_permission_candidates(
         self,
-        statements: tuple[ResourcePolicyStatementRow, ...],
-        context: S3AuthorizationContext,
-        policy_is_public: bool,
+        permissions: S3Permissions,
     ) -> Iterator[PermissionEdgeCandidate]:
+        context = permissions.auth_context
         for action in sorted(self._acl_actions(context)):
-            target = self._permission_target(action)
+            target = permissions.target(action)
             if target is None:
                 continue
             for principal_arn, principal_account_id, _ in self._lookup.iam_principals():
                 if (
                     principal_account_id != self.account_id
                     and context.restrict_public_buckets
-                    and policy_is_public
+                    and permissions.is_public
                 ):
                     continue
                 candidate = s3_independent_source_candidate(
                     self._lookup,
-                    statements,
+                    permissions.statements,
                     target,
                     principal_arn,
                     principal_account_id,
@@ -211,40 +183,14 @@ class S3Bucket(BaseAsset):
                     yield candidate
 
     def _permission_candidates(self) -> Iterator[PermissionEdgeCandidate]:
-        statements = s3_policy_statement_rows(self._lookup, self.arn)
-        context = S3AuthorizationContext.from_bucket(
-            self._lookup,
+        permissions = S3Permissions(
             self.arn,
             self.account_id,
+            self.resource_type,
+            self._lookup,
         )
-        policy_is_public = s3_policy_is_public(statements)
-        for source_candidates in (
-            s3_identity_permission_candidates(
-                self._lookup,
-                statements,
-                self._lookup.permissions_for_resource(self.arn),
-                self._permission_target,
-                restrict_cross_account=(
-                    context.restrict_public_buckets and policy_is_public
-                ),
-            ),
-            s3_direct_policy_candidates(
-                self._lookup,
-                statements,
-                self._permission_targets(),
-            ),
-            s3_wildcard_policy_candidates(
-                self._lookup,
-                statements,
-                self._permission_targets(),
-            ),
-            self._acl_permission_candidates(
-                statements,
-                context,
-                policy_is_public,
-            ),
-        ):
-            yield from source_candidates
+        yield from permissions.permission_candidates
+        yield from self._acl_permission_candidates(permissions)
 
     @property
     def as_node(self) -> AWSNode:
@@ -281,9 +227,7 @@ class S3Bucket(BaseAsset):
 
     @property
     def _permission_edges(self) -> Iterator[Edge]:
-        for candidate in finalize_permission_candidates(
-            self._permission_candidates()
-        ):
+        for candidate in finalize_permission_candidates(self._permission_candidates()):
             yield permission_edge(candidate)
 
     @property
