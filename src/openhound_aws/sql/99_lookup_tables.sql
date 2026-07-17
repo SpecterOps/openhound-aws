@@ -1,3 +1,97 @@
+SET VARIABLE s3_bucket_input_query = (
+    SELECT CASE
+        WHEN EXISTS (
+            SELECT 1
+            FROM information_schema.tables
+            WHERE table_schema = '__SCHEMA__'
+              AND table_name = 's3_buckets'
+        ) THEN 'SELECT * FROM __SCHEMA__.s3_buckets'
+        ELSE 'SELECT NULL::VARCHAR AS arn, NULL::VARCHAR AS account_id WHERE FALSE'
+    END
+);
+
+SET VARIABLE s3_account_public_access_block_input_query = (
+    SELECT CASE
+        WHEN EXISTS (
+            SELECT 1
+            FROM information_schema.tables
+            WHERE table_schema = '__SCHEMA__'
+              AND table_name = 's3_account_public_access_blocks'
+        ) THEN 'SELECT * FROM __SCHEMA__.s3_account_public_access_blocks'
+        ELSE 'SELECT NULL::VARCHAR AS account_id WHERE FALSE'
+    END
+);
+
+CREATE
+OR REPLACE TABLE __SCHEMA__.s3_bucket_authorization_context AS
+WITH account_block_rows AS (
+    SELECT
+        json_extract_string(to_json(blocks), '$.account_id') AS account_id,
+        coalesce(try_cast(json_extract_string(
+            to_json(blocks),
+            '$.public_access_block_configuration.BlockPublicAcls'
+        ) AS BOOLEAN), FALSE) AS block_public_acls,
+        coalesce(try_cast(json_extract_string(
+            to_json(blocks),
+            '$.public_access_block_configuration.IgnorePublicAcls'
+        ) AS BOOLEAN), FALSE) AS ignore_public_acls,
+        coalesce(try_cast(json_extract_string(
+            to_json(blocks),
+            '$.public_access_block_configuration.BlockPublicPolicy'
+        ) AS BOOLEAN), FALSE) AS block_public_policy,
+        coalesce(try_cast(json_extract_string(
+            to_json(blocks),
+            '$.public_access_block_configuration.RestrictPublicBuckets'
+        ) AS BOOLEAN), FALSE) AS restrict_public_buckets
+    FROM query(
+        getvariable('s3_account_public_access_block_input_query')
+    ) blocks
+), account_settings AS (
+    SELECT
+        account_id,
+        bool_or(block_public_acls) AS block_public_acls,
+        bool_or(ignore_public_acls) AS ignore_public_acls,
+        bool_or(block_public_policy) AS block_public_policy,
+        bool_or(restrict_public_buckets) AS restrict_public_buckets
+    FROM account_block_rows
+    GROUP BY account_id
+)
+SELECT
+    json_extract_string(to_json(buckets), '$.arn') AS bucket_arn,
+    json_extract_string(to_json(buckets), '$.account_id') AS account_id,
+    json_extract_string(
+        to_json(buckets),
+        '$.ownership_controls.Rules[0].ObjectOwnership'
+    ) AS object_ownership,
+    coalesce(try_cast(json_extract_string(
+        to_json(buckets),
+        '$.public_access_block_configuration.BlockPublicAcls'
+    ) AS BOOLEAN), FALSE)
+        OR coalesce(accounts.block_public_acls, FALSE) AS block_public_acls,
+    coalesce(try_cast(json_extract_string(
+        to_json(buckets),
+        '$.public_access_block_configuration.IgnorePublicAcls'
+    ) AS BOOLEAN), FALSE)
+        OR coalesce(accounts.ignore_public_acls, FALSE) AS ignore_public_acls,
+    coalesce(try_cast(json_extract_string(
+        to_json(buckets),
+        '$.public_access_block_configuration.BlockPublicPolicy'
+    ) AS BOOLEAN), FALSE)
+        OR coalesce(accounts.block_public_policy, FALSE) AS block_public_policy,
+    coalesce(try_cast(json_extract_string(
+        to_json(buckets),
+        '$.public_access_block_configuration.RestrictPublicBuckets'
+    ) AS BOOLEAN), FALSE)
+        OR coalesce(accounts.restrict_public_buckets, FALSE)
+            AS restrict_public_buckets
+FROM query(getvariable('s3_bucket_input_query')) buckets
+LEFT JOIN account_settings accounts
+  ON accounts.account_id = json_extract_string(
+      to_json(buckets),
+      '$.account_id'
+  )
+ORDER BY bucket_arn;
+
 CREATE
 OR REPLACE TABLE __SCHEMA__.instance_profile_roles AS
 SELECT DISTINCT roles.account_id,
@@ -189,3 +283,13 @@ LEFT JOIN condition_metadata metadata
     ON metadata.principal_arn = permissions.principal_arn
    AND metadata.action = permissions.action
    AND metadata.resource_arn = permissions.resource_arn;
+
+-- Principal-owned composite evaluators use only this fixed action subset.
+-- Clustering by principal keeps conversion lookups sequential without an ART index.
+CREATE
+OR REPLACE TABLE __SCHEMA__.principal_evaluation_permissions AS
+SELECT permissions.*
+FROM __SCHEMA__.principal_permission_edges permissions
+SEMI JOIN __SCHEMA__.principal_evaluation_actions actions
+  ON actions.action = permissions.action
+ORDER BY permissions.principal_arn;
