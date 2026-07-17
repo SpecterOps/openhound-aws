@@ -242,7 +242,7 @@ def saml_providers(account: Account, auth: AWSAuth):
     iam = ctx.session.client("iam", endpoint_url=ctx.endpoint_url)
     providers = iam.list_saml_providers().get("SAMLProviderList", [])
 
-    @dlt.defer
+    @app.defer
     def _get_provider_details(provider_content: dict):
         detail = iam.get_saml_provider(SAMLProviderArn=provider_content["Arn"])
         return {
@@ -273,7 +273,7 @@ def oidc_providers(account: Account, auth: AWSAuth):
         "OpenIDConnectProviderList", []
     )
 
-    @dlt.defer
+    @app.defer
     def _get_provider_details(provider_content: dict):
         detail = iam.get_open_id_connect_provider(
             OpenIDConnectProviderArn=provider_content["Arn"]

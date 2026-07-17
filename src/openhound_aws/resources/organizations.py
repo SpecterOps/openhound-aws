@@ -88,7 +88,7 @@ def _organization_policies(ctx: SourceContext, policy_type: str):
         "organizations", endpoint_url=ctx.endpoint_url
     )
 
-    @dlt.defer
+    @app.defer
     def _hydrate_policy(policy: dict):
         policy_id = policy["Id"]
         policy = {**policy, "AccountId": ctx.account_id}

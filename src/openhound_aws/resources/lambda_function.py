@@ -42,7 +42,7 @@ def lambda_functions(region: AWSRegion, auth: AWSAuth):
         except ClientError:
             return {}
 
-    @dlt.defer
+    @app.defer
     def _get_details(function: dict):
         function_arn = function["FunctionArn"]
         return {

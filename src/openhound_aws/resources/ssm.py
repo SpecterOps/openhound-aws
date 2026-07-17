@@ -32,7 +32,7 @@ def ssm_parameters(region: AWSRegion, auth: AWSAuth):
         except ClientError:
             return []
 
-    @dlt.defer
+    @app.defer
     def _get_details(parameter: dict):
         parameter_name = parameter["Parameter"]["Name"]
         return {**parameter, "Tags": _get_tags(parameter_name)}

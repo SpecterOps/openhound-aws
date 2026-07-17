@@ -58,7 +58,7 @@ def s3_buckets(account: Account, auth: AWSAuth):
                 return []
             raise
 
-    @dlt.defer
+    @app.defer
     def _get_details(target_bucket: dict, bucket_client):
         bucket_name = target_bucket["Bucket"]["Name"]
         return {
