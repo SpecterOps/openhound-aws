@@ -19,17 +19,17 @@ from openhound_aws.graph import (
 from openhound_aws.kinds import edges as ek
 from openhound_aws.kinds import nodes as nk
 from openhound_aws.main import app
+from openhound_aws.permissions.candidates import finalize_permission_candidates
 from openhound_aws.permissions.ec2_permissions import (
     EC2_INSTANCE_PERMISSION_ACTIONS,
     SSM_MANAGED_INSTANCE_ACTIONS,
     EC2InstancePermissions,
 )
-from openhound_aws.permissions import (
-    PermissionEdgeCandidate,
-    finalize_permission_candidates,
+from openhound_aws.permissions.edges import (
     permission_edge,
     permission_edge_definitions,
 )
+from openhound_aws.permissions.types import PermissionEdgeCandidate
 
 
 class EC2InstanceTags(BaseModel):

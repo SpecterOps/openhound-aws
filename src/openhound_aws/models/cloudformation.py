@@ -22,13 +22,13 @@ from openhound_aws.permissions.cloudformation_permissions import (
     CLOUDFORMATION_STACK_PERMISSION_ACTIONS,
     CloudFormationStackPermissions,
 )
-from openhound_aws.permissions import (
-    PermissionEdgeCandidate,
-    finalize_permission_candidates,
-    identity_only_edge_candidates,
+from openhound_aws.permissions.base import Permissions
+from openhound_aws.permissions.candidates import finalize_permission_candidates
+from openhound_aws.permissions.edges import (
     permission_edge,
     permission_edge_definitions,
 )
+from openhound_aws.permissions.types import PermissionEdgeCandidate
 
 CLOUDFORMATION_STACK_SET_PERMISSION_ACTIONS = frozenset(
     {"cloudformation:UpdateStackSet"}
@@ -284,8 +284,8 @@ class CloudFormationStackSet(BaseAsset):
 
     @property
     def _permission_edges(self) -> Iterator[Edge]:
-        for candidate in identity_only_edge_candidates(
-            self._lookup.permissions_for_resource(self.arn),
+        permissions = Permissions(self.arn, self._lookup)
+        for candidate in permissions.identity_only_candidates(
             CLOUDFORMATION_STACK_SET_PERMISSION_ACTIONS,
         ):
             yield permission_edge(candidate)

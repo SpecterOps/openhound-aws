@@ -17,10 +17,10 @@ from openhound_aws.graph import (
 from openhound_aws.kinds import edges as ek
 from openhound_aws.kinds import nodes as nk
 from openhound_aws.main import app
-from openhound_aws.permissions import (
+from openhound_aws.permissions.base import AccountPermissions
+from openhound_aws.permissions.edges import (
     permission_edge,
     permission_edge_definitions,
-    primitive_edge_candidate,
 )
 
 ACCOUNT_PERMISSION_ACTIONS = frozenset(
@@ -93,9 +93,9 @@ class Account(BaseAsset):
 
     @property
     def as_node(self) -> AWSNode:
-        org_id, org_path, management_account_id = self._lookup.account_organization(
-            self.account_id
-        )
+        # org_id, org_path, management_account_id = self._lookup.account_organization(
+        #     self.account_id
+        # )
         properties = AccountProperties(
             name=self.account_id,
             displayname=self.account_id,
@@ -103,9 +103,9 @@ class Account(BaseAsset):
             region="global",
             arn=account_arn(self.account_id),
             environmentid=account_node_id(self.account_id),
-            org_id=org_id,
-            org_path=org_path,
-            management_account_id=management_account_id,
+            # org_id=org_id,
+            # org_path=org_path,
+            # management_account_id=management_account_id,
         )
         return AWSNode(kinds=[nk.ACCOUNT], properties=properties)
 
@@ -118,22 +118,20 @@ class Account(BaseAsset):
             yield Edge(
                 kind=ek.HAS_EXTERNAL_ROLE_TRUST,
                 start=start,
-                end=EdgePath(
-                    value=account_node_id(trusted_account_id), match_by="id"
-                ),
+                end=EdgePath(value=account_node_id(trusted_account_id), match_by="id"),
             )
 
     @property
     def _permission_edges(self) -> Iterator[Edge]:
-        for permission in self._lookup.permissions_for_account(self.account_id):
-            if (
-                permission.action not in ACCOUNT_PERMISSION_ACTIONS
-                or permission.principal_account_id != self.account_id
-            ):
-                continue
-            candidate = primitive_edge_candidate(permission)
-            if candidate is not None:
-                yield permission_edge(candidate)
+        permissions = AccountPermissions(
+            account_arn(self.account_id),
+            self.account_id,
+            self._lookup,
+        )
+        for candidate in permissions.identity_only_candidates(
+            ACCOUNT_PERMISSION_ACTIONS,
+        ):
+            yield permission_edge(candidate)
 
     @property
     def edges(self) -> Iterator[Edge]:

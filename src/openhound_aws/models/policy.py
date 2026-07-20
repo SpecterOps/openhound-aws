@@ -19,8 +19,8 @@ from openhound_aws.kinds import edges as ek
 from openhound_aws.kinds import nodes as nk
 
 from openhound_aws.main import app
-from openhound_aws.permissions import (
-    identity_only_edge_candidates,
+from openhound_aws.permissions.base import Permissions
+from openhound_aws.permissions.edges import (
     permission_edge,
     permission_edge_definitions,
 )
@@ -101,8 +101,8 @@ class Policy(BaseAsset):
 
     @property
     def _permission_edges(self) -> Iterator[Edge]:
-        for candidate in identity_only_edge_candidates(
-            self._lookup.permissions_for_resource(self.arn),
+        permissions = Permissions(self.arn, self._lookup)
+        for candidate in permissions.identity_only_candidates(
             POLICY_PERMISSION_ACTIONS,
         ):
             yield permission_edge(candidate)

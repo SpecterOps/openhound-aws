@@ -18,20 +18,20 @@ from openhound_aws.graph import (
 from openhound_aws.kinds import edges as ek
 from openhound_aws.kinds import nodes as nk
 from openhound_aws.main import app
-from openhound_aws.permissions.role_permissions import (
-    ROLE_PERMISSION_ACTIONS,
-    RolePermissions,
-)
 from openhound_aws.models.iam import (
     AssumeRolePolicyDocument,
     InstanceProfileReference,
     RoleLastUsed,
 )
-from openhound_aws.permissions import (
-    finalize_permission_candidates,
-    identity_only_edge_candidates,
+from openhound_aws.permissions.base import PrincipalPermissions
+from openhound_aws.permissions.candidates import finalize_permission_candidates
+from openhound_aws.permissions.edges import (
     permission_edge,
     permission_edge_definitions,
+)
+from openhound_aws.permissions.role_permissions import (
+    ROLE_PERMISSION_ACTIONS,
+    RolePermissions,
 )
 from openhound_aws.principal_permissions import (
     principal_composite_edge_definitions,
@@ -337,10 +337,8 @@ class Role(BaseAsset):
 
     @property
     def _sts_self_permission_edges(self) -> Iterator[Edge]:
-        for candidate in identity_only_edge_candidates(
-            self._lookup.principal_evaluation_permissions(
-                self.arn,
-            ),
+        permissions = PrincipalPermissions(self.arn, self._lookup)
+        for candidate in permissions.identity_only_candidates(
             ROLE_SELF_PERMISSION_ACTIONS,
         ):
             yield permission_edge(
@@ -353,12 +351,11 @@ class Role(BaseAsset):
 
     @property
     def _principal_composite_edges(self) -> Iterator[Edge]:
+        permissions = PrincipalPermissions(self.arn, self._lookup)
         yield from principal_composite_edges(
             self._lookup,
             self.arn,
-            self._lookup.principal_evaluation_permissions(
-                self.arn,
-            ),
+            permissions.permissions,
         )
 
     @property
@@ -367,5 +364,5 @@ class Role(BaseAsset):
         yield from self._aws_principal_trust_edges
         yield from self._federated_provider_edges
         yield from self._permission_edges
-        yield from self._sts_self_permission_edges
-        yield from self._principal_composite_edges
+        # yield from self._sts_self_permission_edges
+        # yield from self._principal_composite_edges

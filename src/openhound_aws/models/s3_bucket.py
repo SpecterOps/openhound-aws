@@ -18,19 +18,20 @@ from openhound_aws.graph import (
 from openhound_aws.kinds import edges as ek
 from openhound_aws.kinds import nodes as nk
 from openhound_aws.main import app
+from openhound_aws.models.iam import ResourcePolicy
+from openhound_aws.permissions.candidates import finalize_permission_candidates
+from openhound_aws.permissions.edges import (
+    permission_edge,
+    permission_edge_definitions,
+)
 from openhound_aws.permissions.s3_permissions import (
     S3_BUCKET_PERMISSION_ACTIONS,
     S3AuthorizationContext,
     S3Permissions,
-    s3_independent_source_candidate,
 )
-from openhound_aws.models.iam import ResourcePolicy
-from openhound_aws.permissions import (
+from openhound_aws.permissions.types import (
     BoundaryMode,
     PermissionEdgeCandidate,
-    finalize_permission_candidates,
-    permission_edge,
-    permission_edge_definitions,
 )
 
 S3_ACL_PERMISSION_ACTIONS = {
@@ -170,9 +171,7 @@ class S3Bucket(BaseAsset):
                     and permissions.is_public
                 ):
                     continue
-                candidate = s3_independent_source_candidate(
-                    self._lookup,
-                    permissions.statements,
+                candidate = permissions.independent_source_candidate(
                     target,
                     principal_arn,
                     principal_account_id,
@@ -189,6 +188,7 @@ class S3Bucket(BaseAsset):
             self.resource_type,
             self._lookup,
         )
+
         yield from permissions.permission_candidates
         yield from self._acl_permission_candidates(permissions)
 

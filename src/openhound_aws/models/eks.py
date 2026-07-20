@@ -20,15 +20,13 @@ from openhound_aws.graph import (
 from openhound_aws.kinds import edges as ek
 from openhound_aws.kinds import nodes as nk
 from openhound_aws.main import app
-from openhound_aws.permissions import (
-    identity_only_edge_candidates,
+from openhound_aws.permissions.base import Permissions
+from openhound_aws.permissions.edges import (
     permission_edge,
     permission_edge_definitions,
 )
 
-EKS_CLUSTER_PERMISSION_ACTIONS = frozenset(
-    {"eks:CreatePodIdentityAssociation"}
-)
+EKS_CLUSTER_PERMISSION_ACTIONS = frozenset({"eks:CreatePodIdentityAssociation"})
 
 AWS_EKS_ACCESS_POLICY_GROUPS = {
     "AmazonEKSClusterAdminPolicy": ["system:masters", "system:authenticated"],
@@ -109,9 +107,7 @@ class EKSClusterProperties(NodeProperties):
             kind=ek.CAN_ASSUME_ROLE_VIA_IRSA,
             description="EKS cluster workloads can assume an IAM role through IRSA",
         ),
-        *permission_edge_definitions(
-            "eks:cluster", EKS_CLUSTER_PERMISSION_ACTIONS
-        ),
+        *permission_edge_definitions("eks:cluster", EKS_CLUSTER_PERMISSION_ACTIONS),
     ],
 )
 class EKSCluster(BaseAsset):
@@ -192,8 +188,8 @@ class EKSCluster(BaseAsset):
 
     @property
     def _permission_edges(self) -> Iterator[Edge]:
-        for candidate in identity_only_edge_candidates(
-            self._lookup.permissions_for_resource(self.arn),
+        permissions = Permissions(self.arn, self._lookup)
+        for candidate in permissions.identity_only_candidates(
             EKS_CLUSTER_PERMISSION_ACTIONS,
         ):
             yield permission_edge(candidate)

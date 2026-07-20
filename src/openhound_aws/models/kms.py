@@ -23,12 +23,12 @@ from openhound_aws.permissions.kms_permissions import (
     KMSPermissions,
 )
 from openhound_aws.models.iam import ResourcePolicy
-from openhound_aws.permissions import (
-    PermissionEdgeCandidate,
-    finalize_permission_candidates,
+from openhound_aws.permissions.candidates import finalize_permission_candidates
+from openhound_aws.permissions.edges import (
     permission_edge,
     permission_edge_definitions,
 )
+from openhound_aws.permissions.types import PermissionEdgeCandidate
 
 
 class KMSKeyMetadata(BaseModel):
