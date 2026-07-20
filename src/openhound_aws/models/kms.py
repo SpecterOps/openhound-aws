@@ -23,12 +23,10 @@ from openhound_aws.permissions.kms_permissions import (
     KMSPermissions,
 )
 from openhound_aws.models.iam import ResourcePolicy
-from openhound_aws.permissions.candidates import finalize_permission_candidates
 from openhound_aws.permissions.edges import (
     permission_edge,
     permission_edge_definitions,
 )
-from openhound_aws.permissions.types import PermissionEdgeCandidate
 
 
 class KMSKeyMetadata(BaseModel):
@@ -146,17 +144,6 @@ class KMSKey(BaseAsset):
 
         return [f"{tag.tag_key}={tag.tag_value}" for tag in self.tags]
 
-    def _permission_candidates(self) -> Iterator[PermissionEdgeCandidate]:
-        permissions = KMSPermissions(
-            self.arn,
-            self.account_id,
-            self.resource_type,
-            self.key_metadata.key_manager,
-            self.grants,
-            self._lookup,
-        )
-        yield from permissions.permission_candidates
-
     @property
     def as_node(self) -> AWSNode:
         properties = KMSKeyProperties(
@@ -196,7 +183,15 @@ class KMSKey(BaseAsset):
 
     @property
     def _permission_edges(self) -> Iterator[Edge]:
-        for candidate in finalize_permission_candidates(self._permission_candidates()):
+        permissions = KMSPermissions(
+            self.arn,
+            self.account_id,
+            self.resource_type,
+            self.key_metadata.key_manager,
+            self.grants,
+            self._lookup,
+        )
+        for candidate in permissions.permission_candidates:
             yield permission_edge(candidate)
 
     @property

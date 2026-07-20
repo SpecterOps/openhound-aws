@@ -24,7 +24,6 @@ from openhound_aws.models.iam import (
     RoleLastUsed,
 )
 from openhound_aws.permissions.base import PrincipalPermissions
-from openhound_aws.permissions.candidates import finalize_permission_candidates
 from openhound_aws.permissions.edges import (
     permission_edge,
     permission_edge_definitions,
@@ -321,26 +320,25 @@ class Role(BaseAsset):
                         end=role_path,
                     )
 
-    def _permission_candidates(self):
+    @property
+    def _permission_edges(self) -> Iterator[Edge]:
         permissions = RolePermissions(
             self.arn,
             self.account_id,
             self.resource_type,
             self._lookup,
         )
-        yield from permissions.permission_candidates
-
-    @property
-    def _permission_edges(self) -> Iterator[Edge]:
-        for candidate in finalize_permission_candidates(self._permission_candidates()):
+        for candidate in permissions.permission_candidates:
             yield permission_edge(candidate)
 
     @property
     def _sts_self_permission_edges(self) -> Iterator[Edge]:
-        permissions = PrincipalPermissions(self.arn, self._lookup)
-        for candidate in permissions.identity_only_candidates(
+        permissions = PrincipalPermissions(
+            self.arn,
+            self._lookup,
             ROLE_SELF_PERMISSION_ACTIONS,
-        ):
+        )
+        for candidate in permissions.permission_candidates:
             yield permission_edge(
                 replace(
                     candidate,

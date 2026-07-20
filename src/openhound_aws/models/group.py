@@ -108,10 +108,8 @@ class Group(BaseAsset):
 
     @property
     def _permission_edges(self) -> Iterator[Edge]:
-        permissions = Permissions(self.arn, self._lookup)
-        for candidate in permissions.identity_only_candidates(
-            GROUP_PERMISSION_ACTIONS,
-        ):
+        permissions = Permissions(self.arn, self._lookup, GROUP_PERMISSION_ACTIONS)
+        for candidate in permissions.permission_candidates:
             yield permission_edge(candidate)
 
     @property

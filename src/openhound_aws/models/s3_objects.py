@@ -15,12 +15,10 @@ from openhound_aws.permissions.s3_permissions import (
     S3_OBJECT_PERMISSION_ACTIONS,
     S3Permissions,
 )
-from openhound_aws.permissions.candidates import finalize_permission_candidates
 from openhound_aws.permissions.edges import (
     permission_edge,
     permission_edge_definitions,
 )
-from openhound_aws.permissions.types import PermissionEdgeCandidate
 
 
 class S3ObjectData(BaseModel):
@@ -91,15 +89,6 @@ class S3Object(BaseAsset):
     def arn(self) -> str:
         return f"{self.bucket_arn}/{self.object.key}"
 
-    def _permission_candidates(self) -> Iterator[PermissionEdgeCandidate]:
-        permissions = S3Permissions(
-            self.arn,
-            self.account_id,
-            self.resource_type,
-            self._lookup,
-        )
-        yield from permissions.permission_candidates
-
     @property
     def as_node(self) -> AWSNode:
         properties = S3ObjectProperties(
@@ -133,7 +122,13 @@ class S3Object(BaseAsset):
 
     @property
     def _permission_edges(self) -> Iterator[Edge]:
-        for candidate in finalize_permission_candidates(self._permission_candidates()):
+        permissions = S3Permissions(
+            self.arn,
+            self.account_id,
+            self.resource_type,
+            self._lookup,
+        )
+        for candidate in permissions.permission_candidates:
             yield permission_edge(candidate)
 
     @property

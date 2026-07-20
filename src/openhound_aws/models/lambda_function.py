@@ -23,12 +23,10 @@ from openhound_aws.permissions.lambda_permissions import (
     LambdaPermissions,
 )
 from openhound_aws.models.iam import ResourcePolicy
-from openhound_aws.permissions.candidates import finalize_permission_candidates
 from openhound_aws.permissions.edges import (
     permission_edge,
     permission_edge_definitions,
 )
-from openhound_aws.permissions.types import PermissionEdgeCandidate
 
 
 class LambdaFunctionConfiguration(BaseModel):
@@ -212,18 +210,15 @@ class LambdaFunction(BaseAsset):
                 end=EdgePath(value=self.function.kms_key_arn, match_by="id"),
             )
 
-    def _permission_candidates(self) -> Iterator[PermissionEdgeCandidate]:
+    @property
+    def _permission_edges(self) -> Iterator[Edge]:
         permissions = LambdaPermissions(
             self.function_arn,
             self.account_id,
             self.resource_type,
             self._lookup,
         )
-        yield from permissions.permission_candidates
-
-    @property
-    def _permission_edges(self) -> Iterator[Edge]:
-        for candidate in finalize_permission_candidates(self._permission_candidates()):
+        for candidate in permissions.permission_candidates:
             yield permission_edge(candidate)
 
     @property

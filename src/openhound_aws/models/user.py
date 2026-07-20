@@ -18,14 +18,14 @@ from openhound_aws.graph import (
 from openhound_aws.kinds import edges as ek
 from openhound_aws.kinds import nodes as nk
 from openhound_aws.main import app
+from openhound_aws.permissions.base import Permissions, PrincipalPermissions
+from openhound_aws.permissions.edges import (
+    permission_edge,
+    permission_edge_definitions,
+)
 from openhound_aws.principal_permissions import (
     principal_composite_edge_definitions,
     principal_composite_edges,
-)
-from openhound_aws.permissions import (
-    identity_only_edge_candidates,
-    permission_edge,
-    permission_edge_definitions,
 )
 
 USER_PERMISSION_ACTIONS = frozenset(
@@ -183,6 +183,7 @@ class User(BaseAsset):
 
     @property
     def _group_membership_edges(self) -> Iterator[Edge]:
+
         user_path = EdgePath(value=self.as_node.id, match_by="id")
         for group_name in self.group_list:
             group_arn = self._lookup.group(self.account_id, group_name)
@@ -193,18 +194,18 @@ class User(BaseAsset):
 
     @property
     def _resource_permission_edges(self) -> Iterator[Edge]:
-        for candidate in identity_only_edge_candidates(
-            self._lookup.permissions_for_resource(self.arn),
-            USER_PERMISSION_ACTIONS,
-        ):
+        permissions = Permissions(self.arn, self._lookup, USER_PERMISSION_ACTIONS)
+        for candidate in permissions.permission_candidates:
             yield permission_edge(candidate)
 
     @property
     def _sts_self_permission_edges(self) -> Iterator[Edge]:
-        for candidate in identity_only_edge_candidates(
-            self._lookup.principal_permissions(self.arn),
+        permissions = PrincipalPermissions(
+            self.arn,
+            self._lookup,
             USER_SELF_PERMISSION_ACTIONS,
-        ):
+        )
+        for candidate in permissions.permission_candidates:
             yield permission_edge(
                 replace(
                     candidate,
@@ -215,10 +216,11 @@ class User(BaseAsset):
 
     @property
     def _principal_composite_edges(self) -> Iterator[Edge]:
+        permissions = PrincipalPermissions(self.arn, self._lookup)
         yield from principal_composite_edges(
             self._lookup,
             self.arn,
-            self._lookup.principal_permissions(self.arn),
+            permissions.permissions,
         )
 
     @property
@@ -226,5 +228,5 @@ class User(BaseAsset):
         yield from self._containment_edges
         yield from self._group_membership_edges
         yield from self._resource_permission_edges
-        yield from self._sts_self_permission_edges
-        yield from self._principal_composite_edges
+        # yield from self._sts_self_permission_edges
+        # yield from self._principal_composite_edges

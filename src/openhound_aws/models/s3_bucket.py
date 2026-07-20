@@ -19,36 +19,14 @@ from openhound_aws.kinds import edges as ek
 from openhound_aws.kinds import nodes as nk
 from openhound_aws.main import app
 from openhound_aws.models.iam import ResourcePolicy
-from openhound_aws.permissions.candidates import finalize_permission_candidates
 from openhound_aws.permissions.edges import (
     permission_edge,
     permission_edge_definitions,
 )
 from openhound_aws.permissions.s3_permissions import (
     S3_BUCKET_PERMISSION_ACTIONS,
-    S3AuthorizationContext,
     S3Permissions,
 )
-from openhound_aws.permissions.types import (
-    BoundaryMode,
-    PermissionEdgeCandidate,
-)
-
-S3_ACL_PERMISSION_ACTIONS = {
-    "READ": frozenset({"s3:ListBucket"}),
-    "WRITE": frozenset({"s3:PutObject"}),
-    "READ_ACP": frozenset({"s3:GetBucketAcl"}),
-    "WRITE_ACP": frozenset({"s3:PutBucketAcl"}),
-    "FULL_CONTROL": frozenset(
-        {
-            "s3:ListBucket",
-            "s3:PutObject",
-            "s3:GetBucketAcl",
-            "s3:PutBucketAcl",
-        }
-    ),
-}
-PUBLIC_ACL_GROUPS = frozenset({"AllUsers", "AuthenticatedUsers"})
 
 
 class S3BucketData(BaseModel):
@@ -130,68 +108,6 @@ class S3Bucket(BaseAsset):
 
         return [f"{tag.key}={tag.value}" for tag in self.tags]
 
-    def _acl_actions(self, context: S3AuthorizationContext) -> frozenset[str]:
-        if (
-            context.object_ownership == "BucketOwnerEnforced"
-            or context.ignore_public_acls
-            or not isinstance(self.acl, dict)
-        ):
-            return frozenset()
-
-        actions: set[str] = set()
-        for grant in self.acl.get("Grants", []):
-            if not isinstance(grant, dict):
-                continue
-            grantee = grant.get("Grantee")
-            if not isinstance(grantee, dict) or grantee.get("Type") != "Group":
-                continue
-            uri = grantee.get("URI")
-            if not isinstance(uri, str):
-                continue
-            if uri.rsplit("/", 1)[-1] not in PUBLIC_ACL_GROUPS:
-                continue
-            permission = grant.get("Permission")
-            if isinstance(permission, str):
-                actions.update(S3_ACL_PERMISSION_ACTIONS.get(permission, ()))
-        return frozenset(actions)
-
-    def _acl_permission_candidates(
-        self,
-        permissions: S3Permissions,
-    ) -> Iterator[PermissionEdgeCandidate]:
-        context = permissions.auth_context
-        for action in sorted(self._acl_actions(context)):
-            target = permissions.target(action)
-            if target is None:
-                continue
-            for principal_arn, principal_account_id, _ in self._lookup.iam_principals():
-                if (
-                    principal_account_id != self.account_id
-                    and context.restrict_public_buckets
-                    and permissions.is_public
-                ):
-                    continue
-                candidate = permissions.independent_source_candidate(
-                    target,
-                    principal_arn,
-                    principal_account_id,
-                    boundary_mode=BoundaryMode.DENY_ONLY,
-                    require_policy_allow=False,
-                )
-                if candidate is not None:
-                    yield candidate
-
-    def _permission_candidates(self) -> Iterator[PermissionEdgeCandidate]:
-        permissions = S3Permissions(
-            self.arn,
-            self.account_id,
-            self.resource_type,
-            self._lookup,
-        )
-
-        yield from permissions.permission_candidates
-        yield from self._acl_permission_candidates(permissions)
-
     @property
     def as_node(self) -> AWSNode:
         properties = S3BucketProperties(
@@ -227,7 +143,14 @@ class S3Bucket(BaseAsset):
 
     @property
     def _permission_edges(self) -> Iterator[Edge]:
-        for candidate in finalize_permission_candidates(self._permission_candidates()):
+        permissions = S3Permissions(
+            self.arn,
+            self.account_id,
+            self.resource_type,
+            self._lookup,
+            acl=self.acl,
+        )
+        for candidate in permissions.permission_candidates:
             yield permission_edge(candidate)
 
     @property

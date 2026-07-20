@@ -188,10 +188,12 @@ class EKSCluster(BaseAsset):
 
     @property
     def _permission_edges(self) -> Iterator[Edge]:
-        permissions = Permissions(self.arn, self._lookup)
-        for candidate in permissions.identity_only_candidates(
+        permissions = Permissions(
+            self.arn,
+            self._lookup,
             EKS_CLUSTER_PERMISSION_ACTIONS,
-        ):
+        )
+        for candidate in permissions.permission_candidates:
             yield permission_edge(candidate)
 
     @property

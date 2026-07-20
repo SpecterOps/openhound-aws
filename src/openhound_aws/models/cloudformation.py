@@ -23,12 +23,10 @@ from openhound_aws.permissions.cloudformation_permissions import (
     CloudFormationStackPermissions,
 )
 from openhound_aws.permissions.base import Permissions
-from openhound_aws.permissions.candidates import finalize_permission_candidates
 from openhound_aws.permissions.edges import (
     permission_edge,
     permission_edge_definitions,
 )
-from openhound_aws.permissions.types import PermissionEdgeCandidate
 
 CLOUDFORMATION_STACK_SET_PERMISSION_ACTIONS = frozenset(
     {"cloudformation:UpdateStackSet"}
@@ -210,13 +208,10 @@ class CloudFormationStack(BaseAsset):
                 end=EdgePath(value=self.stack.role_arn, match_by="id"),
             )
 
-    def _permission_candidates(self) -> Iterator[PermissionEdgeCandidate]:
-        permissions = CloudFormationStackPermissions(self.arn, self._lookup)
-        yield from permissions.permission_candidates
-
     @property
     def _permission_edges(self) -> Iterator[Edge]:
-        for candidate in finalize_permission_candidates(self._permission_candidates()):
+        permissions = CloudFormationStackPermissions(self.arn, self._lookup)
+        for candidate in permissions.permission_candidates:
             yield permission_edge(candidate)
 
     @property
@@ -284,10 +279,12 @@ class CloudFormationStackSet(BaseAsset):
 
     @property
     def _permission_edges(self) -> Iterator[Edge]:
-        permissions = Permissions(self.arn, self._lookup)
-        for candidate in permissions.identity_only_candidates(
+        permissions = Permissions(
+            self.arn,
+            self._lookup,
             CLOUDFORMATION_STACK_SET_PERMISSION_ACTIONS,
-        ):
+        )
+        for candidate in permissions.permission_candidates:
             yield permission_edge(candidate)
 
     @property

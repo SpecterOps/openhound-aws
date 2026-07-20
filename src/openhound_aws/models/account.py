@@ -127,10 +127,9 @@ class Account(BaseAsset):
             account_arn(self.account_id),
             self.account_id,
             self._lookup,
-        )
-        for candidate in permissions.identity_only_candidates(
             ACCOUNT_PERMISSION_ACTIONS,
-        ):
+        )
+        for candidate in permissions.permission_candidates:
             yield permission_edge(candidate)
 
     @property

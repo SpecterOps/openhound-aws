@@ -21,9 +21,7 @@ from openhound_aws.permissions.ssm_permissions import (
     SSM_PARAMETER_PERMISSION_ACTIONS,
     SSMParameterPermissions,
 )
-from openhound_aws.permissions import (
-    PermissionEdgeCandidate,
-    finalize_permission_candidates,
+from openhound_aws.permissions.edges import (
     permission_edge,
     permission_edge_definitions,
 )
@@ -153,7 +151,8 @@ class SSMParameter(BaseAsset):
     def _containment_edges(self) -> Iterator[Edge]:
         yield account_contains(self.as_node)
 
-    def _permission_candidates(self) -> Iterator[PermissionEdgeCandidate]:
+    @property
+    def _permission_edges(self) -> Iterator[Edge]:
         permissions = SSMParameterPermissions(
             self.arn,
             self.account_id,
@@ -163,11 +162,7 @@ class SSMParameter(BaseAsset):
             self.parameter.key_id,
             self._lookup,
         )
-        yield from permissions.permission_candidates
-
-    @property
-    def _permission_edges(self) -> Iterator[Edge]:
-        for candidate in finalize_permission_candidates(self._permission_candidates()):
+        for candidate in permissions.permission_candidates:
             yield permission_edge(candidate)
 
     @property

@@ -19,7 +19,6 @@ from openhound_aws.graph import (
 from openhound_aws.kinds import edges as ek
 from openhound_aws.kinds import nodes as nk
 from openhound_aws.main import app
-from openhound_aws.permissions.candidates import finalize_permission_candidates
 from openhound_aws.permissions.ec2_permissions import (
     EC2_INSTANCE_PERMISSION_ACTIONS,
     SSM_MANAGED_INSTANCE_ACTIONS,
@@ -29,7 +28,6 @@ from openhound_aws.permissions.edges import (
     permission_edge,
     permission_edge_definitions,
 )
-from openhound_aws.permissions.types import PermissionEdgeCandidate
 
 
 class EC2InstanceTags(BaseModel):
@@ -235,7 +233,8 @@ class EC2Instance(BaseAsset):
                     end=EdgePath(value=role_arn, match_by="id"),
                 )
 
-    def _permission_candidates(self) -> Iterator[PermissionEdgeCandidate]:
+    @property
+    def _permission_edges(self) -> Iterator[Edge]:
         permissions = EC2InstancePermissions(
             self.arn,
             self.account_id,
@@ -244,11 +243,7 @@ class EC2Instance(BaseAsset):
             self.has_ebs_root_volume,
             self._lookup,
         )
-        yield from permissions.permission_candidates
-
-    @property
-    def _permission_edges(self) -> Iterator[Edge]:
-        for candidate in finalize_permission_candidates(self._permission_candidates()):
+        for candidate in permissions.permission_candidates:
             yield permission_edge(candidate)
 
     @property
