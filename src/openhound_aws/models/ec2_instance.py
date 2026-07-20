@@ -21,6 +21,7 @@ from openhound_aws.kinds import nodes as nk
 from openhound_aws.main import app
 from openhound_aws.permissions.ec2_permissions import (
     EC2_INSTANCE_PERMISSION_ACTIONS,
+    EC2_VOLUME_SWAP_ACTIONS,
     SSM_MANAGED_INSTANCE_ACTIONS,
     EC2InstancePermissions,
 )
@@ -121,17 +122,6 @@ class EC2InstanceProperties(NodeProperties):
             end=nk.ROLE,
             kind=ek.RUNS_AS,
             description="EC2 instance executes as IAM instance profile role",
-        ),
-        *permission_edge_definitions("ec2:instance", EC2_INSTANCE_PERMISSION_ACTIONS),
-        *permission_edge_definitions("ec2:instance", SSM_MANAGED_INSTANCE_ACTIONS),
-        *(
-            EdgeDef(
-                start=principal_kind,
-                end=nk.EC2_INSTANCE,
-                kind=ek.EC2_CAN_VOLUME_SWAP,
-                description="AWS principal can replace the EC2 root volume",
-            )
-            for principal_kind in (nk.USER, nk.ROLE)
         ),
     ],
 )
