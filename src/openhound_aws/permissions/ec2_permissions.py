@@ -4,11 +4,7 @@ from typing import TYPE_CHECKING
 
 from openhound_aws.kinds import edges as ek
 from openhound_aws.permissions.base import Permissions
-from openhound_aws.permissions.core import (
-    PermissionEdgeCandidate,
-    identity_only_composite_edge_candidates,
-    identity_only_edge_candidates,
-)
+from openhound_aws.permissions.types import PermissionEdgeCandidate
 
 if TYPE_CHECKING:
     from openhound_aws.lookup import AWSLookup
@@ -54,35 +50,30 @@ class EC2InstancePermissions(Permissions):
         self.has_ebs_root_volume = has_ebs_root_volume
 
     def _identity_candidates(self) -> Iterator[PermissionEdgeCandidate]:
-        yield from identity_only_edge_candidates(
-            self.permissions,
+        yield from self.identity_only_candidates(
             EC2_INSTANCE_PERMISSION_ACTIONS,
         )
 
     def _ssm_candidates(self) -> Iterator[PermissionEdgeCandidate]:
         candidates = tuple(
-            identity_only_edge_candidates(
-                self.permissions,
+            self.identity_only_candidates(
                 SSM_MANAGED_INSTANCE_ACTIONS,
             )
         )
-        if not candidates or not self.lookup.is_ssm_managed_instance(
+        if candidates or self.lookup.is_ssm_managed_instance(
             self.resource_account_id,
             self.region,
             self.instance_id,
         ):
-            return
-        for candidate in candidates:
-            yield replace(candidate, traversable=True)
+            for candidate in candidates:
+                yield replace(candidate, traversable=True)
 
     def _volume_swap_candidates(self) -> Iterator[PermissionEdgeCandidate]:
-        if not self.has_ebs_root_volume:
-            return
-        yield from identity_only_composite_edge_candidates(
-            self.permissions,
-            EC2_VOLUME_SWAP_ACTIONS,
-            ek.EC2_CAN_VOLUME_SWAP,
-        )
+        if self.has_ebs_root_volume:
+            yield from self.identity_only_composite_candidates(
+                EC2_VOLUME_SWAP_ACTIONS,
+                ek.EC2_CAN_VOLUME_SWAP,
+            )
 
     @property
     def permission_candidates(self) -> Iterator[PermissionEdgeCandidate]:
