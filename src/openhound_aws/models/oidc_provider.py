@@ -131,10 +131,12 @@ class OIDCProvider(BaseAsset):
 
     @property
     def _permission_edges(self) -> Iterator[Edge]:
-        permissions = Permissions(self.arn, self._lookup)
-        for candidate in permissions.identity_only_candidates(
+        permissions = Permissions(
+            self.arn,
+            self._lookup,
             OIDC_PROVIDER_PERMISSION_ACTIONS,
-        ):
+        )
+        for candidate in permissions.permission_candidates:
             yield permission_edge(candidate)
 
     @property
