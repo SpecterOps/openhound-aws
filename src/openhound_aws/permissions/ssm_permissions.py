@@ -2,13 +2,12 @@ from collections.abc import Iterator
 from typing import TYPE_CHECKING
 
 from openhound_aws.permissions.base import Permissions
-from openhound_aws.permissions.core import (
+from openhound_aws.permissions.evaluation import merge_condition_evidence
+from openhound_aws.permissions.kms_permissions import KMSPermissions
+from openhound_aws.permissions.types import (
     PermissionEdgeCandidate,
     ProvisionalPermission,
-    identity_only_edge_candidates,
-    merge_condition_evidence,
 )
-from openhound_aws.permissions.kms_permissions import KMSPermissions
 from openhound_aws.statements import EvaluationContext
 
 if TYPE_CHECKING:
@@ -53,14 +52,12 @@ class SSMParameterPermissions(Permissions):
         )
 
     def _delete_candidates(self) -> Iterator[PermissionEdgeCandidate]:
-        yield from identity_only_edge_candidates(
-            self.permissions,
+        yield from self.identity_only_candidates(
             SSM_PARAMETER_DELETE_ACTIONS,
         )
 
     def _plain_data_candidates(self) -> Iterator[PermissionEdgeCandidate]:
-        yield from identity_only_edge_candidates(
-            self.permissions,
+        yield from self.identity_only_candidates(
             SSM_PARAMETER_DATA_ACTIONS,
         )
 
@@ -103,9 +100,9 @@ class SSMParameterPermissions(Permissions):
             if required_kms_action is None:
                 continue
             ssm_candidates = tuple(
-                identity_only_edge_candidates(
-                    (permission,),
+                self.identity_only_candidates(
                     SSM_PARAMETER_DATA_ACTIONS,
+                    permissions=(permission,),
                 )
             )
             if not ssm_candidates:
@@ -113,6 +110,8 @@ class SSMParameterPermissions(Permissions):
             context = EvaluationContext.from_principal(
                 self.lookup,
                 permission.principal_arn,
+            ).with_resource_account(
+                self.lookup,
                 self.resource_account_id,
             ).model_copy(
                 update={

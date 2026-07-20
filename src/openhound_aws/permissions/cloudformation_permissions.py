@@ -3,11 +3,7 @@ from typing import TYPE_CHECKING
 
 from openhound_aws.kinds import edges as ek
 from openhound_aws.permissions.base import Permissions
-from openhound_aws.permissions.core import (
-    PermissionEdgeCandidate,
-    identity_only_composite_edge_candidates,
-    identity_only_edge_candidates,
-)
+from openhound_aws.permissions.types import PermissionEdgeCandidate
 
 if TYPE_CHECKING:
     from openhound_aws.lookup import AWSLookup
@@ -27,14 +23,12 @@ class CloudFormationStackPermissions(Permissions):
         super().__init__(resource_arn, lookup)
 
     def _identity_candidates(self) -> Iterator[PermissionEdgeCandidate]:
-        yield from identity_only_edge_candidates(
-            self.permissions,
+        yield from self.identity_only_candidates(
             CLOUDFORMATION_STACK_PERMISSION_ACTIONS,
         )
 
     def _change_set_candidates(self) -> Iterator[PermissionEdgeCandidate]:
-        yield from identity_only_composite_edge_candidates(
-            self.permissions,
+        yield from self.identity_only_composite_candidates(
             CLOUDFORMATION_CHANGE_SET_ACTIONS,
             ek.CAN_EXECUTE_CLOUD_FORMATION_CHANGE_SET,
         )

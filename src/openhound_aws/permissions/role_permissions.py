@@ -3,17 +3,15 @@ from typing import TYPE_CHECKING
 
 from openhound_aws.kinds import edges as ek
 from openhound_aws.permissions.base import ResourcePolicyPermissions
-from openhound_aws.permissions.core import (
+from openhound_aws.permissions.candidates import primitive_edge_candidate
+from openhound_aws.permissions.evaluation import merge_condition_evidence
+from openhound_aws.permissions.types import (
     BoundaryMode,
     PermissionEdgeCandidate,
     PermissionRequest,
     ProvisionalPermission,
-    evaluate_direct_resource_policy_grant,
-    evaluate_resource_policy_statements,
-    exact_resource_policy_principals,
-    merge_condition_evidence,
-    primitive_edge_candidate,
 )
+from openhound_aws.statements import EvaluationContext
 
 if TYPE_CHECKING:
     from openhound_aws.lookup import AWSLookup
@@ -56,6 +54,19 @@ class RolePermissions(ResourcePolicyPermissions):
         self.resource_account_id = resource_account_id
         self.resource_type = resource_type
 
+    def _evaluation_context(
+        self,
+        request: PermissionRequest,
+    ) -> EvaluationContext:
+        context = super()._evaluation_context(request)
+        resource_values = self.lookup.principal_condition_values(self.resource_arn)
+        resource_tags = (
+            EvaluationContext._parse_tags(resource_values[4])
+            if resource_values and len(resource_values) > 4
+            else None
+        )
+        return context.model_copy(update={"resource_tags": resource_tags})
+
     def request(
         self,
         principal_arn: str,
@@ -73,9 +84,7 @@ class RolePermissions(ResourcePolicyPermissions):
         self,
         permission: ProvisionalPermission,
     ) -> PermissionEdgeCandidate | None:
-        decision = evaluate_resource_policy_statements(
-            self.lookup,
-            self.statements,
+        decision = self.evaluate_resource_policy(
             self.request(
                 permission.principal_arn,
                 permission.principal_account_id,
@@ -124,8 +133,7 @@ class RolePermissions(ResourcePolicyPermissions):
     def _direct_assume_role_candidates(
         self,
     ) -> Iterator[PermissionEdgeCandidate]:
-        for principal_arn in exact_resource_policy_principals(
-            self.statements,
+        for principal_arn in self.exact_principals(
             ROLE_ASSUME_PERMISSION_ACTION,
             self.resource_arn,
         ):
@@ -134,13 +142,13 @@ class RolePermissions(ResourcePolicyPermissions):
                 or _principal_account_id(principal_arn) != self.resource_account_id
             ):
                 continue
-            principal_values = self.lookup.principal_condition_values(principal_arn)
-            principal_account_id = principal_values[0] if principal_values else None
-            if principal_account_id != self.resource_account_id:
+            principal_account_id = self.principal_account_id(principal_arn)
+            if (
+                principal_account_id is None
+                or principal_account_id != self.resource_account_id
+            ):
                 continue
-            decision = evaluate_direct_resource_policy_grant(
-                self.lookup,
-                self.statements,
+            decision = self.evaluate_direct_grant(
                 self.request(principal_arn, principal_account_id),
                 BoundaryMode.REQUIRE_ALLOW,
             )

@@ -1,4 +1,4 @@
-from collections.abc import Iterator
+from collections.abc import Iterable, Iterator
 from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
@@ -6,17 +6,13 @@ from pydantic import ValidationError
 
 from openhound_aws.kinds.mapping import ACTION_TO_EDGE_KIND
 from openhound_aws.permissions.base import ResourcePolicyPermissions
-from openhound_aws.permissions.core import (
+from openhound_aws.permissions.evaluation import merge_condition_evidence
+from openhound_aws.permissions.types import (
     BoundaryMode,
     PermissionEdgeCandidate,
     PermissionRequest,
     ProvisionalPermission,
     ResourcePolicyStatementRow,
-    evaluate_direct_resource_policy_grant,
-    evaluate_resource_policy_statements,
-    exact_resource_policy_principals,
-    merge_condition_evidence,
-    wildcard_resource_policy_statement_rows,
 )
 from openhound_aws.statements import Statement
 
@@ -134,6 +130,7 @@ class S3Permissions(ResourcePolicyPermissions):
 
     @property
     def is_public(self) -> bool:
+        # TODO: Re-evaluate this implementation, if the statement allows "*", this is still not "public public"
         if self._is_public is None:
             self._is_public = False
             for row in self.statements:
@@ -150,18 +147,26 @@ class S3Permissions(ResourcePolicyPermissions):
         self,
         action: str,
     ) -> S3PermissionTarget | None:
+        """Return the target for this permission if the specific action is included in our list of permissions"""
+
+        # If the resource type is a bucket:
         if self.resource_type == "s3:bucket":
             if action not in S3_BUCKET_PERMISSION_ACTIONS:
                 return None
+
+            # The PutObject action applies to a different ARN format, which matches the bucket arn prepended with + "/*"
             evaluation_arn = (
                 f"{self.resource_arn}/*"
                 if action == "s3:PutObject"
                 else self.resource_arn
             )
+
+        # If the resource type is a bucket object
         elif self.resource_type == "s3:object":
             if action not in S3_OBJECT_PERMISSION_ACTIONS:
                 return None
             evaluation_arn = self.resource_arn
+
         else:
             return None
 
@@ -192,15 +197,15 @@ class S3Permissions(ResourcePolicyPermissions):
         restrict_cross_account = (
             self.auth_context.restrict_public_buckets and self.is_public
         )
+
+        # If the bucket restricts cross account access and the source principal is in another account, return None
         if (
             restrict_cross_account
             and permission.principal_account_id != target.account_id
         ):
             return None
 
-        decision = evaluate_resource_policy_statements(
-            self.lookup,
-            self.statements,
+        decision = self.evaluate_resource_policy(
             target.request(
                 permission.principal_arn,
                 permission.principal_account_id,
@@ -209,6 +214,7 @@ class S3Permissions(ResourcePolicyPermissions):
         )
         if not decision.allowed:
             return None
+
         return target.candidate(
             permission.principal_arn,
             merge_condition_evidence(
@@ -217,54 +223,50 @@ class S3Permissions(ResourcePolicyPermissions):
             ),
         )
 
+    def independent_source_candidate(
+        self,
+        target: S3PermissionTarget,
+        principal_arn: str,
+        principal_account_id: str,
+        *,
+        boundary_mode: BoundaryMode,
+        require_policy_allow: bool,
+        statements: Iterable[ResourcePolicyStatementRow] | None = None,
+    ) -> PermissionEdgeCandidate | None:
+        decision = self.evaluate_direct_grant(
+            target.request(principal_arn, principal_account_id),
+            boundary_mode,
+            require_policy_allow=require_policy_allow,
+            statements=statements,
+        )
+        if not decision.allowed:
+            return None
+        return target.candidate(principal_arn, decision.conditions)
+
     def _identity_candidates(self) -> Iterator[PermissionEdgeCandidate]:
-        for (
-            principal_arn,
-            principal_account_id,
-            action,
-            resource_account_id,
-            resource_type,
-            resource_has_policy,
-            resource_has_conditions,
-            conditions,
-        ) in self.lookup.resource_permissions(self.resource_arn):
-            if (
-                resource_account_id != self.resource_account_id
-                or resource_type != self.resource_type
-            ):
-                continue
-            target = self.target(action)
+        """Yields permission "candidates", ie. a principal ith access to the resource before any resource-specific conditions are applied"""
+
+        for permission in self.permissions:
+            # Create a valid target to evaluate against, depends if the source is a
+            # S3 Bucket, or S3 Object, and the action is supported in our edge mapping.
+            target = self.target(permission.action)
             if target is None:
                 continue
-            permission = ProvisionalPermission(
-                principal_arn=principal_arn,
-                principal_account_id=principal_account_id,
-                action=action,
-                resource_arn=self.resource_arn,
-                resource_account_id=resource_account_id,
-                resource_type=resource_type,
-                resource_has_policy=resource_has_policy,
-                resource_has_conditions=resource_has_conditions,
-                conditions=conditions,
-            )
+
             candidate = self.identity_candidate(permission, target)
             if candidate is not None:
                 yield candidate
 
     def _direct_policy_candidates(self) -> Iterator[PermissionEdgeCandidate]:
         for target in self._targets():
-            for principal_arn in exact_resource_policy_principals(
-                self.statements,
+            for principal_arn in self.exact_principals(
                 target.action,
                 target.evaluation_arn,
             ):
-                principal_values = self.lookup.principal_condition_values(principal_arn)
-                principal_account_id = principal_values[0] if principal_values else None
+                principal_account_id = self.principal_account_id(principal_arn)
                 if principal_account_id != target.account_id:
                     continue
-                candidate = s3_independent_source_candidate(
-                    self.lookup,
-                    self.statements,
+                candidate = self.independent_source_candidate(
                     target,
                     principal_arn,
                     principal_account_id,
@@ -280,8 +282,7 @@ class S3Permissions(ResourcePolicyPermissions):
 
     def _wildcard_policy_candidates(self) -> Iterator[PermissionEdgeCandidate]:
         for target in self._targets():
-            wildcard_statements = wildcard_resource_policy_statement_rows(
-                self.statements,
+            wildcard_statements = self.wildcard_statements(
                 target.action,
                 target.evaluation_arn,
             )
@@ -294,14 +295,13 @@ class S3Permissions(ResourcePolicyPermissions):
             ) in self.lookup.iam_principals():
                 if principal_account_id != target.account_id:
                     continue
-                candidate = s3_independent_source_candidate(
-                    self.lookup,
-                    wildcard_statements,
+                candidate = self.independent_source_candidate(
                     target,
                     principal_arn,
                     principal_account_id,
                     boundary_mode=BoundaryMode.DENY_ONLY,
                     require_policy_allow=True,
+                    statements=wildcard_statements,
                 )
                 if candidate is not None:
                     yield candidate
@@ -311,29 +311,3 @@ class S3Permissions(ResourcePolicyPermissions):
         yield from self._identity_candidates()
         yield from self._direct_policy_candidates()
         yield from self._wildcard_policy_candidates()
-
-
-def s3_independent_source_candidate(
-    lookup: "AWSLookup",
-    statements: tuple[ResourcePolicyStatementRow, ...],
-    target: S3PermissionTarget,
-    principal_arn: str,
-    principal_account_id: str,
-    *,
-    boundary_mode: BoundaryMode,
-    require_policy_allow: bool,
-) -> PermissionEdgeCandidate | None:
-    request = target.request(principal_arn, principal_account_id)
-    decision = evaluate_direct_resource_policy_grant(
-        lookup,
-        statements,
-        request,
-        boundary_mode,
-        require_policy_allow=require_policy_allow,
-    )
-    if not decision.allowed:
-        return None
-    return target.candidate(
-        principal_arn,
-        decision.conditions,
-    )

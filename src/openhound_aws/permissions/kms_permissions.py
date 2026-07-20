@@ -4,17 +4,16 @@ from typing import TYPE_CHECKING
 
 from openhound_aws.kinds.mapping import ACTION_TO_EDGE_KIND
 from openhound_aws.permissions.base import ResourcePolicyPermissions
-from openhound_aws.permissions.core import (
+from openhound_aws.permissions.candidates import primitive_edge_candidate
+from openhound_aws.permissions.evaluation import (
+    condition_evidence_allows,
+    merge_condition_evidence,
+)
+from openhound_aws.permissions.types import (
     BoundaryMode,
     PermissionEdgeCandidate,
     PermissionRequest,
     ProvisionalPermission,
-    condition_evidence_allows,
-    evaluate_direct_resource_policy_grant,
-    evaluate_resource_policy_statements,
-    exact_resource_policy_principals,
-    merge_condition_evidence,
-    primitive_edge_candidate,
 )
 from openhound_aws.statements import EvaluationContext
 
@@ -97,9 +96,7 @@ class KMSPermissions(ResourcePolicyPermissions):
             context,
         ):
             return None
-        decision = evaluate_resource_policy_statements(
-            self.lookup,
-            self.statements,
+        decision = self.evaluate_resource_policy(
             self.request(
                 permission.principal_arn,
                 permission.principal_account_id,
@@ -154,9 +151,7 @@ class KMSPermissions(ResourcePolicyPermissions):
         require_key_policy_allow: bool,
         source_conditions: str = "",
     ) -> PermissionEdgeCandidate | None:
-        decision = evaluate_direct_resource_policy_grant(
-            self.lookup,
-            self.statements,
+        decision = self.evaluate_direct_grant(
             request,
             boundary_mode,
             require_policy_allow=require_key_policy_allow,
@@ -175,13 +170,11 @@ class KMSPermissions(ResourcePolicyPermissions):
         for action in sorted(KMS_PERMISSION_ACTIONS):
             if not self.supports_action(action):
                 continue
-            for principal_arn in exact_resource_policy_principals(
-                self.statements,
+            for principal_arn in self.exact_principals(
                 action,
                 self.resource_arn,
             ):
-                principal_values = self.lookup.principal_condition_values(principal_arn)
-                principal_account_id = principal_values[0] if principal_values else None
+                principal_account_id = self.principal_account_id(principal_arn)
                 if principal_account_id != self.resource_account_id:
                     continue
                 candidate = self._direct_source_candidate(
@@ -223,8 +216,7 @@ class KMSPermissions(ResourcePolicyPermissions):
             principal_arn = grant.get("GranteePrincipal")
             if not isinstance(principal_arn, str):
                 continue
-            principal_values = self.lookup.principal_condition_values(principal_arn)
-            principal_account_id = principal_values[0] if principal_values else None
+            principal_account_id = self.principal_account_id(principal_arn)
             if principal_account_id is None:
                 continue
             for operation in grant.get("Operations", []):

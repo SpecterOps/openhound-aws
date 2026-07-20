@@ -3,17 +3,13 @@ from typing import TYPE_CHECKING
 
 from openhound_aws.kinds import edges as ek
 from openhound_aws.permissions.base import ResourcePolicyPermissions
-from openhound_aws.permissions.core import (
+from openhound_aws.permissions.candidates import primitive_edge_candidate
+from openhound_aws.permissions.evaluation import merge_condition_evidence
+from openhound_aws.permissions.types import (
     BoundaryMode,
     PermissionEdgeCandidate,
     PermissionRequest,
     ProvisionalPermission,
-    evaluate_direct_resource_policy_grant,
-    evaluate_resource_policy_statements,
-    exact_resource_policy_principals,
-    merge_condition_evidence,
-    primitive_edge_candidate,
-    wildcard_resource_policy_statement_rows,
 )
 
 if TYPE_CHECKING:
@@ -66,9 +62,7 @@ class LambdaPermissions(ResourcePolicyPermissions):
         self,
         permission: ProvisionalPermission,
     ) -> PermissionEdgeCandidate | None:
-        decision = evaluate_resource_policy_statements(
-            self.lookup,
-            self.statements,
+        decision = self.evaluate_resource_policy(
             self.request(
                 permission.principal_arn,
                 permission.principal_account_id,
@@ -116,20 +110,16 @@ class LambdaPermissions(ResourcePolicyPermissions):
         )
 
     def _direct_invoke_candidates(self) -> Iterator[PermissionEdgeCandidate]:
-        for principal_arn in exact_resource_policy_principals(
-            self.statements,
+        for principal_arn in self.exact_principals(
             LAMBDA_INVOKE_PERMISSION_ACTION,
             self.resource_arn,
         ):
             if principal_arn in self._identity_invoke_principals:
                 continue
-            principal_values = self.lookup.principal_condition_values(principal_arn)
-            principal_account_id = principal_values[0] if principal_values else None
+            principal_account_id = self.principal_account_id(principal_arn)
             if principal_account_id != self.resource_account_id:
                 continue
-            decision = evaluate_direct_resource_policy_grant(
-                self.lookup,
-                self.statements,
+            decision = self.evaluate_direct_grant(
                 self.request(principal_arn, principal_account_id),
                 (
                     BoundaryMode.REQUIRE_ALLOW
@@ -147,8 +137,7 @@ class LambdaPermissions(ResourcePolicyPermissions):
                 )
 
     def _wildcard_invoke_candidates(self) -> Iterator[PermissionEdgeCandidate]:
-        statements = wildcard_resource_policy_statement_rows(
-            self.statements,
+        statements = self.wildcard_statements(
             LAMBDA_INVOKE_PERMISSION_ACTION,
             self.resource_arn,
         )
@@ -161,11 +150,10 @@ class LambdaPermissions(ResourcePolicyPermissions):
                 or principal_arn in self._identity_invoke_principals
             ):
                 continue
-            decision = evaluate_direct_resource_policy_grant(
-                self.lookup,
-                statements,
+            decision = self.evaluate_direct_grant(
                 self.request(principal_arn, principal_account_id),
                 BoundaryMode.DENY_ONLY,
+                statements=statements,
             )
             if decision.allowed:
                 yield PermissionEdgeCandidate(
