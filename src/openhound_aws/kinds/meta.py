@@ -1,15 +1,5 @@
-from dataclasses import dataclass
-
+from ..permissions.types import MetaEdgeDefinition
 from . import edges as ek
-
-
-@dataclass(frozen=True)
-class MetaEdgeDefinition:
-    kind: str
-    resource_type: str
-    constituents: frozenset[str]
-    traversable: bool = False
-
 
 S3_OBJECT_ALL = MetaEdgeDefinition(
     kind=ek.S3_OBJECT_ALL,
