@@ -1,11 +1,13 @@
 from collections.abc import Iterator
+from dataclasses import replace
 from typing import TYPE_CHECKING
 
 from openhound_aws.permissions.base import Permissions
+from openhound_aws.permissions.catalog import actions_for_resource_type
 from openhound_aws.permissions.evaluation import merge_condition_evidence
 from openhound_aws.permissions.kms_permissions import KMSPermissions
 from openhound_aws.permissions.types import (
-    PermissionEdgeCandidate,
+    EvaluatedPermission,
     ProvisionalPermission,
 )
 from openhound_aws.statements import EvaluationContext
@@ -16,9 +18,7 @@ if TYPE_CHECKING:
 
 SSM_PARAMETER_DELETE_ACTIONS = frozenset({"ssm:DeleteParameter"})
 SSM_PARAMETER_DATA_ACTIONS = frozenset({"ssm:GetParameter", "ssm:PutParameter"})
-SSM_PARAMETER_PERMISSION_ACTIONS = (
-    SSM_PARAMETER_DELETE_ACTIONS | SSM_PARAMETER_DATA_ACTIONS
-)
+SSM_PARAMETER_PERMISSION_ACTIONS = actions_for_resource_type("ssm:parameter")
 SSM_KMS_ACTIONS = {
     "ssm:GetParameter": "kms:Decrypt",
     "ssm:PutParameter": "kms:Encrypt",
@@ -51,19 +51,19 @@ class SSMParameterPermissions(Permissions):
             ":alias/aws/ssm"
         )
 
-    def _delete_candidates(self) -> Iterator[PermissionEdgeCandidate]:
-        yield from self.identity_only_candidates(
+    def _delete_permissions(self) -> Iterator[EvaluatedPermission]:
+        yield from self.identity_only_permissions(
             SSM_PARAMETER_DELETE_ACTIONS,
         )
 
-    def _plain_data_candidates(self) -> Iterator[PermissionEdgeCandidate]:
-        yield from self.identity_only_candidates(
+    def _plain_data_permissions(self) -> Iterator[EvaluatedPermission]:
+        yield from self.identity_only_permissions(
             SSM_PARAMETER_DATA_ACTIONS,
         )
 
-    def _customer_key_data_candidates(
+    def _customer_key_data_permissions(
         self,
-    ) -> Iterator[PermissionEdgeCandidate]:
+    ) -> Iterator[EvaluatedPermission]:
         if self.key_id is None:
             return
         key = self.lookup.kms_key(
@@ -75,7 +75,7 @@ class SSMParameterPermissions(Permissions):
             return
         key_arn, key_manager = key
         if key_manager == "AWS":
-            yield from self._plain_data_candidates()
+            yield from self._plain_data_permissions()
             return
 
         kms_permissions = KMSPermissions(
@@ -99,13 +99,13 @@ class SSMParameterPermissions(Permissions):
             required_kms_action = SSM_KMS_ACTIONS.get(permission.action)
             if required_kms_action is None:
                 continue
-            ssm_candidates = tuple(
-                self.identity_only_candidates(
+            ssm_permissions = tuple(
+                self.identity_only_permissions(
                     SSM_PARAMETER_DATA_ACTIONS,
                     permissions=(permission,),
                 )
             )
-            if not ssm_candidates:
+            if not ssm_permissions:
                 continue
             context = EvaluationContext.from_principal(
                 self.lookup,
@@ -120,13 +120,13 @@ class SSMParameterPermissions(Permissions):
                 }
             )
             accepted_kms = tuple(
-                candidate
+                evaluated
                 for key_permission in key_permissions_by_principal_action.get(
                     (permission.principal_arn, required_kms_action),
                     (),
                 )
                 if (
-                    candidate := kms_permissions.identity_candidate(
+                    evaluated := kms_permissions.identity_permission(
                         key_permission,
                         context,
                     )
@@ -135,27 +135,23 @@ class SSMParameterPermissions(Permissions):
             )
             if not accepted_kms:
                 continue
-            kms_candidate = min(
+            kms_permission = min(
                 accepted_kms,
-                key=lambda candidate: bool(candidate.conditions),
+                key=lambda evaluated: bool(evaluated.conditions),
             )
-            ssm_candidate = ssm_candidates[0]
-            yield PermissionEdgeCandidate(
-                principal_arn=ssm_candidate.principal_arn,
-                resource_arn=ssm_candidate.resource_arn,
-                resource_type=ssm_candidate.resource_type,
-                kind=ssm_candidate.kind,
+            ssm_permission = ssm_permissions[0]
+            yield replace(
+                ssm_permission,
                 conditions=merge_condition_evidence(
-                    ssm_candidate.conditions,
-                    kms_candidate.conditions,
+                    ssm_permission.conditions,
+                    kms_permission.conditions,
                 ),
                 composed=True,
             )
 
-    @property
-    def permission_candidates(self) -> Iterator[PermissionEdgeCandidate]:
-        yield from self._delete_candidates()
+    def _evaluate_permissions(self) -> Iterator[EvaluatedPermission]:
+        yield from self._delete_permissions()
         if self.requires_kms_permission:
-            yield from self._customer_key_data_candidates()
+            yield from self._customer_key_data_permissions()
         else:
-            yield from self._plain_data_candidates()
+            yield from self._plain_data_permissions()

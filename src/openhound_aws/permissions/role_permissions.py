@@ -1,13 +1,12 @@
 from collections.abc import Iterator
 from typing import TYPE_CHECKING
 
-from openhound_aws.kinds import edges as ek
 from openhound_aws.permissions.base import ResourcePolicyPermissions
-from openhound_aws.permissions.candidates import primitive_edge_candidate
+from openhound_aws.permissions.catalog import actions_for_resource_type
 from openhound_aws.permissions.evaluation import merge_condition_evidence
 from openhound_aws.permissions.types import (
     BoundaryMode,
-    PermissionEdgeCandidate,
+    EvaluatedPermission,
     PermissionRequest,
     ProvisionalPermission,
 )
@@ -17,20 +16,12 @@ if TYPE_CHECKING:
     from openhound_aws.lookup import AWSLookup
 
 
-ROLE_MANAGEMENT_PERMISSION_ACTIONS = frozenset(
-    {
-        "iam:AttachRolePolicy",
-        "iam:DeleteRole",
-        "iam:DeleteRolePermissionsBoundary",
-        "iam:DeleteRolePolicy",
-        "iam:DetachRolePolicy",
-        "iam:PutRolePermissionsBoundary",
-        "iam:PutRolePolicy",
-        "iam:UpdateAssumeRolePolicy",
-    }
-)
 ROLE_ASSUME_PERMISSION_ACTION = "sts:AssumeRole"
-ROLE_PERMISSION_ACTIONS = ROLE_MANAGEMENT_PERMISSION_ACTIONS | {
+ROLE_PERMISSION_ACTIONS = actions_for_resource_type("iam:role") - {
+    "iam:CreateRole",
+    "iam:PassRole",
+}
+ROLE_MANAGEMENT_PERMISSION_ACTIONS = ROLE_PERMISSION_ACTIONS - {
     ROLE_ASSUME_PERMISSION_ACTION
 }
 
@@ -80,10 +71,10 @@ class RolePermissions(ResourcePolicyPermissions):
             resource_account_id=self.resource_account_id,
         )
 
-    def assume_role_candidate(
+    def assume_role_permission(
         self,
         permission: ProvisionalPermission,
-    ) -> PermissionEdgeCandidate | None:
+    ) -> EvaluatedPermission | None:
         decision = self.evaluate_resource_policy(
             self.request(
                 permission.principal_arn,
@@ -93,34 +84,34 @@ class RolePermissions(ResourcePolicyPermissions):
         )
         if not decision.allowed:
             return None
-        return PermissionEdgeCandidate(
+        return EvaluatedPermission(
             principal_arn=permission.principal_arn,
+            principal_account_id=permission.principal_account_id,
+            action=permission.action,
             resource_arn=self.resource_arn,
+            resource_account_id=self.resource_account_id,
             resource_type=self.resource_type,
-            kind=ek.CAN_ASSUME_ROLE,
             conditions=merge_condition_evidence(
                 permission.conditions,
                 decision.conditions,
             ),
         )
 
-    def _management_candidates(self) -> Iterator[PermissionEdgeCandidate]:
+    def _management_permissions(self) -> Iterator[EvaluatedPermission]:
         for permission in self.permissions:
             if permission.action not in ROLE_MANAGEMENT_PERMISSION_ACTIONS:
                 continue
-            candidate = primitive_edge_candidate(permission)
-            if candidate is not None:
-                yield candidate
+            yield EvaluatedPermission.from_provisional(permission)
 
-    def _identity_assume_role_candidates(
+    def _identity_assume_role_permissions(
         self,
-    ) -> Iterator[PermissionEdgeCandidate]:
+    ) -> Iterator[EvaluatedPermission]:
         for permission in self.permissions:
             if permission.action != ROLE_ASSUME_PERMISSION_ACTION:
                 continue
-            candidate = self.assume_role_candidate(permission)
-            if candidate is not None:
-                yield candidate
+            evaluated = self.assume_role_permission(permission)
+            if evaluated is not None:
+                yield evaluated
 
     @property
     def _identity_assume_role_principals(self) -> frozenset[str]:
@@ -130,9 +121,9 @@ class RolePermissions(ResourcePolicyPermissions):
             if permission.action == ROLE_ASSUME_PERMISSION_ACTION
         )
 
-    def _direct_assume_role_candidates(
+    def _direct_assume_role_permissions(
         self,
-    ) -> Iterator[PermissionEdgeCandidate]:
+    ) -> Iterator[EvaluatedPermission]:
         for principal_arn in self.exact_principals(
             ROLE_ASSUME_PERMISSION_ACTION,
             self.resource_arn,
@@ -153,16 +144,17 @@ class RolePermissions(ResourcePolicyPermissions):
                 BoundaryMode.REQUIRE_ALLOW,
             )
             if decision.allowed:
-                yield PermissionEdgeCandidate(
+                yield EvaluatedPermission(
                     principal_arn=principal_arn,
+                    principal_account_id=principal_account_id,
+                    action=ROLE_ASSUME_PERMISSION_ACTION,
                     resource_arn=self.resource_arn,
+                    resource_account_id=self.resource_account_id,
                     resource_type=self.resource_type,
-                    kind=ek.CAN_ASSUME_ROLE,
                     conditions=decision.conditions,
                 )
 
-    @property
-    def permission_candidates(self) -> Iterator[PermissionEdgeCandidate]:
-        yield from self._management_candidates()
-        yield from self._identity_assume_role_candidates()
-        yield from self._direct_assume_role_candidates()
+    def _evaluate_permissions(self) -> Iterator[EvaluatedPermission]:
+        yield from self._management_permissions()
+        yield from self._identity_assume_role_permissions()
+        yield from self._direct_assume_role_permissions()

@@ -21,12 +21,13 @@ from openhound_aws.kinds import edges as ek
 from openhound_aws.kinds import nodes as nk
 from openhound_aws.main import app
 from openhound_aws.permissions.base import Permissions
+from openhound_aws.permissions.catalog import actions_for_resource_type
 from openhound_aws.permissions.edges import (
     permission_edge,
     permission_edge_definitions,
 )
 
-EKS_CLUSTER_PERMISSION_ACTIONS = frozenset({"eks:CreatePodIdentityAssociation"})
+EKS_CLUSTER_PERMISSION_ACTIONS = actions_for_resource_type("eks:cluster")
 
 AWS_EKS_ACCESS_POLICY_GROUPS = {
     "AmazonEKSClusterAdminPolicy": ["system:masters", "system:authenticated"],

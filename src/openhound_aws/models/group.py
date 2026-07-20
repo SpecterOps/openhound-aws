@@ -18,22 +18,15 @@ from openhound_aws.kinds import edges as ek
 from openhound_aws.kinds import nodes as nk
 from openhound_aws.main import app
 from openhound_aws.permissions.base import Permissions
+from openhound_aws.permissions.catalog import actions_for_resource_type
 from openhound_aws.permissions.edges import (
     permission_edge,
     permission_edge_definitions,
 )
 
-GROUP_PERMISSION_ACTIONS = frozenset(
-    {
-        "iam:AddUserToGroup",
-        "iam:AttachGroupPolicy",
-        "iam:DeleteGroup",
-        "iam:DeleteGroupPolicy",
-        "iam:DetachGroupPolicy",
-        "iam:PutGroupPolicy",
-        "iam:RemoveUserFromGroup",
-    }
-)
+GROUP_PERMISSION_ACTIONS = actions_for_resource_type("iam:group") - {
+    "iam:CreateGroup"
+}
 
 
 @dataclass

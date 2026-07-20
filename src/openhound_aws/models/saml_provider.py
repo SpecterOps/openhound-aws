@@ -18,14 +18,15 @@ from openhound_aws.kinds import edges as ek
 from openhound_aws.kinds import nodes as nk
 from openhound_aws.main import app
 from openhound_aws.permissions.base import Permissions
+from openhound_aws.permissions.catalog import actions_for_resource_type
 from openhound_aws.permissions.edges import (
     permission_edge,
     permission_edge_definitions,
 )
 
-SAML_PROVIDER_PERMISSION_ACTIONS = frozenset(
-    {"iam:DeleteSAMLProvider", "iam:UpdateSAMLProvider"}
-)
+SAML_PROVIDER_PERMISSION_ACTIONS = actions_for_resource_type("iam:saml-provider") - {
+    "iam:CreateSAMLProvider"
+}
 
 
 class SAMLProviderTags(BaseModel):

@@ -2,6 +2,7 @@ from collections.abc import Iterator
 from typing import TYPE_CHECKING
 
 from openhound_aws.permissions.base import ResourcePolicyPermissions
+from openhound_aws.permissions.catalog import actions_for_resource_type
 from openhound_aws.permissions.evaluation import merge_condition_evidence
 from openhound_aws.permissions.types import (
     BoundaryMode,
@@ -14,19 +15,11 @@ if TYPE_CHECKING:
     from openhound_aws.lookup import AWSLookup
 
 
-LAMBDA_MANAGEMENT_PERMISSION_ACTIONS = frozenset(
-    {
-        "lambda:AddPermission",
-        "lambda:CreateEventSourceMapping",
-        "lambda:DeleteFunction",
-        "lambda:RemovePermission",
-        "lambda:UpdateFunctionCode",
-        "lambda:UpdateFunctionConfiguration",
-        "lambda:UpdateFunctionUrlConfig",
-    }
-)
 LAMBDA_INVOKE_PERMISSION_ACTION = "lambda:InvokeFunction"
-LAMBDA_PERMISSION_ACTIONS = LAMBDA_MANAGEMENT_PERMISSION_ACTIONS | {
+LAMBDA_PERMISSION_ACTIONS = actions_for_resource_type("lambda:function") - {
+    "lambda:CreateFunction"
+}
+LAMBDA_MANAGEMENT_PERMISSION_ACTIONS = LAMBDA_PERMISSION_ACTIONS - {
     LAMBDA_INVOKE_PERMISSION_ACTION
 }
 

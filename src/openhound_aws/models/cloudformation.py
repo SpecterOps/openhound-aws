@@ -19,21 +19,23 @@ from openhound_aws.kinds import edges as ek
 from openhound_aws.kinds import nodes as nk
 from openhound_aws.main import app
 from openhound_aws.permissions.base import Permissions
+from openhound_aws.permissions.catalog import actions_for_resource_type
 from openhound_aws.permissions.edges import (
     permission_edge,
     permission_edge_definitions,
 )
 
-CLOUDFORMATION_STACK_PERMISSION_ACTIONS = frozenset({"cloudformation:UpdateStack"})
 CLOUDFORMATION_CHANGE_SET_ACTIONS = frozenset(
     {
         "cloudformation:CreateChangeSet",
         "cloudformation:ExecuteChangeSet",
     }
 )
-
-CLOUDFORMATION_STACK_SET_PERMISSION_ACTIONS = frozenset(
-    {"cloudformation:UpdateStackSet"}
+CLOUDFORMATION_STACK_PERMISSION_ACTIONS = actions_for_resource_type(
+    "cloudformation:stack"
+) - CLOUDFORMATION_CHANGE_SET_ACTIONS
+CLOUDFORMATION_STACK_SET_PERMISSION_ACTIONS = actions_for_resource_type(
+    "cloudformation:stackset"
 )
 
 

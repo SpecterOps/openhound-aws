@@ -2,16 +2,15 @@ import json
 from collections.abc import Iterator
 from typing import TYPE_CHECKING
 
-from openhound_aws.kinds.mapping import ACTION_TO_EDGE_KIND
 from openhound_aws.permissions.base import ResourcePolicyPermissions
-from openhound_aws.permissions.candidates import primitive_edge_candidate
+from openhound_aws.permissions.catalog import actions_for_resource_type
 from openhound_aws.permissions.evaluation import (
     condition_evidence_allows,
     merge_condition_evidence,
 )
 from openhound_aws.permissions.types import (
     BoundaryMode,
-    PermissionEdgeCandidate,
+    EvaluatedPermission,
     PermissionRequest,
     ProvisionalPermission,
 )
@@ -21,17 +20,7 @@ if TYPE_CHECKING:
     from openhound_aws.lookup import AWSLookup
 
 
-KMS_PERMISSION_ACTIONS = frozenset(
-    {
-        "kms:CreateGrant",
-        "kms:Decrypt",
-        "kms:DisableKey",
-        "kms:Encrypt",
-        "kms:GenerateDataKey",
-        "kms:PutKeyPolicy",
-        "kms:ScheduleKeyDeletion",
-    }
-)
+KMS_PERMISSION_ACTIONS = actions_for_resource_type("kms:key")
 KMS_CUSTOMER_MANAGED_ACTIONS = frozenset(
     {
         "kms:DisableKey",
@@ -84,11 +73,11 @@ class KMSPermissions(ResourcePolicyPermissions):
             resource_account_id=self.resource_account_id,
         )
 
-    def identity_candidate(
+    def identity_permission(
         self,
         permission: ProvisionalPermission,
         context: EvaluationContext | None = None,
-    ) -> PermissionEdgeCandidate | None:
+    ) -> EvaluatedPermission | None:
         if not self.supports_action(permission.action):
             return None
         if context is not None and not condition_evidence_allows(
@@ -107,50 +96,48 @@ class KMSPermissions(ResourcePolicyPermissions):
         )
         if not decision.allowed:
             return None
-        candidate = primitive_edge_candidate(permission)
-        if candidate is None:
-            return None
-        return PermissionEdgeCandidate(
-            principal_arn=candidate.principal_arn,
-            resource_arn=candidate.resource_arn,
-            resource_type=candidate.resource_type,
-            kind=candidate.kind,
+        return EvaluatedPermission(
+            principal_arn=permission.principal_arn,
+            principal_account_id=permission.principal_account_id,
+            action=permission.action,
+            resource_arn=permission.resource_arn,
+            resource_account_id=permission.resource_account_id,
+            resource_type=permission.resource_type,
             conditions=merge_condition_evidence(
-                candidate.conditions,
+                permission.conditions,
                 decision.conditions,
             ),
         )
 
-    def _identity_candidates(self) -> Iterator[PermissionEdgeCandidate]:
+    def _identity_permissions(self) -> Iterator[EvaluatedPermission]:
         for permission in self.permissions:
-            candidate = self.identity_candidate(permission)
-            if candidate is not None:
-                yield candidate
+            evaluated = self.identity_permission(permission)
+            if evaluated is not None:
+                yield evaluated
 
-    def _request_candidate(
+    def _request_permission(
         self,
         request: PermissionRequest,
         conditions: str,
-    ) -> PermissionEdgeCandidate | None:
-        kind = ACTION_TO_EDGE_KIND.get(request.action)
-        if kind is None:
-            return None
-        return PermissionEdgeCandidate(
+    ) -> EvaluatedPermission:
+        return EvaluatedPermission(
             principal_arn=request.principal_arn,
+            principal_account_id=request.principal_account_id,
+            action=request.action,
             resource_arn=request.resource_arn,
+            resource_account_id=request.resource_account_id,
             resource_type=self.resource_type,
-            kind=kind,
             conditions=conditions,
         )
 
-    def _direct_source_candidate(
+    def _direct_source_permission(
         self,
         request: PermissionRequest,
         *,
         boundary_mode: BoundaryMode,
         require_key_policy_allow: bool,
         source_conditions: str = "",
-    ) -> PermissionEdgeCandidate | None:
+    ) -> EvaluatedPermission | None:
         decision = self.evaluate_direct_grant(
             request,
             boundary_mode,
@@ -158,7 +145,7 @@ class KMSPermissions(ResourcePolicyPermissions):
         )
         if not decision.allowed:
             return None
-        return self._request_candidate(
+        return self._request_permission(
             request,
             merge_condition_evidence(
                 source_conditions,
@@ -166,7 +153,7 @@ class KMSPermissions(ResourcePolicyPermissions):
             ),
         )
 
-    def _direct_key_policy_candidates(self) -> Iterator[PermissionEdgeCandidate]:
+    def _direct_key_policy_permissions(self) -> Iterator[EvaluatedPermission]:
         for action in sorted(KMS_PERMISSION_ACTIONS):
             if not self.supports_action(action):
                 continue
@@ -177,7 +164,7 @@ class KMSPermissions(ResourcePolicyPermissions):
                 principal_account_id = self.principal_account_id(principal_arn)
                 if principal_account_id != self.resource_account_id:
                     continue
-                candidate = self._direct_source_candidate(
+                permission = self._direct_source_permission(
                     self.request(
                         principal_arn,
                         principal_account_id,
@@ -190,8 +177,8 @@ class KMSPermissions(ResourcePolicyPermissions):
                     ),
                     require_key_policy_allow=True,
                 )
-                if candidate is not None:
-                    yield candidate
+                if permission is not None:
+                    yield permission
 
     def _grant_condition_evidence(self, grant: dict) -> str:
         constraints = grant.get("Constraints")
@@ -211,7 +198,7 @@ class KMSPermissions(ResourcePolicyPermissions):
             default=str,
         )
 
-    def _grant_candidates(self) -> Iterator[PermissionEdgeCandidate]:
+    def _grant_permissions(self) -> Iterator[EvaluatedPermission]:
         for grant in self.grants:
             principal_arn = grant.get("GranteePrincipal")
             if not isinstance(principal_arn, str):
@@ -223,7 +210,7 @@ class KMSPermissions(ResourcePolicyPermissions):
                 action = KMS_GRANT_OPERATION_ACTIONS.get(operation)
                 if action is None or not self.supports_action(action):
                     continue
-                candidate = self._direct_source_candidate(
+                permission = self._direct_source_permission(
                     self.request(
                         principal_arn,
                         principal_account_id,
@@ -233,11 +220,10 @@ class KMSPermissions(ResourcePolicyPermissions):
                     require_key_policy_allow=False,
                     source_conditions=self._grant_condition_evidence(grant),
                 )
-                if candidate is not None:
-                    yield candidate
+                if permission is not None:
+                    yield permission
 
-    @property
-    def permission_candidates(self) -> Iterator[PermissionEdgeCandidate]:
-        yield from self._identity_candidates()
-        yield from self._direct_key_policy_candidates()
-        yield from self._grant_candidates()
+    def _evaluate_permissions(self) -> Iterator[EvaluatedPermission]:
+        yield from self._identity_permissions()
+        yield from self._direct_key_policy_permissions()
+        yield from self._grant_permissions()
