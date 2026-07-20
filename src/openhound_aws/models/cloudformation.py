@@ -18,14 +18,18 @@ from openhound_aws.graph import (
 from openhound_aws.kinds import edges as ek
 from openhound_aws.kinds import nodes as nk
 from openhound_aws.main import app
-from openhound_aws.permissions.cloudformation_permissions import (
-    CLOUDFORMATION_STACK_PERMISSION_ACTIONS,
-    CloudFormationStackPermissions,
-)
 from openhound_aws.permissions.base import Permissions
 from openhound_aws.permissions.edges import (
     permission_edge,
     permission_edge_definitions,
+)
+
+CLOUDFORMATION_STACK_PERMISSION_ACTIONS = frozenset({"cloudformation:UpdateStack"})
+CLOUDFORMATION_CHANGE_SET_ACTIONS = frozenset(
+    {
+        "cloudformation:CreateChangeSet",
+        "cloudformation:ExecuteChangeSet",
+    }
 )
 
 CLOUDFORMATION_STACK_SET_PERMISSION_ACTIONS = frozenset(
@@ -131,20 +135,6 @@ class CloudFormationStackProperties(NodeProperties):
             kind=ek.RUNS_AS,
             description="CloudFormation stack executes as IAM role",
         ),
-        *permission_edge_definitions(
-            "cloudformation:stack", CLOUDFORMATION_STACK_PERMISSION_ACTIONS
-        ),
-        *(
-            EdgeDef(
-                start=principal_kind,
-                end=nk.CLOUDFORMATION_STACK,
-                kind=ek.CAN_EXECUTE_CLOUD_FORMATION_CHANGE_SET,
-                description=(
-                    "AWS principal can create and execute a CloudFormation change set"
-                ),
-            )
-            for principal_kind in (nk.USER, nk.ROLE)
-        ),
     ],
 )
 class CloudFormationStack(BaseAsset):
@@ -210,7 +200,11 @@ class CloudFormationStack(BaseAsset):
 
     @property
     def _permission_edges(self) -> Iterator[Edge]:
-        permissions = CloudFormationStackPermissions(self.arn, self._lookup)
+        permissions = Permissions(
+            self.arn,
+            self._lookup,
+            CLOUDFORMATION_STACK_PERMISSION_ACTIONS | CLOUDFORMATION_CHANGE_SET_ACTIONS,
+        )
         for candidate in permissions.permission_candidates:
             yield permission_edge(candidate)
 
