@@ -3,8 +3,8 @@ from collections import defaultdict
 from collections.abc import Collection, Iterable, Iterator
 from typing import TYPE_CHECKING
 
-from openhound_aws.kinds.mapping import ACTION_TO_EDGE_KIND
 from openhound_aws.kinds.meta import META_EDGE_DEFINITIONS
+from openhound_aws.permissions.catalog import ACTION_TO_EDGE_KIND
 from openhound_aws.permissions.evaluation import (
     evaluate_direct_grant_constraints,
     merge_condition_evidence,
