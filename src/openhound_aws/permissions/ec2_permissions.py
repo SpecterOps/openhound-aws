@@ -1,10 +1,10 @@
-from collections.abc import Iterator
+from collections.abc import Iterable, Iterator
 from dataclasses import replace
 from typing import TYPE_CHECKING
 
 from openhound_aws.kinds import edges as ek
 from openhound_aws.permissions.base import Permissions
-from openhound_aws.permissions.types import PermissionEdgeCandidate
+from openhound_aws.permissions.types import EvaluatedPermission, PermissionEdgeCandidate
 
 if TYPE_CHECKING:
     from openhound_aws.lookup import AWSLookup
@@ -49,34 +49,39 @@ class EC2InstancePermissions(Permissions):
         self.instance_id = instance_id
         self.has_ebs_root_volume = has_ebs_root_volume
 
-    def _identity_candidates(self) -> Iterator[PermissionEdgeCandidate]:
-        yield from self.identity_only_candidates(
+    @property
+    def is_ssm_managed(self) -> bool:
+        return self.lookup.is_ssm_managed_instance(
+            self.resource_account_id, self.region, self.instance_id
+        )
+
+    @property
+    def instance_permissions(self) -> Iterator[EvaluatedPermission]:
+        yield from self.identity_only_permissions(
             EC2_INSTANCE_PERMISSION_ACTIONS,
         )
 
-    def _ssm_candidates(self) -> Iterator[PermissionEdgeCandidate]:
-        candidates = tuple(
-            self.identity_only_candidates(
+    @property
+    def ssm_permissions(self) -> Iterator[EvaluatedPermission]:
+        if self.is_ssm_managed:
+            for permission in self.identity_only_permissions(
                 SSM_MANAGED_INSTANCE_ACTIONS,
-            )
-        )
-        if candidates or self.lookup.is_ssm_managed_instance(
-            self.resource_account_id,
-            self.region,
-            self.instance_id,
-        ):
-            for candidate in candidates:
-                yield replace(candidate, traversable=True)
-
-    def _volume_swap_candidates(self) -> Iterator[PermissionEdgeCandidate]:
-        if self.has_ebs_root_volume:
-            yield from self.identity_only_composite_candidates(
-                EC2_VOLUME_SWAP_ACTIONS,
-                ek.EC2_CAN_VOLUME_SWAP,
-            )
+            ):
+                yield replace(permission, traversable=True)
 
     @property
-    def permission_candidates(self) -> Iterator[PermissionEdgeCandidate]:
-        yield from self._identity_candidates()
-        yield from self._ssm_candidates()
-        yield from self._volume_swap_candidates()
+    def volume_swap_permissions(self) -> Iterator[EvaluatedPermission]:
+        yield from self.identity_only_permissions(EC2_VOLUME_SWAP_ACTIONS)
+
+    def _evaluate_permissions(self) -> Iterator[EvaluatedPermission]:
+        yield from self.instance_permissions
+        yield from self.ssm_permissions
+        yield from self.volume_swap_permissions
+
+    def _meta_candidates(
+        self,
+        candidates: Iterable[PermissionEdgeCandidate],
+    ) -> Iterator[PermissionEdgeCandidate]:
+        for candidate in super()._meta_candidates(candidates):
+            if candidate.kind != ek.EC2_CAN_VOLUME_SWAP or self.has_ebs_root_volume:
+                yield candidate
