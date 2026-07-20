@@ -2,9 +2,13 @@ from pathlib import Path
 
 import duckdb
 
+from openhound_aws.permissions.catalog import PERMISSION_DEFINITIONS
+
 AWS_ACTIONS_PATH = Path(__file__).parent / "data" / "aws_actionsv2.json"
-AWS_TYPES_PATH = Path(__file__).parent / "data" / "aws_types.json"
 AWS_ACTION_TARGETS_PATH = Path(__file__).parent / "data" / "aws_action_targets.json"
+AWS_PRINCIPAL_EVALUATION_ACTIONS_PATH = (
+    Path(__file__).parent / "data" / "aws_principal_evaluation_actions.json"
+)
 SQL_TRANSFORMS_PATH = Path(__file__).parent / "sql"
 
 SQL_TRANSFORMS_FILES = (
@@ -29,12 +33,37 @@ def _render_sql(query: str, schema: str) -> str:
     return (
         query.replace("__SCHEMA__", schema)
         .replace("__AWS_ACTIONS_PATH__", str(AWS_ACTIONS_PATH))
-        .replace("__AWS_TYPES_PATH__", str(AWS_TYPES_PATH))
         .replace("__AWS_ACTION_TARGETS_PATH__", str(AWS_ACTION_TARGETS_PATH))
+        .replace(
+            "__AWS_PRINCIPAL_EVALUATION_ACTIONS_PATH__",
+            str(AWS_PRINCIPAL_EVALUATION_ACTIONS_PATH),
+        )
+    )
+
+
+def create_action_resource_types(
+    con: duckdb.DuckDBPyConnection,
+    schema: str,
+) -> None:
+    con.execute(
+        f"""CREATE OR REPLACE TABLE {schema}.action_resource_types (
+            action VARCHAR,
+            resource_type VARCHAR
+        )"""
+    )
+    con.executemany(
+        f"INSERT INTO {schema}.action_resource_types VALUES (?, ?)",
+        tuple(
+            (definition.action, resource_type)
+            for definition in PERMISSION_DEFINITIONS
+            for resource_type in sorted(definition.resource_types)
+        ),
     )
 
 
 def transforms(con: duckdb.DuckDBPyConnection, schema: str = "aws") -> None:
+    create_action_resource_types(con, schema)
+
     for filename in SQL_TRANSFORMS_FILES:
         query_content = SQL_TRANSFORMS_PATH.joinpath(filename).read_text(
             encoding="utf-8"
