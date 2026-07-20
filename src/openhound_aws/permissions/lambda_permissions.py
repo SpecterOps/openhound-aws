@@ -1,13 +1,11 @@
 from collections.abc import Iterator
 from typing import TYPE_CHECKING
 
-from openhound_aws.kinds import edges as ek
 from openhound_aws.permissions.base import ResourcePolicyPermissions
-from openhound_aws.permissions.candidates import primitive_edge_candidate
 from openhound_aws.permissions.evaluation import merge_condition_evidence
 from openhound_aws.permissions.types import (
     BoundaryMode,
-    PermissionEdgeCandidate,
+    EvaluatedPermission,
     PermissionRequest,
     ProvisionalPermission,
 )
@@ -58,10 +56,10 @@ class LambdaPermissions(ResourcePolicyPermissions):
             resource_account_id=self.resource_account_id,
         )
 
-    def invoke_candidate(
+    def invoke_permission(
         self,
         permission: ProvisionalPermission,
-    ) -> PermissionEdgeCandidate | None:
+    ) -> EvaluatedPermission | None:
         decision = self.evaluate_resource_policy(
             self.request(
                 permission.principal_arn,
@@ -71,35 +69,35 @@ class LambdaPermissions(ResourcePolicyPermissions):
         )
         if not decision.allowed:
             return None
-        return PermissionEdgeCandidate(
+        return EvaluatedPermission(
             principal_arn=permission.principal_arn,
+            principal_account_id=permission.principal_account_id,
+            action=permission.action,
             resource_arn=self.resource_arn,
+            resource_account_id=self.resource_account_id,
             resource_type=self.resource_type,
-            kind=ek.CAN_INVOKE_LAMBDA_FUNCTION,
             conditions=merge_condition_evidence(
                 permission.conditions,
                 decision.conditions,
             ),
         )
 
-    def _management_candidates(self) -> Iterator[PermissionEdgeCandidate]:
+    def _management_permissions(self) -> Iterator[EvaluatedPermission]:
         for permission in self.permissions:
             if (
                 permission.action not in LAMBDA_MANAGEMENT_PERMISSION_ACTIONS
                 or permission.principal_account_id != self.resource_account_id
             ):
                 continue
-            candidate = primitive_edge_candidate(permission)
-            if candidate is not None:
-                yield candidate
+            yield EvaluatedPermission.from_provisional(permission)
 
-    def _identity_invoke_candidates(self) -> Iterator[PermissionEdgeCandidate]:
+    def _identity_invoke_permissions(self) -> Iterator[EvaluatedPermission]:
         for permission in self.permissions:
             if permission.action != LAMBDA_INVOKE_PERMISSION_ACTION:
                 continue
-            candidate = self.invoke_candidate(permission)
-            if candidate is not None:
-                yield candidate
+            evaluated = self.invoke_permission(permission)
+            if evaluated is not None:
+                yield evaluated
 
     @property
     def _identity_invoke_principals(self) -> frozenset[str]:
@@ -109,7 +107,7 @@ class LambdaPermissions(ResourcePolicyPermissions):
             if permission.action == LAMBDA_INVOKE_PERMISSION_ACTION
         )
 
-    def _direct_invoke_candidates(self) -> Iterator[PermissionEdgeCandidate]:
+    def _direct_invoke_permissions(self) -> Iterator[EvaluatedPermission]:
         for principal_arn in self.exact_principals(
             LAMBDA_INVOKE_PERMISSION_ACTION,
             self.resource_arn,
@@ -128,15 +126,17 @@ class LambdaPermissions(ResourcePolicyPermissions):
                 ),
             )
             if decision.allowed:
-                yield PermissionEdgeCandidate(
+                yield EvaluatedPermission(
                     principal_arn=principal_arn,
+                    principal_account_id=principal_account_id,
+                    action=LAMBDA_INVOKE_PERMISSION_ACTION,
                     resource_arn=self.resource_arn,
+                    resource_account_id=self.resource_account_id,
                     resource_type=self.resource_type,
-                    kind=ek.CAN_INVOKE_LAMBDA_FUNCTION,
                     conditions=decision.conditions,
                 )
 
-    def _wildcard_invoke_candidates(self) -> Iterator[PermissionEdgeCandidate]:
+    def _wildcard_invoke_permissions(self) -> Iterator[EvaluatedPermission]:
         statements = self.wildcard_statements(
             LAMBDA_INVOKE_PERMISSION_ACTION,
             self.resource_arn,
@@ -156,17 +156,18 @@ class LambdaPermissions(ResourcePolicyPermissions):
                 statements=statements,
             )
             if decision.allowed:
-                yield PermissionEdgeCandidate(
+                yield EvaluatedPermission(
                     principal_arn=principal_arn,
+                    principal_account_id=principal_account_id,
+                    action=LAMBDA_INVOKE_PERMISSION_ACTION,
                     resource_arn=self.resource_arn,
+                    resource_account_id=self.resource_account_id,
                     resource_type=self.resource_type,
-                    kind=ek.CAN_INVOKE_LAMBDA_FUNCTION,
                     conditions=decision.conditions,
                 )
 
-    @property
-    def permission_candidates(self) -> Iterator[PermissionEdgeCandidate]:
-        yield from self._management_candidates()
-        yield from self._identity_invoke_candidates()
-        yield from self._direct_invoke_candidates()
-        yield from self._wildcard_invoke_candidates()
+    def _evaluate_permissions(self) -> Iterator[EvaluatedPermission]:
+        yield from self._management_permissions()
+        yield from self._identity_invoke_permissions()
+        yield from self._direct_invoke_permissions()
+        yield from self._wildcard_invoke_permissions()
