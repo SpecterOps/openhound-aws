@@ -1,6 +1,12 @@
 from ..permissions.types import MetaEdgeDefinition
 from . import edges as ek
 
+KMS_SELF_GRANT = MetaEdgeDefinition(
+    kind=ek.CAN_SELF_GRANT_KMS_OPS,
+    resource_type="kms:key",
+    constituents=frozenset({ek.CAN_CREATE_KMS_GRANT}),
+)
+
 S3_OBJECT_ALL = MetaEdgeDefinition(
     kind=ek.S3_OBJECT_ALL,
     resource_type="s3:object",
@@ -127,7 +133,6 @@ KMS_KEY_ALL = MetaEdgeDefinition(
             ek.CAN_ENCRYPT_KMS_KEY,
             ek.CAN_GENERATE_KMS_DATA_KEY,
             ek.CAN_CREATE_KMS_GRANT,
-            ek.CAN_SELF_GRANT_KMS_OPS,
             ek.CAN_MODIFY_KMS_KEY_POLICY,
             ek.CAN_DISABLE_KMS_KEY,
             ek.CAN_SCHEDULE_KMS_KEY_DELETION,
@@ -149,7 +154,36 @@ KMS_KEY_READ = MetaEdgeDefinition(
 )
 
 
+EC2_VOLUME_SWAP = MetaEdgeDefinition(
+    kind=ek.EC2_CAN_VOLUME_SWAP,
+    resource_type="ec2:instance",
+    constituents=frozenset(
+        {
+            ek.CAN_ATTACH_VOLUME,
+            ek.CAN_DETACH_VOLUME,
+            ek.CAN_START_INSTANCE,
+            ek.CAN_STOP_INSTANCE,
+        }
+    ),
+    traversable=True,
+)
+
+
+CLOUDFORMATION_EXECUTE_CHANGE_SET = MetaEdgeDefinition(
+    kind=ek.CAN_EXECUTE_CLOUD_FORMATION_CHANGE_SET,
+    resource_type="cloudformation:stack",
+    constituents=frozenset(
+        {
+            ek.CAN_CREATE_CLOUD_FORMATION_CHANGE_SET,
+            ek.CAN_EXECUTE_EXISTING_CLOUD_FORMATION_CHANGE_SET,
+        }
+    ),
+    traversable=True,
+)
+
+
 META_EDGE_DEFINITIONS = (
+    KMS_SELF_GRANT,
     S3_OBJECT_ALL,
     S3_OBJECT_WRITE,
     S3_OBJECT_READ,
@@ -160,4 +194,6 @@ META_EDGE_DEFINITIONS = (
     LAMBDA_WRITE,
     KMS_KEY_ALL,
     KMS_KEY_READ,
+    EC2_VOLUME_SWAP,
+    CLOUDFORMATION_EXECUTE_CHANGE_SET,
 )
