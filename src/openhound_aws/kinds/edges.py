@@ -160,11 +160,18 @@ LAMBDA_FUNCTION_ALL = "AWS_LambdaFunctionAll"
 LAMBDA_FUNCTION_WRITE = "AWS_LambdaFunctionWrite"
 
 # EC2
+
 CAN_MODIFY_EC2_INSTANCE_ATTRIBUTE = "AWS_CanModifyEC2InstanceAttribute"
 CAN_ASSOCIATE_IAM_INSTANCE_PROFILE = "AWS_CanAssociateIAMInstanceProfile"
 CAN_REPLACE_IAM_INSTANCE_PROFILE_ASSOCIATION = (
     "AWS_CanReplaceIAMInstanceProfileAssociation"
 )
+
+## Raw volume permission edges
+CAN_ATTACH_VOLUME = "AWS_CanAttachVolume"
+CAN_DETACH_VOLUME = "AWS_CanDetachVolume"
+CAN_START_INSTANCE = "AWS_CanStartInstance"
+CAN_STOP_INSTANCE = "AWS_CanStopInstance"
 
 CAN_GET_PASSWORD_DATA = "AWS_CanGetPasswordData"
 EC2_CAN_VOLUME_SWAP = "AWS_EC2CanVolumeSwap"
@@ -176,6 +183,10 @@ CAN_RUN_INSTANCES = "AWS_CanRunInstances"
 CAN_REQUEST_SPOT_INSTANCES = "AWS_CanRequestSpotInstances"
 
 # CloudFormation
+CAN_CREATE_CLOUD_FORMATION_CHANGE_SET = "AWS_CanCreateCloudFormationChangeSet"
+CAN_EXECUTE_EXISTING_CLOUD_FORMATION_CHANGE_SET = (
+    "AWS_CanExecuteExistingCloudFormationChangeSet"
+)
 CAN_CREATE_CLOUD_FORMATION_STACK = "AWS_CanCreateCloudFormationStack"
 CAN_CREATE_CLOUD_FORMATION_STACK_SET = "AWS_CanCreateCloudFormationStackSet"
 CAN_UPDATE_CLOUD_FORMATION_STACK_SET = "AWS_CanUpdateCloudFormationStackSet"
