@@ -1,5 +1,6 @@
 """Typed AWS policy statement and condition evaluation contracts."""
 
+import json
 import re
 from enum import StrEnum
 from fnmatch import fnmatchcase
@@ -11,6 +12,9 @@ if TYPE_CHECKING:
     from openhound_aws.lookup import AWSLookup
 
 MODIFIER_RE = r"^((?P<modifier>ForAnyValue|ForAllValues):)?(?P<condition>.*)$"
+POLICY_VARIABLE_RE = re.compile(r"^\$\{(?P<key>[^}]+)}$")
+
+# All static conditions we can evaluate
 type CONDITION_KEYS = Literal[
     "aws:PrincipalAccount",
     "aws:PrincipalArn",
@@ -22,11 +26,16 @@ type CONDITION_KEYS = Literal[
     "aws:ResourceOrgPaths",
     "aws:userid",
     "aws:username",
+    "iam:PassedToService",
+    "kms:CallerAccount",
+    "kms:ViaService",
 ]
 type MODIFIERS = Literal["ForAnyValue", "ForAllValues"]
 type PrincipalValue = str | list[str]
 type PrincipalBlock = str | dict[str, PrincipalValue]
 
+
+# Field mapping of conditions we can evaluate against the target column/field name
 CONDITION_KEY_FIELDS: dict[CONDITION_KEYS, str] = {
     "aws:PrincipalAccount": "principal_account_id",
     "aws:PrincipalArn": "principal_arn",
@@ -38,6 +47,9 @@ CONDITION_KEY_FIELDS: dict[CONDITION_KEYS, str] = {
     "aws:ResourceOrgPaths": "resource_org_paths",
     "aws:userid": "user_id",
     "aws:username": "username",
+    "iam:PassedToService": "passed_to_service",
+    "kms:CallerAccount": "kms_caller_account",
+    "kms:ViaService": "kms_via_service",
 }
 
 
@@ -55,56 +67,102 @@ class EvaluationContext(BaseModel):
     principal_type: str | None = None
     user_id: str | None = None
     username: str | None = None
+    passed_to_service: str | None = None
+    kms_caller_account: str | None = None
+    kms_via_service: str | None = None
     resource_account_id: str | None = None
     resource_org_id: str | None = None
     resource_org_paths: list[str] | None = None
+    principal_tags: dict[str, list[str]] | None = None
+    resource_tags: dict[str, list[str]] | None = None
     known_absent: set[CONDITION_KEYS] = Field(default_factory=set)
+
+    @staticmethod
+    def _parse_tags(value: object) -> dict[str, list[str]]:
+        if isinstance(value, str):
+            try:
+                value = json.loads(value)
+            except json.JSONDecodeError:
+                return {}
+        if not isinstance(value, list):
+            return {}
+
+        tags: dict[str, list[str]] = {}
+        for item in value:
+            if not isinstance(item, dict):
+                continue
+            key = item.get("Key", item.get("key"))
+            tag_value = item.get("Value", item.get("value"))
+            if not isinstance(key, str) or tag_value is None:
+                continue
+            tags.setdefault(key.casefold(), []).append(str(tag_value))
+        return tags
 
     @classmethod
     def from_principal(
         cls,
         lookup: "AWSLookup",
         principal_arn: str,
-        resource_account_id: str | None = None,
     ) -> Self:
+        """Construct EvaluationContext by querying DuckDB for the principal ARN."""
+
+        # Query DuckDB and return any field that can be used as context for evaluation
         principal_values = lookup.principal_condition_values(principal_arn)
-        principal_account_id = principal_values[0] if principal_values else None
-        principal_type = principal_values[1] if principal_values else None
-        username = principal_values[2] if principal_values else None
-        user_id = principal_values[3] if principal_values else None
-        principal_organization = (
-            lookup.account_organization(principal_account_id)
-            if principal_account_id
-            else None
-        )
-        resource_organization = (
-            lookup.account_organization(resource_account_id)
-            if resource_account_id
+        principal_tags = (
+            cls._parse_tags(principal_values[4])
+            if principal_values and len(principal_values) > 5 and principal_values[5]
             else None
         )
 
         return cls(
             principal_arn=principal_arn,
-            principal_account_id=principal_account_id,
-            principal_org_id=principal_organization[0]
-            if principal_organization
+            principal_account_id=principal_values[0] if principal_values else None,
+            principal_org_id=principal_values[6]
+            if principal_values and len(principal_values) > 6
             else None,
-            principal_org_paths=[principal_organization[1]]
-            if principal_organization and principal_organization[1]
+            principal_org_paths=[principal_values[7]]
+            if principal_values and len(principal_values) > 7 and principal_values[7]
             else None,
-            principal_type=principal_type,
-            user_id=user_id,
-            username=username,
-            resource_account_id=resource_account_id,
-            resource_org_id=resource_organization[0]
-            if resource_organization
-            else None,
-            resource_org_paths=[resource_organization[1]]
-            if resource_organization and resource_organization[1]
-            else None,
+            principal_type=principal_values[1] if principal_values else None,
+            user_id=principal_values[3] if principal_values else None,
+            username=principal_values[2] if principal_values else None,
+            principal_tags=principal_tags,
+        )
+
+    def with_resource_account(
+        self,
+        lookup: "AWSLookup",
+        resource_account_id: str | None,
+    ) -> Self:
+        resource_organization = (
+            lookup.account_organization(resource_account_id)
+            if resource_account_id
+            else None
+        )
+        return self.model_copy(
+            update={
+                "resource_account_id": resource_account_id,
+                "resource_org_id": resource_organization[0]
+                if resource_organization
+                else None,
+                "resource_org_paths": [resource_organization[1]]
+                if resource_organization and resource_organization[1]
+                else None,
+            }
         )
 
     def values_for(self, key: str) -> list[str] | None:
+        normalized_key = key.casefold()
+        if normalized_key.startswith("aws:principaltag/"):
+            if self.principal_tags is None:
+                return None
+            tag_key = normalized_key.partition("/")[2]
+            return self.principal_tags.get(tag_key, [])
+        if normalized_key.startswith("aws:resourcetag/"):
+            if self.resource_tags is None:
+                return None
+            tag_key = normalized_key.partition("/")[2]
+            return self.resource_tags.get(tag_key, [])
         if key not in CONDITION_KEY_FIELDS:
             return None
         field_name = CONDITION_KEY_FIELDS[cast(CONDITION_KEYS, key)]
@@ -116,6 +174,19 @@ class EvaluationContext(BaseModel):
         if isinstance(value, list):
             return value
         return [value]
+
+    def resolve_policy_values(self, values: list[str]) -> list[str] | None:
+        resolved: list[str] = []
+        for value in values:
+            variable = POLICY_VARIABLE_RE.fullmatch(value)
+            if variable is None:
+                resolved.append(value)
+                continue
+            variable_values = self.values_for(variable.group("key"))
+            if variable_values is None:
+                return None
+            resolved.extend(variable_values)
+        return resolved
 
 
 class ConditionModifier(StrEnum):
@@ -165,7 +236,12 @@ class Condition(BaseModel):
         if actual is None:
             return ConditionResult.UNKNOWN
 
-        expected = pattern.value if isinstance(pattern.value, list) else [pattern.value]
+        policy_values = (
+            pattern.value if isinstance(pattern.value, list) else [pattern.value]
+        )
+        expected = context.resolve_policy_values(policy_values)
+        if expected is None:
+            return ConditionResult.UNKNOWN
         if not actual:
             if isinstance(self, NullCondition):
                 result = self.match_missing(expected)
@@ -400,16 +476,12 @@ class Statement(BaseModel):
     sid: str | None = Field(alias="Sid", default=None)
     effect: str = Field(alias="Effect")
     principal: PrincipalBlock | None = Field(alias="Principal", default=None)
-    not_principal: PrincipalBlock | None = Field(
-        alias="NotPrincipal", default=None
-    )
+    not_principal: PrincipalBlock | None = Field(alias="NotPrincipal", default=None)
     action: str | list[str] | None = Field(alias="Action", default=None)
     not_action: str | list[str] | None = Field(alias="NotAction", default=None)
     resource: str | list[str] | None = Field(alias="Resource", default=None)
     not_resource: str | list[str] | None = Field(alias="NotResource", default=None)
-    conditions: list[ConditionType] | None = Field(
-        alias="Condition", default=None
-    )
+    conditions: list[ConditionType] | None = Field(alias="Condition", default=None)
 
     @field_validator("conditions", mode="before")
     @classmethod
@@ -456,12 +528,15 @@ class Statement(BaseModel):
         return fnmatchcase(value, selector)
 
     @staticmethod
-    def _principal_values(principal: PrincipalBlock | None) -> list[str]:
+    def _principal_values(
+        principal: PrincipalBlock | None,
+        principal_type: str = "AWS",
+    ) -> list[str]:
         if isinstance(principal, str):
             return [principal]
         if not isinstance(principal, dict):
             return []
-        values = principal.get("AWS")
+        values = principal.get(principal_type)
         if values is None:
             return []
         return values if isinstance(values, list) else [values]
@@ -474,9 +549,7 @@ class Statement(BaseModel):
         return None
 
     @classmethod
-    def _matches_principal_selector(
-        cls, principal_arn: str, selector: str
-    ) -> bool:
+    def _matches_principal_selector(cls, principal_arn: str, selector: str) -> bool:
         if selector == "*" or selector == principal_arn:
             return True
 
@@ -499,6 +572,10 @@ class Statement(BaseModel):
     def aws_principals(self) -> tuple[str, ...]:
         return tuple(self._principal_values(self.principal))
 
+    @property
+    def service_principals(self) -> tuple[str, ...]:
+        return tuple(self._principal_values(self.principal, "Service"))
+
     def matches_action(self, action: str) -> bool:
         normalized_action = action.casefold()
         actions = self._as_list(self.action)
@@ -518,14 +595,12 @@ class Statement(BaseModel):
         resources = self._as_list(self.resource)
         if resources:
             return any(
-                self._matches_selector(resource_arn, selector)
-                for selector in resources
+                self._matches_selector(resource_arn, selector) for selector in resources
             )
 
         not_resources = self._as_list(self.not_resource)
         return not not_resources or not any(
-            self._matches_selector(resource_arn, selector)
-            for selector in not_resources
+            self._matches_selector(resource_arn, selector) for selector in not_resources
         )
 
     def matches_principal(self, principal_arn: str) -> bool:
