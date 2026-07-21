@@ -91,3 +91,16 @@ CREATE
 OR REPLACE TABLE __SCHEMA__.resource_policy_not_action_patterns AS
 SELECT statement_id, pattern AS not_action_pattern
 FROM policy_statement_patterns('__SCHEMA__.resource_policy_statements', 'NotAction');
+
+CREATE
+OR REPLACE TABLE __SCHEMA__.resource_policy_resource_patterns AS
+SELECT statement_id, pattern AS resource_pattern
+FROM policy_statement_patterns('__SCHEMA__.resource_policy_statements', 'Resource');
+
+CREATE
+OR REPLACE TABLE __SCHEMA__.resource_policy_not_resource_patterns AS
+SELECT statement_id, pattern AS not_resource_pattern
+FROM policy_statement_patterns(
+    '__SCHEMA__.resource_policy_statements',
+    'NotResource'
+);
