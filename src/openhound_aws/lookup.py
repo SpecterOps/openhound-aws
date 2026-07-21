@@ -4,7 +4,7 @@ import duckdb
 from duckdb import DuckDBPyConnection
 from openhound.core.lookup import LookupManager, logger
 
-from openhound_aws.permissions import (
+from openhound_aws.permissions.types import (
     ConstraintPolicyStatementRow,
     ProvisionalPermission,
 )
@@ -59,6 +59,8 @@ class AWSLookup(LookupManager):
             str | None,
             str,
             bool,
+            str | None,
+            str | None,
         ]
         | None
     ):
@@ -80,7 +82,9 @@ class AWSLookup(LookupManager):
                         ) AS BOOLEAN
                     ),
                     FALSE
-                )
+                ),
+                org_id,
+                org_path
             FROM {self.schema}.principal_condition_context context
             WHERE principal_arn = ?;
             """,
@@ -122,24 +126,6 @@ class AWSLookup(LookupManager):
             [account_id, region, instance_id],
         )
         return bool(row and row[0])
-
-    @lru_cache
-    def s3_bucket_authorization_context2(
-        self,
-        bucket_arn: str,
-    ) -> tuple[str | None, bool, bool, bool, bool] | None:
-        return self._find_single_row(
-            f"""SELECT
-                    object_ownership,
-                    block_public_acls,
-                    ignore_public_acls,
-                    block_public_policy,
-                    restrict_public_buckets
-                FROM {self.schema}.s3_bucket_authorization_context
-                WHERE bucket_arn = ?
-                """,
-            [bucket_arn],
-        )
 
     @lru_cache
     def s3_bucket_authorization_context(
@@ -338,23 +324,6 @@ class AWSLookup(LookupManager):
             parameters,
         )
         return tuple(ProvisionalPermission(*row) for row in rows)
-
-    @lru_cache(maxsize=2)
-    def resource_permissions(self, resource_arn: str):
-        return self._find_all_objects(
-            f"""SELECT
-            principal_arn,
-            principal_account_id,
-            action,
-            resource_account_id,
-            resource_type,
-            resource_has_policy,
-            resource_has_conditions,
-            conditions
-        FROM {self.schema}.principal_permission_edges
-        WHERE resource_arn = ?""",
-            [resource_arn],
-        )
 
     # Permission tuples can be large. Callers only need the current asset's
     # results to be reused across its edge generators.
