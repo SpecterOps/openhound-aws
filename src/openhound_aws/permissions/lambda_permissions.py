@@ -35,7 +35,7 @@ class LambdaPermissions(ResourcePolicyPermissions):
         )
         if not decision.allowed:
             return None
-        return self._evaluated_provisional(permission, decision.conditions)
+        return self._evaluated_provisional(permission, decision.condition_evidence)
 
     def _management_permissions(self) -> Iterator[EvaluatedPermission]:
         """Accept same-account management actions not governed by function policy."""
@@ -73,7 +73,7 @@ class LambdaPermissions(ResourcePolicyPermissions):
                 ),
             )
             if decision.allowed:
-                yield self._evaluated_permission(request, decision.conditions)
+                yield self._evaluated_permission(request, decision.condition_evidence)
 
     def _wildcard_invoke_permissions(self) -> Iterator[EvaluatedPermission]:
         """Evaluate broad function-policy grants against collected principals."""
@@ -98,7 +98,7 @@ class LambdaPermissions(ResourcePolicyPermissions):
                 statements=statements,
             )
             if decision.allowed:
-                yield self._evaluated_permission(request, decision.conditions)
+                yield self._evaluated_permission(request, decision.condition_evidence)
 
     def _evaluate_permissions(self) -> Iterator[EvaluatedPermission]:
         """Combine Lambda management and all supported invocation grant paths."""

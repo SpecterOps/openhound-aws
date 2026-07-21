@@ -1,4 +1,3 @@
-import json
 from collections.abc import Iterable, Iterator
 from functools import cached_property
 from typing import TYPE_CHECKING
@@ -6,10 +5,7 @@ from typing import TYPE_CHECKING
 from openhound_aws.kinds import edges as ek
 from openhound_aws.permissions.base import ResourcePolicyPermissions
 from openhound_aws.permissions.catalog import actions_for_resource_type
-from openhound_aws.permissions.evidence import (
-    condition_evidence_allows,
-    merge_condition_evidence,
-)
+from openhound_aws.permissions.evidence import ConditionEvidence
 from openhound_aws.permissions.types import (
     BoundaryMode,
     EvaluatedPermission,
@@ -70,10 +66,7 @@ class KMSPermissions(ResourcePolicyPermissions):
         """Intersect one IAM-approved action with this key's policy."""
         if not self.supports_action(permission.action):
             return None
-        if context is not None and not condition_evidence_allows(
-            permission.conditions,
-            context,
-        ):
+        if context is not None and not permission.condition_evidence.allows(context):
             return None
         decision = self.evaluate_resource_policy(
             self._request(
@@ -86,7 +79,7 @@ class KMSPermissions(ResourcePolicyPermissions):
         )
         if not decision.allowed:
             return None
-        return self._evaluated_provisional(permission, decision.conditions)
+        return self._evaluated_provisional(permission, decision.condition_evidence)
 
     @cached_property
     def _identity_permissions_by_principal_action(
@@ -114,14 +107,15 @@ class KMSPermissions(ResourcePolicyPermissions):
                 (principal_arn, action),
                 (),
             )
-            if (
-                evaluated := self._evaluate_identity_permission(permission, context)
-            )
+            if (evaluated := self._evaluate_identity_permission(permission, context))
             is not None
         )
         if not accepted:
             return None
-        return min(accepted, key=lambda permission: bool(permission.conditions))
+        return min(
+            accepted,
+            key=lambda permission: bool(permission.condition_evidence),
+        )
 
     def _identity_permissions(self) -> Iterator[EvaluatedPermission]:
         """Evaluate every IAM-approved key action against the key policy."""
@@ -136,7 +130,7 @@ class KMSPermissions(ResourcePolicyPermissions):
         *,
         boundary_mode: BoundaryMode,
         require_key_policy_allow: bool,
-        source_conditions: str = "",
+        source_condition_evidence: ConditionEvidence | None = None,
     ) -> EvaluatedPermission | None:
         """Apply key policy and generic ceilings to a direct KMS grant source."""
         decision = self.evaluate_direct_grant(
@@ -148,9 +142,8 @@ class KMSPermissions(ResourcePolicyPermissions):
             return None
         return self._evaluated_permission(
             request,
-            merge_condition_evidence(
-                source_conditions,
-                decision.conditions,
+            (source_condition_evidence or ConditionEvidence()).require(
+                decision.condition_evidence
             ),
         )
 
@@ -182,23 +175,16 @@ class KMSPermissions(ResourcePolicyPermissions):
                 if permission is not None:
                     yield permission
 
-    def _grant_condition_evidence(self, grant: dict) -> str:
+    def _grant_condition_evidence(self, grant: dict) -> ConditionEvidence:
         """Preserve request-time KMS grant constraints as unresolved evidence."""
         constraints = grant.get("Constraints")
         if not constraints:
-            return ""
-        return json.dumps(
-            [
-                {
-                    "evaluation_type": "kms_grant",
-                    "evaluation_scope": self.resource_arn,
-                    "statement_id": grant.get("GrantId"),
-                    "condition": constraints,
-                    "resolution": "unknown",
-                    "defaulted": True,
-                }
-            ],
-            default=str,
+            return ConditionEvidence()
+        return ConditionEvidence.from_scope(
+            evaluation_type="kms_grant",
+            evaluation_scope=self.resource_arn,
+            statement_id=grant.get("GrantId"),
+            condition=constraints,
         )
 
     def _grant_permissions(self) -> Iterator[EvaluatedPermission]:
@@ -222,7 +208,7 @@ class KMSPermissions(ResourcePolicyPermissions):
                     ),
                     boundary_mode=BoundaryMode.DENY_ONLY,
                     require_key_policy_allow=False,
-                    source_conditions=self._grant_condition_evidence(grant),
+                    source_condition_evidence=self._grant_condition_evidence(grant),
                 )
                 if permission is not None:
                     yield permission
@@ -252,5 +238,5 @@ class KMSPermissions(ResourcePolicyPermissions):
                     resource_arn=permission.resource_arn,
                     resource_type=permission.resource_type,
                     kind=ek.CAN_SELF_GRANT_KMS_OPS,
-                    conditions=permission.conditions,
+                    condition_evidence=permission.condition_evidence,
                 )

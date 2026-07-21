@@ -1,5 +1,7 @@
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from enum import StrEnum
+
+from openhound_aws.permissions.evidence import ConditionEvidence
 
 
 @dataclass(frozen=True)
@@ -28,7 +30,7 @@ class ProvisionalPermission:
     resource_account_id: str | None
     resource_type: str
     resource_has_policy: bool
-    conditions: str = ""
+    condition_evidence: ConditionEvidence = field(default_factory=ConditionEvidence)
 
 
 @dataclass(frozen=True, slots=True)
@@ -41,7 +43,7 @@ class EvaluatedPermission:
     resource_arn: str
     resource_account_id: str | None
     resource_type: str
-    conditions: str = ""
+    condition_evidence: ConditionEvidence = field(default_factory=ConditionEvidence)
     composed: bool = False
     traversable: bool = False
 
@@ -57,7 +59,7 @@ class EvaluatedPermission:
             resource_arn=permission.resource_arn,
             resource_account_id=permission.resource_account_id,
             resource_type=permission.resource_type,
-            conditions=permission.conditions,
+            condition_evidence=permission.condition_evidence,
         )
 
 
@@ -106,7 +108,7 @@ class PermissionRequest:
 @dataclass(frozen=True, slots=True)
 class AuthorizationDecision:
     allowed: bool
-    conditions: str = ""
+    condition_evidence: ConditionEvidence = field(default_factory=ConditionEvidence)
 
 
 class BoundaryMode(StrEnum):
@@ -122,7 +124,7 @@ class PermissionEdgeCandidate:
     resource_arn: str
     resource_type: str
     kind: str
-    conditions: str = ""
+    condition_evidence: ConditionEvidence = field(default_factory=ConditionEvidence)
     composed: bool = False
     traversable: bool = False
     services: str = ""

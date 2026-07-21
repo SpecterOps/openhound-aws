@@ -27,9 +27,13 @@ class RolePermissions(ResourcePolicyPermissions):
         request: PermissionRequest,
     ) -> EvaluationContext:
         """Add target-role context used by IAM trust-policy conditions."""
-        return super()._evaluation_context(request).with_resource_principal(
-            self.lookup,
-            self.resource_arn,
+        return (
+            super()
+            ._evaluation_context(request)
+            .with_resource_principal(
+                self.lookup,
+                self.resource_arn,
+            )
         )
 
     def assume_role_permission(
@@ -48,7 +52,7 @@ class RolePermissions(ResourcePolicyPermissions):
         )
         if not decision.allowed:
             return None
-        return self._evaluated_provisional(permission, decision.conditions)
+        return self._evaluated_provisional(permission, decision.condition_evidence)
 
     def _management_permissions(self) -> Iterator[EvaluatedPermission]:
         """Accept IAM role-management actions; trust policies govern only STS."""
@@ -89,7 +93,7 @@ class RolePermissions(ResourcePolicyPermissions):
                 BoundaryMode.REQUIRE_ALLOW,
             )
             if decision.allowed:
-                yield self._evaluated_permission(request, decision.conditions)
+                yield self._evaluated_permission(request, decision.condition_evidence)
 
     def _evaluate_permissions(self) -> Iterator[EvaluatedPermission]:
         """Combine ordinary IAM management with both STS trust paths."""

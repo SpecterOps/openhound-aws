@@ -7,7 +7,7 @@ from openhound_aws.kinds import nodes as nk
 from openhound_aws.kinds.mapping import SERVICE_TO_NODE_KIND
 from openhound_aws.kinds.meta import META_EDGE_DEFINITIONS
 from openhound_aws.permissions.catalog import ACTION_TO_EDGE_KIND
-from openhound_aws.permissions.evidence import merge_condition_evidence
+from openhound_aws.permissions.evidence import require_condition_evidence
 from openhound_aws.permissions.types import (
     PermissionEdgeCandidate,
     ProvisionalPermission,
@@ -24,8 +24,8 @@ def permission_edge(candidate: PermissionEdgeCandidate) -> Edge:
         properties=PermissionEdgeProperties(
             composed=candidate.composed,
             traversable=candidate.traversable,
-            conditions=candidate.conditions,
-            has_conditions=bool(candidate.conditions),
+            conditions=candidate.condition_evidence.to_json(),
+            has_conditions=bool(candidate.condition_evidence),
             services=candidate.services,
             services_via_trust_rewrite=candidate.services_via_trust_rewrite,
             has_trust_rewrite_path=candidate.has_trust_rewrite_path,
@@ -52,8 +52,8 @@ def composite_permission_candidate(
         resource_arn=resource_arn,
         resource_type=resource_type,
         kind=kind,
-        conditions=merge_condition_evidence(
-            *(permission.conditions for permission in permissions)
+        condition_evidence=require_condition_evidence(
+            permission.condition_evidence for permission in permissions
         ),
         composed=True,
         traversable=traversable,

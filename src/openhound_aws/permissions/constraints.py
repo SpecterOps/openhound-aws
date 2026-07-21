@@ -1,9 +1,13 @@
 import json
 from collections import defaultdict
 from collections.abc import Iterable
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Literal
 
-from openhound_aws.permissions.evidence import merge_condition_evidence
+from openhound_aws.permissions.evidence import (
+    ConditionEvidence,
+    alternative_condition_evidence,
+    require_condition_evidence,
+)
 from openhound_aws.permissions.types import (
     AuthorizationDecision,
     BoundaryMode,
@@ -20,23 +24,21 @@ if TYPE_CHECKING:
     from openhound_aws.lookup import AWSLookup
 
 
-def _condition_evidence(row: ConstraintPolicyStatementRow) -> str:
+def _condition_evidence(
+    row: ConstraintPolicyStatementRow,
+    effect: Literal["Allow", "Deny"],
+) -> ConditionEvidence:
     try:
         condition: object = json.loads(row.condition) if row.condition else None
     except json.JSONDecodeError:
         condition = row.condition
-    return json.dumps(
-        [
-            {
-                "evaluation_type": row.evaluation_type,
-                "evaluation_scope": row.evaluation_scope,
-                "statement_id": row.statement_id,
-                "policy_identifier": row.policy_identifier,
-                "condition": condition,
-                "resolution": "unknown",
-                "defaulted": True,
-            }
-        ]
+    return ConditionEvidence.from_scope(
+        evaluation_type=row.evaluation_type,
+        evaluation_scope=row.evaluation_scope,
+        statement_id=row.statement_id,
+        policy_identifier=row.policy_identifier,
+        condition=condition,
+        effect=effect,
     )
 
 
@@ -48,7 +50,9 @@ def _evaluate_scope(
     require_allow: bool,
 ) -> AuthorizationDecision:
     has_allow = not require_allow
-    evidence: list[str] = []
+    has_unconditional_allow = not require_allow
+    required_evidence: list[ConditionEvidence] = []
+    allow_alternatives: list[ConditionEvidence] = []
 
     for row in rows:
         statement = parse_statement(row.statement_json)
@@ -64,21 +68,26 @@ def _evaluate_scope(
             if condition_result == ConditionResult.TRUE:
                 return AuthorizationDecision(allowed=False)
             if condition_result == ConditionResult.UNKNOWN:
-                evidence.append(_condition_evidence(row))
+                required_evidence.append(_condition_evidence(row, "Deny"))
             continue
 
         if not statement.is_allow:
             continue
         if condition_result == ConditionResult.TRUE:
             has_allow = True
+            has_unconditional_allow = True
         elif condition_result == ConditionResult.UNKNOWN:
             has_allow = True
             if require_allow:
-                evidence.append(_condition_evidence(row))
+                allow_alternatives.append(_condition_evidence(row, "Allow"))
+
+    evidence = require_condition_evidence(required_evidence)
+    if require_allow and not has_unconditional_allow and allow_alternatives:
+        evidence = evidence.require(alternative_condition_evidence(allow_alternatives))
 
     return AuthorizationDecision(
         allowed=has_allow,
-        conditions=merge_condition_evidence(*evidence),
+        condition_evidence=evidence,
     )
 
 
@@ -96,7 +105,7 @@ def evaluate_direct_grant_constraints(
             request.principal_arn,
         ).with_resource_account(lookup, request.resource_account_id)
     principal_rows = lookup.principal_constraint_statements(request.principal_arn)
-    evidence: list[str] = []
+    evidence: list[ConditionEvidence] = []
 
     identity_decision = _evaluate_scope(
         (row for row in principal_rows if row.evaluation_type == "identity"),
@@ -106,7 +115,7 @@ def evaluate_direct_grant_constraints(
     )
     if not identity_decision.allowed:
         return identity_decision
-    evidence.append(identity_decision.conditions)
+    evidence.append(identity_decision.condition_evidence)
 
     if lookup.permission_boundary(request.principal_arn) is not None:
         boundary_decision = _evaluate_scope(
@@ -121,7 +130,7 @@ def evaluate_direct_grant_constraints(
         )
         if not boundary_decision.allowed:
             return boundary_decision
-        evidence.append(boundary_decision.conditions)
+        evidence.append(boundary_decision.condition_evidence)
 
     if ":role/aws-service-role/" not in request.principal_arn:
         for evaluation_type, account_id in (
@@ -150,9 +159,9 @@ def evaluate_direct_grant_constraints(
                 )
                 if not scope_decision.allowed:
                     return scope_decision
-                evidence.append(scope_decision.conditions)
+                evidence.append(scope_decision.condition_evidence)
 
     return AuthorizationDecision(
         allowed=True,
-        conditions=merge_condition_evidence(*evidence),
+        condition_evidence=require_condition_evidence(evidence),
     )

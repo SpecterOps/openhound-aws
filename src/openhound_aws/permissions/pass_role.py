@@ -8,7 +8,6 @@ from pydantic import ValidationError
 
 from openhound_aws.kinds import edges as ek
 from openhound_aws.permissions.edges import composite_permission_candidate
-from openhound_aws.permissions.evidence import condition_evidence_allows
 from openhound_aws.permissions.principal_index import PrincipalPermissionIndex
 from openhound_aws.permissions.types import (
     PermissionEdgeCandidate,
@@ -203,8 +202,7 @@ class PassRoleCompositions:
         )
         matched = []
         for path in PASS_ROLE_PATHS:
-            if not condition_evidence_allows(
-                pass_role.conditions,
+            if not pass_role.condition_evidence.allows(
                 EvaluationContext(passed_to_service=path.service_principal),
             ):
                 continue
@@ -249,7 +247,7 @@ class PassRoleCompositions:
                 service_paths,
                 key=lambda match: (
                     match[2] is not None,
-                    sum(bool(permission.conditions) for permission in match[1]),
+                    sum(bool(permission.condition_evidence) for permission in match[1]),
                     len(match[0].required_actions),
                     match[0].required_actions,
                 ),

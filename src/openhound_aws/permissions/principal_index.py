@@ -65,7 +65,7 @@ class PrincipalPermissionIndex:
         return min(
             candidates,
             key=lambda permission: (
-                bool(permission.conditions),
+                bool(permission.condition_evidence),
                 permission.resource_arn,
             ),
         )

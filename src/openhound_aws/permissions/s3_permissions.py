@@ -5,7 +5,7 @@ from typing import TYPE_CHECKING, Any
 
 from openhound_aws.permissions.base import ResourcePolicyPermissions
 from openhound_aws.permissions.catalog import actions_for_resource_type
-from openhound_aws.permissions.evidence import merge_condition_evidence
+from openhound_aws.permissions.evidence import ConditionEvidence
 from openhound_aws.permissions.types import (
     BoundaryMode,
     EvaluatedPermission,
@@ -18,9 +18,7 @@ from openhound_aws.statements import parse_statement
 if TYPE_CHECKING:
     from openhound_aws.lookup import AWSLookup
 
-S3_BUCKET_PERMISSION_ACTIONS = actions_for_resource_type("s3:bucket") | {
-    "s3:PutObject"
-}
+S3_BUCKET_PERMISSION_ACTIONS = actions_for_resource_type("s3:bucket") | {"s3:PutObject"}
 S3_OBJECT_PERMISSION_ACTIONS = actions_for_resource_type("s3:object")
 S3_ACL_PERMISSION_ACTIONS = {
     "READ": frozenset({"s3:ListBucket"}),
@@ -72,7 +70,7 @@ class S3PermissionTarget:
         self,
         principal_arn: str,
         principal_account_id: str,
-        conditions: str = "",
+        condition_evidence: ConditionEvidence | None = None,
     ) -> EvaluatedPermission:
         """Project an accepted S3 request to its collected bucket or object ARN."""
         return EvaluatedPermission(
@@ -82,7 +80,7 @@ class S3PermissionTarget:
             resource_arn=self.edge_arn,
             resource_account_id=self.account_id,
             resource_type=self.resource_type,
-            conditions=conditions,
+            condition_evidence=condition_evidence or ConditionEvidence(),
         )
 
 
@@ -204,7 +202,7 @@ class S3Permissions(ResourcePolicyPermissions):
             return target.permission(
                 permission.principal_arn,
                 permission.principal_account_id,
-                permission.conditions,
+                permission.condition_evidence,
             )
 
         restrict_cross_account = (
@@ -231,9 +229,8 @@ class S3Permissions(ResourcePolicyPermissions):
         return target.permission(
             permission.principal_arn,
             permission.principal_account_id,
-            merge_condition_evidence(
-                permission.conditions,
-                decision.conditions,
+            permission.condition_evidence.require(
+                decision.condition_evidence,
             ),
         )
 
@@ -259,7 +256,7 @@ class S3Permissions(ResourcePolicyPermissions):
         return target.permission(
             principal_arn,
             principal_account_id,
-            decision.conditions,
+            decision.condition_evidence,
         )
 
     def _identity_permissions(self) -> Iterator[EvaluatedPermission]:

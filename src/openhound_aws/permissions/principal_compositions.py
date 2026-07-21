@@ -9,7 +9,6 @@ from openhound_aws.graph import account_node_id
 from openhound_aws.kinds import edges as ek
 from openhound_aws.kinds import nodes as nk
 from openhound_aws.permissions.edges import composite_permission_candidate
-from openhound_aws.permissions.evidence import condition_evidence_allows
 from openhound_aws.permissions.pass_role import PassRoleCompositions
 from openhound_aws.permissions.principal_index import PrincipalPermissionIndex
 from openhound_aws.permissions.types import (
@@ -175,8 +174,7 @@ class PrincipalCompositions:
                 continue
             service_permissions: list[ProvisionalPermission] = []
             for service, actions in ADMIN_ROLE_SERVICE_ACTIONS.items():
-                if not condition_evidence_allows(
-                    pass_role.conditions,
+                if not pass_role.condition_evidence.allows(
                     EvaluationContext(passed_to_service=service),
                 ):
                     continue

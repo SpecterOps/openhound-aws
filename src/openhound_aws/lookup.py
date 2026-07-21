@@ -4,6 +4,7 @@ import duckdb
 from duckdb import DuckDBPyConnection
 from openhound.core.lookup import LookupManager, logger
 
+from openhound_aws.permissions.evidence import ConditionEvidence
 from openhound_aws.permissions.types import (
     ConstraintPolicyStatementRow,
     ProvisionalPermission,
@@ -320,7 +321,13 @@ class AWSLookup(LookupManager):
             WHERE {where_clause}""",
             parameters,
         )
-        return tuple(ProvisionalPermission(*row) for row in rows)
+        return tuple(
+            ProvisionalPermission(
+                *row[:-1],
+                condition_evidence=ConditionEvidence.from_json(row[-1]),
+            )
+            for row in rows
+        )
 
     # Permission tuples can be large. Callers only need the current asset's
     # results to be reused across its edge generators.

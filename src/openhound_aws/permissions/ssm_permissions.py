@@ -4,7 +4,6 @@ from typing import TYPE_CHECKING
 
 from openhound_aws.permissions.base import Permissions
 from openhound_aws.permissions.catalog import actions_for_resource_type
-from openhound_aws.permissions.evidence import merge_condition_evidence
 from openhound_aws.permissions.kms_permissions import KMSPermissions
 from openhound_aws.permissions.types import EvaluatedPermission
 from openhound_aws.statements import EvaluationContext
@@ -101,17 +100,21 @@ class SSMParameterPermissions(Permissions):
             )
             if ssm_permission is None:
                 continue
-            context = EvaluationContext.from_principal(
-                self.lookup,
-                permission.principal_arn,
-            ).with_resource_account(
-                self.lookup,
-                self.resource_account_id,
-            ).model_copy(
-                update={
-                    "kms_caller_account": permission.principal_account_id,
-                    "kms_via_service": f"ssm.{self.region}.amazonaws.com",
-                }
+            context = (
+                EvaluationContext.from_principal(
+                    self.lookup,
+                    permission.principal_arn,
+                )
+                .with_resource_account(
+                    self.lookup,
+                    self.resource_account_id,
+                )
+                .model_copy(
+                    update={
+                        "kms_caller_account": permission.principal_account_id,
+                        "kms_via_service": f"ssm.{self.region}.amazonaws.com",
+                    }
+                )
             )
             kms_permission = kms_permissions.identity_permission(
                 permission.principal_arn,
@@ -122,9 +125,8 @@ class SSMParameterPermissions(Permissions):
                 continue
             yield replace(
                 ssm_permission,
-                conditions=merge_condition_evidence(
-                    ssm_permission.conditions,
-                    kms_permission.conditions,
+                condition_evidence=ssm_permission.condition_evidence.require(
+                    kms_permission.condition_evidence,
                 ),
                 composed=True,
             )

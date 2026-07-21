@@ -1,12 +1,16 @@
 import json
 from collections.abc import Collection, Iterable, Iterator
 from functools import cached_property
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Literal
 
 from openhound_aws.kinds.meta import META_EDGE_DEFINITIONS
 from openhound_aws.permissions.catalog import ACTION_TO_EDGE_KIND
 from openhound_aws.permissions.constraints import evaluate_direct_grant_constraints
-from openhound_aws.permissions.evidence import merge_condition_evidence
+from openhound_aws.permissions.evidence import (
+    ConditionEvidence,
+    alternative_condition_evidence,
+    require_condition_evidence,
+)
 from openhound_aws.permissions.types import (
     AuthorizationDecision,
     BoundaryMode,
@@ -87,7 +91,7 @@ class Permissions:
             resource_arn=permission.resource_arn,
             resource_type=permission.resource_type,
             kind=kind,
-            conditions=permission.conditions,
+            condition_evidence=permission.condition_evidence,
             composed=permission.composed,
             traversable=permission.traversable,
         )
@@ -131,8 +135,8 @@ class Permissions:
                 resource_arn=example.resource_arn,
                 resource_type=example.resource_type,
                 kind=definition.kind,
-                conditions=merge_condition_evidence(
-                    *(candidate.conditions for candidate in constituents)
+                condition_evidence=require_condition_evidence(
+                    candidate.condition_evidence for candidate in constituents
                 ),
                 composed=True,
                 traversable=definition.traversable,
@@ -165,12 +169,8 @@ class Permissions:
             principal_arn, resource_arn, resource_type = endpoint
             consolidated[endpoint] = {}
             for kind, alternatives in sorted(candidates_by_kind.items()):
-                conditions = (
-                    ""
-                    if any(not candidate.conditions for candidate in alternatives)
-                    else merge_condition_evidence(
-                        *(candidate.conditions for candidate in alternatives)
-                    )
+                condition_evidence = alternative_condition_evidence(
+                    candidate.condition_evidence for candidate in alternatives
                 )
                 services = {
                     service.strip()
@@ -190,7 +190,7 @@ class Permissions:
                     resource_arn=resource_arn,
                     resource_type=resource_type,
                     kind=kind,
-                    conditions=conditions,
+                    condition_evidence=condition_evidence,
                     composed=all(candidate.composed for candidate in alternatives),
                     traversable=any(
                         candidate.traversable for candidate in alternatives
@@ -282,7 +282,7 @@ class ResourcePolicyPermissions(Permissions):
     def _evaluated_permission(
         self,
         request: PermissionRequest,
-        conditions: str = "",
+        condition_evidence: ConditionEvidence | None = None,
     ) -> EvaluatedPermission:
         return EvaluatedPermission(
             principal_arn=request.principal_arn,
@@ -291,13 +291,13 @@ class ResourcePolicyPermissions(Permissions):
             resource_arn=request.resource_arn,
             resource_account_id=request.resource_account_id,
             resource_type=self.resource_type,
-            conditions=conditions,
+            condition_evidence=condition_evidence or ConditionEvidence(),
         )
 
     @staticmethod
     def _evaluated_provisional(
         permission: ProvisionalPermission,
-        conditions: str = "",
+        condition_evidence: ConditionEvidence | None = None,
     ) -> EvaluatedPermission:
         return EvaluatedPermission(
             principal_arn=permission.principal_arn,
@@ -306,7 +306,9 @@ class ResourcePolicyPermissions(Permissions):
             resource_arn=permission.resource_arn,
             resource_account_id=permission.resource_account_id,
             resource_type=permission.resource_type,
-            conditions=merge_condition_evidence(permission.conditions, conditions),
+            condition_evidence=permission.condition_evidence.require(
+                condition_evidence or ConditionEvidence()
+            ),
         )
 
     @property
@@ -347,7 +349,9 @@ class ResourcePolicyPermissions(Permissions):
             context = self._evaluation_context(request)
 
         has_allow = not require_allow
-        evidence: list[str] = []
+        has_unconditional_allow = not require_allow
+        required_evidence: list[ConditionEvidence] = []
+        allow_alternatives: list[ConditionEvidence] = []
         rows = self.statements if statements is None else statements
 
         for row in rows:
@@ -366,40 +370,45 @@ class ResourcePolicyPermissions(Permissions):
                 if condition_result == ConditionResult.TRUE:
                     return AuthorizationDecision(allowed=False)
                 if condition_result == ConditionResult.UNKNOWN:
-                    evidence.append(self._condition_evidence(row))
+                    required_evidence.append(self._condition_evidence(row, "Deny"))
                 continue
 
             if not statement.is_allow:
                 continue
             if condition_result == ConditionResult.TRUE:
                 has_allow = True
+                has_unconditional_allow = True
             elif condition_result == ConditionResult.UNKNOWN:
                 has_allow = True
                 if require_allow:
-                    evidence.append(self._condition_evidence(row))
+                    allow_alternatives.append(self._condition_evidence(row, "Allow"))
+
+        evidence = require_condition_evidence(required_evidence)
+        if require_allow and not has_unconditional_allow and allow_alternatives:
+            evidence = evidence.require(
+                alternative_condition_evidence(allow_alternatives)
+            )
 
         return AuthorizationDecision(
             allowed=has_allow,
-            conditions=merge_condition_evidence(*evidence),
+            condition_evidence=evidence,
         )
 
     @staticmethod
-    def _condition_evidence(row: ResourcePolicyStatementRow) -> str:
+    def _condition_evidence(
+        row: ResourcePolicyStatementRow,
+        effect: Literal["Allow", "Deny"],
+    ) -> ConditionEvidence:
         try:
             condition: object = json.loads(row.condition) if row.condition else None
         except json.JSONDecodeError:
             condition = row.condition
-        return json.dumps(
-            [
-                {
-                    "evaluation_type": row.policy_eval_type,
-                    "evaluation_scope": row.policy_resource_arn,
-                    "statement_id": row.statement_id,
-                    "condition": condition,
-                    "resolution": "unknown",
-                    "defaulted": True,
-                }
-            ]
+        return ConditionEvidence.from_scope(
+            evaluation_type=row.policy_eval_type,
+            evaluation_scope=row.policy_resource_arn,
+            statement_id=row.statement_id,
+            condition=condition,
+            effect=effect,
         )
 
     def evaluate_direct_grant(
@@ -430,9 +439,8 @@ class ResourcePolicyPermissions(Permissions):
             return constraint_decision
         return AuthorizationDecision(
             allowed=True,
-            conditions=merge_condition_evidence(
-                policy_decision.conditions,
-                constraint_decision.conditions,
+            condition_evidence=policy_decision.condition_evidence.require(
+                constraint_decision.condition_evidence
             ),
         )
 
