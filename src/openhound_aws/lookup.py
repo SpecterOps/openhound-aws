@@ -132,13 +132,11 @@ class AWSLookup(LookupManager):
         self,
         bucket_arn: str,
         account_id: str,
-    ) -> tuple[str | None, bool, bool, bool, bool] | None:
+    ) -> tuple[str | None, bool, bool] | None:
         return self._find_single_row(
             f"""SELECT
                 object_ownership,
-                block_public_acls,
                 ignore_public_acls,
-                block_public_policy,
                 restrict_public_buckets
             FROM {self.schema}.s3_bucket_authorization_context
             WHERE bucket_arn = ?
@@ -317,7 +315,6 @@ class AWSLookup(LookupManager):
                 resource_account_id,
                 resource_type,
                 resource_has_policy,
-                resource_has_conditions,
                 conditions
             FROM {self.schema}.{table_name}
             WHERE {where_clause}""",
