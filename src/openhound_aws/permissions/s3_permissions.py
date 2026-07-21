@@ -1,55 +1,48 @@
 from collections.abc import Iterable, Iterator
 from dataclasses import dataclass
-from typing import TYPE_CHECKING
+from functools import cached_property
+from typing import TYPE_CHECKING, Any
 
-from pydantic import ValidationError
-
-from openhound_aws.kinds.mapping import ACTION_TO_EDGE_KIND
 from openhound_aws.permissions.base import ResourcePolicyPermissions
-from openhound_aws.permissions.evaluation import merge_condition_evidence
+from openhound_aws.permissions.catalog import actions_for_resource_type
+from openhound_aws.permissions.evidence import merge_condition_evidence
 from openhound_aws.permissions.types import (
     BoundaryMode,
-    PermissionEdgeCandidate,
+    EvaluatedPermission,
     PermissionRequest,
     ProvisionalPermission,
     ResourcePolicyStatementRow,
 )
-from openhound_aws.statements import Statement
+from openhound_aws.statements import parse_statement
 
 if TYPE_CHECKING:
     from openhound_aws.lookup import AWSLookup
 
-S3_BUCKET_PERMISSION_ACTIONS = frozenset(
-    {
-        "s3:DeleteBucket",
-        "s3:DeleteBucketPolicy",
-        "s3:GetBucketAcl",
-        "s3:GetBucketPolicy",
-        "s3:ListBucket",
-        "s3:PutBucketAcl",
-        "s3:PutBucketOwnershipControls",
-        "s3:PutBucketPolicy",
-        "s3:PutBucketPublicAccessBlock",
-        "s3:PutObject",
-    }
-)
-S3_OBJECT_PERMISSION_ACTIONS = frozenset(
-    {
-        "s3:DeleteObject",
-        "s3:GetObject",
-        "s3:GetObjectAcl",
-        "s3:PutObject",
-        "s3:PutObjectAcl",
-    }
-)
+S3_BUCKET_PERMISSION_ACTIONS = actions_for_resource_type("s3:bucket") | {
+    "s3:PutObject"
+}
+S3_OBJECT_PERMISSION_ACTIONS = actions_for_resource_type("s3:object")
+S3_ACL_PERMISSION_ACTIONS = {
+    "READ": frozenset({"s3:ListBucket"}),
+    "WRITE": frozenset({"s3:PutObject"}),
+    "READ_ACP": frozenset({"s3:GetBucketAcl"}),
+    "WRITE_ACP": frozenset({"s3:PutBucketAcl"}),
+    "FULL_CONTROL": frozenset(
+        {
+            "s3:ListBucket",
+            "s3:PutObject",
+            "s3:GetBucketAcl",
+            "s3:PutBucketAcl",
+        }
+    ),
+}
+PUBLIC_ACL_GROUPS = frozenset({"AllUsers", "AuthenticatedUsers"})
 
 
 @dataclass(frozen=True, slots=True)
 class S3AuthorizationContext:
     object_ownership: str | None = None
-    block_public_acls: bool = False
     ignore_public_acls: bool = False
-    block_public_policy: bool = False
     restrict_public_buckets: bool = False
 
 
@@ -66,6 +59,7 @@ class S3PermissionTarget:
         principal_arn: str,
         principal_account_id: str,
     ) -> PermissionRequest:
+        """Build the S3 authorization request against the policy-matching ARN."""
         return PermissionRequest(
             principal_arn=principal_arn,
             principal_account_id=principal_account_id,
@@ -74,19 +68,20 @@ class S3PermissionTarget:
             resource_account_id=self.account_id,
         )
 
-    def candidate(
+    def permission(
         self,
         principal_arn: str,
+        principal_account_id: str,
         conditions: str = "",
-    ) -> PermissionEdgeCandidate | None:
-        kind = ACTION_TO_EDGE_KIND.get(self.action)
-        if kind is None:
-            return None
-        return PermissionEdgeCandidate(
+    ) -> EvaluatedPermission:
+        """Project an accepted S3 request to its collected bucket or object ARN."""
+        return EvaluatedPermission(
             principal_arn=principal_arn,
+            principal_account_id=principal_account_id,
+            action=self.action,
             resource_arn=self.edge_arn,
+            resource_account_id=self.account_id,
             resource_type=self.resource_type,
-            kind=kind,
             conditions=conditions,
         )
 
@@ -98,56 +93,58 @@ class S3Permissions(ResourcePolicyPermissions):
         resource_account_id: str,
         resource_type: str,
         lookup: "AWSLookup",
+        *,
+        acl: dict[str, Any] | None = None,
+        policy_is_public: bool | None = None,
     ) -> None:
-        super().__init__(resource_arn, lookup)
-        self.resource_account_id = resource_account_id
-        self.resource_type = resource_type
-
-        self._is_public: bool | None = None
-        self._auth_context: S3AuthorizationContext | None = None
+        """Bind S3 policy and ACL evaluation to one bucket or object."""
+        super().__init__(resource_arn, resource_account_id, resource_type, lookup)
+        self.acl = acl
+        self.policy_is_public = policy_is_public
 
     @property
     def _bucket_arn(self) -> str:
+        """Return the bucket ARN that owns policy for this S3 target."""
         return self.resource_arn.split("/", 1)[0]
 
     @property
     def statement_resource_arn(self) -> str:
+        """Read object authorization statements from the parent bucket policy."""
         return self._bucket_arn
 
-    @property
+    @cached_property
     def auth_context(self) -> S3AuthorizationContext:
-        if self._auth_context is None:
-            values = self.lookup.s3_bucket_authorization_context(
-                self._bucket_arn,
-                self.resource_account_id,
-            )
-            self._auth_context = (
-                S3AuthorizationContext(*values)
-                if values is not None
-                else S3AuthorizationContext()
-            )
-        return self._auth_context
+        """Return effective ownership and public-access controls for the bucket."""
+        values = self.lookup.s3_bucket_authorization_context(
+            self._bucket_arn,
+            self.resource_account_id,
+        )
+        return (
+            S3AuthorizationContext(*values)
+            if values is not None
+            else S3AuthorizationContext()
+        )
 
-    @property
+    @cached_property
     def is_public(self) -> bool:
-        # TODO: Re-evaluate this implementation, if the statement allows "*", this is still not "public public"
-        if self._is_public is None:
-            self._is_public = False
-            for row in self.statements:
-                try:
-                    statement = Statement.model_validate_json(row.statement_json)
-                except ValidationError:
-                    continue
-                if statement.is_allow and "*" in statement.aws_principals:
-                    self._is_public = True
-                    break
-        return self._is_public
+        """Return AWS policy-public status, with a conservative statement fallback."""
+        if self.policy_is_public is not None:
+            return self.policy_is_public
 
-    def target(
-        self,
-        action: str,
-    ) -> S3PermissionTarget | None:
-        """Return the target for this permission if the specific action is included in our list of permissions"""
+        # Preserve the previous conservative behavior when policy status could not
+        # be collected. AWS's policy status remains authoritative when available.
+        for row in self.statements:
+            statement = parse_statement(row.statement_json)
+            if (
+                statement is not None
+                and statement.is_allow
+                and "*" in statement.aws_principals
+            ):
+                return True
+        return False
+
+    def target(self, action: str) -> S3PermissionTarget | None:
+        """Resolve the S3 policy ARN and graph ARN governed by an action."""
 
         # If the resource type is a bucket:
         if self.resource_type == "s3:bucket":
@@ -179,6 +176,7 @@ class S3Permissions(ResourcePolicyPermissions):
         )
 
     def _targets(self) -> Iterator[S3PermissionTarget]:
+        """Enumerate S3 action targets used to discover direct policy grants."""
         actions = (
             S3_BUCKET_PERMISSION_ACTIONS
             if self.resource_type == "s3:bucket"
@@ -189,11 +187,26 @@ class S3Permissions(ResourcePolicyPermissions):
             if target is not None:
                 yield target
 
-    def identity_candidate(
-        self,
-        permission: ProvisionalPermission,
-        target: S3PermissionTarget,
-    ) -> PermissionEdgeCandidate | None:
+    def identity_permission(
+        self, permission: ProvisionalPermission, target: S3PermissionTarget
+    ) -> EvaluatedPermission | None:
+        """Evaluate an IAM-approved S3 request against applicable bucket policy.
+
+        A same-account request with no bucket policy needs no additional Allow or
+        Deny evaluation. Cross-account requests always require a bucket-policy
+        Allow, while same-account requests with a policy still evaluate its
+        explicit Denies.
+        """
+        same_account = permission.principal_account_id == target.account_id
+        if not permission.resource_has_policy:
+            if not same_account:
+                return None
+            return target.permission(
+                permission.principal_arn,
+                permission.principal_account_id,
+                permission.conditions,
+            )
+
         restrict_cross_account = (
             self.auth_context.restrict_public_buckets and self.is_public
         )
@@ -210,20 +223,21 @@ class S3Permissions(ResourcePolicyPermissions):
                 permission.principal_arn,
                 permission.principal_account_id,
             ),
-            require_allow=(permission.principal_account_id != target.account_id),
+            require_allow=not same_account,
         )
         if not decision.allowed:
             return None
 
-        return target.candidate(
+        return target.permission(
             permission.principal_arn,
+            permission.principal_account_id,
             merge_condition_evidence(
                 permission.conditions,
                 decision.conditions,
             ),
         )
 
-    def independent_source_candidate(
+    def independent_source_permission(
         self,
         target: S3PermissionTarget,
         principal_arn: str,
@@ -232,7 +246,8 @@ class S3Permissions(ResourcePolicyPermissions):
         boundary_mode: BoundaryMode,
         require_policy_allow: bool,
         statements: Iterable[ResourcePolicyStatementRow] | None = None,
-    ) -> PermissionEdgeCandidate | None:
+    ) -> EvaluatedPermission | None:
+        """Apply generic AWS ceilings to an S3 policy or ACL grant."""
         decision = self.evaluate_direct_grant(
             target.request(principal_arn, principal_account_id),
             boundary_mode,
@@ -241,10 +256,14 @@ class S3Permissions(ResourcePolicyPermissions):
         )
         if not decision.allowed:
             return None
-        return target.candidate(principal_arn, decision.conditions)
+        return target.permission(
+            principal_arn,
+            principal_account_id,
+            decision.conditions,
+        )
 
-    def _identity_candidates(self) -> Iterator[PermissionEdgeCandidate]:
-        """Yields permission "candidates", ie. a principal ith access to the resource before any resource-specific conditions are applied"""
+    def _identity_permissions(self) -> Iterator[EvaluatedPermission]:
+        """Evaluate provisional IAM permissions for supported S3 actions."""
 
         for permission in self.permissions:
             # Create a valid target to evaluate against, depends if the source is a
@@ -253,11 +272,12 @@ class S3Permissions(ResourcePolicyPermissions):
             if target is None:
                 continue
 
-            candidate = self.identity_candidate(permission, target)
-            if candidate is not None:
-                yield candidate
+            evaluated = self.identity_permission(permission, target)
+            if evaluated is not None:
+                yield evaluated
 
-    def _direct_policy_candidates(self) -> Iterator[PermissionEdgeCandidate]:
+    def _direct_policy_permissions(self) -> Iterator[EvaluatedPermission]:
+        """Evaluate exact same-account IAM principals named by bucket policy."""
         for target in self._targets():
             for principal_arn in self.exact_principals(
                 target.action,
@@ -266,7 +286,7 @@ class S3Permissions(ResourcePolicyPermissions):
                 principal_account_id = self.principal_account_id(principal_arn)
                 if principal_account_id != target.account_id:
                     continue
-                candidate = self.independent_source_candidate(
+                permission = self.independent_source_permission(
                     target,
                     principal_arn,
                     principal_account_id,
@@ -277,10 +297,11 @@ class S3Permissions(ResourcePolicyPermissions):
                     ),
                     require_policy_allow=True,
                 )
-                if candidate is not None:
-                    yield candidate
+                if permission is not None:
+                    yield permission
 
-    def _wildcard_policy_candidates(self) -> Iterator[PermissionEdgeCandidate]:
+    def _wildcard_policy_permissions(self) -> Iterator[EvaluatedPermission]:
+        """Evaluate broad bucket-policy principals against collected IAM nodes."""
         for target in self._targets():
             wildcard_statements = self.wildcard_statements(
                 target.action,
@@ -295,7 +316,7 @@ class S3Permissions(ResourcePolicyPermissions):
             ) in self.lookup.iam_principals():
                 if principal_account_id != target.account_id:
                     continue
-                candidate = self.independent_source_candidate(
+                permission = self.independent_source_permission(
                     target,
                     principal_arn,
                     principal_account_id,
@@ -303,11 +324,64 @@ class S3Permissions(ResourcePolicyPermissions):
                     require_policy_allow=True,
                     statements=wildcard_statements,
                 )
-                if candidate is not None:
-                    yield candidate
+                if permission is not None:
+                    yield permission
 
-    @property
-    def permission_candidates(self) -> Iterator[PermissionEdgeCandidate]:
-        yield from self._identity_candidates()
-        yield from self._direct_policy_candidates()
-        yield from self._wildcard_policy_candidates()
+    def _acl_actions(self) -> frozenset[str]:
+        """Translate effective public bucket ACL grants to supported S3 actions."""
+        context = self.auth_context
+        if (
+            self.resource_type != "s3:bucket"
+            or context.object_ownership == "BucketOwnerEnforced"
+            or context.ignore_public_acls
+            or not isinstance(self.acl, dict)
+        ):
+            return frozenset()
+
+        actions: set[str] = set()
+        for grant in self.acl.get("Grants", []):
+            if not isinstance(grant, dict):
+                continue
+            grantee = grant.get("Grantee")
+            if not isinstance(grantee, dict) or grantee.get("Type") != "Group":
+                continue
+            uri = grantee.get("URI")
+            if not isinstance(uri, str):
+                continue
+            if uri.rsplit("/", 1)[-1] not in PUBLIC_ACL_GROUPS:
+                continue
+            permission = grant.get("Permission")
+            if isinstance(permission, str):
+                actions.update(S3_ACL_PERMISSION_ACTIONS.get(permission, ()))
+        return frozenset(actions)
+
+    def _acl_permissions(self) -> Iterator[EvaluatedPermission]:
+        """Evaluate public bucket ACLs as an independent authorization source."""
+        context = self.auth_context
+        for action in sorted(self._acl_actions()):
+            target = self.target(action)
+            if target is None:
+                continue
+            for principal_arn, principal_account_id, _ in self.lookup.iam_principals():
+                if (
+                    principal_account_id != self.resource_account_id
+                    and context.restrict_public_buckets
+                    and self.is_public
+                ):
+                    continue
+                permission = self.independent_source_permission(
+                    target,
+                    principal_arn,
+                    principal_account_id,
+                    boundary_mode=BoundaryMode.DENY_ONLY,
+                    require_policy_allow=False,
+                )
+                if permission is not None:
+                    yield permission
+
+    def _evaluate_permissions(self) -> Iterator[EvaluatedPermission]:
+        """Combine IAM, bucket-policy, wildcard-policy, and ACL authorization."""
+        yield from self._identity_permissions()
+        yield from self._direct_policy_permissions()
+        yield from self._wildcard_policy_permissions()
+        yield from self._acl_permissions()
