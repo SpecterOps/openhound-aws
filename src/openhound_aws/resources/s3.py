@@ -1,4 +1,3 @@
-import dlt
 from botocore.exceptions import ClientError
 from dlt.extract import DltResource
 
@@ -35,6 +34,13 @@ def s3_buckets(account: Account, auth: AWSAuth):
         except ClientError:
             return None
 
+    def _get_policy_is_public(s3_client, bucket_name: str):
+        try:
+            response = s3_client.get_bucket_policy_status(Bucket=bucket_name)
+            return response.get("PolicyStatus", {}).get("IsPublic")
+        except ClientError:
+            return None
+
     def _get_public_access_block(s3_client, bucket_name: str):
         try:
             response = s3_client.get_public_access_block(Bucket=bucket_name)
@@ -65,6 +71,7 @@ def s3_buckets(account: Account, auth: AWSAuth):
             **target_bucket,
             "Acl": _get_acl(bucket_client, bucket_name),
             "Policy": _get_policy(bucket_client, bucket_name),
+            "PolicyIsPublic": _get_policy_is_public(bucket_client, bucket_name),
             "PublicAccessBlockConfiguration": _get_public_access_block(
                 bucket_client, bucket_name
             ),
@@ -120,6 +127,7 @@ def s3_objects(
                 "Region": bucket.region,
                 "BucketName": bucket.bucket.name,
                 "BucketArn": bucket.arn,
+                "PolicyIsPublic": bucket.policy_is_public,
                 "Object": obj,
             }
             seen += 1

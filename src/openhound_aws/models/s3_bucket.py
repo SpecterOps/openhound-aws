@@ -94,6 +94,7 @@ class S3Bucket(BaseAsset):
     region: str = Field(alias="Region")
     bucket: S3BucketData = Field(alias="Bucket")
     policy: ResourcePolicy | None = Field(alias="Policy", default=None)
+    policy_is_public: bool | None = Field(alias="PolicyIsPublic", default=None)
     acl: dict | None = Field(alias="Acl", default=None)
     public_access_block: dict | None = Field(
         alias="PublicAccessBlockConfiguration", default=None
@@ -149,6 +150,7 @@ class S3Bucket(BaseAsset):
             self.resource_type,
             self._lookup,
             acl=self.acl,
+            policy_is_public=self.policy_is_public,
         )
         for candidate in permissions.permission_candidates:
             yield permission_edge(candidate)
