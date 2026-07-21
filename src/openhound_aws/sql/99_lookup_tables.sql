@@ -138,8 +138,7 @@ WITH normalized_permissions AS (
                 THEN evaluation_targets.output_resource_type
             ELSE permissions.resource_type
         END AS resource_type,
-        permissions.resource_has_policy,
-        permissions.resource_has_conditions
+        permissions.resource_has_policy
     FROM __SCHEMA__.final_permission_triples permissions
     LEFT JOIN __SCHEMA__.action_target_rules target_rules
         ON target_rules.action = permissions.action
@@ -157,8 +156,7 @@ WITH normalized_permissions AS (
         permissions.resource_arn,
         permissions.resource_account_id,
         permissions.resource_type,
-        permissions.resource_has_policy,
-        permissions.resource_has_conditions
+        permissions.resource_has_policy
     FROM __SCHEMA__.final_permission_triples permissions
     JOIN evaluation_policy_resources targets
       ON targets.arn = permissions.resource_arn
@@ -170,8 +168,7 @@ WITH normalized_permissions AS (
            resource_arn,
            resource_account_id,
            resource_type,
-           bool_or(resource_has_policy) AS resource_has_policy,
-           bool_or(resource_has_conditions) AS resource_has_conditions
+           bool_or(resource_has_policy) AS resource_has_policy
     FROM normalized_permissions
     GROUP BY principal_arn,
              principal_account_id,
@@ -276,7 +273,6 @@ SELECT
     permissions.resource_account_id,
     permissions.resource_type,
     permissions.resource_has_policy,
-    permissions.resource_has_conditions,
     coalesce(metadata.conditions, '') AS conditions
 FROM permission_rows permissions
 LEFT JOIN condition_metadata metadata
