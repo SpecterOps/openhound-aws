@@ -11,19 +11,7 @@ SELECT permissions.*,
                   permissions.resource_arn,
                   statements.policy_resource_arn || '/'
               )
-       ) AS resource_has_policy,
-       EXISTS (
-           SELECT 1
-           FROM __SCHEMA__.resource_policy_statements statements
-           WHERE statements.condition IS NOT NULL
-             AND (
-                 statements.policy_resource_arn = permissions.resource_arn
-                 OR starts_with(
-                     permissions.resource_arn,
-                     statements.policy_resource_arn || '/'
-                 )
-             )
-       ) AS resource_has_conditions
+       ) AS resource_has_policy
 FROM rcp_effective_candidates permissions;
 
 CREATE
