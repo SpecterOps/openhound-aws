@@ -20,14 +20,13 @@ from openhound_aws.kinds import nodes as nk
 
 from openhound_aws.main import app
 from openhound_aws.permissions.base import Permissions
+from openhound_aws.permissions.catalog import actions_for_resource_type
 from openhound_aws.permissions.edges import (
     permission_edge,
     permission_edge_definitions,
 )
 
-POLICY_PERMISSION_ACTIONS = frozenset(
-    {"iam:CreatePolicyVersion", "iam:SetDefaultPolicyVersion"}
-)
+POLICY_PERMISSION_ACTIONS = actions_for_resource_type("iam:policy")
 
 
 @dataclass
