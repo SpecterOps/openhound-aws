@@ -29,16 +29,8 @@ WITH account_block_rows AS (
         json_extract_string(to_json(blocks), '$.account_id') AS account_id,
         coalesce(try_cast(json_extract_string(
             to_json(blocks),
-            '$.public_access_block_configuration.BlockPublicAcls'
-        ) AS BOOLEAN), FALSE) AS block_public_acls,
-        coalesce(try_cast(json_extract_string(
-            to_json(blocks),
             '$.public_access_block_configuration.IgnorePublicAcls'
         ) AS BOOLEAN), FALSE) AS ignore_public_acls,
-        coalesce(try_cast(json_extract_string(
-            to_json(blocks),
-            '$.public_access_block_configuration.BlockPublicPolicy'
-        ) AS BOOLEAN), FALSE) AS block_public_policy,
         coalesce(try_cast(json_extract_string(
             to_json(blocks),
             '$.public_access_block_configuration.RestrictPublicBuckets'
@@ -49,9 +41,7 @@ WITH account_block_rows AS (
 ), account_settings AS (
     SELECT
         account_id,
-        bool_or(block_public_acls) AS block_public_acls,
         bool_or(ignore_public_acls) AS ignore_public_acls,
-        bool_or(block_public_policy) AS block_public_policy,
         bool_or(restrict_public_buckets) AS restrict_public_buckets
     FROM account_block_rows
     GROUP BY account_id
@@ -65,19 +55,9 @@ SELECT
     ) AS object_ownership,
     coalesce(try_cast(json_extract_string(
         to_json(buckets),
-        '$.public_access_block_configuration.BlockPublicAcls'
-    ) AS BOOLEAN), FALSE)
-        OR coalesce(accounts.block_public_acls, FALSE) AS block_public_acls,
-    coalesce(try_cast(json_extract_string(
-        to_json(buckets),
         '$.public_access_block_configuration.IgnorePublicAcls'
     ) AS BOOLEAN), FALSE)
         OR coalesce(accounts.ignore_public_acls, FALSE) AS ignore_public_acls,
-    coalesce(try_cast(json_extract_string(
-        to_json(buckets),
-        '$.public_access_block_configuration.BlockPublicPolicy'
-    ) AS BOOLEAN), FALSE)
-        OR coalesce(accounts.block_public_policy, FALSE) AS block_public_policy,
     coalesce(try_cast(json_extract_string(
         to_json(buckets),
         '$.public_access_block_configuration.RestrictPublicBuckets'
