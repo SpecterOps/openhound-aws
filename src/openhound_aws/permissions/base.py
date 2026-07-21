@@ -1,15 +1,12 @@
 import json
-from collections import defaultdict
 from collections.abc import Collection, Iterable, Iterator
+from functools import cached_property
 from typing import TYPE_CHECKING
 
 from openhound_aws.kinds.meta import META_EDGE_DEFINITIONS
 from openhound_aws.permissions.catalog import ACTION_TO_EDGE_KIND
-from openhound_aws.permissions.evaluation import (
-    evaluate_direct_grant_constraints,
-    merge_condition_evidence,
-    parse_statement,
-)
+from openhound_aws.permissions.constraints import evaluate_direct_grant_constraints
+from openhound_aws.permissions.evidence import merge_condition_evidence
 from openhound_aws.permissions.types import (
     AuthorizationDecision,
     BoundaryMode,
@@ -19,43 +16,48 @@ from openhound_aws.permissions.types import (
     ProvisionalPermission,
     ResourcePolicyStatementRow,
 )
-from openhound_aws.statements import ConditionResult, EvaluationContext
+from openhound_aws.statements import ConditionResult, EvaluationContext, parse_statement
 
 if TYPE_CHECKING:
     from openhound_aws.lookup import AWSLookup
 
 
 class Permissions:
+    """Evaluate "simple" identity permissions and return accepted permissions."""
+
     def __init__(
         self,
         resource_arn: str,
         lookup: "AWSLookup",
         actions: Collection[str] | None = None,
     ) -> None:
+        """Bind evaluation to one AWS resource and optional supported actions."""
         self.resource_arn = resource_arn
         self.lookup = lookup
         self.actions = actions
-        self._permissions: tuple[ProvisionalPermission, ...] | None = None
 
-    @property
+    @cached_property
     def permissions(self) -> tuple[ProvisionalPermission, ...]:
-        if self._permissions is None:
-            self._permissions = self._lookup_permissions()
-        return self._permissions
+        """Return permissions already allowed by IAM, boundaries, SCPs, and RCPs."""
+        return self._lookup_permissions()
 
     def _lookup_permissions(self) -> tuple[ProvisionalPermission, ...]:
+        """Fetch the generic AWS policy result targeting this resource ARN."""
         return self.lookup.permissions_for_resource(self.resource_arn)
 
-    def principal_account_id(self, principal_arn: str) -> str | None:
-        values = self.lookup.principal_condition_values(principal_arn)
-        return values[0] if values else None
-
-    def identity_only_permissions(
+    def identity_permissions(
         self,
         actions: Collection[str] | None = None,
         *,
         permissions: Iterable[ProvisionalPermission] | None = None,
     ) -> Iterator[EvaluatedPermission]:
+        """Accept identity-derived permissions for ordinary same-account actions.
+
+        Cross-account access requires a resource-based authorization path and is
+        therefore excluded. Callers pass only actions that are not governed by a
+        resource policy; the presence of an unrelated policy on the target does
+        not change AWS authorization for those actions.
+        """
         rows = self.permissions if permissions is None else permissions
         for permission in rows:
             if (
@@ -63,20 +65,19 @@ class Permissions:
                 and permission.principal_account_id != permission.resource_account_id
             ):
                 continue
-            if permission.resource_has_policy or permission.resource_has_conditions:
-                continue
             if actions is not None and permission.action not in actions:
                 continue
             yield EvaluatedPermission.from_provisional(permission)
 
     def _evaluate_permissions(self) -> Iterator[EvaluatedPermission]:
-        yield from self.identity_only_permissions(self.actions)
+        """Apply the default AWS path for resources without policy exceptions."""
+        yield from self.identity_permissions(self.actions)
 
     def _primitive_candidate(
         self,
         permission: EvaluatedPermission,
     ) -> PermissionEdgeCandidate | None:
-        """Map the action to edge kind. Ie. only process edges we actually have mapped"""
+        """Map one effective AWS action to its primitive BloodHound edge kind."""
         kind = ACTION_TO_EDGE_KIND.get(permission.action)
         if kind is None:
             return None
@@ -95,141 +96,141 @@ class Permissions:
         self,
         permissions: Iterable[EvaluatedPermission],
     ) -> Iterator[PermissionEdgeCandidate]:
+        """Project every graph-supported AWS permission to a primitive edge."""
         for permission in permissions:
             candidate = self._primitive_candidate(permission)
             if candidate is not None:
                 yield candidate
 
+    def _edge_candidates(
+        self,
+        permissions: Iterable[EvaluatedPermission],
+    ) -> Iterator[PermissionEdgeCandidate]:
+        """Project accepted permissions to primitive or service-semantic edges."""
+        yield from self._primitive_candidates(permissions)
+
     def _meta_candidates(
         self,
-        candidates: Iterable[PermissionEdgeCandidate],
+        candidates: dict[str, PermissionEdgeCandidate],
     ) -> Iterator[PermissionEdgeCandidate]:
-        """Add semantic and composite edges without removing primitives."""
-        grouped: dict[tuple[str, str, str], list[PermissionEdgeCandidate]] = (
-            defaultdict(list)
-        )
-        for candidate in candidates:
-            grouped[
-                (
-                    candidate.principal_arn,
-                    candidate.resource_arn,
-                    candidate.resource_type,
-                )
-            ].append(candidate)
+        """Add BloodHound meta edges when all effective constituents exist."""
+        if not candidates:
+            return
 
-        for (principal_arn, resource_arn, resource_type), group in grouped.items():
-            by_kind: dict[str, list[PermissionEdgeCandidate]] = defaultdict(list)
-            for candidate in group:
-                by_kind[candidate.kind].append(candidate)
-            for definition in META_EDGE_DEFINITIONS:
-                if definition.resource_type != resource_type:
-                    continue
-                if not definition.constituents.issubset(by_kind):
-                    continue
-                constituents = [
-                    candidate
-                    for kind in definition.constituents
-                    for candidate in by_kind[kind]
-                ]
-                yield PermissionEdgeCandidate(
-                    principal_arn=principal_arn,
-                    resource_arn=resource_arn,
-                    resource_type=resource_type,
-                    kind=definition.kind,
-                    conditions=merge_condition_evidence(
-                        *(candidate.conditions for candidate in constituents)
-                    ),
-                    composed=True,
-                    traversable=definition.traversable,
-                )
-
-    @property
-    def _raw_candidates(self) -> Iterator[PermissionEdgeCandidate]:
-        yield from self._primitive_candidates(self._evaluate_permissions())
+        example = next(iter(candidates.values()))
+        for definition in META_EDGE_DEFINITIONS:
+            if definition.resource_type != example.resource_type:
+                continue
+            if not definition.constituents.issubset(candidates):
+                continue
+            constituents = [
+                candidates[kind] for kind in sorted(definition.constituents)
+            ]
+            yield PermissionEdgeCandidate(
+                principal_arn=example.principal_arn,
+                resource_arn=example.resource_arn,
+                resource_type=example.resource_type,
+                kind=definition.kind,
+                conditions=merge_condition_evidence(
+                    *(candidate.conditions for candidate in constituents)
+                ),
+                composed=True,
+                traversable=definition.traversable,
+            )
 
     def _consolidate_candidates(
         self,
         candidates: Iterable[PermissionEdgeCandidate],
-    ) -> Iterator[PermissionEdgeCandidate]:
-        """Merge/deduplicate candidates originating from multiple candidates-generators."""
-
-        # Deduplicate the candidates by the source principa, resource_arn, resource type and edge kind
-        grouped: dict[tuple[str, str, str, str], list[PermissionEdgeCandidate]] = (
-            defaultdict(list)
-        )
+    ) -> dict[tuple[str, str, str], dict[str, PermissionEdgeCandidate]]:
+        """Merge alternative AWS authorization sources for the same permission."""
+        grouped: dict[
+            tuple[str, str, str],
+            dict[str, list[PermissionEdgeCandidate]],
+        ] = {}
         for candidate in candidates:
-            grouped[
-                (
-                    candidate.principal_arn,
-                    candidate.resource_arn,
-                    candidate.resource_type,
-                    candidate.kind,
-                )
-            ].append(candidate)
-
-        # Yield an edge based on the deduplicated candidates
-        for (
-            principal_arn,
-            resource_arn,
-            resource_type,
-            kind,
-        ), alternatives in sorted(grouped.items()):
-            conditions = (
-                ""
-                if any(not candidate.conditions for candidate in alternatives)
-                else merge_condition_evidence(
-                    *(candidate.conditions for candidate in alternatives)
-                )
+            endpoint = (
+                candidate.principal_arn,
+                candidate.resource_arn,
+                candidate.resource_type,
             )
-            services = {
-                service.strip()
-                for candidate in alternatives
-                for service in candidate.services.split(",")
-                if service.strip()
-            }
-            rewrite_services = {
-                service.strip()
-                for candidate in alternatives
-                for service in candidate.services_via_trust_rewrite.split(",")
-                if service.strip()
-            }
-
-            yield PermissionEdgeCandidate(
-                principal_arn=principal_arn,
-                resource_arn=resource_arn,
-                resource_type=resource_type,
-                kind=kind,
-                conditions=conditions,
-                composed=all(candidate.composed for candidate in alternatives),
-                traversable=any(candidate.traversable for candidate in alternatives),
-                services=", ".join(sorted(services)),
-                services_via_trust_rewrite=", ".join(sorted(rewrite_services)),
-                has_trust_rewrite_path=any(
-                    candidate.has_trust_rewrite_path for candidate in alternatives
-                ),
+            grouped.setdefault(endpoint, {}).setdefault(candidate.kind, []).append(
+                candidate
             )
+
+        consolidated: dict[
+            tuple[str, str, str],
+            dict[str, PermissionEdgeCandidate],
+        ] = {}
+        for endpoint, candidates_by_kind in sorted(grouped.items()):
+            principal_arn, resource_arn, resource_type = endpoint
+            consolidated[endpoint] = {}
+            for kind, alternatives in sorted(candidates_by_kind.items()):
+                conditions = (
+                    ""
+                    if any(not candidate.conditions for candidate in alternatives)
+                    else merge_condition_evidence(
+                        *(candidate.conditions for candidate in alternatives)
+                    )
+                )
+                services = {
+                    service.strip()
+                    for candidate in alternatives
+                    for service in candidate.services.split(",")
+                    if service.strip()
+                }
+                rewrite_services = {
+                    service.strip()
+                    for candidate in alternatives
+                    for service in candidate.services_via_trust_rewrite.split(",")
+                    if service.strip()
+                }
+
+                consolidated[endpoint][kind] = PermissionEdgeCandidate(
+                    principal_arn=principal_arn,
+                    resource_arn=resource_arn,
+                    resource_type=resource_type,
+                    kind=kind,
+                    conditions=conditions,
+                    composed=all(candidate.composed for candidate in alternatives),
+                    traversable=any(
+                        candidate.traversable for candidate in alternatives
+                    ),
+                    services=", ".join(sorted(services)),
+                    services_via_trust_rewrite=", ".join(sorted(rewrite_services)),
+                    has_trust_rewrite_path=any(
+                        candidate.has_trust_rewrite_path for candidate in alternatives
+                    ),
+                )
+
+        return consolidated
 
     def _finalize_candidates(
         self,
         candidates: Iterable[PermissionEdgeCandidate],
     ) -> Iterator[PermissionEdgeCandidate]:
-        """Yield consolidated primitive candidates and their meta candidates."""
+        """Preserve effective primitives and append their BloodHound meta edges."""
 
-        # Deduplicate consolidate_candidates
-        consolidated_candidates = tuple(self._consolidate_candidates(candidates))
+        candidates_by_endpoint = self._consolidate_candidates(candidates)
 
-        yield from consolidated_candidates
+        for candidates_by_kind in candidates_by_endpoint.values():
+            yield from candidates_by_kind.values()
 
-        yield from self._meta_candidates(consolidated_candidates)
+        for candidates_by_kind in candidates_by_endpoint.values():
+            yield from self._meta_candidates(candidates_by_kind)
 
     @property
     def permission_candidates(self) -> Iterator[PermissionEdgeCandidate]:
-        """Yield the finalized candidates, using the base _raw_candidates output or the custom class own' implementation"""
-        yield from self._finalize_candidates(self._raw_candidates)
+        """Return the final graph projection of effective AWS permissions."""
+        yield from self._finalize_candidates(
+            self._edge_candidates(self._evaluate_permissions())
+        )
 
 
-class PrincipalPermissions(Permissions):
+class PrincipalPermissionScope(Permissions):
+    """Evaluate the bounded permission subset looked up by principal ARN."""
+
     def _lookup_permissions(self) -> tuple[ProvisionalPermission, ...]:
+        """Fetch only actions required by principal-wide composition checks."""
         return self.lookup.principal_evaluation_permissions(self.resource_arn)
 
 
@@ -249,26 +250,79 @@ class AccountPermissions(Permissions):
 
 
 class ResourcePolicyPermissions(Permissions):
-    def __init__(self, resource_arn: str, lookup: "AWSLookup") -> None:
+    def __init__(
+        self,
+        resource_arn: str,
+        resource_account_id: str,
+        resource_type: str,
+        lookup: "AWSLookup",
+    ) -> None:
         super().__init__(resource_arn, lookup)
-        self._statements: tuple[ResourcePolicyStatementRow, ...] | None = None
+        self.resource_account_id = resource_account_id
+        self.resource_type = resource_type
+
+    def principal_account_id(self, principal_arn: str) -> str | None:
+        values = self.lookup.principal_condition_values(principal_arn)
+        return values[0] if values else None
+
+    def _request(
+        self,
+        principal_arn: str,
+        principal_account_id: str,
+        action: str,
+    ) -> PermissionRequest:
+        return PermissionRequest(
+            principal_arn=principal_arn,
+            principal_account_id=principal_account_id,
+            action=action,
+            resource_arn=self.resource_arn,
+            resource_account_id=self.resource_account_id,
+        )
+
+    def _evaluated_permission(
+        self,
+        request: PermissionRequest,
+        conditions: str = "",
+    ) -> EvaluatedPermission:
+        return EvaluatedPermission(
+            principal_arn=request.principal_arn,
+            principal_account_id=request.principal_account_id,
+            action=request.action,
+            resource_arn=request.resource_arn,
+            resource_account_id=request.resource_account_id,
+            resource_type=self.resource_type,
+            conditions=conditions,
+        )
+
+    @staticmethod
+    def _evaluated_provisional(
+        permission: ProvisionalPermission,
+        conditions: str = "",
+    ) -> EvaluatedPermission:
+        return EvaluatedPermission(
+            principal_arn=permission.principal_arn,
+            principal_account_id=permission.principal_account_id,
+            action=permission.action,
+            resource_arn=permission.resource_arn,
+            resource_account_id=permission.resource_account_id,
+            resource_type=permission.resource_type,
+            conditions=merge_condition_evidence(permission.conditions, conditions),
+        )
 
     @property
     def statement_resource_arn(self) -> str:
         return self.resource_arn
 
-    @property
+    @cached_property
     def statements(self) -> tuple[ResourcePolicyStatementRow, ...]:
-        if self._statements is None:
-            self._statements = tuple(
-                row
-                if isinstance(row, ResourcePolicyStatementRow)
-                else ResourcePolicyStatementRow(*row)
-                for row in self.lookup.resource_policy_statements(
-                    self.statement_resource_arn
-                )
+        return tuple(
+            row
+            if isinstance(row, ResourcePolicyStatementRow)
+            else ResourcePolicyStatementRow(*row)
+            for row in self.lookup.resource_policy_statements(
+                self.statement_resource_arn
             )
-        return self._statements
+        )
 
     def _evaluation_context(
         self,

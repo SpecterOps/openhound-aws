@@ -4,12 +4,9 @@ from typing import TYPE_CHECKING
 
 from openhound_aws.permissions.base import Permissions
 from openhound_aws.permissions.catalog import actions_for_resource_type
-from openhound_aws.permissions.evaluation import merge_condition_evidence
+from openhound_aws.permissions.evidence import merge_condition_evidence
 from openhound_aws.permissions.kms_permissions import KMSPermissions
-from openhound_aws.permissions.types import (
-    EvaluatedPermission,
-    ProvisionalPermission,
-)
+from openhound_aws.permissions.types import EvaluatedPermission
 from openhound_aws.statements import EvaluationContext
 
 if TYPE_CHECKING:
@@ -36,6 +33,7 @@ class SSMParameterPermissions(Permissions):
         key_id: str | None,
         lookup: "AWSLookup",
     ) -> None:
+        """Bind SSM parameter and optional KMS prerequisite evaluation."""
         super().__init__(resource_arn, lookup)
         self.resource_account_id = resource_account_id
         self.resource_type = resource_type
@@ -45,6 +43,7 @@ class SSMParameterPermissions(Permissions):
 
     @property
     def requires_kms_permission(self) -> bool:
+        """Return whether SecureString data access needs a customer-key action."""
         if self.parameter_type != "SecureString" or not self.key_id:
             return False
         return self.key_id != "alias/aws/ssm" and not self.key_id.endswith(
@@ -52,18 +51,21 @@ class SSMParameterPermissions(Permissions):
         )
 
     def _delete_permissions(self) -> Iterator[EvaluatedPermission]:
-        yield from self.identity_only_permissions(
+        """Return IAM-approved deletion, which does not decrypt parameter data."""
+        yield from self.identity_permissions(
             SSM_PARAMETER_DELETE_ACTIONS,
         )
 
     def _plain_data_permissions(self) -> Iterator[EvaluatedPermission]:
-        yield from self.identity_only_permissions(
+        """Return data actions that need no separate customer-key permission."""
+        yield from self.identity_permissions(
             SSM_PARAMETER_DATA_ACTIONS,
         )
 
     def _customer_key_data_permissions(
         self,
     ) -> Iterator[EvaluatedPermission]:
+        """Require the matching KMS action for customer-key SecureString access."""
         if self.key_id is None:
             return
         key = self.lookup.kms_key(
@@ -86,26 +88,18 @@ class SSMParameterPermissions(Permissions):
             [],
             self.lookup,
         )
-        key_permissions_by_principal_action: dict[
-            tuple[str, str], list[ProvisionalPermission]
-        ] = {}
-        for permission in kms_permissions.permissions:
-            key_permissions_by_principal_action.setdefault(
-                (permission.principal_arn, permission.action),
-                [],
-            ).append(permission)
 
         for permission in self.permissions:
             required_kms_action = SSM_KMS_ACTIONS.get(permission.action)
             if required_kms_action is None:
                 continue
-            ssm_permissions = tuple(
-                self.identity_only_permissions(
-                    SSM_PARAMETER_DATA_ACTIONS,
-                    permissions=(permission,),
-                )
+            ssm_permission = next(
+                self.identity_permissions(
+                    SSM_PARAMETER_DATA_ACTIONS, permissions=(permission,)
+                ),
+                None,
             )
-            if not ssm_permissions:
+            if ssm_permission is None:
                 continue
             context = EvaluationContext.from_principal(
                 self.lookup,
@@ -119,27 +113,13 @@ class SSMParameterPermissions(Permissions):
                     "kms_via_service": f"ssm.{self.region}.amazonaws.com",
                 }
             )
-            accepted_kms = tuple(
-                evaluated
-                for key_permission in key_permissions_by_principal_action.get(
-                    (permission.principal_arn, required_kms_action),
-                    (),
-                )
-                if (
-                    evaluated := kms_permissions.identity_permission(
-                        key_permission,
-                        context,
-                    )
-                )
-                is not None
+            kms_permission = kms_permissions.identity_permission(
+                permission.principal_arn,
+                required_kms_action,
+                context,
             )
-            if not accepted_kms:
+            if kms_permission is None:
                 continue
-            kms_permission = min(
-                accepted_kms,
-                key=lambda evaluated: bool(evaluated.conditions),
-            )
-            ssm_permission = ssm_permissions[0]
             yield replace(
                 ssm_permission,
                 conditions=merge_condition_evidence(
@@ -150,6 +130,7 @@ class SSMParameterPermissions(Permissions):
             )
 
     def _evaluate_permissions(self) -> Iterator[EvaluatedPermission]:
+        """Combine deletion with plain or KMS-constrained SSM data actions."""
         yield from self._delete_permissions()
         if self.requires_kms_permission:
             yield from self._customer_key_data_permissions()

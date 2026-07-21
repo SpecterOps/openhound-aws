@@ -18,44 +18,18 @@ from openhound_aws.graph import (
 from openhound_aws.kinds import edges as ek
 from openhound_aws.kinds import nodes as nk
 from openhound_aws.main import app
-from openhound_aws.permissions.base import Permissions, PrincipalPermissions
+from openhound_aws.permissions.base import Permissions, PrincipalPermissionScope
+from openhound_aws.permissions.catalog import actions_for_resource_type
 from openhound_aws.permissions.edges import (
     permission_edge,
     permission_edge_definitions,
 )
-from openhound_aws.principal_permissions import (
+from openhound_aws.permissions.principal_compositions import (
+    PrincipalCompositions,
     principal_composite_edge_definitions,
-    principal_composite_edges,
 )
 
-USER_PERMISSION_ACTIONS = frozenset(
-    {
-        "iam:AttachUserPolicy",
-        "iam:CreateAccessKey",
-        "iam:CreateLoginProfile",
-        "iam:CreateServiceSpecificCredential",
-        "iam:CreateVirtualMFADevice",
-        "iam:DeactivateMFADevice",
-        "iam:DeleteAccessKey",
-        "iam:DeleteLoginProfile",
-        "iam:DeleteSSHPublicKey",
-        "iam:DeleteServiceSpecificCredential",
-        "iam:DeleteUser",
-        "iam:DeleteUserPermissionsBoundary",
-        "iam:DeleteUserPolicy",
-        "iam:DeleteVirtualMFADevice",
-        "iam:DetachUserPolicy",
-        "iam:EnableMFADevice",
-        "iam:PutUserPermissionsBoundary",
-        "iam:PutUserPolicy",
-        "iam:ResetServiceSpecificCredential",
-        "iam:ResyncMFADevice",
-        "iam:UpdateAccessKey",
-        "iam:UpdateLoginProfile",
-        "iam:UpdateSSHPublicKey",
-        "iam:UploadSSHPublicKey",
-    }
-)
+USER_PERMISSION_ACTIONS = actions_for_resource_type("iam:user") - {"iam:CreateUser"}
 USER_SELF_PERMISSION_ACTIONS = frozenset(
     {"sts:GetFederationToken", "sts:GetSessionToken"}
 )
@@ -200,7 +174,7 @@ class User(BaseAsset):
 
     @property
     def _sts_self_permission_edges(self) -> Iterator[Edge]:
-        permissions = PrincipalPermissions(
+        permissions = PrincipalPermissionScope(
             self.arn,
             self._lookup,
             USER_SELF_PERMISSION_ACTIONS,
@@ -216,12 +190,14 @@ class User(BaseAsset):
 
     @property
     def _principal_composite_edges(self) -> Iterator[Edge]:
-        permissions = PrincipalPermissions(self.arn, self._lookup)
-        yield from principal_composite_edges(
+        permissions = PrincipalPermissionScope(self.arn, self._lookup)
+        compositions = PrincipalCompositions(
             self._lookup,
             self.arn,
             permissions.permissions,
         )
+        for candidate in compositions.permission_candidates:
+            yield permission_edge(candidate)
 
     @property
     def edges(self) -> Iterator[Edge]:

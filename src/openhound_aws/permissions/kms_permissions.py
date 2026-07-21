@@ -1,16 +1,19 @@
 import json
-from collections.abc import Iterator
+from collections.abc import Iterable, Iterator
+from functools import cached_property
 from typing import TYPE_CHECKING
 
+from openhound_aws.kinds import edges as ek
 from openhound_aws.permissions.base import ResourcePolicyPermissions
 from openhound_aws.permissions.catalog import actions_for_resource_type
-from openhound_aws.permissions.evaluation import (
+from openhound_aws.permissions.evidence import (
     condition_evidence_allows,
     merge_condition_evidence,
 )
 from openhound_aws.permissions.types import (
     BoundaryMode,
     EvaluatedPermission,
+    PermissionEdgeCandidate,
     PermissionRequest,
     ProvisionalPermission,
 )
@@ -46,38 +49,25 @@ class KMSPermissions(ResourcePolicyPermissions):
         grants: list[dict],
         lookup: "AWSLookup",
     ) -> None:
-        super().__init__(resource_arn, lookup)
-        self.resource_account_id = resource_account_id
-        self.resource_type = resource_type
+        """Bind key-policy and grant evaluation to one KMS key."""
+        super().__init__(resource_arn, resource_account_id, resource_type, lookup)
         self.key_manager = key_manager
         self.grants = grants
 
     def supports_action(self, action: str) -> bool:
+        """Return whether this key type supports the mapped KMS action."""
         if action not in KMS_PERMISSION_ACTIONS:
             return False
         return not (
             self.key_manager == "AWS" and action in KMS_CUSTOMER_MANAGED_ACTIONS
         )
 
-    def request(
-        self,
-        principal_arn: str,
-        principal_account_id: str,
-        action: str,
-    ) -> PermissionRequest:
-        return PermissionRequest(
-            principal_arn=principal_arn,
-            principal_account_id=principal_account_id,
-            action=action,
-            resource_arn=self.resource_arn,
-            resource_account_id=self.resource_account_id,
-        )
-
-    def identity_permission(
+    def _evaluate_identity_permission(
         self,
         permission: ProvisionalPermission,
         context: EvaluationContext | None = None,
     ) -> EvaluatedPermission | None:
+        """Intersect one IAM-approved action with this key's policy."""
         if not self.supports_action(permission.action):
             return None
         if context is not None and not condition_evidence_allows(
@@ -86,7 +76,7 @@ class KMSPermissions(ResourcePolicyPermissions):
         ):
             return None
         decision = self.evaluate_resource_policy(
-            self.request(
+            self._request(
                 permission.principal_arn,
                 permission.principal_account_id,
                 permission.action,
@@ -96,39 +86,49 @@ class KMSPermissions(ResourcePolicyPermissions):
         )
         if not decision.allowed:
             return None
-        return EvaluatedPermission(
-            principal_arn=permission.principal_arn,
-            principal_account_id=permission.principal_account_id,
-            action=permission.action,
-            resource_arn=permission.resource_arn,
-            resource_account_id=permission.resource_account_id,
-            resource_type=permission.resource_type,
-            conditions=merge_condition_evidence(
-                permission.conditions,
-                decision.conditions,
-            ),
+        return self._evaluated_provisional(permission, decision.conditions)
+
+    @cached_property
+    def _identity_permissions_by_principal_action(
+        self,
+    ) -> dict[tuple[str, str], tuple[ProvisionalPermission, ...]]:
+        """Index IAM-approved key actions for service prerequisite checks."""
+        grouped: dict[tuple[str, str], list[ProvisionalPermission]] = {}
+        for permission in self.permissions:
+            grouped.setdefault(
+                (permission.principal_arn, permission.action),
+                [],
+            ).append(permission)
+        return {key: tuple(values) for key, values in grouped.items()}
+
+    def identity_permission(
+        self,
+        principal_arn: str,
+        action: str,
+        context: EvaluationContext | None = None,
+    ) -> EvaluatedPermission | None:
+        """Return the best effective key permission for a principal and action."""
+        accepted = tuple(
+            evaluated
+            for permission in self._identity_permissions_by_principal_action.get(
+                (principal_arn, action),
+                (),
+            )
+            if (
+                evaluated := self._evaluate_identity_permission(permission, context)
+            )
+            is not None
         )
+        if not accepted:
+            return None
+        return min(accepted, key=lambda permission: bool(permission.conditions))
 
     def _identity_permissions(self) -> Iterator[EvaluatedPermission]:
+        """Evaluate every IAM-approved key action against the key policy."""
         for permission in self.permissions:
-            evaluated = self.identity_permission(permission)
+            evaluated = self._evaluate_identity_permission(permission)
             if evaluated is not None:
                 yield evaluated
-
-    def _request_permission(
-        self,
-        request: PermissionRequest,
-        conditions: str,
-    ) -> EvaluatedPermission:
-        return EvaluatedPermission(
-            principal_arn=request.principal_arn,
-            principal_account_id=request.principal_account_id,
-            action=request.action,
-            resource_arn=request.resource_arn,
-            resource_account_id=request.resource_account_id,
-            resource_type=self.resource_type,
-            conditions=conditions,
-        )
 
     def _direct_source_permission(
         self,
@@ -138,6 +138,7 @@ class KMSPermissions(ResourcePolicyPermissions):
         require_key_policy_allow: bool,
         source_conditions: str = "",
     ) -> EvaluatedPermission | None:
+        """Apply key policy and generic ceilings to a direct KMS grant source."""
         decision = self.evaluate_direct_grant(
             request,
             boundary_mode,
@@ -145,7 +146,7 @@ class KMSPermissions(ResourcePolicyPermissions):
         )
         if not decision.allowed:
             return None
-        return self._request_permission(
+        return self._evaluated_permission(
             request,
             merge_condition_evidence(
                 source_conditions,
@@ -154,6 +155,7 @@ class KMSPermissions(ResourcePolicyPermissions):
         )
 
     def _direct_key_policy_permissions(self) -> Iterator[EvaluatedPermission]:
+        """Evaluate exact same-account IAM principals named by key policy."""
         for action in sorted(KMS_PERMISSION_ACTIONS):
             if not self.supports_action(action):
                 continue
@@ -165,7 +167,7 @@ class KMSPermissions(ResourcePolicyPermissions):
                 if principal_account_id != self.resource_account_id:
                     continue
                 permission = self._direct_source_permission(
-                    self.request(
+                    self._request(
                         principal_arn,
                         principal_account_id,
                         action,
@@ -181,6 +183,7 @@ class KMSPermissions(ResourcePolicyPermissions):
                     yield permission
 
     def _grant_condition_evidence(self, grant: dict) -> str:
+        """Preserve request-time KMS grant constraints as unresolved evidence."""
         constraints = grant.get("Constraints")
         if not constraints:
             return ""
@@ -199,6 +202,7 @@ class KMSPermissions(ResourcePolicyPermissions):
         )
 
     def _grant_permissions(self) -> Iterator[EvaluatedPermission]:
+        """Evaluate collected KMS grants as an independent authorization source."""
         for grant in self.grants:
             principal_arn = grant.get("GranteePrincipal")
             if not isinstance(principal_arn, str):
@@ -211,7 +215,7 @@ class KMSPermissions(ResourcePolicyPermissions):
                 if action is None or not self.supports_action(action):
                     continue
                 permission = self._direct_source_permission(
-                    self.request(
+                    self._request(
                         principal_arn,
                         principal_account_id,
                         action,
@@ -224,6 +228,29 @@ class KMSPermissions(ResourcePolicyPermissions):
                     yield permission
 
     def _evaluate_permissions(self) -> Iterator[EvaluatedPermission]:
+        """Combine IAM/key-policy intersections, direct policy grants, and grants."""
         yield from self._identity_permissions()
         yield from self._direct_key_policy_permissions()
         yield from self._grant_permissions()
+
+    def _edge_candidates(
+        self,
+        permissions: Iterable[EvaluatedPermission],
+    ) -> Iterator[PermissionEdgeCandidate]:
+        """Project KMS actions and the CreateGrant self-escalation implication."""
+        for permission in permissions:
+            candidate = self._primitive_candidate(permission)
+            if candidate is None:
+                continue
+
+            yield candidate
+
+            # CreateGrant lets the principal name itself as the grant recipient.
+            if permission.action == "kms:CreateGrant":
+                yield PermissionEdgeCandidate(
+                    principal_arn=permission.principal_arn,
+                    resource_arn=permission.resource_arn,
+                    resource_type=permission.resource_type,
+                    kind=ek.CAN_SELF_GRANT_KMS_OPS,
+                    conditions=permission.conditions,
+                )

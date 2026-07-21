@@ -23,7 +23,7 @@ from openhound_aws.models.iam import (
     InstanceProfileReference,
     RoleLastUsed,
 )
-from openhound_aws.permissions.base import PrincipalPermissions
+from openhound_aws.permissions.base import PrincipalPermissionScope
 from openhound_aws.permissions.edges import (
     permission_edge,
     permission_edge_definitions,
@@ -32,9 +32,9 @@ from openhound_aws.permissions.role_permissions import (
     ROLE_PERMISSION_ACTIONS,
     RolePermissions,
 )
-from openhound_aws.principal_permissions import (
+from openhound_aws.permissions.principal_compositions import (
+    PrincipalCompositions,
     principal_composite_edge_definitions,
-    principal_composite_edges,
 )
 
 ROLE_SELF_PERMISSION_ACTIONS = frozenset({"sts:GetSessionToken"})
@@ -333,7 +333,7 @@ class Role(BaseAsset):
 
     @property
     def _sts_self_permission_edges(self) -> Iterator[Edge]:
-        permissions = PrincipalPermissions(
+        permissions = PrincipalPermissionScope(
             self.arn,
             self._lookup,
             ROLE_SELF_PERMISSION_ACTIONS,
@@ -349,12 +349,14 @@ class Role(BaseAsset):
 
     @property
     def _principal_composite_edges(self) -> Iterator[Edge]:
-        permissions = PrincipalPermissions(self.arn, self._lookup)
-        yield from principal_composite_edges(
+        permissions = PrincipalPermissionScope(self.arn, self._lookup)
+        compositions = PrincipalCompositions(
             self._lookup,
             self.arn,
             permissions.permissions,
         )
+        for candidate in compositions.permission_candidates:
+            yield permission_edge(candidate)
 
     @property
     def edges(self) -> Iterator[Edge]:

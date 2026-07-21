@@ -3,27 +3,23 @@ from enum import StrEnum
 
 
 @dataclass(frozen=True)
-class DerivedEdgeDefinition:
-    """Derived edges, ie. aliases"""
-
-    kind: str
-    resource_type: str
-    source_kind: str
-
-
-@dataclass(frozen=True)
 class MetaEdgeDefinition:
-    """Meta edge definition, constructs a single edge based on a combination of permissions"""
+    """BloodHound composite edge requiring multiple primitive permissions."""
 
     kind: str
     resource_type: str
     constituents: frozenset[str]
     traversable: bool = False
 
+    def __post_init__(self) -> None:
+        """Reject semantic aliases that do not represent a composite path."""
+        if len(self.constituents) < 2:
+            raise ValueError("meta edges require at least two constituent edge kinds")
+
 
 @dataclass(frozen=True, slots=True)
 class ProvisionalPermission:
-    """Permission approved by the generic policy layers."""
+    """Permission approved by the generic policy evaluator, ie. principal policies, permission boundaries, SCP's and RCPs"""
 
     principal_arn: str
     principal_account_id: str
@@ -32,8 +28,37 @@ class ProvisionalPermission:
     resource_account_id: str | None
     resource_type: str
     resource_has_policy: bool
-    resource_has_conditions: bool
     conditions: str = ""
+
+
+@dataclass(frozen=True, slots=True)
+class EvaluatedPermission:
+    """Permission accepted after any resource-specific authorization checks."""
+
+    principal_arn: str
+    principal_account_id: str
+    action: str
+    resource_arn: str
+    resource_account_id: str | None
+    resource_type: str
+    conditions: str = ""
+    composed: bool = False
+    traversable: bool = False
+
+    @classmethod
+    def from_provisional(
+        cls,
+        permission: ProvisionalPermission,
+    ) -> "EvaluatedPermission":
+        return cls(
+            principal_arn=permission.principal_arn,
+            principal_account_id=permission.principal_account_id,
+            action=permission.action,
+            resource_arn=permission.resource_arn,
+            resource_account_id=permission.resource_account_id,
+            resource_type=permission.resource_type,
+            conditions=permission.conditions,
+        )
 
 
 @dataclass(frozen=True, slots=True)

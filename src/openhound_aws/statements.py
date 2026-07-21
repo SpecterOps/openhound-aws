@@ -4,9 +4,10 @@ import json
 import re
 from enum import StrEnum
 from fnmatch import fnmatchcase
+from functools import lru_cache
 from typing import TYPE_CHECKING, Annotated, Literal, Self, cast
 
-from pydantic import BaseModel, Field, field_validator
+from pydantic import BaseModel, Field, ValidationError, field_validator
 
 if TYPE_CHECKING:
     from openhound_aws.lookup import AWSLookup
@@ -150,6 +151,21 @@ class EvaluationContext(BaseModel):
                 else None,
             }
         )
+
+    def with_resource_principal(
+        self,
+        lookup: "AWSLookup",
+        resource_arn: str,
+    ) -> Self:
+        """Add resource tags collected through the IAM principal inventory."""
+
+        resource_values = lookup.principal_condition_values(resource_arn)
+        resource_tags = (
+            self._parse_tags(resource_values[4])
+            if resource_values and len(resource_values) > 4
+            else None
+        )
+        return self.model_copy(update={"resource_tags": resource_tags})
 
     def values_for(self, key: str) -> list[str] | None:
         normalized_key = key.casefold()
@@ -629,3 +645,12 @@ class Statement(BaseModel):
             if condition_result == ConditionResult.UNKNOWN:
                 result = ConditionResult.UNKNOWN
         return result
+
+
+@lru_cache(maxsize=None)
+def parse_statement(statement_json: str) -> Statement | None:
+    """Parse and cache a policy statement, ignoring unsupported row shapes."""
+    try:
+        return Statement.model_validate_json(statement_json)
+    except ValidationError:
+        return None

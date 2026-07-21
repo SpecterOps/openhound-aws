@@ -83,6 +83,7 @@ class S3Object(BaseAsset):
     region: str = Field(alias="Region")
     bucket_name: str = Field(alias="BucketName")
     bucket_arn: str = Field(alias="BucketArn")
+    policy_is_public: bool | None = Field(alias="PolicyIsPublic", default=None)
     object: S3ObjectData = Field(alias="Object")
 
     @property
@@ -127,6 +128,7 @@ class S3Object(BaseAsset):
             self.account_id,
             self.resource_type,
             self._lookup,
+            policy_is_public=self.policy_is_public,
         )
         for candidate in permissions.permission_candidates:
             yield permission_edge(candidate)

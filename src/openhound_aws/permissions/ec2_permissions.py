@@ -1,4 +1,4 @@
-from collections.abc import Iterable, Iterator
+from collections.abc import Iterator
 from dataclasses import replace
 from typing import TYPE_CHECKING
 
@@ -57,21 +57,21 @@ class EC2InstancePermissions(Permissions):
 
     @property
     def instance_permissions(self) -> Iterator[EvaluatedPermission]:
-        yield from self.identity_only_permissions(
+        yield from self.identity_permissions(
             EC2_INSTANCE_PERMISSION_ACTIONS,
         )
 
     @property
     def ssm_permissions(self) -> Iterator[EvaluatedPermission]:
         if self.is_ssm_managed:
-            for permission in self.identity_only_permissions(
+            for permission in self.identity_permissions(
                 SSM_MANAGED_INSTANCE_ACTIONS,
             ):
                 yield replace(permission, traversable=True)
 
     @property
     def volume_swap_permissions(self) -> Iterator[EvaluatedPermission]:
-        yield from self.identity_only_permissions(EC2_VOLUME_SWAP_ACTIONS)
+        yield from self.identity_permissions(EC2_VOLUME_SWAP_ACTIONS)
 
     def _evaluate_permissions(self) -> Iterator[EvaluatedPermission]:
         yield from self.instance_permissions
@@ -80,7 +80,7 @@ class EC2InstancePermissions(Permissions):
 
     def _meta_candidates(
         self,
-        candidates: Iterable[PermissionEdgeCandidate],
+        candidates: dict[str, PermissionEdgeCandidate],
     ) -> Iterator[PermissionEdgeCandidate]:
         for candidate in super()._meta_candidates(candidates):
             if candidate.kind != ek.EC2_CAN_VOLUME_SWAP or self.has_ebs_root_volume:

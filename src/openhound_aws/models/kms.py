@@ -106,6 +106,18 @@ class KMSKeyProperties(NodeProperties):
             description="AWS account contains KMS key",
         ),
         *permission_edge_definitions("kms:key", KMS_PERMISSION_ACTIONS),
+        EdgeDef(
+            start=nk.USER,
+            end=nk.KMS_KEY,
+            kind=ek.CAN_SELF_GRANT_KMS_OPS,
+            description="AWS user can create a KMS grant for itself",
+        ),
+        EdgeDef(
+            start=nk.ROLE,
+            end=nk.KMS_KEY,
+            kind=ek.CAN_SELF_GRANT_KMS_OPS,
+            description="AWS role can create a KMS grant for itself",
+        ),
     ],
 )
 class KMSKey(BaseAsset):
