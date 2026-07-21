@@ -1,12 +1,6 @@
 from ..permissions.types import MetaEdgeDefinition
 from . import edges as ek
 
-KMS_SELF_GRANT = MetaEdgeDefinition(
-    kind=ek.CAN_SELF_GRANT_KMS_OPS,
-    resource_type="kms:key",
-    constituents=frozenset({ek.CAN_CREATE_KMS_GRANT}),
-)
-
 S3_OBJECT_ALL = MetaEdgeDefinition(
     kind=ek.S3_OBJECT_ALL,
     resource_type="s3:object",
@@ -183,7 +177,6 @@ CLOUDFORMATION_EXECUTE_CHANGE_SET = MetaEdgeDefinition(
 
 
 META_EDGE_DEFINITIONS = (
-    KMS_SELF_GRANT,
     S3_OBJECT_ALL,
     S3_OBJECT_WRITE,
     S3_OBJECT_READ,
