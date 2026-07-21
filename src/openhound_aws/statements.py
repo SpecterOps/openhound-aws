@@ -647,7 +647,7 @@ class Statement(BaseModel):
         return result
 
 
-@lru_cache(maxsize=None)
+@lru_cache(maxsize=256)
 def parse_statement(statement_json: str) -> Statement | None:
     """Parse and cache a policy statement, ignoring unsupported row shapes."""
     try:
