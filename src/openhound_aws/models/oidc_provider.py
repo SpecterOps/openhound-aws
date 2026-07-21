@@ -69,9 +69,6 @@ class OIDCProviderProperties(NodeProperties):
             kind=ek.CONTAINS,
             description="AWS account contains IAM OIDC identity provider",
         ),
-        *permission_edge_definitions(
-            "iam:oidc-provider", OIDC_PROVIDER_PERMISSION_ACTIONS
-        ),
     ],
 )
 class OIDCProvider(BaseAsset):

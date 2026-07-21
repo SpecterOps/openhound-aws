@@ -17,13 +17,13 @@ from openhound_aws.graph import (
 from openhound_aws.kinds import edges as ek
 from openhound_aws.kinds import nodes as nk
 from openhound_aws.main import app
-from openhound_aws.permissions.ssm_permissions import (
-    SSM_PARAMETER_PERMISSION_ACTIONS,
-    SSMParameterPermissions,
-)
 from openhound_aws.permissions.edges import (
     permission_edge,
     permission_edge_definitions,
+)
+from openhound_aws.permissions.ssm_permissions import (
+    SSM_PARAMETER_PERMISSION_ACTIONS,
+    SSMParameterPermissions,
 )
 
 
@@ -93,7 +93,6 @@ class SSMParameterProperties(NodeProperties):
             kind=ek.CONTAINS,
             description="AWS account contains SSM parameter",
         ),
-        *permission_edge_definitions("ssm:parameter", SSM_PARAMETER_PERMISSION_ACTIONS),
     ],
 )
 class SSMParameter(BaseAsset):

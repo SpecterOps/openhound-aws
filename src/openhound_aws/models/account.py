@@ -79,7 +79,6 @@ class AccountProperties(NodeProperties):
             kind=ek.HAS_EXTERNAL_ROLE_TRUST,
             description="AWS account has a role that trusts another AWS account",
         ),
-        *permission_edge_definitions("aws:account", ACCOUNT_PERMISSION_ACTIONS),
     ],
 )
 class Account(BaseAsset):

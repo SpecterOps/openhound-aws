@@ -80,7 +80,6 @@ class BucketTags(BaseModel):
             kind=ek.CONTAINS,
             description="AWS account contains S3 bucket",
         ),
-        *permission_edge_definitions("s3:bucket", S3_BUCKET_PERMISSION_ACTIONS),
     ],
 )
 class S3Bucket(BaseAsset):
@@ -149,7 +148,6 @@ class S3Bucket(BaseAsset):
             self.account_id,
             self.resource_type,
             self._lookup,
-            acl=self.acl,
             policy_is_public=self.policy_is_public,
         )
         for candidate in permissions.permission_candidates:

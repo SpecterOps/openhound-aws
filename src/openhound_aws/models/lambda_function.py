@@ -18,14 +18,14 @@ from openhound_aws.graph import (
 from openhound_aws.kinds import edges as ek
 from openhound_aws.kinds import nodes as nk
 from openhound_aws.main import app
-from openhound_aws.permissions.lambda_permissions import (
-    LAMBDA_PERMISSION_ACTIONS,
-    LambdaPermissions,
-)
 from openhound_aws.models.iam import ResourcePolicy
 from openhound_aws.permissions.edges import (
     permission_edge,
     permission_edge_definitions,
+)
+from openhound_aws.permissions.lambda_permissions import (
+    LAMBDA_PERMISSION_ACTIONS,
+    LambdaPermissions,
 )
 
 
@@ -115,7 +115,6 @@ class LambdaFunctionProperties(NodeProperties):
             kind=ek.USES_KEY,
             description="Lambda function uses KMS key",
         ),
-        *permission_edge_definitions("lambda:function", LAMBDA_PERMISSION_ACTIONS),
     ],
 )
 class LambdaFunction(BaseAsset):

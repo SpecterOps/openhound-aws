@@ -103,8 +103,6 @@ class UserTags(BaseModel):
             kind=ek.CAN_GET_SESSION_TOKEN,
             description="IAM user can request a session token",
         ),
-        *principal_composite_edge_definitions(nk.USER),
-        *permission_edge_definitions("iam:user", USER_PERMISSION_ACTIONS),
     ],
 )
 class User(BaseAsset):

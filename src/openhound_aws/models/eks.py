@@ -108,7 +108,6 @@ class EKSClusterProperties(NodeProperties):
             kind=ek.CAN_ASSUME_ROLE_VIA_IRSA,
             description="EKS cluster workloads can assume an IAM role through IRSA",
         ),
-        *permission_edge_definitions("eks:cluster", EKS_CLUSTER_PERMISSION_ACTIONS),
     ],
 )
 class EKSCluster(BaseAsset):

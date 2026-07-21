@@ -67,9 +67,6 @@ class SAMLProviderProperties(NodeProperties):
             kind=ek.CONTAINS,
             description="AWS account contains IAM SAML identity provider",
         ),
-        *permission_edge_definitions(
-            "iam:saml-provider", SAML_PROVIDER_PERMISSION_ACTIONS
-        ),
     ],
 )
 class SAMLProvider(BaseAsset):

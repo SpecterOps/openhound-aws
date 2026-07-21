@@ -24,9 +24,7 @@ from openhound_aws.permissions.edges import (
     permission_edge_definitions,
 )
 
-GROUP_PERMISSION_ACTIONS = actions_for_resource_type("iam:group") - {
-    "iam:CreateGroup"
-}
+GROUP_PERMISSION_ACTIONS = actions_for_resource_type("iam:group") - {"iam:CreateGroup"}
 
 
 @dataclass
@@ -62,7 +60,6 @@ class GroupProperties(NodeProperties):
             kind=ek.CONTAINS,
             description="AWS account contains IAM group",
         ),
-        *permission_edge_definitions("iam:group", GROUP_PERMISSION_ACTIONS),
     ],
 )
 class Group(BaseAsset):

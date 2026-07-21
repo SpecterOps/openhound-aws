@@ -11,13 +11,13 @@ from openhound_aws.graph import AWSNode, Edge, EdgePath, NodeProperties, account
 from openhound_aws.kinds import edges as ek
 from openhound_aws.kinds import nodes as nk
 from openhound_aws.main import app
-from openhound_aws.permissions.s3_permissions import (
-    S3_OBJECT_PERMISSION_ACTIONS,
-    S3Permissions,
-)
 from openhound_aws.permissions.edges import (
     permission_edge,
     permission_edge_definitions,
+)
+from openhound_aws.permissions.s3_permissions import (
+    S3_OBJECT_PERMISSION_ACTIONS,
+    S3Permissions,
 )
 
 
@@ -70,7 +70,6 @@ class S3ObjectProperties(NodeProperties):
             kind=ek.CONTAINS,
             description="S3 bucket contains object",
         ),
-        *permission_edge_definitions("s3:object", S3_OBJECT_PERMISSION_ACTIONS),
     ],
 )
 class S3Object(BaseAsset):
