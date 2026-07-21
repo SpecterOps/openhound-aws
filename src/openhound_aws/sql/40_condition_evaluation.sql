@@ -36,32 +36,6 @@ SELECT policy_eval_type,
 FROM extract_condition_atoms('policy_statements_with_conditions');
 
 CREATE
-OR REPLACE TABLE __SCHEMA__.principal_condition_context AS
-SELECT arn       AS principal_arn,
-       account_id,
-       'IAMUser' AS principal_type,
-       user_name AS username,
-       user_id   AS userid,
-       NULL::VARCHAR AS userid_prefix,
-       coalesce(
-           json_extract(to_json(users), '$.tags'),
-           json('[]')
-       ) AS tags,
-       TRUE AS principal_tags_known
-FROM __SCHEMA__.users
-UNION ALL
-SELECT arn,
-       account_id,
-       'AssumedRole',
-       NULL::VARCHAR, NULL::VARCHAR, role_id || ':',
-       coalesce(
-           json_extract(to_json(roles), '$.tags'),
-           json('[]')
-       ),
-       FALSE
-FROM __SCHEMA__.roles;
-
-CREATE
 OR REPLACE TABLE __SCHEMA__.account_organization_context AS
 WITH account_paths AS (
     SELECT target_account_id AS account_id,
@@ -83,6 +57,40 @@ SELECT paths.account_id,
 FROM account_paths paths
 LEFT JOIN __SCHEMA__.organizations organizations
   ON organizations.organization ->> '$.Id' = paths.organization_id;
+
+CREATE
+OR REPLACE TABLE __SCHEMA__.principal_condition_context AS
+WITH principals AS (
+    SELECT arn       AS principal_arn,
+           account_id,
+           'IAMUser' AS principal_type,
+           user_name AS username,
+           user_id   AS userid,
+           NULL::VARCHAR AS userid_prefix,
+           coalesce(
+               json_extract(to_json(users), '$.tags'),
+               json('[]')
+           ) AS tags,
+           TRUE AS principal_tags_known
+    FROM __SCHEMA__.users
+    UNION ALL
+    SELECT arn,
+           account_id,
+           'AssumedRole',
+           NULL::VARCHAR, NULL::VARCHAR, role_id || ':',
+           coalesce(
+               json_extract(to_json(roles), '$.tags'),
+               json('[]')
+           ),
+           FALSE
+    FROM __SCHEMA__.roles
+)
+SELECT principals.*,
+       organizations.org_id,
+       organizations.org_path
+FROM principals
+LEFT JOIN __SCHEMA__.account_organization_context organizations
+  ON organizations.account_id = principals.account_id;
 
 CREATE
 OR REPLACE TEMP MACRO resolve_condition_key(
