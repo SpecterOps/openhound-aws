@@ -1,0 +1,94 @@
+from collections.abc import Iterable
+
+from openhound.core.asset import EdgeDef
+
+from openhound_aws.graph import Edge, EdgePath, PermissionEdgeProperties
+from openhound_aws.kinds import nodes as nk
+from openhound_aws.kinds.mapping import SERVICE_TO_NODE_KIND
+from openhound_aws.kinds.meta import META_EDGE_DEFINITIONS
+from openhound_aws.permissions.catalog import ACTION_TO_EDGE_KIND
+from openhound_aws.permissions.evidence import merge_condition_evidence
+from openhound_aws.permissions.types import (
+    PermissionEdgeCandidate,
+    ProvisionalPermission,
+)
+
+
+def permission_edge(candidate: PermissionEdgeCandidate) -> Edge:
+    """Project an authorized candidate into an OpenGraph edge."""
+
+    return Edge(
+        kind=candidate.kind,
+        start=EdgePath(value=candidate.principal_arn, match_by="id"),
+        end=EdgePath(value=candidate.resource_arn, match_by="id"),
+        properties=PermissionEdgeProperties(
+            composed=candidate.composed,
+            traversable=candidate.traversable,
+            conditions=candidate.conditions,
+            has_conditions=bool(candidate.conditions),
+            services=candidate.services,
+            services_via_trust_rewrite=candidate.services_via_trust_rewrite,
+            has_trust_rewrite_path=candidate.has_trust_rewrite_path,
+        ),
+    )
+
+
+def composite_permission_candidate(
+    principal_arn: str,
+    resource_arn: str,
+    resource_type: str,
+    kind: str,
+    evidence: Iterable[ProvisionalPermission],
+    *,
+    traversable: bool = True,
+    services: str = "",
+    services_via_trust_rewrite: str = "",
+    has_trust_rewrite_path: bool = False,
+) -> PermissionEdgeCandidate:
+    """Build a cross-action candidate from its effective AWS permissions."""
+    permissions = tuple(evidence)
+    return PermissionEdgeCandidate(
+        principal_arn=principal_arn,
+        resource_arn=resource_arn,
+        resource_type=resource_type,
+        kind=kind,
+        conditions=merge_condition_evidence(
+            *(permission.conditions for permission in permissions)
+        ),
+        composed=True,
+        traversable=traversable,
+        services=services,
+        services_via_trust_rewrite=services_via_trust_rewrite,
+        has_trust_rewrite_path=has_trust_rewrite_path,
+    )
+
+
+def permission_edge_definitions(
+    resource_type: str,
+    actions: Iterable[str],
+) -> tuple[EdgeDef, ...]:
+    """Declare user and role permission edges emitted by a resource model."""
+
+    end_kind = SERVICE_TO_NODE_KIND[resource_type]
+    edge_kinds = {
+        ACTION_TO_EDGE_KIND[action]
+        for action in actions
+        if action in ACTION_TO_EDGE_KIND
+    }
+    meta_kinds = {
+        definition.kind
+        for definition in META_EDGE_DEFINITIONS
+        if definition.resource_type == resource_type
+        and definition.constituents.issubset(edge_kinds)
+    }
+    edge_kinds.update(meta_kinds)
+    return tuple(
+        EdgeDef(
+            start=principal_kind,
+            end=end_kind,
+            kind=edge_kind,
+            description=f"AWS principal has {edge_kind} permission",
+        )
+        for edge_kind in sorted(edge_kinds)
+        for principal_kind in (nk.USER, nk.ROLE)
+    )
