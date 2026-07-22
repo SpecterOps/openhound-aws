@@ -5,7 +5,7 @@ import httpx2
 from pydantic import BaseModel, Field, computed_field
 
 BASE_URI = "https://servicereference.us-east-1.amazonaws.com/v1/service-list.json"
-FILE_NAME = "aws_actions.json"
+FILE_NAME = "aws_actions.jsonl"
 
 
 class Properties(BaseModel):
