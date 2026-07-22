@@ -28,16 +28,26 @@ def source(
         AWSMultiProfileCredentials,
         AWSProfileCredentials,
     ] = dlt.secrets.value,
+    max_pool_connections: int = 50,
+    connect_timeout: int = 5,
+    read_timeout: int = 15,
+    max_attempts: int = 3,
     s3_max_objects_per_bucket: int = 0,
 ):
     """DLT source, defines AWS collection resources and transformers."""
-    auth = AWSAuth(credentials)
+    auth = AWSAuth(
+        credentials,
+        max_pool_connections=max_pool_connections,
+        connect_timeout=connect_timeout,
+        read_timeout=read_timeout,
+        max_attempts=max_attempts,
+    )
 
     account_resource_group = account_resources(auth)
     accounts_resource, regions_resource = account_resource_group
     organization_resource_group = (
-        organization_resources(auth.organization_ctx)
-        if auth.organization_ctx is not None
+        organization_resources(auth)
+        if not isinstance(credentials, AWSMultiProfileCredentials)
         else ()
     )
 

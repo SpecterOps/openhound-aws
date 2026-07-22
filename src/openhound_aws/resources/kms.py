@@ -1,4 +1,3 @@
-import dlt
 from botocore.exceptions import ClientError
 from dlt.extract import DltResource
 
@@ -9,7 +8,7 @@ from ..models import (
     KMSKey,
     ResourcePolicyAsset,
 )
-from .common import resource_identity
+from .common import resource_identity, safe_defer
 
 
 @app.transformer(name="kms_keys", parallelized=True, columns=KMSKey, primary_key="Arn")
@@ -35,19 +34,25 @@ def kms_keys(region: AWSRegion, auth: AWSAuth):
 
     def _get_grants(key_id: str) -> list[dict]:
         paginator = kms_client.get_paginator("list_grants")
-        kms_grants = []
-        for page in paginator.paginate(KeyId=key_id):
-            for grant in page.get("Grants", []):
-                kms_grants.append(grant)
-        return kms_grants
+        try:
+            kms_grants = []
+            for page in paginator.paginate(KeyId=key_id):
+                for grant in page.get("Grants", []):
+                    kms_grants.append(grant)
+            return kms_grants
+        except ClientError:
+            return []
 
     def _get_tags(key_id: str) -> list[dict[str, str]]:
-        paginator = kms_client.get_paginator("list_resource_tags")
-        kms_tags = []
-        for page in paginator.paginate(KeyId=key_id):
-            for tag in page.get("Tags", []):
-                kms_tags.append(tag)
-        return kms_tags
+        try:
+            paginator = kms_client.get_paginator("list_resource_tags")
+            kms_tags = []
+            for page in paginator.paginate(KeyId=key_id):
+                for tag in page.get("Tags", []):
+                    kms_tags.append(tag)
+            return kms_tags
+        except ClientError:
+            return []
 
     def _get_policy(key_id: str) -> dict:
         try:
@@ -56,7 +61,7 @@ def kms_keys(region: AWSRegion, auth: AWSAuth):
         except ClientError:
             return None
 
-    @app.defer
+    @safe_defer
     def _get_details(kms_key: dict) -> dict:
         key_id = kms_key["KeyMetadata"]["KeyId"]
         return {

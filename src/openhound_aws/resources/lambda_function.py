@@ -1,11 +1,10 @@
-import dlt
 from botocore.exceptions import ClientError
 from dlt.extract import DltResource
 
 from ..auth import AWSAuth
 from ..main import app
 from ..models import AWSRegion, LambdaFunction, ResourcePolicyAsset
-from .common import resource_identity
+from .common import resource_identity, safe_defer
 
 
 @app.transformer(name="lambda_functions", parallelized=True, columns=LambdaFunction)
@@ -42,7 +41,7 @@ def lambda_functions(region: AWSRegion, auth: AWSAuth):
         except ClientError:
             return {}
 
-    @app.defer
+    @safe_defer
     def _get_details(function: dict):
         function_arn = function["FunctionArn"]
         return {
