@@ -8,7 +8,6 @@ from openhound_aws.permissions.types import (
     ProvisionalPermission,
 )
 
-
 LAMBDA_INVOKE_PERMISSION_ACTION = "lambda:InvokeFunction"
 LAMBDA_PERMISSION_ACTIONS = actions_for_resource_type("lambda:function") - {
     "lambda:CreateFunction"
@@ -52,10 +51,8 @@ class LambdaPermissions(ResourcePolicyPermissions):
 
     def _direct_invoke_permissions(self) -> Iterator[EvaluatedPermission]:
         """Evaluate exact same-account principals granted by function policy."""
-        for principal_arn in self.exact_principals(
-            LAMBDA_INVOKE_PERMISSION_ACTION,
-            self.resource_arn,
-        ):
+        for principal_arn in self.exact_principals(LAMBDA_INVOKE_PERMISSION_ACTION):
+            
             principal_account_id = self.principal_account_id(principal_arn)
             if principal_account_id != self.resource_account_id:
                 continue
@@ -77,10 +74,7 @@ class LambdaPermissions(ResourcePolicyPermissions):
 
     def _wildcard_invoke_permissions(self) -> Iterator[EvaluatedPermission]:
         """Evaluate broad function-policy grants against collected principals."""
-        statements = self.wildcard_statements(
-            LAMBDA_INVOKE_PERMISSION_ACTION,
-            self.resource_arn,
-        )
+        statements = self.wildcard_statements(LAMBDA_INVOKE_PERMISSION_ACTION)
         if not statements:
             return
 
