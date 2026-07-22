@@ -17,7 +17,6 @@ from openhound_aws.graph import (
 )
 from openhound_aws.kinds import edges as ek
 from openhound_aws.kinds import nodes as nk
-
 from openhound_aws.main import app
 from openhound_aws.permissions.base import Permissions
 from openhound_aws.permissions.catalog import actions_for_resource_type
@@ -72,7 +71,6 @@ class PolicyProperties(NodeProperties):
             kind=ek.CONTAINS,
             description="AWS account contains IAM policy",
         ),
-        *permission_edge_definitions("iam:policy", POLICY_PERMISSION_ACTIONS),
     ],
 )
 class Policy(BaseAsset):
