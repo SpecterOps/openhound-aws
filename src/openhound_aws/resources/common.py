@@ -1,9 +1,30 @@
+import logging
+from functools import wraps
 from typing import Callable
 
 import dlt
+from botocore.exceptions import BotoCoreError, ClientError
 
 from ..main import app
 from ..models import Account, AWSResource
+
+logger = logging.getLogger(__name__)
+
+
+def safe_defer(func: Callable) -> Callable:
+    @wraps(func)
+    def wrapper(*args, **kwargs):
+        try:
+            return func(*args, **kwargs)
+        except (BotoCoreError, ClientError) as error:
+            logger.warning(
+                "Skipping deferred AWS resource %s after AWS API error: %s",
+                func.__name__,
+                error,
+            )
+            return None
+
+    return dlt.defer(wrapper)
 
 
 def _account_id(account: Account | dict) -> str:
