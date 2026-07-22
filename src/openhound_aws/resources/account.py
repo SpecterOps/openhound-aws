@@ -12,13 +12,13 @@ from .common import _account_id
 def accounts(auth: AWSAuth):
     """DLT resource, emits AWS account contexts."""
 
-    if not auth.is_org:
-        yield {
-            "AccountId": auth.management_ctx.account_id,
-        }
+    organization_credentials = auth.organization_credentials
+    if organization_credentials is None:
+        for context in auth.iter_seed_contexts():
+            yield {"AccountId": context.account_id}
         return
 
-    if auth.credentials.include_management_account:
+    if organization_credentials.include_management_account:
         yield {
             "AccountId": auth.management_ctx.account_id,
         }
