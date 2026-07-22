@@ -1,10 +1,9 @@
-import dlt
 from dlt.extract import DltResource
 
 from ..auth import AWSAuth
 from ..main import app
 from ..models import Account, EKSAccessEntry, EKSCluster, EKSNodeGroup, EKSPodIdentity
-from .common import resource_identity
+from .common import resource_identity, safe_defer
 
 
 @app.transformer(name="eks", columns=EKSCluster, parallelized=True)
@@ -18,7 +17,7 @@ def eks(account: Account, auth: AWSAuth):
 
     ctx = auth[account.account_id]
 
-    @app.defer
+    @safe_defer
     def _get_cluster(cluster_name):
         eks_client = ctx.session.client("eks", region_name=ctx.region_name)
         cluster = eks_client.describe_cluster(name=cluster_name)["cluster"]
@@ -51,7 +50,7 @@ def eks_cluster_access_entries(cluster: EKSCluster, auth: AWSAuth):
         return
     ctx = auth[cluster.account_id]
 
-    @app.defer
+    @safe_defer
     def _describe_access_entry(cluster_data, principal):
         eks_client = ctx.session.client("eks", region_name=cluster_data["region"])
         detail = eks_client.describe_access_entry(
@@ -87,7 +86,7 @@ def eks_node_groups(cluster: EKSCluster, auth: AWSAuth):
     cluster_data = cluster.model_dump(by_alias=True)
     ctx = auth[cluster.account_id]
 
-    @app.defer
+    @safe_defer
     def _describe_node_group(cluster_data, node_group_name):
         eks_client = ctx.session.client("eks", region_name=cluster_data["region"])
         detail = eks_client.describe_nodegroup(
@@ -121,7 +120,7 @@ def eks_pod_identity_associations(cluster: EKSCluster, auth: AWSAuth):
     cluster_data = cluster.model_dump(by_alias=True)
     ctx = auth[cluster.account_id]
 
-    @app.defer
+    @safe_defer
     def _describe_pod_assoc(cluster_data, assoc):
         eks_client = ctx.session.client("eks", region_name=cluster_data["region"])
         detail = eks_client.describe_pod_identity_association(

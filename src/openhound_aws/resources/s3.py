@@ -10,7 +10,7 @@ from ..models import (
     S3Bucket,
     S3Object,
 )
-from .common import resource_identity
+from .common import resource_identity, safe_defer
 
 
 @app.transformer(name="s3_buckets", parallelized=True, columns=S3Bucket)
@@ -59,12 +59,10 @@ def s3_buckets(account: Account, auth: AWSAuth):
         try:
             response = s3_client.get_bucket_tagging(Bucket=bucket_name)
             return response.get("TagSet", [])
-        except ClientError as error:
-            if error.response.get("Error", {}).get("Code") == "NoSuchTagSet":
-                return []
-            raise
+        except ClientError:
+            return []
 
-    @app.defer
+    @safe_defer
     def _get_details(target_bucket: dict, bucket_client):
         bucket_name = target_bucket["Bucket"]["Name"]
         return {

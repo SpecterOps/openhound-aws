@@ -1,4 +1,4 @@
-import dlt
+from botocore.exceptions import ClientError
 from dlt.extract import DltResource
 
 from ..auth import AWSAuth, SourceContext
@@ -17,7 +17,7 @@ from ..models import (
     SAMLProvider,
     User,
 )
-from .common import _account_id, resource_identity
+from .common import _account_id, resource_identity, safe_defer
 
 
 def _policy_document(policy: AADPolicy):
@@ -242,9 +242,13 @@ def saml_providers(account: Account, auth: AWSAuth):
     iam = ctx.session.client("iam", endpoint_url=ctx.endpoint_url)
     providers = iam.list_saml_providers().get("SAMLProviderList", [])
 
-    @app.defer
+    @safe_defer
     def _get_provider_details(provider_content: dict):
-        detail = iam.get_saml_provider(SAMLProviderArn=provider_content["Arn"])
+        try:
+            detail = iam.get_saml_provider(SAMLProviderArn=provider_content["Arn"])
+        except ClientError:
+            return provider_content
+
         return {
             **provider_content,
             "SAMLProviderUUID": detail.get("SAMLProviderUUID"),
@@ -273,11 +277,15 @@ def oidc_providers(account: Account, auth: AWSAuth):
         "OpenIDConnectProviderList", []
     )
 
-    @app.defer
+    @safe_defer
     def _get_provider_details(provider_content: dict):
-        detail = iam.get_open_id_connect_provider(
-            OpenIDConnectProviderArn=provider_content["Arn"]
-        )
+        try:
+            detail = iam.get_open_id_connect_provider(
+                OpenIDConnectProviderArn=provider_content["Arn"]
+            )
+        except ClientError:
+            return provider_content
+
         return {
             **provider_content,
             "ClientIDList": detail.get("ClientIDList"),

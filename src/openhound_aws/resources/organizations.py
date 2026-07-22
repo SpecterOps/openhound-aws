@@ -1,8 +1,8 @@
-import dlt
+from botocore.exceptions import ClientError
 from dlt.common.json import json
 from dlt.extract import DltResource
 
-from ..auth import SourceContext
+from ..auth import AWSAuth
 from ..main import app
 from ..models import (
     Organization,
@@ -10,11 +10,16 @@ from ..models import (
     ResourceControlPolicy,
     ServiceControlPolicy,
 )
+from .common import safe_defer
 
 
 @app.resource(name="organizations", parallelized=True, columns=Organization)
-def organizations(ctx: SourceContext):
+def organizations(auth: AWSAuth):
     """DLT resource, fetches AWS Organizations metadata and roots."""
+    ctx = auth.organization_ctx
+    if ctx is None:
+        return
+
     organizations_client = ctx.session.client(
         "organizations", endpoint_url=ctx.endpoint_url
     )
@@ -68,8 +73,12 @@ def _organization_relationship_rows(
     parallelized=True,
     columns=OrganizationRelationship,
 )
-def organization_relationships(organization: Organization, ctx: SourceContext):
+def organization_relationships(organization: Organization, auth: AWSAuth):
     """DLT transformer, fetches immediate parent-child organization links."""
+    ctx = auth.organization_ctx
+    if ctx is None:
+        return
+
     organizations_client = ctx.session.client(
         "organizations", endpoint_url=ctx.endpoint_url
     )
@@ -83,29 +92,37 @@ def organization_relationships(organization: Organization, ctx: SourceContext):
         return
 
 
-def _organization_policies(ctx: SourceContext, policy_type: str):
+def _organization_policies(auth: AWSAuth, policy_type: str):
+    ctx = auth.organization_ctx
+    if ctx is None:
+        return
+
     organizations_client = ctx.session.client(
         "organizations", endpoint_url=ctx.endpoint_url
     )
 
-    @app.defer
+    @safe_defer
     def _hydrate_policy(policy: dict):
         policy_id = policy["Id"]
-        policy = {**policy, "AccountId": ctx.account_id}
+        policy = {**policy, "AccountId": ctx.account_id, "Targets": []}
 
-        policy_content = organizations_client.describe_policy(PolicyId=policy_id)
-        policy_body = policy_content["Policy"].get("Content")
-        if policy_body:
-            policy["Content"] = json.loads(policy_body)
+        try:
+            policy_content = organizations_client.describe_policy(PolicyId=policy_id)
+            policy_body = policy_content["Policy"].get("Content")
+            if policy_body:
+                policy["Content"] = json.loads(policy_body)
+        except ClientError:
+            pass
 
-        targets_paginator = organizations_client.get_paginator(
-            "list_targets_for_policy"
-        )
-        targets = []
-        for target_page in targets_paginator.paginate(PolicyId=policy_id):
-            targets.extend(target_page.get("Targets", []))
+        try:
+            targets_paginator = organizations_client.get_paginator(
+                "list_targets_for_policy"
+            )
+            for target_page in targets_paginator.paginate(PolicyId=policy_id):
+                policy["Targets"].extend(target_page.get("Targets", []))
+        except ClientError:
+            pass
 
-        policy["Targets"] = targets
         return policy
 
     try:
@@ -124,22 +141,22 @@ def _organization_policies(ctx: SourceContext, policy_type: str):
 @app.resource(
     name="service_control_policies", parallelized=True, columns=ServiceControlPolicy
 )
-def service_control_policies(ctx: SourceContext):
-    yield from _organization_policies(ctx, "SERVICE_CONTROL_POLICY")
+def service_control_policies(auth: AWSAuth):
+    yield from _organization_policies(auth, "SERVICE_CONTROL_POLICY")
 
 
 @app.resource(
     name="resource_control_policies", parallelized=True, columns=ResourceControlPolicy
 )
-def resource_control_policies(ctx: SourceContext):
-    yield from _organization_policies(ctx, "RESOURCE_CONTROL_POLICY")
+def resource_control_policies(auth: AWSAuth):
+    yield from _organization_policies(auth, "RESOURCE_CONTROL_POLICY")
 
 
-def all_resources(ctx: SourceContext):
-    organizations_resource = organizations(ctx)
+def all_resources(auth: AWSAuth):
+    organizations_resource = organizations(auth)
     return (
         organizations_resource,
-        organizations_resource | organization_relationships(ctx),
-        service_control_policies(ctx),
-        resource_control_policies(ctx),
+        organizations_resource | organization_relationships(auth),
+        service_control_policies(auth),
+        resource_control_policies(auth),
     )
