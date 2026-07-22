@@ -89,6 +89,6 @@ def permission_edge_definitions(
             kind=edge_kind,
             description=f"AWS principal has {edge_kind} permission",
         )
-        for edge_kind in sorted(edge_kinds)
+        for edge_kind in edge_kinds
         for principal_kind in (nk.USER, nk.ROLE)
     )
