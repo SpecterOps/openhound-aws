@@ -4,6 +4,7 @@ import dlt
 
 from .auth import (
     AWSAuth,
+    AWSMultiProfileCredentials,
     AWSOrganizationProfileCredentials,
     AWSProfileCredentials,
 )
@@ -23,7 +24,9 @@ from .resources.ssm import all_resources as ssm_resources
 @app.source(name="aws", max_table_nesting=0)
 def source(
     credentials: Union[
-        AWSOrganizationProfileCredentials, AWSProfileCredentials
+        AWSOrganizationProfileCredentials,
+        AWSMultiProfileCredentials,
+        AWSProfileCredentials,
     ] = dlt.secrets.value,
     s3_max_objects_per_bucket: int = 0,
 ):
@@ -32,6 +35,11 @@ def source(
 
     account_resource_group = account_resources(auth)
     accounts_resource, regions_resource = account_resource_group
+    organization_resource_group = (
+        organization_resources(auth.organization_ctx)
+        if auth.organization_ctx is not None
+        else ()
+    )
 
     return (
         *account_resource_group,
@@ -47,5 +55,5 @@ def source(
         *iam_resources(accounts_resource, auth),
         *eks_resources(accounts_resource, auth),
         *cloudformation_resources(regions_resource, auth),
-        *organization_resources(auth.management_ctx),
+        *organization_resource_group,
     )
