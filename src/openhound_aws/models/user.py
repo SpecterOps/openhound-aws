@@ -28,11 +28,9 @@ from openhound_aws.permissions.principal_compositions import (
     PrincipalCompositions,
     principal_composite_edge_definitions,
 )
+from openhound_aws.permissions.principal_evaluation import USER_SELF_PERMISSION_ACTIONS
 
 USER_PERMISSION_ACTIONS = actions_for_resource_type("iam:user") - {"iam:CreateUser"}
-USER_SELF_PERMISSION_ACTIONS = frozenset(
-    {"sts:GetFederationToken", "sts:GetSessionToken"}
-)
 
 
 @dataclass

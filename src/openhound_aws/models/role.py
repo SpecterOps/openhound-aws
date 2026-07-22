@@ -36,8 +36,7 @@ from openhound_aws.permissions.principal_compositions import (
     PrincipalCompositions,
     principal_composite_edge_definitions,
 )
-
-ROLE_SELF_PERMISSION_ACTIONS = frozenset({"sts:GetSessionToken"})
+from openhound_aws.permissions.principal_evaluation import ROLE_SELF_PERMISSION_ACTIONS
 
 
 class RoleTags(BaseModel):
