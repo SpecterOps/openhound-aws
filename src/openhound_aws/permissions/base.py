@@ -1,5 +1,6 @@
 import json
 from collections.abc import Collection, Iterable, Iterator
+from dataclasses import replace
 from functools import cached_property
 from typing import TYPE_CHECKING, Literal
 
@@ -159,84 +160,75 @@ class Permissions:
     ) -> dict[tuple[str, str, str], dict[str, PermissionEdgeCandidate]]:
         """Merge alternative AWS authorization sources for the same permission."""
         consolidated: dict[
-            tuple[str, str, str],
-            dict[str, PermissionEdgeCandidate],
+            tuple[str, str, str], dict[str, PermissionEdgeCandidate]
         ] = {}
+
+        # For each candidate (ie. permission + edge kind)
         for candidate in candidates:
+            # Group by principal_arn, resource_arn, resource_type
             endpoint = (
                 candidate.principal_arn,
                 candidate.resource_arn,
                 candidate.resource_type,
             )
+
+            # Create an additional lookup with the Edge kind as it's key
             candidates_by_kind = consolidated.setdefault(endpoint, {})
+
             existing = candidates_by_kind.get(candidate.kind)
             if existing is None:
                 candidates_by_kind[candidate.kind] = candidate
                 continue
 
-            services = {
-                service.strip()
-                for value in (existing.services, candidate.services)
-                for service in value.split(",")
-                if service.strip()
-            }
-            rewrite_services = {
-                service.strip()
-                for value in (
-                    existing.services_via_trust_rewrite,
-                    candidate.services_via_trust_rewrite,
-                )
-                for service in value.split(",")
-                if service.strip()
-            }
-            candidates_by_kind[candidate.kind] = PermissionEdgeCandidate(
-                principal_arn=candidate.principal_arn,
-                resource_arn=candidate.resource_arn,
-                resource_type=candidate.resource_type,
-                kind=candidate.kind,
+            candidates_by_kind[candidate.kind] = replace(
+                existing,
                 condition_evidence=existing.condition_evidence.alternative(
                     candidate.condition_evidence
                 ),
                 composed=existing.composed and candidate.composed,
                 traversable=existing.traversable or candidate.traversable,
-                services=", ".join(sorted(services)),
-                services_via_trust_rewrite=", ".join(sorted(rewrite_services)),
-                has_trust_rewrite_path=(
-                    existing.has_trust_rewrite_path or candidate.has_trust_rewrite_path
-                ),
             )
 
+        # Now return the consolidated list of permissions, where
+        # each group (principal, resource, type) contains the permissions where
+        # the edge kind is it's key
         return consolidated
 
     def _finalize_candidates(
-        self,
-        candidates: Iterable[PermissionEdgeCandidate],
+        self, candidates: Iterable[PermissionEdgeCandidate]
     ) -> Iterator[PermissionEdgeCandidate]:
         """Preserve effective primitives and append their BloodHound meta edges."""
 
+        # Group the permissions/edges by its principal_arn, resource_arn, resource_type group
         candidates_by_endpoint = self._consolidate_candidates(candidates)
 
-        for endpoint in sorted(candidates_by_endpoint):
-            candidates_by_kind = candidates_by_endpoint[endpoint]
-            for kind in sorted(candidates_by_kind):
-                yield candidates_by_kind[kind]
+        for candidates_by_kind in candidates_by_endpoint.values():
+            yield from candidates_by_kind.values()
 
-        for endpoint in sorted(candidates_by_endpoint):
-            yield from self._meta_candidates(candidates_by_endpoint[endpoint])
+        for candidates_by_kind in candidates_by_endpoint.values():
+            yield from self._meta_candidates(candidates_by_kind)
 
     @property
     def permission_candidates(self) -> Iterator[PermissionEdgeCandidate]:
         """Return the final graph projection of effective AWS permissions. This is a combination of both "primitive" edges and "meta" edges"""
-        yield from self._finalize_candidates(
-            self._edge_candidates(self._evaluate_permissions())
-        )
+
+        # Yields valuated permissions. In this case, already evaluated by the DuckDB pipeline but filtered
+        # for permissions that are in scope based on a list of resource-specific actions
+        evaluated_permissions = self._evaluate_permissions()
+
+        # Yields the same permissions but enriched with the mapped BloodHound edge
+        edge_candidates = self._edge_candidates(evaluated_permissions)
+
+        # Finalize the edges by adding optional meta edges, ie. a combination of permissions resulting
+        # in a "grouped" edge.
+        yield from self._finalize_candidates(edge_candidates)
 
 
 class PrincipalPermissionScope(Permissions):
     """Evaluate the bounded permission subset looked up by principal ARN."""
 
     def _lookup_permissions(self) -> tuple[ProvisionalPermission, ...]:
-        """Fetch only actions required by principal-wide composition checks."""
+        """Fetch only actions required by principal-owned evaluators."""
         return self.lookup.principal_evaluation_permissions(self.resource_arn)
 
 
@@ -256,6 +248,8 @@ class AccountPermissions(Permissions):
 
 
 class ResourcePolicyPermissions(Permissions):
+    """Evaluate resource-owned policies and direct grants for one AWS resource."""
+
     def __init__(
         self,
         resource_arn: str,
@@ -263,11 +257,17 @@ class ResourcePolicyPermissions(Permissions):
         resource_type: str,
         lookup: "AWSLookup",
     ) -> None:
+        """Initialize the evaluator with the target resource and lookup context."""
         super().__init__(resource_arn, lookup)
+
+        # Store the resource metadata required to build requests and evaluated permissions.
         self.resource_account_id = resource_account_id
         self.resource_type = resource_type
 
     def principal_account_id(self, principal_arn: str) -> str | None:
+        """Resolve the owning account ID for a collected IAM principal."""
+
+        # The principal condition context contains the account ID in its first value.
         values = self.lookup.principal_condition_values(principal_arn)
         return values[0] if values else None
 
@@ -277,6 +277,9 @@ class ResourcePolicyPermissions(Permissions):
         principal_account_id: str,
         action: str,
     ) -> PermissionRequest:
+        """Build an authorization request for an action on the target resource."""
+
+        # Bind the caller and action to the resource owned by this evaluator.
         return PermissionRequest(
             principal_arn=principal_arn,
             principal_account_id=principal_account_id,
@@ -290,6 +293,9 @@ class ResourcePolicyPermissions(Permissions):
         request: PermissionRequest,
         condition_evidence: ConditionEvidence | None = None,
     ) -> EvaluatedPermission:
+        """Convert an allowed independent request into an evaluated permission."""
+
+        # Independent resource grants do not have a provisional identity permission to reuse.
         return EvaluatedPermission(
             principal_arn=request.principal_arn,
             principal_account_id=request.principal_account_id,
@@ -305,6 +311,9 @@ class ResourcePolicyPermissions(Permissions):
         permission: ProvisionalPermission,
         condition_evidence: ConditionEvidence | None = None,
     ) -> EvaluatedPermission:
+        """Add resource-policy evidence to a generically approved permission."""
+
+        # Identity and resource-policy conditions are both required for this permission.
         return EvaluatedPermission(
             principal_arn=permission.principal_arn,
             principal_account_id=permission.principal_account_id,
@@ -319,16 +328,23 @@ class ResourcePolicyPermissions(Permissions):
 
     @property
     def statement_resource_arn(self) -> str:
+        """Return the policy-owning ARN whose statements govern this resource."""
         return self.resource_arn
 
     @cached_property
     def statements(self) -> tuple[ResourcePolicyStatementRow, ...]:
+        """Load and cache the normalized policy statements governing the resource."""
+
+        # Descendant resources can override statement_resource_arn to use a parent policy.
         return self.lookup.resource_policy_statements(self.statement_resource_arn)
 
     def _evaluation_context(
         self,
         request: PermissionRequest,
     ) -> EvaluationContext:
+        """Build principal and resource-account context for condition evaluation."""
+
+        # Start with principal values, then add organization context for the target account.
         return EvaluationContext.from_principal(
             self.lookup,
             request.principal_arn,
@@ -342,20 +358,29 @@ class ResourcePolicyPermissions(Permissions):
         context: EvaluationContext | None = None,
         statements: Iterable[ResourcePolicyStatementRow] | None = None,
     ) -> AuthorizationDecision:
-        """Evaluate this resource's policy for one principal request."""
+        """Evaluate matching resource-policy Allows, Denies, and conditions."""
 
         if context is None:
+            # Build the default request context unless the service supplied extra values.
             context = self._evaluation_context(request)
 
+        # When an Allow is not required, the resource policy acts only as a Deny filter.
         has_unconditional_allow = not require_allow
+
+        # Unknown Denies remain prerequisites; unknown Allows are alternative grant paths.
         required_evidence: list[ConditionEvidence] = []
         allow_alternatives: list[ConditionEvidence] = []
+
+        # Callers can limit evaluation to preselected statements for wildcard expansion.
         rows = self.statements if statements is None else statements
 
+        # Evaluate every statement that applies to this principal, action, and resource.
         for row in rows:
             statement = parse_statement(row.statement_json)
             if statement is None:
                 continue
+
+            # Statements outside the concrete request do not participate in the decision.
             if not statement.matches_principal(request.principal_arn):
                 continue
             if not statement.matches_action(request.action):
@@ -364,6 +389,8 @@ class ResourcePolicyPermissions(Permissions):
                 continue
 
             condition_result = statement.evaluate_conditions(context)
+
+            # A known Deny blocks immediately; an unknown Deny is retained as evidence.
             if statement.is_deny:
                 if condition_result == ConditionResult.TRUE:
                     return AuthorizationDecision(allowed=False)
@@ -371,6 +398,7 @@ class ResourcePolicyPermissions(Permissions):
                     required_evidence.append(self._condition_evidence(row, "Deny"))
                 continue
 
+            # Only Allow statements can satisfy a required resource-policy grant.
             if not statement.is_allow:
                 continue
             if condition_result == ConditionResult.TRUE:
@@ -378,7 +406,10 @@ class ResourcePolicyPermissions(Permissions):
             elif condition_result == ConditionResult.UNKNOWN and require_allow:
                 allow_alternatives.append(self._condition_evidence(row, "Allow"))
 
+        # Every unresolved Deny must be avoided for the permission to remain usable.
         evidence = require_condition_evidence(required_evidence)
+
+        # If no unconditional Allow exists, any unresolved Allow can satisfy the grant.
         if not has_unconditional_allow and allow_alternatives:
             evidence = evidence.require(
                 alternative_condition_evidence(allow_alternatives)
@@ -394,10 +425,15 @@ class ResourcePolicyPermissions(Permissions):
         row: ResourcePolicyStatementRow,
         effect: Literal["Allow", "Deny"],
     ) -> ConditionEvidence:
+        """Convert an unresolved statement condition into scoped edge evidence."""
+
+        # Preserve valid condition JSON as structured data and malformed input as raw text.
         try:
             condition: object = json.loads(row.condition) if row.condition else None
         except json.JSONDecodeError:
             condition = row.condition
+
+        # Scope the evidence to the resource policy and contributing statement.
         return ConditionEvidence.from_scope(
             evaluation_type=row.policy_eval_type,
             evaluation_scope=row.policy_resource_arn,
@@ -414,7 +450,12 @@ class ResourcePolicyPermissions(Permissions):
         require_policy_allow: bool = True,
         statements: Iterable[ResourcePolicyStatementRow] | None = None,
     ) -> AuthorizationDecision:
+        """Intersect a direct resource grant with boundary and organization constraints."""
+
+        # Reuse one request context for the resource policy and all principal constraints.
         context = self._evaluation_context(request)
+
+        # First establish that the resource policy does not deny, and allows when required.
         policy_decision = self.evaluate_resource_policy(
             request,
             require_allow=require_policy_allow,
@@ -424,6 +465,7 @@ class ResourcePolicyPermissions(Permissions):
         if not policy_decision.allowed:
             return policy_decision
 
+        # Then apply the principal's boundary, SCPs, and RCPs to the direct grant.
         constraint_decision = evaluate_direct_grant_constraints(
             self.lookup,
             request,
@@ -432,6 +474,8 @@ class ResourcePolicyPermissions(Permissions):
         )
         if not constraint_decision.allowed:
             return constraint_decision
+
+        # Both policy layers must remain satisfied, so their evidence is combined with AND.
         return AuthorizationDecision(
             allowed=True,
             condition_evidence=policy_decision.condition_evidence.require(
@@ -443,7 +487,12 @@ class ResourcePolicyPermissions(Permissions):
         self,
         action: str,
     ) -> tuple[str, ...]:
+        """Return exact IAM user and role principals allowed for the action."""
+
+        # A set deduplicates principals repeated across multiple matching statements.
         principals: set[str] = set()
+
+        # Inspect every policy statement for a concrete Allow on this action/resource.
         for row in self.statements:
             statement = parse_statement(row.statement_json)
             if statement is None:
@@ -452,18 +501,25 @@ class ResourcePolicyPermissions(Permissions):
                 continue
             if not statement.matches_resource(self.resource_arn):
                 continue
+
+            # Keep only exact IAM user/role ARNs; wildcard selectors use a separate path.
             for principal_arn in statement.aws_principals:
                 if "*" in principal_arn:
                     continue
                 if ":user/" in principal_arn or ":role/" in principal_arn:
                     principals.add(principal_arn)
-        return tuple(sorted(principals))
+        return tuple(principals)
 
     def wildcard_statements(
         self,
         action: str,
     ) -> tuple[ResourcePolicyStatementRow, ...]:
+        """Return matching Denies and broad Allow statements for principal expansion."""
+
+        # Preserve source rows because later evaluation still needs statement metadata.
         selected: list[ResourcePolicyStatementRow] = []
+
+        # Select statements that apply to the requested action and target resource.
         for row in self.statements:
             statement = parse_statement(row.statement_json)
             if statement is None:
@@ -472,11 +528,15 @@ class ResourcePolicyPermissions(Permissions):
                 continue
             if not statement.matches_resource(self.resource_arn):
                 continue
+
+            # Denies must be retained because they can restrict any expanded principal.
             if statement.is_deny:
                 selected.append(row)
                 continue
             if not statement.is_allow:
                 continue
+
+            # Broad Allows require expansion across collected principals.
             if "*" in statement.aws_principals or statement.not_principal is not None:
                 selected.append(row)
         return tuple(selected)
