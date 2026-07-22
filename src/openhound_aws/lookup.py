@@ -4,12 +4,6 @@ import duckdb
 from duckdb import DuckDBPyConnection
 from openhound.core.lookup import LookupManager, logger
 
-from openhound_aws.permissions.evidence import ConditionEvidence
-from openhound_aws.permissions.types import (
-    ConstraintPolicyStatementRow,
-    ProvisionalPermission,
-)
-
 
 class AWSLookup(LookupManager):
     def __init__(self, client: DuckDBPyConnection, schema: str = "aws"):
@@ -18,6 +12,7 @@ class AWSLookup(LookupManager):
         self.client = client
 
     def _find_single_row(self, *args) -> tuple | None:
+        """Execute a lookup and return one row while logging DuckDB failures."""
         try:
             self.client.execute(*args)
             result = self.client.fetchone()
@@ -35,6 +30,7 @@ class AWSLookup(LookupManager):
     def account_organization(
         self, account_id: str
     ) -> tuple[str | None, str | None, str | None] | None:
+        """Return organization condition context for one collected account."""
         row = self._find_single_row(
             f"""SELECT
                 org_id,
@@ -65,6 +61,7 @@ class AWSLookup(LookupManager):
         ]
         | None
     ):
+        """Return the statically known policy-condition values for a principal."""
         return self._find_single_row(
             f"""SELECT
                 account_id,
@@ -93,8 +90,9 @@ class AWSLookup(LookupManager):
         )
 
     @lru_cache
-    def iam_principals(self) -> tuple[tuple[str, str, str], ...]:
-        rows = self._find_all_objects(
+    def iam_principals(self) -> list[tuple[str, str, str]]:
+        """Return the finite IAM principal inventory used for policy expansion."""
+        return self._find_all_objects(
             f"""SELECT
                 principal_arn,
                 account_id,
@@ -103,7 +101,6 @@ class AWSLookup(LookupManager):
             ORDER BY principal_arn;
             """
         )
-        return tuple(rows)
 
     @lru_cache
     def is_ssm_managed_instance(
@@ -111,8 +108,9 @@ class AWSLookup(LookupManager):
         account_id: str,
         region: str,
         instance_id: str,
-    ) -> bool:
-        row = self._find_single_row(
+    ) -> tuple[bool] | None:
+        """Return whether SSM reports the EC2 instance as managed."""
+        return self._find_single_row(
             f"""SELECT EXISTS (
                 SELECT 1
                 FROM {self.schema}.ssm_managed_instances
@@ -126,14 +124,14 @@ class AWSLookup(LookupManager):
             """,
             [account_id, region, instance_id],
         )
-        return bool(row and row[0])
 
-    @lru_cache
+    @lru_cache(maxsize=256)
     def s3_bucket_authorization_context(
         self,
         bucket_arn: str,
         account_id: str,
     ) -> tuple[str | None, bool, bool] | None:
+        """Return effective ownership and public-access controls for a bucket."""
         return self._find_single_row(
             f"""SELECT
                 object_ownership,
@@ -147,8 +145,9 @@ class AWSLookup(LookupManager):
         )
 
     @lru_cache
-    def external_role_trust_accounts(self, account_id: str) -> list[str]:
-        rows = self._find_all_objects(
+    def external_role_trust_accounts(self, account_id: str) -> list[tuple[str]]:
+        """Return collected external accounts structurally trusted by this account."""
+        return self._find_all_objects(
             f"""SELECT
                 trusted_account_id
             FROM {self.schema}.external_role_trust_accounts
@@ -157,13 +156,13 @@ class AWSLookup(LookupManager):
             """,
             [account_id],
         )
-        return [row[0] for row in rows]
 
     @lru_cache
     def organization_policy_accounts(
         self, policy_eval_type: str, policy_id: str
-    ) -> list[str]:
-        rows = self._find_all_objects(
+    ) -> list[tuple[str]]:
+        """Return accounts structurally covered by one SCP or RCP."""
+        return self._find_all_objects(
             f"""SELECT
                 target_account_id
             FROM {self.schema}.organization_policy_account_edges
@@ -173,12 +172,12 @@ class AWSLookup(LookupManager):
             """,
             [policy_eval_type, policy_id],
         )
-        return [row[0] for row in rows]
 
     @lru_cache
     def instance_profile_role(
         self, account_id: str, instance_profile_arn: str
     ) -> str | None:
+        """Resolve an instance profile to its attached role within one account."""
         return self._find_single_object(
             f"""SELECT
                 role_arn
@@ -191,6 +190,7 @@ class AWSLookup(LookupManager):
 
     @lru_cache
     def eks_irsa_roles(self, cluster_arn: str) -> list[tuple[str, str]]:
+        """Return structurally matched IRSA roles and trust conditions for a cluster."""
         return self._find_all_objects(
             f"""SELECT
                 role_arn,
@@ -204,6 +204,7 @@ class AWSLookup(LookupManager):
 
     @lru_cache
     def collection_environment_account(self) -> str | None:
+        """Choose the account used to own collection-environment policy nodes."""
         account_id = self._find_single_object(
             f"""SELECT account_id
             FROM {self.schema}.organizations
@@ -220,8 +221,9 @@ class AWSLookup(LookupManager):
         )
 
     @lru_cache
-    def account_exists(self, account_id: str) -> bool:
-        row = self._find_single_row(
+    def account_exists(self, account_id: str) -> tuple[bool] | None:
+        """Return whether the account is present in the collected account inventory."""
+        return self._find_single_row(
             f"""SELECT EXISTS (
                 SELECT 1
                 FROM {self.schema}.accounts
@@ -229,10 +231,10 @@ class AWSLookup(LookupManager):
             );""",
             [account_id],
         )
-        return bool(row and row[0])
 
     @lru_cache(maxsize=None)
     def permission_boundary(self, principal_arn: str) -> str | None:
+        """Return the managed-policy ARN attached as a principal boundary."""
         return self._find_single_object(
             f"""SELECT
                 boundary_policy_arn
@@ -243,21 +245,20 @@ class AWSLookup(LookupManager):
         )
 
     @lru_cache
-    def managed_policy_principals(self, policy_arn: str) -> frozenset[str]:
-        return frozenset(
-            row[0]
-            for row in self._find_all_objects(
-                f"""SELECT DISTINCT entity_arn
-                FROM {self.schema}.policy_attachments
-                WHERE policy_arn = ?
-                  AND entity_type IN ('User', 'Role')
-                ORDER BY entity_arn""",
-                [policy_arn],
-            )
+    def managed_policy_principals(self, policy_arn: str) -> list[tuple[str]]:
+        """Return users and roles directly attached to a managed policy."""
+        return self._find_all_objects(
+            f"""SELECT DISTINCT entity_arn
+            FROM {self.schema}.policy_attachments
+            WHERE policy_arn = ?
+              AND entity_type IN ('User', 'Role')
+            ORDER BY entity_arn""",
+            [policy_arn],
         )
 
     @lru_cache
     def group(self, account_id: str | None, group_name: str) -> str | None:
+        """Resolve an IAM group name to its ARN within one account."""
         return self._find_single_object(
             f"""SELECT DISTINCT
                 arn
@@ -269,29 +270,8 @@ class AWSLookup(LookupManager):
         )
 
     @lru_cache
-    def user(self, user_name: str) -> str | None:
-        return self._find_single_object(
-            f"""SELECT
-                arn
-            FROM {self.schema}.users
-            WHERE user_name = ?;
-            """,
-            [user_name],
-        )
-
-    @lru_cache
-    def role(self, role_name: str) -> str | None:
-        return self._find_single_object(
-            f"""SELECT
-                arn
-            FROM {self.schema}.roles
-            WHERE role_name = ?;
-            """,
-            [role_name],
-        )
-
-    @lru_cache
     def used_policy(self, policy_arn: str) -> str | None:
+        """Return the policy ARN only when an attachment or boundary uses it."""
         return self._find_single_object(
             f"""SELECT
             policy_arn
@@ -306,8 +286,9 @@ class AWSLookup(LookupManager):
         where_clause: str,
         parameters: list[object],
         table_name: str = "principal_permission_edges",
-    ) -> tuple[ProvisionalPermission, ...]:
-        rows = self._find_all_objects(
+    ) -> list[tuple]:
+        """Return normalized permission query rows without modifying them."""
+        return self._find_all_objects(
             f"""SELECT
                 principal_arn,
                 principal_account_id,
@@ -321,27 +302,22 @@ class AWSLookup(LookupManager):
             WHERE {where_clause}""",
             parameters,
         )
-        return tuple(
-            ProvisionalPermission(
-                *row[:-1],
-                condition_evidence=ConditionEvidence.from_json(row[-1]),
-            )
-            for row in rows
-        )
 
     # Permission tuples can be large. Callers only need the current asset's
     # results to be reused across its edge generators.
     @lru_cache(maxsize=2)
     def principal_permissions(
         self, principal_arn: str
-    ) -> tuple[ProvisionalPermission, ...]:
+    ) -> list[tuple]:
+        """Return every normalized permission owned by one principal."""
         return self._permission_rows("principal_arn = ?", [principal_arn])
 
     @lru_cache(maxsize=2)
     def principal_evaluation_permissions(
         self,
         principal_arn: str,
-    ) -> tuple[ProvisionalPermission, ...]:
+    ) -> list[tuple]:
+        """Return one principal's fixed action subset for principal evaluation."""
         return self._permission_rows(
             "principal_arn = ?",
             [principal_arn],
@@ -351,13 +327,43 @@ class AWSLookup(LookupManager):
     @lru_cache(maxsize=2)
     def permissions_for_resource(
         self, resource_arn: str
-    ) -> tuple[ProvisionalPermission, ...]:
+    ) -> list[tuple]:
+        """Return every normalized permission targeting one graph resource."""
         return self._permission_rows("resource_arn = ?", [resource_arn])
+
+    @lru_cache(maxsize=2)
+    def s3_permission_candidates(
+        self,
+        resource_arn: str,
+    ) -> list[tuple]:
+        """Return pre-expanded S3 authorization sources for one graph target."""
+        return self._find_all_objects(
+            f"""SELECT
+                principal_arn,
+                principal_account_id,
+                action,
+                resource_arn,
+                resource_account_id,
+                resource_type,
+                authorization_source,
+                statement_id,
+                condition::VARCHAR,
+                boundary_mode,
+                conditions,
+                evaluation_arn,
+                policy_resource_arn,
+                resource_has_policy
+            FROM {self.schema}.s3_permission_candidates
+            WHERE resource_arn = ?
+            ORDER BY principal_arn, action, authorization_source, statement_id""",
+            [resource_arn],
+        )
 
     @lru_cache
     def permissions_for_account(
         self, account_id: str
-    ) -> tuple[ProvisionalPermission, ...]:
+    ) -> list[tuple]:
+        """Return account-targeted permissions for one resource account."""
         return self._permission_rows(
             "resource_account_id = ? AND resource_type = 'aws:account'",
             [account_id],
@@ -370,6 +376,7 @@ class AWSLookup(LookupManager):
         account_id: str,
         region: str,
     ) -> tuple[str, str | None] | None:
+        """Resolve a KMS key ARN and manager from an ID, ARN, or alias."""
         return self._find_single_row(
             f"""SELECT
                 json_extract_string(key_metadata, '$.Arn'),
@@ -391,8 +398,11 @@ class AWSLookup(LookupManager):
             [account_id, region, key_id, key_id, key_id, key_id],
         )
 
-    @lru_cache
-    def resource_policy_statements(self, resource_arn: str):
+    @lru_cache(maxsize=256)
+    def resource_policy_statements(
+        self, resource_arn: str
+    ) -> list[tuple]:
+        """Return policy statements owned by a resource or its path ancestor."""
         return self._find_all_objects(
             f"""SELECT
                 statement_id,
@@ -417,8 +427,9 @@ class AWSLookup(LookupManager):
     @lru_cache(maxsize=None)
     def principal_constraint_statements(
         self, principal_arn: str
-    ) -> tuple[ConstraintPolicyStatementRow, ...]:
-        rows = self._find_all_objects(
+    ) -> list[tuple]:
+        """Return identity and boundary statements for concrete reevaluation."""
+        return self._find_all_objects(
             f"""SELECT
                 statement_id,
                 policy_eval_type,
@@ -441,15 +452,15 @@ class AWSLookup(LookupManager):
             ORDER BY policy_eval_type, evaluation_scope, statement_id""",
             [principal_arn, principal_arn],
         )
-        return tuple(ConstraintPolicyStatementRow(*row) for row in rows)
 
     @lru_cache
     def organization_constraint_statements(
         self,
         policy_eval_type: str,
         account_id: str,
-    ) -> tuple[ConstraintPolicyStatementRow, ...]:
-        rows = self._find_all_objects(
+    ) -> list[tuple]:
+        """Return effective SCP or RCP statements for concrete reevaluation."""
+        return self._find_all_objects(
             f"""SELECT
                 statement_id,
                 policy_eval_type,
@@ -462,15 +473,15 @@ class AWSLookup(LookupManager):
               AND target_account_id = ?""",
             [policy_eval_type, account_id],
         )
-        return tuple(ConstraintPolicyStatementRow(*row) for row in rows)
 
     @lru_cache
     def organization_policy_scopes(
         self,
         policy_eval_type: str,
         account_id: str,
-    ) -> tuple[str, ...]:
-        rows = self._find_all_objects(
+    ) -> list[tuple[str]]:
+        """Return every required organization attachment scope for an account."""
+        return self._find_all_objects(
             f"""SELECT DISTINCT
                 attachment_target_id
             FROM {self.schema}.effective_organization_policy_accounts
@@ -478,15 +489,4 @@ class AWSLookup(LookupManager):
               AND target_account_id = ?
               AND policy_document IS NOT NULL""",
             [policy_eval_type, account_id],
-        )
-        return tuple(row[0] for row in rows)
-
-    @lru_cache
-    def get_resource_type(self, arn: str) -> str | None:
-        return self._find_single_object(
-            f"""SELECT
-                resource_type
-            FROM {self.schema}.resources_with_identities
-            WHERE arn = ?;""",
-            [arn],
         )
