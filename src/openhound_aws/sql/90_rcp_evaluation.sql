@@ -1,3 +1,10 @@
+-- Intersect SCP-effective permissions with every applicable RCP hierarchy scope.
+
+-- Purpose: Pair candidates with RCP statements effective for the resource account.
+-- Inputs: scp_effective_candidates and organization_policy_statements.
+-- Output grain: One candidate/RCP-statement pair.
+-- Authorization: Service-linked roles bypass control-policy evaluation.
+-- Consumers: rcp_statement_matches.
 CREATE
 OR REPLACE TEMP VIEW rcp_candidate_statements AS
 SELECT candidates.*,
@@ -19,8 +26,12 @@ FROM scp_effective_candidates candidates
                   AND statements.policy_eval_type = 'rcp'
 WHERE NOT is_service_linked_role(candidates.principal_arn);
 
+-- Purpose: Retain RCP statements whose action and resource selectors match.
+-- Inputs: RCP candidate pairs and normalized organization selector tables.
+-- Output grain: One matched candidate/RCP-statement pair.
+-- Consumers: rcp_policy_statement_matches.
 CREATE
-OR REPLACE TEMP TABLE rcp_statement_matches AS
+OR REPLACE TABLE rcp_statement_matches AS
 SELECT *
 FROM match_policy_statements(
         'rcp_candidate_statements',
@@ -30,21 +41,34 @@ FROM match_policy_statements(
         'organization_not_resource_patterns'
      );
 
+-- Purpose: Project RCP matches into the shared condition-evaluator shape.
+-- Inputs: rcp_statement_matches.
+-- Output grain: One matched RCP statement per candidate and attachment scope.
+-- Consumers: rcp_statement_resolutions.
 CREATE
 OR REPLACE TEMP VIEW rcp_policy_statement_matches AS
 SELECT principal_arn,
        principal_account_id, action, resource_arn, resource_account_id, resource_type, constraint_type AS evaluation_type, constraint_level_id AS evaluation_scope, constraint_statement_id AS statement_id, constraint_policy_identifier AS policy_identifier, constraint_effect AS effect, constraint_condition AS condition
 FROM rcp_statement_matches;
 
+-- Purpose: Resolve every matching RCP statement condition.
+-- Inputs: rcp_policy_statement_matches and shared condition evaluation.
+-- Output grain: One resolved RCP statement match.
+-- Consumers: RCP decisions and final unresolved condition evidence.
 CREATE
-OR REPLACE TEMP TABLE rcp_statement_resolutions AS
+OR REPLACE TABLE rcp_statement_resolutions AS
 SELECT *
 FROM evaluate_policy_statement_conditions(
         'rcp_policy_statement_matches'
      );
 
+-- Purpose: Apply RCP scope union/intersection semantics to each candidate.
+-- Inputs: SCP-effective candidates, required attachment scopes, and RCP resolutions.
+-- Output grain: One surviving principal/action/resource candidate.
+-- Authorization: Policies union within a scope; every hierarchy scope must allow; known Deny blocks.
+-- Consumers: Final generic permission materialization.
 CREATE
-OR REPLACE TEMP TABLE rcp_effective_candidates AS
+OR REPLACE TABLE rcp_effective_candidates AS
         WITH required_scopes AS (
             SELECT
                 target_account_id,

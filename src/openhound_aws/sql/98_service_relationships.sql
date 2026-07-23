@@ -1,6 +1,10 @@
--- External role trust is an account-level declaration. Aggregate every role
--- trust policy in the source account and fan wildcard selectors out only over
--- accounts present in the collected universe.
+-- Derive structural service relationships from normalized role trust statements.
+
+-- Purpose: Identify collected external accounts trusted by roles in each source account.
+-- Inputs: Role-trust statements, normalized action patterns, and collected accounts.
+-- Output grain: One distinct source account/trusted account pair.
+-- Authorization: Conditions are not evaluated; this is a structural trust declaration.
+-- Consumers: Account external-trust edge conversion.
 CREATE
 OR REPLACE TABLE __SCHEMA__.external_role_trust_accounts AS
 WITH trust_principals AS (
@@ -69,8 +73,10 @@ WHERE trusts.source_account_id != accounts.account_id
       )
   );
 
--- IRSA is a structural EKS-to-role relationship. Match the cluster issuer
--- against Federated principals in AssumeRoleWithWebIdentity trust statements.
+-- Purpose: Select the collected EKS input or an empty typed fallback query.
+-- Inputs: information_schema table inventory.
+-- Output grain: One DuckDB query string variable.
+-- Consumers: eks_irsa_role_edges.
 SET VARIABLE eks_cluster_input_query = (
     SELECT CASE
         WHEN EXISTS (
@@ -83,6 +89,11 @@ SET VARIABLE eks_cluster_input_query = (
     END
 );
 
+-- Purpose: Match EKS OIDC issuers to Federated role-trust principals.
+-- Inputs: Optional EKS clusters and AssumeRoleWithWebIdentity trust statements.
+-- Output grain: One distinct cluster/role relationship with raw condition JSON.
+-- Authorization: This is structural issuer matching; trust conditions remain unevaluated.
+-- Consumers: EKS IRSA edge conversion.
 CREATE
 OR REPLACE TABLE __SCHEMA__.eks_irsa_role_edges AS
 WITH cluster_issuers AS (

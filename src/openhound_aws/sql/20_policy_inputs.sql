@@ -1,6 +1,10 @@
+-- Normalize policy attachments and organization hierarchy into evaluation inputs.
+
 -- Organizations collection is optional for standalone accounts. Empty source
 -- tables preserve the normal policy pipeline without inventing organization
 -- membership or constraints.
+-- Purpose: Provide an empty organization hierarchy when that collector is absent.
+-- Output grain: One raw parent/child organization relationship when collected.
 CREATE TABLE IF NOT EXISTS __SCHEMA__.organization_relationships (
     organization_id VARCHAR,
     parent_id VARCHAR,
@@ -9,11 +13,15 @@ CREATE TABLE IF NOT EXISTS __SCHEMA__.organization_relationships (
     child_type VARCHAR
 );
 
+-- Purpose: Provide an empty organization inventory when that collector is absent.
+-- Output grain: One raw organization document per management account when collected.
 CREATE TABLE IF NOT EXISTS __SCHEMA__.organizations (
     account_id VARCHAR,
     organization JSON
 );
 
+-- Purpose: Provide an empty SCP inventory when that collector is absent.
+-- Output grain: One raw service control policy when collected.
 CREATE TABLE IF NOT EXISTS __SCHEMA__.service_control_policies (
     account_id VARCHAR,
     id VARCHAR,
@@ -22,6 +30,8 @@ CREATE TABLE IF NOT EXISTS __SCHEMA__.service_control_policies (
     targets JSON
 );
 
+-- Purpose: Provide an empty RCP inventory when that collector is absent.
+-- Output grain: One raw resource control policy when collected.
 CREATE TABLE IF NOT EXISTS __SCHEMA__.resource_control_policies (
     account_id VARCHAR,
     id VARCHAR,
@@ -30,6 +40,11 @@ CREATE TABLE IF NOT EXISTS __SCHEMA__.resource_control_policies (
     targets JSON
 );
 
+-- Purpose: Assemble every identity policy effective for an IAM user or role.
+-- Inputs: Inline policies, managed policies/attachments, users, and groups.
+-- Output grain: One policy document per effective principal/policy source.
+-- Authorization: Group policies are inherited by users; no statement decision occurs here.
+-- Consumers: policy_statements in 30_policy_statements.sql.
 CREATE
 OR REPLACE TABLE __SCHEMA__.principal_policies AS
         WITH memberships AS (
@@ -78,6 +93,11 @@ FROM memberships
                   AND attachments.entity_arn = memberships.group_arn
          LEFT JOIN __SCHEMA__.policies policies ON policies.arn = attachments.policy_arn;
 
+-- Purpose: Resolve each principal's permissions-boundary policy document.
+-- Inputs: permission_boundaries and managed policies.
+-- Output grain: One row per principal boundary attachment.
+-- Authorization: Missing policy documents remain visible but are not treated as known deny-all boundaries.
+-- Consumers: permission_boundary_statements and boundary evaluation.
 CREATE
 OR REPLACE TABLE __SCHEMA__.permission_boundary_policies AS
 SELECT 'permissions_boundary'            AS policy_source,
@@ -89,6 +109,10 @@ FROM __SCHEMA__.permission_boundaries boundaries
          LEFT JOIN __SCHEMA__.policies policies
                    ON policies.arn = boundaries.boundary_policy_arn;
 
+-- Purpose: Map every organization entity to each descendant account.
+-- Inputs: Collected parent/child organization relationships.
+-- Output grain: One entity/account pair with hierarchy distance.
+-- Consumers: Organization attachment inheritance, condition context, and policy edges.
 CREATE
 OR REPLACE TABLE __SCHEMA__.organization_entity_accounts AS
         WITH RECURSIVE entity_accounts AS (
@@ -109,6 +133,11 @@ OR REPLACE TABLE __SCHEMA__.organization_entity_accounts AS
 SELECT DISTINCT *
 FROM entity_accounts;
 
+-- Purpose: Normalize direct SCP and RCP target attachments.
+-- Inputs: Organizations, service control policies, and resource control policies.
+-- Output grain: One policy/attachment-target pair.
+-- Authorization: This records attachment, not enforcement on descendant accounts.
+-- Consumers: effective_organization_policy_accounts and structural policy edges.
 CREATE
 OR REPLACE TABLE __SCHEMA__.organization_policy_attachments AS
         WITH policies AS (
@@ -128,6 +157,11 @@ FROM policies
 ON organizations.account_id = policies.management_account_id,
     json_each(coalesce (policies.targets, '[]'::JSON)) target;
 
+-- Purpose: Expand direct organization-policy attachments to descendant accounts.
+-- Inputs: Normalized attachments and entity/account hierarchy mappings.
+-- Output grain: One policy/attachment-scope/affected-account row.
+-- Authorization: Management accounts are excluded from SCP/RCP enforcement.
+-- Consumers: Organization statements and required-scope evaluation.
 CREATE
 OR REPLACE TABLE __SCHEMA__.effective_organization_policy_accounts AS
 SELECT attachments.*,
@@ -139,8 +173,11 @@ FROM __SCHEMA__.organization_policy_attachments attachments
                   AND accounts.entity_id = attachments.attachment_target_id
 WHERE accounts.target_account_id != attachments.management_account_id;
 
--- Structural policy edges describe direct and inherited attachments. Unlike
--- policy enforcement, they also retain management-account coverage.
+-- Purpose: Materialize direct and inherited policy-to-account graph coverage.
+-- Inputs: Normalized attachments and entity/account hierarchy mappings.
+-- Output grain: One policy type/policy ID/target account relation.
+-- Authorization: Structural coverage retains management accounts, unlike enforcement.
+-- Consumers: Organization policy model conversion.
 CREATE
 OR REPLACE TABLE __SCHEMA__.organization_policy_account_edges AS
 SELECT DISTINCT attachments.policy_eval_type,

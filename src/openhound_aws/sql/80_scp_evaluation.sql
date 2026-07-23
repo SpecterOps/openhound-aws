@@ -1,3 +1,10 @@
+-- Intersect boundary-effective permissions with every applicable SCP hierarchy scope.
+
+-- Purpose: Pair candidates with SCP statements effective for the principal account.
+-- Inputs: boundary_effective_candidates and organization_policy_statements.
+-- Output grain: One candidate/SCP-statement pair.
+-- Authorization: Service-linked roles bypass control-policy evaluation.
+-- Consumers: scp_statement_matches.
 CREATE
 OR REPLACE TEMP VIEW scp_candidate_statements AS
 SELECT candidates.*,
@@ -19,8 +26,12 @@ FROM boundary_effective_candidates candidates
                   AND statements.policy_eval_type = 'scp'
 WHERE NOT is_service_linked_role(candidates.principal_arn);
 
+-- Purpose: Retain SCP statements whose action and resource selectors match.
+-- Inputs: SCP candidate pairs and normalized organization selector tables.
+-- Output grain: One matched candidate/SCP-statement pair.
+-- Consumers: scp_policy_statement_matches.
 CREATE
-OR REPLACE TEMP TABLE scp_statement_matches AS
+OR REPLACE TABLE scp_statement_matches AS
 SELECT *
 FROM match_policy_statements(
         'scp_candidate_statements',
@@ -30,21 +41,34 @@ FROM match_policy_statements(
         'organization_not_resource_patterns'
      );
 
+-- Purpose: Project SCP matches into the shared condition-evaluator shape.
+-- Inputs: scp_statement_matches.
+-- Output grain: One matched SCP statement per candidate and attachment scope.
+-- Consumers: scp_statement_resolutions.
 CREATE
 OR REPLACE TEMP VIEW scp_policy_statement_matches AS
 SELECT principal_arn,
        principal_account_id, action, resource_arn, resource_account_id, resource_type, constraint_type AS evaluation_type, constraint_level_id AS evaluation_scope, constraint_statement_id AS statement_id, constraint_policy_identifier AS policy_identifier, constraint_effect AS effect, constraint_condition AS condition
 FROM scp_statement_matches;
 
+-- Purpose: Resolve every matching SCP statement condition.
+-- Inputs: scp_policy_statement_matches and shared condition evaluation.
+-- Output grain: One resolved SCP statement match.
+-- Consumers: SCP decisions and final unresolved condition evidence.
 CREATE
-OR REPLACE TEMP TABLE scp_statement_resolutions AS
+OR REPLACE TABLE scp_statement_resolutions AS
 SELECT *
 FROM evaluate_policy_statement_conditions(
         'scp_policy_statement_matches'
      );
 
+-- Purpose: Apply SCP scope union/intersection semantics to each candidate.
+-- Inputs: Boundary-effective candidates, required attachment scopes, and SCP resolutions.
+-- Output grain: One surviving principal/action/resource candidate.
+-- Authorization: Policies union within a scope; every hierarchy scope must allow; known Deny blocks.
+-- Consumers: RCP evaluation.
 CREATE
-OR REPLACE TEMP TABLE scp_effective_candidates AS
+OR REPLACE TABLE scp_effective_candidates AS
         WITH required_scopes AS (
             SELECT
                 target_account_id,

@@ -1,3 +1,10 @@
+-- Build static condition context and reusable three-valued condition evaluation.
+
+-- Purpose: Collect conditioned statements handled by the generic policy pipeline.
+-- Inputs: Identity, boundary, and organization statement tables.
+-- Output grain: One row per conditioned statement.
+-- Authorization: Resource-policy conditions remain deferred to service evaluators.
+-- Consumers: policy_condition_atoms.
 CREATE
 OR REPLACE TEMP VIEW policy_statements_with_conditions AS
         WITH statements AS (
@@ -15,8 +22,12 @@ SELECT *
 FROM statements
 WHERE condition IS NOT NULL;
 
+-- Purpose: Parse condition operators into set mode, base operator, and IfExists behavior.
+-- Inputs: policy_statements_with_conditions and extract_condition_atoms.
+-- Output grain: One row per statement/operator/context-key atom.
+-- Consumers: evaluate_policy_statement_conditions.
 CREATE
-OR REPLACE TEMP TABLE policy_condition_atoms AS
+OR REPLACE TABLE policy_condition_atoms AS
 SELECT policy_eval_type,
        statement_id,
        principal_arn,
@@ -35,6 +46,10 @@ SELECT policy_eval_type,
        policy_values
 FROM extract_condition_atoms('policy_statements_with_conditions');
 
+-- Purpose: Build organization-aware condition context for collected accounts.
+-- Inputs: Organization entity/account mappings and organization metadata.
+-- Output grain: One row per account/organization membership.
+-- Consumers: Principal context, static condition evaluation, and Python statement evaluation.
 CREATE
 OR REPLACE TABLE __SCHEMA__.account_organization_context AS
 WITH account_paths AS (
@@ -58,6 +73,11 @@ FROM account_paths paths
 LEFT JOIN __SCHEMA__.organizations organizations
   ON organizations.organization ->> '$.Id' = paths.organization_id;
 
+-- Purpose: Build the statically known IAM principal condition context.
+-- Inputs: Users, roles, and account organization context.
+-- Output grain: One row per IAM user or role.
+-- Authorization: User tags are known; role session tags are not assumed statically authoritative.
+-- Consumers: SQL and Python condition evaluation plus principal inventories.
 CREATE
 OR REPLACE TABLE __SCHEMA__.principal_condition_context AS
 WITH principals AS (
@@ -92,6 +112,11 @@ FROM principals
 LEFT JOIN __SCHEMA__.account_organization_context organizations
   ON organizations.account_id = principals.account_id;
 
+-- Purpose: Resolve a supported condition key from a packed request context.
+-- Inputs: Condition key and principal/resource/account/tag context.
+-- Output grain: One state plus zero or more resolved values.
+-- Authorization: Unavailable or unsupported context resolves to unknown, never implicitly true.
+-- Consumers: Condition operators and whole-value policy-variable substitution.
 CREATE
 OR REPLACE TEMP MACRO resolve_condition_key(
             condition_key,
@@ -216,6 +241,11 @@ OR REPLACE TEMP MACRO resolve_condition_key(
             )
         );
 
+-- Purpose: Evaluate one normalized condition atom with three-valued semantics.
+-- Inputs: Operator settings, resolved request values, policy values, and request context.
+-- Output grain: One true, false, or NULL/unknown result.
+-- Authorization: Supports string, ARN, boolean, null, set, IfExists, and whole-value variables.
+-- Consumers: evaluate_policy_statement_conditions.
 CREATE
 OR REPLACE TEMP MACRO evaluate_condition_operator(
             base_operator,
@@ -384,6 +414,11 @@ OR REPLACE TEMP MACRO evaluate_condition_operator(
             )
         );
 
+-- Purpose: Evaluate every condition atom and reduce them to a statement result.
+-- Inputs: Candidate/statement matches plus condition atoms and static request context.
+-- Output grain: The input row shape with one true, false, or unknown condition_result.
+-- Authorization: Atoms are ANDed; false dominates unknown; unconditioned statements are true.
+-- Consumers: Identity, boundary, SCP, and RCP statement-resolution tables.
 CREATE
 OR REPLACE TEMP MACRO evaluate_policy_statement_conditions(
             source_table

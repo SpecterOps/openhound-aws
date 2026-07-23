@@ -1,3 +1,9 @@
+-- Normalize policy documents into statement and selector relations.
+
+-- Purpose: Expand effective identity policies into normalized statements.
+-- Inputs: principal_policies and unnest_policy_statements.
+-- Output grain: One statement per effective principal/policy document/index.
+-- Consumers: Identity selector expansion, condition evaluation, and concrete reevaluation.
 CREATE
 OR REPLACE TABLE __SCHEMA__.policy_statements AS
 SELECT concat_ws(':', policy_source, principal_arn, policy_identifier, statement_index) AS statement_id,
@@ -14,6 +20,10 @@ SELECT concat_ws(':', policy_source, principal_arn, policy_identifier, statement
        has_not_resource
 FROM unnest_policy_statements('__SCHEMA__.principal_policies');
 
+-- Purpose: Expand permissions-boundary policies into normalized statements.
+-- Inputs: permission_boundary_policies and unnest_policy_statements.
+-- Output grain: One statement per principal/boundary policy/index.
+-- Consumers: Boundary selector matching, condition evaluation, and concrete reevaluation.
 CREATE
 OR REPLACE TABLE __SCHEMA__.permission_boundary_statements AS
 SELECT concat_ws(':', policy_source, principal_arn, policy_identifier, statement_index) AS statement_id,
@@ -30,6 +40,10 @@ SELECT concat_ws(':', policy_source, principal_arn, policy_identifier, statement
        has_not_resource
 FROM unnest_policy_statements('__SCHEMA__.permission_boundary_policies');
 
+-- Purpose: Expand effective SCP/RCP documents into normalized statements.
+-- Inputs: effective_organization_policy_accounts and unnest_policy_statements.
+-- Output grain: One statement per policy/attachment scope/affected account/index.
+-- Consumers: SCP/RCP evaluation and concrete organization-constraint reevaluation.
 CREATE
 OR REPLACE TABLE __SCHEMA__.organization_policy_statements AS
 SELECT concat_ws(':', organization_id, policy_eval_type, policy_id,
@@ -48,6 +62,11 @@ SELECT concat_ws(':', organization_id, policy_eval_type, policy_id,
        has_not_resource
 FROM unnest_policy_statements('__SCHEMA__.effective_organization_policy_accounts');
 
+-- Purpose: Normalize collected resource policies and IAM role trust policies.
+-- Inputs: resource_policies, resources_with_identities, and roles.
+-- Output grain: One statement per policy-owning resource/index.
+-- Authorization: Statements are retained for service-specific evaluation; access is not decided here.
+-- Consumers: Service evaluators, role trust, IRSA, external trust, and S3 expansion.
 CREATE
 OR REPLACE TABLE __SCHEMA__.resource_policy_statements AS
 WITH resource_policy_inputs AS (
@@ -82,21 +101,34 @@ SELECT concat_ws(':', resource_arn, statement_index) AS statement_id,
        has_not_resource
 FROM unnest_policy_statements('resource_policy_inputs');
 
+-- Purpose: Normalize the four resource-policy selector dimensions.
+-- Inputs: resource_policy_statements and policy_statement_patterns.
+-- Output grain: One row per statement/selector value in each corresponding table.
+-- Consumers: Service relationship transforms, S3 expansion, and Python resource-policy evaluation.
 CREATE
 OR REPLACE TABLE __SCHEMA__.resource_policy_action_patterns AS
 SELECT statement_id, pattern AS action_pattern
 FROM policy_statement_patterns('__SCHEMA__.resource_policy_statements', 'Action');
 
+-- Purpose: Normalize resource-policy NotAction selectors.
+-- Output grain: One statement/NotAction pattern.
+-- Consumers: Resource-policy action complement matching.
 CREATE
 OR REPLACE TABLE __SCHEMA__.resource_policy_not_action_patterns AS
 SELECT statement_id, pattern AS not_action_pattern
 FROM policy_statement_patterns('__SCHEMA__.resource_policy_statements', 'NotAction');
 
+-- Purpose: Normalize resource-policy Resource selectors.
+-- Output grain: One statement/Resource pattern.
+-- Consumers: Resource-policy target matching.
 CREATE
 OR REPLACE TABLE __SCHEMA__.resource_policy_resource_patterns AS
 SELECT statement_id, pattern AS resource_pattern
 FROM policy_statement_patterns('__SCHEMA__.resource_policy_statements', 'Resource');
 
+-- Purpose: Normalize resource-policy NotResource selectors.
+-- Output grain: One statement/NotResource pattern.
+-- Consumers: Resource-policy target complement matching.
 CREATE
 OR REPLACE TABLE __SCHEMA__.resource_policy_not_resource_patterns AS
 SELECT statement_id, pattern AS not_resource_pattern

@@ -1,5 +1,12 @@
+-- Reusable normalization and matching primitives shared by all policy layers.
+
+-- Purpose: Normalize policy documents into one row per statement.
+-- Inputs: A relation containing policy_document plus policy-source metadata.
+-- Output grain: One row per policy statement, preserving all source columns.
+-- Authorization: Records selector presence and raw condition/principal JSON; it does not decide access.
+-- Consumers: Identity, boundary, organization, resource, and role-trust statement tables.
 CREATE
-OR REPLACE TEMP MACRO unnest_policy_statements(source_table) AS TABLE (
+OR REPLACE  MACRO unnest_policy_statements(source_table) AS TABLE (
             SELECT
                 policies.* EXCLUDE (policy_document),
                 statement.key::VARCHAR AS statement_index,
@@ -29,8 +36,12 @@ OR REPLACE TEMP MACRO unnest_policy_statements(source_table) AS TABLE (
             WHERE policies.policy_document IS NOT NULL
         );
 
+-- Purpose: Normalize a scalar or array policy selector into pattern rows.
+-- Inputs: A normalized statement relation and selector field name.
+-- Output grain: One row per statement/selector value.
+-- Consumers: Action/resource pattern tables for every policy evaluation layer.
 CREATE
-OR REPLACE TEMP MACRO policy_statement_patterns(
+OR REPLACE  MACRO policy_statement_patterns(
             source_table, selector_name
         ) AS TABLE (
             SELECT
@@ -58,8 +69,13 @@ OR REPLACE TEMP MACRO policy_statement_patterns(
                  ) item
         );
 
+-- Purpose: Apply Action/NotAction and Resource/NotResource selectors to candidates.
+-- Inputs: Candidate/constraint pairs and four normalized selector-pattern relations.
+-- Output grain: One row per candidate/statement pair satisfying both selector dimensions.
+-- Authorization: Positive selectors require a match; negative selectors require no match.
+-- Consumers: Boundary, SCP, and RCP statement-matching phases.
 CREATE
-OR REPLACE TEMP MACRO match_policy_statements(
+OR REPLACE  MACRO match_policy_statements(
             source_table,
             action_patterns_table,
             not_action_patterns_table,
@@ -102,8 +118,12 @@ OR REPLACE TEMP MACRO match_policy_statements(
             )
         );
 
+-- Purpose: Normalize condition JSON into independently evaluable atoms.
+-- Inputs: A normalized statement relation containing condition JSON.
+-- Output grain: One row per statement/operator/context-key combination.
+-- Consumers: policy_condition_atoms in 40_condition_evaluation.sql.
 CREATE
-OR REPLACE TEMP MACRO extract_condition_atoms(source_table) AS TABLE (
+OR REPLACE  MACRO extract_condition_atoms(source_table) AS TABLE (
             WITH condition_operators AS (
                 SELECT
                     statements.policy_eval_type,
@@ -130,9 +150,13 @@ OR REPLACE TEMP MACRO extract_condition_atoms(source_table) AS TABLE (
         );
 
 
--- AWS Organizations control policies do not restrict service-linked roles.
+-- Purpose: Identify IAM service-linked role ARNs.
+-- Inputs: A principal ARN.
+-- Output grain: One boolean scalar.
+-- Authorization: AWS Organizations control policies do not restrict service-linked roles.
+-- Consumers: SCP and RCP candidate evaluation.
 CREATE
-OR REPLACE TEMP MACRO is_service_linked_role(principal_arn) AS (
+OR REPLACE  MACRO is_service_linked_role(principal_arn) AS (
     starts_with(
         split_part(principal_arn, ':', 6),
         'role/aws-service-role/'

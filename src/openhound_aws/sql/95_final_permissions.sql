@@ -1,5 +1,10 @@
--- This is the final generic policy-evaluation result. Resource policies are
--- evaluated by the target resource model during conversion.
+-- Persist the generic authorization result and its unresolved Allow evidence.
+
+-- Purpose: Materialize permissions surviving identity, boundary, SCP, and RCP evaluation.
+-- Inputs: rcp_effective_candidates and normalized resource-policy statements.
+-- Output grain: One principal/action/resource permission.
+-- Authorization: Resource-policy presence is flagged but evaluated by the target model during conversion.
+-- Consumers: principal_permission_edges and service-specific candidate expansion.
 CREATE
 OR REPLACE TABLE __SCHEMA__.final_permission_triples AS
 SELECT permissions.*,
@@ -14,6 +19,11 @@ SELECT permissions.*,
        ) AS resource_has_policy
 FROM rcp_effective_candidates permissions;
 
+-- Purpose: Retain unresolved Allow conditions still required by surviving permissions.
+-- Inputs: All policy-layer resolutions and final_permission_triples.
+-- Output grain: One unresolved statement proof per permission/evaluation scope.
+-- Authorization: Evidence is omitted when a known-true Allow already satisfies the same scope.
+-- Consumers: Condition metadata in principal_permission_edges.
 CREATE
 OR REPLACE TABLE __SCHEMA__.final_permission_condition_evidence AS
 WITH resolutions AS (
