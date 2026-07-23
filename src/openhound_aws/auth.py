@@ -1,8 +1,11 @@
 import logging
 from dataclasses import dataclass
+from threading import RLock
+from typing import Iterator
 
 import boto3
 from boto3.session import Session
+from botocore.config import Config
 from botocore.exceptions import BotoCoreError, ClientError
 from dlt.common.configuration import configspec
 from dlt.common.configuration.specs import CredentialsConfiguration
@@ -58,26 +61,47 @@ class AWSOrganizationProfileCredentials(AWSCredentials):
 
 class AWSAuth:
     def __init__(
-        self,
-        credentials: (
-            AWSProfileCredentials
-            | AWSMultiProfileCredentials
-            | AWSOrganizationProfileCredentials
-        ),
+            self,
+            credentials: (
+                    AWSProfileCredentials
+                    | AWSMultiProfileCredentials
+                    | AWSOrganizationProfileCredentials
+            ),
+            max_pool_connections: int = 50,
+            connect_timeout: int = 15,
+            read_timeout: int = 15,
+            max_attempts: int = 3,
     ):
         self.credentials = credentials
-        self._seed_contexts = self._build_seed_contexts()
-        self._contexts = {
-            context.account_id: context for context in self._seed_contexts
-        }
+        self._client_config = Config(
+            max_pool_connections=max_pool_connections,
+            connect_timeout=connect_timeout,
+            read_timeout=read_timeout,
+            retries={"max_attempts": max_attempts, "mode": "standard"},
+        )
+        self._profile_names = self._get_profile_names()
+        self._profile_contexts: dict[str | None, SourceContext] = {}
+        self._profiles_by_account: dict[str, str | None] = {}
+        self._contexts: dict[str, SourceContext] = {}
+        self._context_lock = RLock()
 
     @property
     def seed_contexts(self) -> tuple[SourceContext, ...]:
-        return self._seed_contexts
+        return tuple(self.iter_seed_contexts())
+
+    def iter_seed_contexts(self) -> Iterator[SourceContext]:
+        for profile_name in self._profile_names:
+            try:
+                yield self._context_for_profile(profile_name)
+
+            except (BotoCoreError, ClientError) as error:
+                raise RuntimeError(
+                    f"Failed to authenticate AWS profile {profile_name!r}: {error}"
+                ) from error
 
     @property
     def management_ctx(self) -> SourceContext:
-        return self._seed_contexts[0]
+        return self._context_for_profile(self._profile_names[0])
 
     @property
     def organization_ctx(self) -> SourceContext | None:
@@ -87,7 +111,7 @@ class AWSAuth:
 
     @property
     def organization_credentials(
-        self,
+            self,
     ) -> AWSOrganizationProfileCredentials | None:
         if isinstance(self.credentials, AWSOrganizationProfileCredentials):
             return self.credentials
@@ -97,37 +121,43 @@ class AWSAuth:
     def is_org(self) -> bool:
         return self.organization_credentials is not None
 
-    def _build_seed_contexts(self) -> tuple[SourceContext, ...]:
+    def _get_profile_names(self) -> tuple[str | None, ...]:
         if not isinstance(self.credentials, AWSMultiProfileCredentials):
-            return (self._build_context(self.credentials.session),)
+            return (self.credentials.profile_name,)
 
         # Deduplicate the profiles
         profile_names = set(self.credentials.profile_names or ())
-        contexts: list[SourceContext] = []
-        profiles_by_account: dict[str, str] = {}
-        for profile_name in profile_names:
-            try:
-                session = boto3.session.Session(
-                    profile_name=profile_name,
-                    region_name=self.credentials.region_name,
-                )
-                context = self._build_context(session)
+        if not profile_names or any(
+                not profile_name.strip() for profile_name in profile_names
+        ):
+            raise ValueError("AWS profile names must not be empty")
 
-            except (BotoCoreError, ClientError) as error:
-                raise RuntimeError(
-                    f"Failed to authenticate AWS profile {profile_name!r}: {error}"
-                ) from error
+        return profile_names
 
-            existing_profile = profiles_by_account.get(context.account_id)
-            if existing_profile is not None:
+    def _context_for_profile(self, profile_name: str | None) -> SourceContext:
+        with self._context_lock:
+            context = self._profile_contexts.get(profile_name)
+            if context is not None:
+                return context
+
+            session = boto3.session.Session(
+                profile_name=profile_name,
+                region_name=self.credentials.region_name,
+            )
+            self._configure_session(session)
+            context = self._build_context(session)
+
+            if context.account_id in self._profiles_by_account:
+                existing_profile = self._profiles_by_account[context.account_id]
                 raise ValueError(
-                    f"AWS profiles {existing_profile} and {profile_name} resolve to the same"
-                    f"account {context.account_id}"
+                    f"AWS profiles {existing_profile!r} and {profile_name!r} resolve "
+                    f"to the same account {context.account_id}"
                 )
-            profiles_by_account[context.account_id] = profile_name
-            contexts.append(context)
 
-        return tuple(contexts)
+            self._profiles_by_account[context.account_id] = profile_name
+            self._profile_contexts[profile_name] = context
+            self._contexts[context.account_id] = context
+            return context
 
     def _build_context(self, session: Session) -> SourceContext:
         sts = session.client("sts", endpoint_url=self.credentials.endpoint_url)
@@ -173,6 +203,7 @@ class AWSAuth:
                 aws_session_token=assumed["SessionToken"],
                 region_name=credentials.region_name,
             )
+            self._configure_session(session)
             return SourceContext(
                 account_id=account_id,
                 session=session,
@@ -188,6 +219,9 @@ class AWSAuth:
                 e,
             )
             return None
+
+    def _configure_session(self, session: Session) -> None:
+        session._session.set_default_client_config(self._client_config)
 
     def __getitem__(self, account_id: str) -> SourceContext:
         ctx = self.context_for_account(account_id)
