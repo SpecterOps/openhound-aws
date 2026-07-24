@@ -150,18 +150,15 @@ class S3Bucket(BaseAsset):
 
     @classmethod
     def identity_final_permission_edges(
-            cls,
-            rows: Iterable[tuple],
+        cls,
+        rows: Iterable[tuple],
     ) -> Iterator[Edge]:
         """Project SQL-final permissions targeting an S3 bucket."""
         yield from finalized_permission_edges(rows, cls.resource_type)
 
     @property
     def _permission_edges(self) -> Iterator[Edge]:
-        if (
-                self.has_bucket_policy is False
-                and not has_modeled_public_acl(self.acl)
-        ):
+        if self.has_bucket_policy is False and not has_modeled_public_acl(self.acl):
             return
 
         permissions = S3Permissions(
@@ -177,7 +174,7 @@ class S3Bucket(BaseAsset):
     @property
     def edges(self) -> Iterator[Edge]:
         yield from self._containment_edges
-        # yield from self._permission_edges
+        yield from self._permission_edges
 
 
 @app.asset(description="AWS S3 account public access block support asset.")

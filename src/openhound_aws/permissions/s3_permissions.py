@@ -14,7 +14,6 @@ from openhound_aws.permissions.types import (
     ResourcePolicyStatementRow,
     S3PermissionCandidateRow,
 )
-from openhound_aws.statements import parse_statement
 
 if TYPE_CHECKING:
     from openhound_aws.lookup import AWSLookup
@@ -169,7 +168,7 @@ class S3Permissions(ResourcePolicyPermissions):
         # Preserve the previous conservative behavior when policy status could not
         # be collected. AWS's policy status remains authoritative when available.
         for row in self.statements:
-            statement = parse_statement(row.statement_json)
+            statement = self._parsed_statement(row)
             if (
                 statement is not None
                 and statement.is_allow
@@ -222,7 +221,7 @@ class S3Permissions(ResourcePolicyPermissions):
 
         selected: list[ResourcePolicyStatementRow] = []
         for row in self.statements:
-            statement = parse_statement(row.statement_json)
+            statement = self._parsed_statement(row)
             if statement is None:
                 continue
             if not statement.matches_action(target.action):
@@ -244,7 +243,7 @@ class S3Permissions(ResourcePolicyPermissions):
 
         selected: list[ResourcePolicyStatementRow] = []
         for row in self._statements_for_target(target):
-            statement = parse_statement(row.statement_json)
+            statement = self._parsed_statement(row)
             if statement is None:
                 continue
             if statement.is_deny:

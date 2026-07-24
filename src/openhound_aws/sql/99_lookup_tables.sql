@@ -29,11 +29,12 @@ WHERE boundary_policy_arn IS NOT NULL;
 
 -- Purpose: Normalize effective permissions to their graph-facing resource targets.
 -- Inputs: Final permissions, target rules, synthetic targets, and unresolved evidence.
--- Output grain: One principal/action/normalized-resource permission with condition metadata.
+-- Output grain: One principal/action/normalized-resource permission with condition metadata,
+-- ordered by resource ARN for conversion-time point lookups.
 -- Authorization: This is a permission lookup, not a graph edge; resource policies may remain deferred.
 -- Consumers: Generic resource evaluators and principal-wide composite evaluators.
 CREATE
-OR REPLACE TABLE __SCHEMA__.principal_permission_edges AS
+OR REPLACE TABLE __SCHEMA__.principal_permission_edges_unordered AS
 WITH normalized_permissions AS (
     SELECT DISTINCT
         permissions.principal_arn,
@@ -201,15 +202,48 @@ LEFT JOIN condition_metadata metadata
    AND metadata.action = permissions.action
    AND metadata.resource_arn = permissions.resource_arn;
 
+-- Keep the large sort separate from the aggregation/evidence query above so
+-- DuckDB can complete and spill each blocking workload independently.
+CREATE
+OR REPLACE TABLE __SCHEMA__.principal_permission_edges AS
+SELECT
+    permissions.principal_arn,
+    permissions.principal_account_id,
+    permissions.action,
+    permissions.resource_arn,
+    permissions.resource_account_id,
+    permissions.resource_type,
+    permissions.resource_has_policy,
+    permissions.conditions
+FROM __SCHEMA__.principal_permission_edges_unordered permissions
+ORDER BY
+    permissions.resource_arn,
+    permissions.action,
+    permissions.principal_arn;
+
+DROP TABLE __SCHEMA__.principal_permission_edges_unordered;
+
 -- Purpose: Retain only permissions used by principal-owned evaluators.
 -- Inputs: principal_permission_edges and principal_evaluation_actions.
 -- Output grain: One selected permission row, ordered by principal.
 -- Authorization: No new decision occurs; this is a fixed action subset.
--- Consumers: User/role principal evaluation; ordering keeps lookups sequential without an ART index.
+-- Consumers: User/role principal evaluation; ordering keeps each principal's rows grouped.
 CREATE
 OR REPLACE TABLE __SCHEMA__.principal_evaluation_permissions AS
-SELECT permissions.*
+SELECT
+    permissions.principal_arn,
+    permissions.principal_account_id,
+    permissions.action,
+    permissions.resource_arn,
+    permissions.resource_account_id,
+    permissions.resource_type,
+    permissions.resource_has_policy,
+    permissions.conditions
 FROM __SCHEMA__.principal_permission_edges permissions
 SEMI JOIN __SCHEMA__.principal_evaluation_actions actions
   ON actions.action = permissions.action
-ORDER BY permissions.principal_arn;
+ORDER BY
+    permissions.principal_arn,
+    permissions.resource_type,
+    permissions.resource_arn,
+    permissions.action;

@@ -1,14 +1,18 @@
-from collections.abc import Iterator
-from functools import lru_cache
+from collections.abc import Iterable, Iterator
+from functools import cached_property
 from typing import TYPE_CHECKING
 
-from openhound_aws.permissions.base import ResourcePolicyPermissions
+from openhound_aws.permissions.base import (
+    ResourcePolicyEvaluationMetrics,
+    ResourcePolicyPermissions,
+)
 from openhound_aws.permissions.catalog import actions_for_resource_type
 from openhound_aws.permissions.types import (
     BoundaryMode,
     EvaluatedPermission,
     PermissionRequest,
     ProvisionalPermission,
+    ResourcePolicyStatementRow,
 )
 from openhound_aws.statements import EvaluationContext
 
@@ -27,33 +31,39 @@ ROLE_MANAGEMENT_PERMISSION_ACTIONS = ROLE_PERMISSION_ACTIONS - {
 
 
 class RolePermissions(ResourcePolicyPermissions):
-    @staticmethod
-    @lru_cache(maxsize=2)
-    def _permissions_by_role(
+    def __init__(
+        self,
+        resource_arn: str,
+        resource_account_id: str,
+        resource_type: str,
         lookup: "AWSLookup",
-        account_id: str,
-    ) -> dict[str, list[tuple]]:
-        """Group one account's raw permission rows without deserializing them."""
-        grouped: dict[str, list[tuple]] = {}
-        for row in lookup.role_resource_model_permissions(account_id):
-            grouped.setdefault(row[3], []).append(row)
-        return grouped
+        permission_rows: Iterable[tuple | ProvisionalPermission] | None = None,
+        metrics: ResourcePolicyEvaluationMetrics | None = None,
+    ) -> None:
+        """Initialize role evaluation with optional account-streamed rows."""
+        super().__init__(
+            resource_arn,
+            resource_account_id,
+            resource_type,
+            lookup,
+        )
+        self._provided_permission_rows = (
+            tuple(
+                ProvisionalPermission.from_lookup_row(row)
+                for row in permission_rows
+            )
+            if permission_rows is not None
+            else None
+        )
+        self._metrics = metrics
 
     def _lookup_permissions(
         self,
     ) -> list[tuple] | tuple[ProvisionalPermission, ...]:
-        """Read this role's rows from the account-batched raw permission set."""
-        batched_lookup = getattr(
-            self.lookup,
-            "role_resource_model_permissions",
-            None,
-        )
-        if not callable(batched_lookup):
-            return super()._lookup_permissions()
-        return self._permissions_by_role(
-            self.lookup,
-            self.resource_account_id,
-        ).get(self.resource_arn, ())
+        """Use account-streamed rows when supplied by the Account asset."""
+        if self._provided_permission_rows is not None:
+            return self._provided_permission_rows
+        return super()._lookup_permissions()
 
     def _evaluation_context(
         self,
@@ -69,6 +79,21 @@ class RolePermissions(ResourcePolicyPermissions):
             )
         )
 
+    @cached_property
+    def _assume_role_statements(self) -> tuple[ResourcePolicyStatementRow, ...]:
+        """Select statements applicable to this target role and action once."""
+        selected: list[ResourcePolicyStatementRow] = []
+        for row in self.statements:
+            statement = self._parsed_statement(row)
+            if statement is None:
+                continue
+            if not statement.matches_action(ROLE_ASSUME_PERMISSION_ACTION):
+                continue
+            if not statement.matches_resource(self.resource_arn):
+                continue
+            selected.append(row)
+        return tuple(selected)
+
     def assume_role_permission(
         self,
         permission: ProvisionalPermission,
@@ -82,6 +107,9 @@ class RolePermissions(ResourcePolicyPermissions):
         decision = self.evaluate_resource_policy(
             request,
             require_allow=True,
+            statements=self._assume_role_statements,
+            statements_match_action_resource=True,
+            metrics=self._metrics,
         )
         if not decision.allowed:
             return None
@@ -124,7 +152,7 @@ class RolePermissions(ResourcePolicyPermissions):
     def _evaluate_permissions(self) -> Iterator[EvaluatedPermission]:
         """Combine identity-derived and direct role-assumption trust paths."""
         yield from self._identity_assume_role_permissions()
-        if self.principal_direct_grants_available:
+        if self.account_direct_grants_available:
             return
         if self.sql_direct_grants_available:
             yield from self.direct_grant_permissions(

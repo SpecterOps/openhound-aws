@@ -18,15 +18,7 @@ from openhound_aws.graph import (
 from openhound_aws.kinds import edges as ek
 from openhound_aws.kinds import nodes as nk
 from openhound_aws.main import app
-from openhound_aws.permissions.kms_permissions import (
-    KMS_PERMISSION_ACTIONS,
-    KMSPermissions,
-)
 from openhound_aws.models.iam import ResourcePolicy
-from openhound_aws.permissions.edges import (
-    permission_edge,
-    permission_edge_definitions,
-)
 
 
 class KMSKeyMetadata(BaseModel):
@@ -105,19 +97,6 @@ class KMSKeyProperties(NodeProperties):
             kind=ek.CONTAINS,
             description="AWS account contains KMS key",
         ),
-        *permission_edge_definitions("kms:key", KMS_PERMISSION_ACTIONS),
-        EdgeDef(
-            start=nk.USER,
-            end=nk.KMS_KEY,
-            kind=ek.CAN_SELF_GRANT_KMS_OPS,
-            description="AWS user can create a KMS grant for itself",
-        ),
-        EdgeDef(
-            start=nk.ROLE,
-            end=nk.KMS_KEY,
-            kind=ek.CAN_SELF_GRANT_KMS_OPS,
-            description="AWS role can create a KMS grant for itself",
-        ),
     ],
 )
 class KMSKey(BaseAsset):
@@ -194,19 +173,5 @@ class KMSKey(BaseAsset):
         yield account_contains(self.as_node)
 
     @property
-    def _permission_edges(self) -> Iterator[Edge]:
-        permissions = KMSPermissions(
-            self.arn,
-            self.account_id,
-            self.resource_type,
-            self.key_metadata.key_manager,
-            self.grants,
-            self._lookup,
-        )
-        for candidate in permissions.permission_candidates:
-            yield permission_edge(candidate)
-
-    @property
     def edges(self) -> Iterator[Edge]:
         yield from self._containment_edges
-        yield from self._permission_edges

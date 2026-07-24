@@ -1,5 +1,5 @@
 from collections.abc import Iterable, Iterator
-from dataclasses import dataclass, replace
+from dataclasses import dataclass
 from datetime import datetime
 from typing import ClassVar
 
@@ -23,22 +23,7 @@ from openhound_aws.models.iam import (
     InstanceProfileReference,
     RoleLastUsed,
 )
-from openhound_aws.permissions.base import PrincipalPermissionScope
-from openhound_aws.permissions.dispatcher import principal_final_permission_edges
-from openhound_aws.permissions.edges import (
-    finalized_permission_edges,
-    permission_edge,
-    permission_edge_definitions,
-)
-from openhound_aws.permissions.principal_compositions import (
-    PrincipalCompositions,
-    principal_composite_edge_definitions,
-)
-from openhound_aws.permissions.principal_evaluation import ROLE_SELF_PERMISSION_ACTIONS
-from openhound_aws.permissions.role_permissions import (
-    ROLE_PERMISSION_ACTIONS,
-    RolePermissions,
-)
+from openhound_aws.permissions.edges import finalized_permission_edges
 
 
 class RoleTags(BaseModel):
@@ -65,7 +50,7 @@ class RoleProperties(NodeProperties):
     """
 
     role_name: str
-    create_date: str
+    # create_date: str
     role_id: str
     path: str
     description: str | None = None
@@ -153,14 +138,6 @@ class RoleProperties(NodeProperties):
             kind=ek.CAN_ASSUME_ROLE_WITH_WEB_IDENTITY,
             description="OIDC identity provider can assume AWS role",
         ),
-        EdgeDef(
-            start=nk.ROLE,
-            end=nk.ROLE,
-            kind=ek.CAN_GET_SESSION_TOKEN,
-            description="IAM role can request a session token",
-        ),
-        *principal_composite_edge_definitions(nk.ROLE),
-        *permission_edge_definitions("iam:role", ROLE_PERMISSION_ACTIONS),
     ],
 )
 class Role(BaseAsset):
@@ -173,7 +150,7 @@ class Role(BaseAsset):
     role_id: str = Field(alias="RoleId")
     arn: str = Field(alias="Arn")
     path: str = Field(alias="Path")
-    create_date: datetime = Field(alias="CreateDate")
+    # create_date: datetime = Field(alias="CreateDate")
     assume_role_policy_document: AssumeRolePolicyDocument = Field(
         alias="AssumeRolePolicyDocument", default_factory=AssumeRolePolicyDocument
     )
@@ -199,7 +176,7 @@ class Role(BaseAsset):
             displayname=self.role_name,
             account_id=self.account_id,
             role_name=self.role_name,
-            create_date=self.create_date.isoformat(),
+            # create_date=self.create_date.isoformat(),
             role_id=self.role_id,
             region="global",
             arn=self.arn,
@@ -335,54 +312,7 @@ class Role(BaseAsset):
         yield from finalized_permission_edges(rows, cls.resource_type)
 
     @property
-    def _owned_final_permission_edges(self) -> Iterator[Edge]:
-        """Dispatch this role's SQL-final permissions to their target models."""
-        yield from principal_final_permission_edges(self.arn, self._lookup)
-
-    @property
-    def _permission_edges(self) -> Iterator[Edge]:
-        permissions = RolePermissions(
-            self.arn,
-            self.account_id,
-            self.resource_type,
-            self._lookup,
-        )
-        for candidate in permissions.permission_candidates:
-            yield permission_edge(candidate)
-
-    @property
-    def _sts_self_permission_edges(self) -> Iterator[Edge]:
-        permissions = PrincipalPermissionScope(
-            self.arn,
-            self._lookup,
-            ROLE_SELF_PERMISSION_ACTIONS,
-        )
-        for candidate in permissions.permission_candidates:
-            yield permission_edge(
-                replace(
-                    candidate,
-                    resource_arn=self.arn,
-                    resource_type=self.resource_type,
-                )
-            )
-
-    @property
-    def _principal_composite_edges(self) -> Iterator[Edge]:
-        permissions = PrincipalPermissionScope(self.arn, self._lookup)
-        compositions = PrincipalCompositions(
-            self._lookup,
-            self.arn,
-            permissions.permissions,
-        )
-        for candidate in compositions.permission_candidates:
-            yield permission_edge(candidate)
-
-    @property
     def edges(self) -> Iterator[Edge]:
         yield from self._containment_edges
         yield from self._aws_principal_trust_edges
         yield from self._federated_provider_edges
-        yield from self._owned_final_permission_edges
-        yield from self._sts_self_permission_edges
-        yield from self._permission_edges
-        yield from self._principal_composite_edges

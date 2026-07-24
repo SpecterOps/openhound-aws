@@ -418,14 +418,14 @@ class AWSLookup(LookupManager):
         finally:
             cursor.close()
 
-    def iter_final_permissions_for_principal(
+    def iter_final_permissions_for_account(
             self,
-            principal_arn: str,
+            principal_account_id: str,
             *,
             direct_resource_types: Collection[str],
             batch_size: int = 2048,
     ) -> Iterator[tuple]:
-        """Stream identity-final and selected direct grants for one principal."""
+        """Stream identity-final and selected direct grants for one account."""
         if batch_size < 1:
             raise ValueError("batch_size must be greater than zero")
 
@@ -444,14 +444,13 @@ class AWSLookup(LookupManager):
                     permissions.resource_has_policy,
                     permissions.conditions
                 FROM {self.schema}.s3_identity_fast_permissions permissions
-                WHERE permissions.principal_arn = ?"""
+                WHERE permissions.principal_account_id = ?"""
         parameters: list[object] = [
             PermissionEvaluationOwner.IDENTITY_FINAL.value,
-            principal_arn,
-            principal_arn,
+            principal_account_id,
+            principal_account_id,
         ]
         if resource_types:
-            placeholders = ", ".join("?" for _ in resource_types)
             additional_permissions += f"""
 
                 UNION ALL
@@ -466,14 +465,22 @@ class AWSLookup(LookupManager):
                     permissions.resource_has_policy,
                     permissions.conditions
                 FROM {self.schema}.direct_grant_permissions permissions
-                WHERE permissions.principal_arn = ?
-                  AND permissions.resource_type IN ({placeholders})"""
-            parameters.extend((principal_arn, *resource_types))
+                WHERE permissions.principal_account_id = ?
+                  AND permissions.resource_type IN ?"""
+            parameters.extend((principal_account_id, list(resource_types)))
 
         cursor = self.client.cursor()
         try:
             cursor.execute(
-                f"""SELECT *
+                f"""SELECT
+                    permissions.principal_arn,
+                    permissions.principal_account_id,
+                    permissions.action,
+                    permissions.resource_arn,
+                    permissions.resource_account_id,
+                    permissions.resource_type,
+                    permissions.resource_has_policy,
+                    permissions.conditions
                 FROM (
                     SELECT
                         permissions.principal_arn,
@@ -488,7 +495,7 @@ class AWSLookup(LookupManager):
                     JOIN {self.schema}.action_evaluation_routes routes
                       ON routes.action = permissions.action
                     WHERE routes.evaluation_owner = ?
-                      AND permissions.principal_arn = ?
+                      AND permissions.principal_account_id = ?
                       AND (
                           permissions.resource_account_id IS NULL
                           OR permissions.principal_account_id
@@ -497,6 +504,7 @@ class AWSLookup(LookupManager):
                     {additional_permissions}
                 ) permissions
                 ORDER BY
+                    permissions.principal_arn,
                     permissions.resource_type,
                     permissions.resource_arn,
                     permissions.action""",
@@ -532,6 +540,46 @@ class AWSLookup(LookupManager):
             "principal_evaluation_permissions",
         )
 
+    def iter_principal_evaluation_permissions_for_account(
+            self,
+            principal_account_id: str,
+            *,
+            batch_size: int = 2048,
+    ) -> Iterator[tuple]:
+        """Stream one account's principal-evaluation rows grouped by principal."""
+        if batch_size < 1:
+            raise ValueError("batch_size must be greater than zero")
+
+        cursor = self.client.cursor()
+        try:
+            cursor.execute(
+                f"""SELECT
+                    principal_arn,
+                    principal_account_id,
+                    action,
+                    resource_arn,
+                    resource_account_id,
+                    resource_type,
+                    resource_has_policy,
+                    conditions
+                FROM {self.schema}.principal_evaluation_permissions
+                WHERE principal_account_id = ?
+                ORDER BY
+                    principal_arn,
+                    resource_type,
+                    resource_arn,
+                    action""",
+                [principal_account_id],
+            )
+            while rows := cursor.fetchmany(batch_size):
+                yield from rows
+        except duckdb.CatalogException as err:
+            logger.error("DuckDB lookup failed, missing table: %s", err)
+        except duckdb.Error as err:
+            logger.error("DuckDB lookup query failed: %s", err)
+        finally:
+            cursor.close()
+
     @lru_cache(maxsize=2)
     def permissions_for_resource(
             self, resource_arn: str
@@ -552,9 +600,8 @@ class AWSLookup(LookupManager):
             PermissionEvaluationOwner.RESOURCE_MODEL.value,
         ]
         if additional_actions:
-            placeholders = ", ".join("?" for _ in additional_actions)
-            additional_filter = f"OR permissions.action IN ({placeholders})"
-            parameters.extend(additional_actions)
+            additional_filter = "OR permissions.action IN ?"
+            parameters.append(list(additional_actions))
 
         return self._find_all_objects(
             f"""SELECT
@@ -577,32 +624,219 @@ class AWSLookup(LookupManager):
             parameters,
         )
 
-    @lru_cache(maxsize=2)
-    def role_resource_model_permissions(
+    def iter_role_resource_model_permissions_for_account(
             self,
             account_id: str,
-    ) -> list[tuple]:
-        """Return raw resource-owned permission rows for every role in an account."""
-        return self._find_all_objects(
+            *,
+            batch_size: int = 2048,
+    ) -> Iterator[tuple]:
+        """Stream resource-owned role permissions grouped by target role."""
+        if batch_size < 1:
+            raise ValueError("batch_size must be greater than zero")
+
+        cursor = self.client.cursor()
+        try:
+            cursor.execute(
+                f"""SELECT
+                    permissions.principal_arn,
+                    permissions.principal_account_id,
+                    permissions.action,
+                    permissions.resource_arn,
+                    permissions.resource_account_id,
+                    permissions.resource_type,
+                    permissions.resource_has_policy,
+                    permissions.conditions
+                FROM {self.schema}.principal_permission_edges permissions
+                JOIN {self.schema}.action_evaluation_routes routes
+                  ON routes.action = permissions.action
+                WHERE permissions.resource_account_id = ?
+                  AND permissions.resource_type = 'iam:role'
+                  AND routes.evaluation_owner = ?
+                ORDER BY
+                    permissions.resource_arn,
+                    permissions.action,
+                    permissions.principal_arn""",
+                [
+                    account_id,
+                    PermissionEvaluationOwner.RESOURCE_MODEL.value,
+                ],
+            )
+            while rows := cursor.fetchmany(batch_size):
+                yield from rows
+        except duckdb.CatalogException as err:
+            logger.error("DuckDB lookup failed, missing table: %s", err)
+        except duckdb.Error as err:
+            logger.error("DuckDB lookup query failed: %s", err)
+        finally:
+            cursor.close()
+
+    def iter_role_direct_grant_permissions_for_account(
+            self,
+            account_id: str,
+            *,
+            batch_size: int = 2048,
+    ) -> Iterator[tuple]:
+        """Stream SQL-final direct grants grouped by their target role."""
+        if batch_size < 1:
+            raise ValueError("batch_size must be greater than zero")
+
+        cursor = self.client.cursor()
+        try:
+            cursor.execute(
+                f"""SELECT
+                    principal_arn,
+                    principal_account_id,
+                    action,
+                    resource_arn,
+                    resource_account_id,
+                    resource_type,
+                    resource_has_policy,
+                    conditions
+                FROM {self.schema}.direct_grant_permissions
+                WHERE resource_account_id = ?
+                  AND resource_type = 'iam:role'
+                ORDER BY
+                    resource_arn,
+                    action,
+                    principal_arn""",
+                [account_id],
+            )
+            while rows := cursor.fetchmany(batch_size):
+                yield from rows
+        except duckdb.CatalogException as err:
+            logger.error("DuckDB lookup failed, missing table: %s", err)
+        except duckdb.Error as err:
+            logger.error("DuckDB lookup query failed: %s", err)
+        finally:
+            cursor.close()
+
+    def iter_kms_resource_model_permissions_for_account(
+            self,
+            account_id: str,
+            *,
+            batch_size: int = 2048,
+    ) -> Iterator[tuple]:
+        """Stream resource-owned KMS permissions grouped by target key."""
+        if batch_size < 1:
+            raise ValueError("batch_size must be greater than zero")
+
+        cursor = self.client.cursor()
+        try:
+            cursor.execute(
+                f"""SELECT
+                    permissions.principal_arn,
+                    permissions.principal_account_id,
+                    permissions.action,
+                    permissions.resource_arn,
+                    permissions.resource_account_id,
+                    permissions.resource_type,
+                    permissions.resource_has_policy,
+                    permissions.conditions
+                FROM {self.schema}.principal_permission_edges permissions
+                JOIN {self.schema}.action_evaluation_routes routes
+                  ON routes.action = permissions.action
+                WHERE permissions.resource_account_id = ?
+                  AND permissions.resource_type = 'kms:key'
+                  AND routes.evaluation_owner = ?
+                ORDER BY
+                    permissions.resource_arn,
+                    permissions.action,
+                    permissions.principal_arn""",
+                [
+                    account_id,
+                    PermissionEvaluationOwner.RESOURCE_MODEL.value,
+                ],
+            )
+            while rows := cursor.fetchmany(batch_size):
+                yield from rows
+        except duckdb.CatalogException as err:
+            logger.error("DuckDB lookup failed, missing table: %s", err)
+        except duckdb.Error as err:
+            logger.error("DuckDB lookup query failed: %s", err)
+        finally:
+            cursor.close()
+
+    def iter_kms_direct_grant_permissions_for_account(
+            self,
+            account_id: str,
+            *,
+            batch_size: int = 2048,
+    ) -> Iterator[tuple]:
+        """Stream SQL-final KMS grants grouped by their target key."""
+        if batch_size < 1:
+            raise ValueError("batch_size must be greater than zero")
+
+        cursor = self.client.cursor()
+        try:
+            cursor.execute(
+                f"""SELECT
+                    principal_arn,
+                    principal_account_id,
+                    action,
+                    resource_arn,
+                    resource_account_id,
+                    resource_type,
+                    resource_has_policy,
+                    conditions
+                FROM {self.schema}.direct_grant_permissions
+                WHERE resource_account_id = ?
+                  AND resource_type = 'kms:key'
+                ORDER BY
+                    resource_arn,
+                    action,
+                    principal_arn""",
+                [account_id],
+            )
+            while rows := cursor.fetchmany(batch_size):
+                yield from rows
+        except duckdb.CatalogException as err:
+            logger.error("DuckDB lookup failed, missing table: %s", err)
+        except duckdb.Error as err:
+            logger.error("DuckDB lookup query failed: %s", err)
+        finally:
+            cursor.close()
+
+    def iter_kms_key_managers_for_account(
+            self,
+            account_id: str,
+    ) -> Iterator[tuple[str, str | None]]:
+        """Return the small key-manager inventory needed by account evaluation."""
+        yield from self._find_all_objects(
             f"""SELECT
-                permissions.principal_arn,
-                permissions.principal_account_id,
-                permissions.action,
-                permissions.resource_arn,
-                permissions.resource_account_id,
-                permissions.resource_type,
-                permissions.resource_has_policy,
-                permissions.conditions
-            FROM {self.schema}.principal_permission_edges permissions
-            JOIN {self.schema}.action_evaluation_routes routes
-              ON routes.action = permissions.action
-            WHERE permissions.resource_account_id = ?
-              AND permissions.resource_type = 'iam:role'
-              AND routes.evaluation_owner = ?""",
-            [
-                account_id,
-                PermissionEvaluationOwner.RESOURCE_MODEL.value,
-            ],
+                json_extract_string(key_metadata, '$.Arn') AS resource_arn,
+                json_extract_string(key_metadata, '$.KeyManager') AS key_manager
+            FROM {self.schema}.kms_keys
+            WHERE account_id = ?
+              AND json_extract_string(key_metadata, '$.Arn') IS NOT NULL
+            ORDER BY resource_arn""",
+            [account_id],
+        )
+
+    def iter_kms_resource_policy_statements_for_account(
+            self,
+            account_id: str,
+    ) -> Iterator[tuple]:
+        """Stream normalized KMS policy statements grouped by target key."""
+        yield from self._find_all_objects(
+            f"""SELECT
+                statement_id,
+                policy_eval_type,
+                policy_resource_arn,
+                resource_type,
+                resource_account_id,
+                statement_json::VARCHAR,
+                effect,
+                principal_json::VARCHAR,
+                condition::VARCHAR,
+                has_action,
+                has_not_action,
+                has_resource,
+                has_not_resource
+            FROM {self.schema}.resource_policy_statements
+            WHERE resource_account_id = ?
+              AND resource_type = 'kms:key'
+            ORDER BY policy_resource_arn, statement_id""",
+            [account_id],
         )
 
     @lru_cache(maxsize=2)

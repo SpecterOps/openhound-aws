@@ -17,32 +17,14 @@ from openhound_aws.graph import (
 from openhound_aws.kinds import edges as ek
 from openhound_aws.kinds import nodes as nk
 from openhound_aws.main import app
-from openhound_aws.permissions.edges import (
-    finalized_permission_edges,
-    permission_edge_definitions,
+from openhound_aws.permissions.dispatcher import (
+    account_final_permission_edges,
+    account_kms_permission_edges,
+    account_permission_edge_definitions,
+    account_principal_permission_edges,
+    account_role_permission_edges,
 )
-
-ACCOUNT_PERMISSION_ACTIONS = frozenset(
-    {
-        "cloudformation:CreateStack",
-        "cloudformation:CreateStackSet",
-        "ec2:RequestSpotInstances",
-        "ec2:RunInstances",
-        "eks:CreateNodegroup",
-        "iam:CreateGroup",
-        "iam:CreateOpenIDConnectProvider",
-        "iam:CreateRole",
-        "iam:CreateSAMLProvider",
-        "iam:CreateUser",
-        "kms:ListKeys",
-        "lambda:CreateFunction",
-        "s3:ListAllMyBuckets",
-        "s3:PutAccountPublicAccessBlock",
-        "ssm:CreateAssociation",
-        "ssm:CreateDocument",
-        "ssm:StartAutomationExecution",
-    }
-)
+from openhound_aws.permissions.edges import finalized_permission_edges
 
 
 @dataclass
@@ -78,7 +60,7 @@ class AccountProperties(NodeProperties):
             kind=ek.HAS_EXTERNAL_ROLE_TRUST,
             description="AWS account has a role that trusts another AWS account",
         ),
-        *permission_edge_definitions("aws:account", ACCOUNT_PERMISSION_ACTIONS),
+        *account_permission_edge_definitions(),
     ],
 )
 class Account(BaseAsset):
@@ -132,5 +114,32 @@ class Account(BaseAsset):
         yield from finalized_permission_edges(rows, cls.resource_type)
 
     @property
+    def _final_permission_edges(self) -> Iterator[Edge]:
+        """Dispatch this account's principals' SQL-final permissions."""
+        yield from account_final_permission_edges(self.account_id, self._lookup)
+
+    @property
+    def _principal_permission_edges(self) -> Iterator[Edge]:
+        """Generate principal-scoped composite and STS-self permissions."""
+        yield from account_principal_permission_edges(
+            self.account_id,
+            self._lookup,
+        )
+
+    @property
+    def _role_permission_edges(self) -> Iterator[Edge]:
+        """Generate resource-policy-aware permissions targeting account roles."""
+        yield from account_role_permission_edges(self.account_id, self._lookup)
+
+    @property
+    def _kms_permission_edges(self) -> Iterator[Edge]:
+        """Generate resource-policy-aware permissions targeting account KMS keys."""
+        yield from account_kms_permission_edges(self.account_id, self._lookup)
+
+    @property
     def edges(self) -> Iterator[Edge]:
         yield from self._external_role_trust_edges
+        yield from self._final_permission_edges
+        yield from self._principal_permission_edges
+        yield from self._role_permission_edges
+        yield from self._kms_permission_edges

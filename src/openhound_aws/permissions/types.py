@@ -2,7 +2,10 @@ from dataclasses import dataclass, field
 from enum import StrEnum
 from typing import Any, Self
 
-from openhound_aws.permissions.evidence import ConditionEvidence
+from openhound_aws.permissions.evidence import (
+    ConditionEvidence,
+    empty_condition_evidence,
+)
 
 
 @dataclass(frozen=True)
@@ -31,7 +34,9 @@ class ProvisionalPermission:
     resource_account_id: str | None
     resource_type: str
     resource_has_policy: bool
-    condition_evidence: ConditionEvidence = field(default_factory=ConditionEvidence)
+    condition_evidence: ConditionEvidence = field(
+        default_factory=empty_condition_evidence
+    )
 
     @classmethod
     def from_lookup_row(cls, row: Self | tuple[Any, ...]) -> Self:
@@ -60,7 +65,9 @@ class EvaluatedPermission:
     resource_arn: str
     resource_account_id: str | None
     resource_type: str
-    condition_evidence: ConditionEvidence = field(default_factory=ConditionEvidence)
+    condition_evidence: ConditionEvidence = field(
+        default_factory=empty_condition_evidence
+    )
     composed: bool = False
     traversable: bool = False
 
@@ -208,7 +215,9 @@ class PermissionRequest:
 @dataclass(frozen=True, slots=True)
 class AuthorizationDecision:
     allowed: bool
-    condition_evidence: ConditionEvidence = field(default_factory=ConditionEvidence)
+    condition_evidence: ConditionEvidence = field(
+        default_factory=empty_condition_evidence
+    )
 
 
 class BoundaryMode(StrEnum):
@@ -224,7 +233,9 @@ class PermissionEdgeCandidate:
     resource_arn: str
     resource_type: str
     kind: str
-    condition_evidence: ConditionEvidence = field(default_factory=ConditionEvidence)
+    condition_evidence: ConditionEvidence = field(
+        default_factory=empty_condition_evidence
+    )
     composed: bool = False
     traversable: bool = False
 

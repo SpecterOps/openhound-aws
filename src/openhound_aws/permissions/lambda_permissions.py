@@ -109,7 +109,7 @@ class LambdaPermissions(ResourcePolicyPermissions):
         """Combine Lambda management and all supported invocation grant paths."""
         yield from self._management_permissions()
         yield from self._identity_invoke_permissions()
-        if self.principal_direct_grants_available:
+        if self.account_direct_grants_available:
             return
         if self.sql_direct_grants_available:
             yield from self.direct_grant_permissions(

@@ -44,7 +44,7 @@ class PolicyProperties(NodeProperties):
     """
 
     policy_name: str
-    create_date: str
+    # create_date: str
     policy_id: str
     path: str
     default_version_id: str
@@ -85,7 +85,7 @@ class Policy(BaseAsset):
     path: str = Field(alias="Path")
     default_version_id: str = Field(alias="DefaultVersionId")
     is_attachable: bool | None = Field(alias="IsAttachable", default=None)
-    create_date: datetime = Field(alias="CreateDate")
+    # create_date: datetime = Field(alias="CreateDate")
     update_date: datetime | None = Field(alias="UpdateDate", default=None)
     account_id: str | None = Field(alias="AccountId", default=None)
     is_aws_managed: bool = Field(alias="IsAWSManaged")
@@ -125,7 +125,7 @@ class Policy(BaseAsset):
             arn=self.arn,
             environmentid=account_node_id(self._environment_account_id),
             policy_name=self.policy_name,
-            create_date=self.create_date.isoformat(),
+            # create_date=self.create_date.isoformat(),
             policy_id=self.policy_id,
             path=self.path,
             default_version_id=self.default_version_id,

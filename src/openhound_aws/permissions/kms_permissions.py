@@ -1,9 +1,13 @@
 from collections.abc import Iterable, Iterator
 from functools import cached_property
+from time import perf_counter
 from typing import TYPE_CHECKING
 
 from openhound_aws.kinds import edges as ek
-from openhound_aws.permissions.base import ResourcePolicyPermissions
+from openhound_aws.permissions.base import (
+    ResourcePolicyEvaluationMetrics,
+    ResourcePolicyPermissions,
+)
 from openhound_aws.permissions.catalog import actions_for_resource_type
 from openhound_aws.permissions.evidence import ConditionEvidence
 from openhound_aws.permissions.types import (
@@ -12,6 +16,7 @@ from openhound_aws.permissions.types import (
     PermissionEdgeCandidate,
     PermissionRequest,
     ProvisionalPermission,
+    ResourcePolicyStatementRow,
 )
 from openhound_aws.statements import EvaluationContext
 
@@ -44,11 +49,43 @@ class KMSPermissions(ResourcePolicyPermissions):
         key_manager: str | None,
         grants: list[dict],
         lookup: "AWSLookup",
+        permission_rows: Iterable[tuple | ProvisionalPermission] | None = None,
+        direct_permission_rows: Iterable[tuple | EvaluatedPermission] | None = None,
+        statement_rows: Iterable[
+            tuple | ResourcePolicyStatementRow
+        ] | None = None,
+        metrics: ResourcePolicyEvaluationMetrics | None = None,
     ) -> None:
         """Bind key-policy and grant evaluation to one KMS key."""
-        super().__init__(resource_arn, resource_account_id, resource_type, lookup)
+        super().__init__(
+            resource_arn,
+            resource_account_id,
+            resource_type,
+            lookup,
+            statement_rows=statement_rows,
+        )
         self.key_manager = key_manager
         self.grants = grants
+        self._provided_permission_rows = (
+            tuple(permission_rows) if permission_rows is not None else None
+        )
+        self._provided_direct_permissions = (
+            tuple(
+                EvaluatedPermission.from_identity_final_lookup_row(row)
+                for row in direct_permission_rows
+            )
+            if direct_permission_rows is not None
+            else None
+        )
+        self._metrics = metrics
+
+    def _lookup_permissions(
+        self,
+    ) -> list[tuple] | tuple[tuple | ProvisionalPermission, ...]:
+        """Use account-streamed permission rows without eagerly materializing them."""
+        if self._provided_permission_rows is not None:
+            return self._provided_permission_rows
+        return super()._lookup_permissions()
 
     def supports_action(self, action: str) -> bool:
         """Return whether this key type supports the mapped KMS action."""
@@ -76,10 +113,104 @@ class KMSPermissions(ResourcePolicyPermissions):
             ),
             require_allow=True,
             context=context,
+            statements=self._applicable_statements_by_action.get(
+                permission.action,
+                (),
+            ),
+            statements_match_action_resource=True,
+            metrics=self._metrics,
         )
         if not decision.allowed:
             return None
         return self._evaluated_provisional(permission, decision.condition_evidence)
+
+    @cached_property
+    def _applicable_statements_by_action(
+        self,
+    ) -> dict[str, tuple[ResourcePolicyStatementRow, ...]]:
+        """Compile statements supported by this key once by concrete action."""
+        actions = tuple(
+            action
+            for action in sorted(KMS_PERMISSION_ACTIONS)
+            if self.supports_action(action)
+        )
+        selected = {action: [] for action in actions}
+        selected_rows = 0
+        dropped_rows = 0
+        action_routes = 0
+
+        for row in self.statements:
+            statement = self._parsed_statement(row)
+            if statement is None or not statement.matches_resource(self.resource_arn):
+                dropped_rows += 1
+                continue
+
+            matched_actions = tuple(
+                action for action in actions if statement.matches_action(action)
+            )
+            if not matched_actions:
+                dropped_rows += 1
+                continue
+
+            selected_rows += 1
+            action_routes += len(matched_actions)
+            for action in matched_actions:
+                selected[action].append(row)
+
+        if self._metrics is not None:
+            self._metrics.preselected_statement_rows += selected_rows
+            self._metrics.dropped_statement_rows += dropped_rows
+            self._metrics.statement_action_routes += action_routes
+
+        return {
+            action: tuple(statements)
+            for action, statements in selected.items()
+        }
+
+    def _materialize_permission(
+        self,
+        row: tuple | ProvisionalPermission,
+    ) -> ProvisionalPermission:
+        """Materialize condition evidence only after key-policy acceptance."""
+        if isinstance(row, ProvisionalPermission):
+            return row
+
+        started = perf_counter() if self._metrics is not None else 0.0
+        permission = ProvisionalPermission.from_lookup_row(row)
+        if self._metrics is not None:
+            self._metrics.materialized_permissions += 1
+            self._metrics.permission_materialization_seconds += (
+                perf_counter() - started
+            )
+        return permission
+
+    def _evaluate_identity_row(
+        self,
+        row: tuple | ProvisionalPermission,
+    ) -> EvaluatedPermission | None:
+        """Evaluate one raw identity row before deserializing its evidence."""
+        if isinstance(row, ProvisionalPermission):
+            return self._evaluate_identity_permission(row)
+
+        action = row[2]
+        if not self.supports_action(action):
+            return None
+
+        decision = self.evaluate_resource_policy(
+            self._request(row[0], row[1], action),
+            require_allow=True,
+            statements=self._applicable_statements_by_action.get(action, ()),
+            statements_match_action_resource=True,
+            metrics=self._metrics,
+        )
+        if not decision.allowed:
+            return None
+
+        permission = self._materialize_permission(row)
+        return self._evaluated_provisional(
+            permission,
+            decision.condition_evidence,
+        )
 
     @cached_property
     def _identity_permissions_by_principal_action(
@@ -119,8 +250,10 @@ class KMSPermissions(ResourcePolicyPermissions):
 
     def _identity_permissions(self) -> Iterator[EvaluatedPermission]:
         """Evaluate every IAM-approved key action against the key policy."""
-        for permission in self.permissions:
-            evaluated = self._evaluate_identity_permission(permission)
+        for row in self._lookup_permissions():
+            if self._metrics is not None:
+                self._metrics.permission_rows += 1
+            evaluated = self._evaluate_identity_row(row)
             if evaluated is not None:
                 yield evaluated
 
@@ -212,6 +345,12 @@ class KMSPermissions(ResourcePolicyPermissions):
 
     def _sql_direct_permissions(self) -> Iterator[EvaluatedPermission]:
         """Consume SQL-final key-policy and KMS grant requests."""
+        if self._provided_direct_permissions is not None:
+            for permission in self._provided_direct_permissions:
+                if self.supports_action(permission.action):
+                    yield permission
+            return
+
         for permission in self.direct_grant_permissions(actions=KMS_PERMISSION_ACTIONS):
             if self.supports_action(permission.action):
                 yield permission
@@ -219,6 +358,9 @@ class KMSPermissions(ResourcePolicyPermissions):
     def _evaluate_permissions(self) -> Iterator[EvaluatedPermission]:
         """Combine IAM/key-policy intersections, direct policy grants, and grants."""
         yield from self._identity_permissions()
+        if self._provided_direct_permissions is not None:
+            yield from self._sql_direct_permissions()
+            return
         if self.sql_direct_grants_available:
             yield from self._sql_direct_permissions()
             return

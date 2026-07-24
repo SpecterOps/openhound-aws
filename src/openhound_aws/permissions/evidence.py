@@ -86,18 +86,25 @@ class ConditionEvidence(BaseModel):
         return bool(self.any_of)
 
     @classmethod
+    def empty(cls) -> Self:
+        """Return the shared immutable empty evidence value."""
+        if cls is ConditionEvidence:
+            return EMPTY_CONDITION_EVIDENCE
+        return cls()
+
+    @classmethod
     def from_json(cls, value: str | None) -> Self:
         """Parse the current DuckDB evidence JSON into one authorization path."""
         if not value:
-            return cls()
+            return cls.empty()
         try:
             parsed = json.loads(value)
         except (json.JSONDecodeError, TypeError):
-            return cls()
+            return cls.empty()
         if isinstance(parsed, dict) and "any_of" in parsed:
             return cls.model_validate(parsed)
         if not isinstance(parsed, list) or not parsed:
-            return cls()
+            return cls.empty()
 
         scopes: list[ConditionScope] = []
         for item in parsed:
@@ -115,7 +122,11 @@ class ConditionEvidence(BaseModel):
                     alternatives=(alternative,),
                 )
             )
-        return cls(any_of=(ConditionPath(all_of=tuple(scopes)),)) if scopes else cls()
+        return (
+            cls(any_of=(ConditionPath(all_of=tuple(scopes)),))
+            if scopes
+            else cls.empty()
+        )
 
     @classmethod
     def from_scope(
@@ -177,7 +188,7 @@ class ConditionEvidence(BaseModel):
         result = self
         for other in others:
             if not result or not other:
-                return type(self)()
+                return type(self).empty()
             result = type(self)(any_of=result.any_of + other.any_of)
         return result
 
@@ -190,11 +201,19 @@ class ConditionEvidence(BaseModel):
         return self.model_dump_json(exclude_none=True) if self else ""
 
 
+EMPTY_CONDITION_EVIDENCE = ConditionEvidence()
+
+
+def empty_condition_evidence() -> ConditionEvidence:
+    """Return the shared immutable empty evidence value for default factories."""
+    return EMPTY_CONDITION_EVIDENCE
+
+
 def require_condition_evidence(
     evidence: Iterable[ConditionEvidence],
 ) -> ConditionEvidence:
     """Combine a sequence of simultaneously required evidence sets."""
-    result = ConditionEvidence()
+    result = EMPTY_CONDITION_EVIDENCE
     for item in evidence:
         result = result.require(item)
     return result
@@ -206,6 +225,6 @@ def alternative_condition_evidence(
     """Combine alternative authorization sources, including unconditional ones."""
     items = tuple(evidence)
     if not items or any(not item for item in items):
-        return ConditionEvidence()
+        return EMPTY_CONDITION_EVIDENCE
     result = items[0]
     return result.alternative(*items[1:])

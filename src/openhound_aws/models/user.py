@@ -1,5 +1,5 @@
 from collections.abc import Iterable, Iterator
-from dataclasses import dataclass, replace
+from dataclasses import dataclass
 from datetime import datetime
 from typing import ClassVar
 
@@ -18,20 +18,7 @@ from openhound_aws.graph import (
 from openhound_aws.kinds import edges as ek
 from openhound_aws.kinds import nodes as nk
 from openhound_aws.main import app
-from openhound_aws.permissions.base import PrincipalPermissionScope
-from openhound_aws.permissions.catalog import actions_for_resource_type
-from openhound_aws.permissions.dispatcher import principal_final_permission_edges
-from openhound_aws.permissions.edges import (
-    finalized_permission_edges,
-    permission_edge,
-    permission_edge_definitions,
-)
-from openhound_aws.permissions.principal_compositions import (
-    PrincipalCompositions,
-)
-from openhound_aws.permissions.principal_evaluation import USER_SELF_PERMISSION_ACTIONS
-
-USER_PERMISSION_ACTIONS = actions_for_resource_type("iam:user") - {"iam:CreateUser"}
+from openhound_aws.permissions.edges import finalized_permission_edges
 
 
 @dataclass
@@ -49,7 +36,7 @@ class UserProperties(NodeProperties):
     """
 
     user_name: str
-    create_date: str
+    # create_date: str
     user_id: str
     path: str
     password_last_used: str | None = None
@@ -90,19 +77,6 @@ class UserTags(BaseModel):
             kind=ek.HAS_MEMBER,
             description="IAM group has IAM user member",
         ),
-        EdgeDef(
-            start=nk.USER,
-            end=nk.USER,
-            kind=ek.CAN_GET_FEDERATION_TOKEN,
-            description="IAM user can request a federated user token",
-        ),
-        EdgeDef(
-            start=nk.USER,
-            end=nk.USER,
-            kind=ek.CAN_GET_SESSION_TOKEN,
-            description="IAM user can request a session token",
-        ),
-        *permission_edge_definitions("iam:user", USER_PERMISSION_ACTIONS),
     ],
 )
 class User(BaseAsset):
@@ -115,7 +89,7 @@ class User(BaseAsset):
     user_id: str = Field(alias="UserId")
     arn: str = Field(alias="Arn")
     path: str = Field(alias="Path")
-    create_date: datetime = Field(alias="CreateDate")
+    # create_date: datetime = Field(alias="CreateDate")
     password_last_used: datetime | None = Field(alias="PasswordLastUsed", default=None)
     account_id: str | None = Field(alias="AccountId", default=None)
     group_list: list[str] = Field(alias="GroupList")
@@ -135,7 +109,7 @@ class User(BaseAsset):
             account_id=self.account_id,
             region="global",
             user_name=self.user_name,
-            create_date=self.create_date.isoformat(),
+            # create_date=self.create_date.isoformat(),
             user_id=self.user_id,
             arn=self.arn,
             path=self.path,
@@ -173,41 +147,6 @@ class User(BaseAsset):
         yield from finalized_permission_edges(rows, cls.resource_type)
 
     @property
-    def _owned_final_permission_edges(self) -> Iterator[Edge]:
-        """Dispatch this user's SQL-final permissions to their target models."""
-        yield from principal_final_permission_edges(self.arn, self._lookup)
-
-    @property
-    def _sts_self_permission_edges(self) -> Iterator[Edge]:
-        permissions = PrincipalPermissionScope(
-            self.arn,
-            self._lookup,
-            USER_SELF_PERMISSION_ACTIONS,
-        )
-        for candidate in permissions.permission_candidates:
-            yield permission_edge(
-                replace(
-                    candidate,
-                    resource_arn=self.arn,
-                    resource_type=self.resource_type,
-                )
-            )
-
-    @property
-    def _principal_composite_edges(self) -> Iterator[Edge]:
-        permissions = PrincipalPermissionScope(self.arn, self._lookup)
-        compositions = PrincipalCompositions(
-            self._lookup,
-            self.arn,
-            permissions.permissions,
-        )
-        for candidate in compositions.permission_candidates:
-            yield permission_edge(candidate)
-
-    @property
     def edges(self) -> Iterator[Edge]:
         yield from self._containment_edges
         yield from self._group_membership_edges
-        yield from self._sts_self_permission_edges
-        yield from self._owned_final_permission_edges
-        yield from self._principal_composite_edges
