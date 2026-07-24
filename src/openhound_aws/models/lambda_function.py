@@ -1,5 +1,5 @@
 import json
-from collections.abc import Iterator
+from collections.abc import Iterable, Iterator
 from dataclasses import dataclass
 from typing import Any, ClassVar
 
@@ -20,6 +20,7 @@ from openhound_aws.kinds import nodes as nk
 from openhound_aws.main import app
 from openhound_aws.models.iam import ResourcePolicy
 from openhound_aws.permissions.edges import (
+    finalized_permission_edges,
     permission_edge,
     permission_edge_definitions,
 )
@@ -115,6 +116,10 @@ class LambdaFunctionProperties(NodeProperties):
             kind=ek.USES_KEY,
             description="Lambda function uses KMS key",
         ),
+        *permission_edge_definitions(
+            "lambda:function",
+            LAMBDA_PERMISSION_ACTIONS,
+        ),
     ],
 )
 class LambdaFunction(BaseAsset):
@@ -208,6 +213,14 @@ class LambdaFunction(BaseAsset):
                 start=EdgePath(value=self.as_node.id, match_by="id"),
                 end=EdgePath(value=self.function.kms_key_arn, match_by="id"),
             )
+
+    @classmethod
+    def identity_final_permission_edges(
+        cls,
+        rows: Iterable[tuple],
+    ) -> Iterator[Edge]:
+        """Project finalized management permissions targeting a Lambda function."""
+        yield from finalized_permission_edges(rows, cls.resource_type)
 
     @property
     def _permission_edges(self) -> Iterator[Edge]:

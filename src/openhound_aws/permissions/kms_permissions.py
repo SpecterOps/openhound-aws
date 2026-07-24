@@ -149,13 +149,10 @@ class KMSPermissions(ResourcePolicyPermissions):
 
     def _direct_key_policy_permissions(self) -> Iterator[EvaluatedPermission]:
         """Evaluate exact same-account IAM principals named by key policy."""
-        for action in sorted(KMS_PERMISSION_ACTIONS):
+        for action in KMS_PERMISSION_ACTIONS:
             if not self.supports_action(action):
                 continue
-            for principal_arn in self.exact_principals(
-                action,
-                self.resource_arn,
-            ):
+            for principal_arn in self.exact_principals(action):
                 principal_account_id = self.principal_account_id(principal_arn)
                 if principal_account_id != self.resource_account_id:
                     continue
@@ -213,9 +210,18 @@ class KMSPermissions(ResourcePolicyPermissions):
                 if permission is not None:
                     yield permission
 
+    def _sql_direct_permissions(self) -> Iterator[EvaluatedPermission]:
+        """Consume SQL-final key-policy and KMS grant requests."""
+        for permission in self.direct_grant_permissions(actions=KMS_PERMISSION_ACTIONS):
+            if self.supports_action(permission.action):
+                yield permission
+
     def _evaluate_permissions(self) -> Iterator[EvaluatedPermission]:
         """Combine IAM/key-policy intersections, direct policy grants, and grants."""
         yield from self._identity_permissions()
+        if self.sql_direct_grants_available:
+            yield from self._sql_direct_permissions()
+            return
         yield from self._direct_key_policy_permissions()
         yield from self._grant_permissions()
 

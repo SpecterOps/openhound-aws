@@ -1,6 +1,10 @@
 from openhound_aws.kinds import edges as ek
 
-from .types import ActionTargetDefinition, PermissionDefinition
+from .types import (
+    ActionTargetDefinition,
+    PermissionDefinition,
+    PermissionEvaluationOwner,
+)
 
 LAMBDA_PERMISSION_DEFINITIONS = (
     PermissionDefinition(
@@ -33,6 +37,7 @@ LAMBDA_PERMISSION_DEFINITIONS = (
         "lambda:InvokeFunction",
         ek.CAN_INVOKE_LAMBDA_FUNCTION,
         frozenset({"lambda:function"}),
+        evaluation_owner=PermissionEvaluationOwner.RESOURCE_MODEL,
     ),
     PermissionDefinition(
         "lambda:RemovePermission",

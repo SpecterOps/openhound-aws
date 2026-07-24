@@ -1,6 +1,10 @@
 from openhound_aws.kinds import edges as ek
 
-from .types import ActionTargetDefinition, PermissionDefinition
+from .types import (
+    ActionTargetDefinition,
+    PermissionDefinition,
+    PermissionEvaluationOwner,
+)
 
 
 IAM_PERMISSION_DEFINITIONS = (
@@ -165,7 +169,10 @@ IAM_PERMISSION_DEFINITIONS = (
         "iam:EnableMFADevice", ek.CAN_ENABLE_MFA_DEVICE, frozenset({"iam:user"})
     ),
     PermissionDefinition(
-        "iam:PassRole", ek.CAN_PASS_ROLE_TO_SERVICE, frozenset({"iam:role"})
+        "iam:PassRole",
+        ek.CAN_PASS_ROLE_TO_SERVICE,
+        frozenset({"iam:role"}),
+        evaluation_owner=PermissionEvaluationOwner.PRINCIPAL_MODEL,
     ),
     PermissionDefinition(
         "iam:PutGroupPolicy", ek.CAN_PUT_GROUP_POLICY, frozenset({"iam:group"})

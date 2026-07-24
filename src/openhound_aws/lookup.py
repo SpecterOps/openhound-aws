@@ -1,8 +1,12 @@
+from collections.abc import Collection, Iterator
 from functools import lru_cache
 
 import duckdb
 from duckdb import DuckDBPyConnection
 from openhound.core.lookup import LookupManager, logger
+
+from openhound_aws.permissions.definitions import PermissionEvaluationOwner
+from openhound_aws.permissions.types import ConstraintPolicyStatementRow
 
 
 class AWSLookup(LookupManager):
@@ -28,7 +32,7 @@ class AWSLookup(LookupManager):
 
     @lru_cache
     def account_organization(
-        self, account_id: str
+            self, account_id: str
     ) -> tuple[str | None, str | None, str | None] | None:
         """Return organization condition context for one collected account."""
         row = self._find_single_row(
@@ -47,19 +51,19 @@ class AWSLookup(LookupManager):
     # Cache this small, finite principal inventory to avoid LRU thrashing.
     @lru_cache(maxsize=None)
     def principal_condition_values(
-        self, principal_arn: str
+            self, principal_arn: str
     ) -> (
-        tuple[
-            str | None,
-            str | None,
-            str | None,
-            str | None,
-            str,
-            bool,
-            str | None,
-            str | None,
-        ]
-        | None
+            tuple[
+                str | None,
+                str | None,
+                str | None,
+                str | None,
+                str,
+                bool,
+                str | None,
+                str | None,
+            ]
+            | None
     ):
         """Return the statically known policy-condition values for a principal."""
         return self._find_single_row(
@@ -104,10 +108,10 @@ class AWSLookup(LookupManager):
 
     @lru_cache
     def is_ssm_managed_instance(
-        self,
-        account_id: str,
-        region: str,
-        instance_id: str,
+            self,
+            account_id: str,
+            region: str,
+            instance_id: str,
     ) -> tuple[bool] | None:
         """Return whether SSM reports the EC2 instance as managed."""
         return self._find_single_row(
@@ -127,9 +131,9 @@ class AWSLookup(LookupManager):
 
     @lru_cache(maxsize=256)
     def s3_bucket_authorization_context(
-        self,
-        bucket_arn: str,
-        account_id: str,
+            self,
+            bucket_arn: str,
+            account_id: str,
     ) -> tuple[str | None, bool, bool] | None:
         """Return effective ownership and public-access controls for a bucket."""
         return self._find_single_row(
@@ -157,9 +161,26 @@ class AWSLookup(LookupManager):
             [account_id],
         )
 
+    @lru_cache(maxsize=2)
+    def role_trusted_services(
+            self,
+            account_id: str,
+    ) -> list[tuple[str, str]]:
+        """Return raw role/service trust pairs for one collected account."""
+        return self._find_all_objects(
+            f"""SELECT
+                role_arn,
+                trusted_service
+            FROM {self.schema}.role_trusted_services
+            WHERE account_id = ?
+            ORDER BY role_arn, trusted_service;
+            """,
+            [account_id],
+        )
+
     @lru_cache
     def organization_policy_accounts(
-        self, policy_eval_type: str, policy_id: str
+            self, policy_eval_type: str, policy_id: str
     ) -> list[tuple[str]]:
         """Return accounts structurally covered by one SCP or RCP."""
         return self._find_all_objects(
@@ -175,7 +196,7 @@ class AWSLookup(LookupManager):
 
     @lru_cache
     def instance_profile_role(
-        self, account_id: str, instance_profile_arn: str
+            self, account_id: str, instance_profile_arn: str
     ) -> str | None:
         """Resolve an instance profile to its attached role within one account."""
         return self._find_single_object(
@@ -244,6 +265,30 @@ class AWSLookup(LookupManager):
             [principal_arn],
         )
 
+    @lru_cache(maxsize=2)
+    def principal_policy_relationships(
+            self,
+            account_id: str,
+    ) -> list[tuple[str, str, str]]:
+        """Return raw policy attachments and boundaries for one account."""
+        return self._find_all_objects(
+            f"""SELECT
+                'attachment' AS relationship_type,
+                policy_arn,
+                entity_arn AS principal_arn
+            FROM {self.schema}.policy_attachments
+            WHERE account_id = ?
+              AND entity_type IN ('User', 'Role')
+            UNION ALL
+            SELECT
+                'boundary',
+                boundary_policy_arn,
+                principal_arn
+            FROM {self.schema}.permission_boundaries
+            WHERE split_part(principal_arn, ':', 5) = ?""",
+            [account_id, account_id],
+        )
+
     @lru_cache
     def managed_policy_principals(self, policy_arn: str) -> list[tuple[str]]:
         """Return users and roles directly attached to a managed policy."""
@@ -282,10 +327,10 @@ class AWSLookup(LookupManager):
         )
 
     def _permission_rows(
-        self,
-        where_clause: str,
-        parameters: list[object],
-        table_name: str = "principal_permission_edges",
+            self,
+            where_clause: str,
+            parameters: list[object],
+            table_name: str = "principal_permission_edges",
     ) -> list[tuple]:
         """Return normalized permission query rows without modifying them."""
         return self._find_all_objects(
@@ -303,19 +348,182 @@ class AWSLookup(LookupManager):
             parameters,
         )
 
+    def iter_identity_final_permissions(
+            self,
+            resource_account_id: str | None = None,
+            *,
+            principal_arn: str | None = None,
+            batch_size: int = 2048,
+    ) -> Iterator[tuple]:
+        """Stream same-account identity-final permission facts in dispatch order."""
+        if batch_size < 1:
+            raise ValueError("batch_size must be greater than zero")
+
+        account_filter = ""
+        parameters: list[object] = [
+            PermissionEvaluationOwner.IDENTITY_FINAL.value
+        ]
+        if resource_account_id is not None:
+            account_filter = """AND coalesce(
+                permissions.resource_account_id,
+                permissions.principal_account_id
+            ) = ?"""
+            parameters.append(resource_account_id)
+
+        principal_filter = ""
+        if principal_arn is not None:
+            principal_filter = "AND permissions.principal_arn = ?"
+            parameters.append(principal_arn)
+
+        cursor = self.client.cursor()
+        try:
+            cursor.execute(
+                f"""SELECT
+                    permissions.principal_arn,
+                    permissions.principal_account_id,
+                    permissions.action,
+                    permissions.resource_arn,
+                    permissions.resource_account_id,
+                    permissions.resource_type,
+                    permissions.resource_has_policy,
+                    permissions.conditions
+                FROM {self.schema}.principal_permission_edges permissions
+                JOIN {self.schema}.action_evaluation_routes routes
+                  ON routes.action = permissions.action
+                WHERE routes.evaluation_owner = ?
+                  AND (
+                      permissions.resource_account_id IS NULL
+                      OR permissions.principal_account_id
+                          = permissions.resource_account_id
+                  )
+                  {account_filter}
+                  {principal_filter}
+                ORDER BY
+                    coalesce(
+                        permissions.resource_account_id,
+                        permissions.principal_account_id
+                    ),
+                    permissions.resource_type,
+                    permissions.resource_arn,
+                    permissions.principal_arn,
+                    permissions.action""",
+                parameters,
+            )
+            while rows := cursor.fetchmany(batch_size):
+                yield from rows
+        except duckdb.CatalogException as err:
+            logger.error("DuckDB lookup failed, missing table: %s", err)
+        except duckdb.Error as err:
+            logger.error("DuckDB lookup query failed: %s", err)
+        finally:
+            cursor.close()
+
+    def iter_final_permissions_for_principal(
+            self,
+            principal_arn: str,
+            *,
+            direct_resource_types: Collection[str],
+            batch_size: int = 2048,
+    ) -> Iterator[tuple]:
+        """Stream identity-final and selected direct grants for one principal."""
+        if batch_size < 1:
+            raise ValueError("batch_size must be greater than zero")
+
+        resource_types = tuple(direct_resource_types)
+        additional_permissions = f"""
+
+                UNION ALL
+
+                SELECT
+                    permissions.principal_arn,
+                    permissions.principal_account_id,
+                    permissions.action,
+                    permissions.resource_arn,
+                    permissions.resource_account_id,
+                    permissions.resource_type,
+                    permissions.resource_has_policy,
+                    permissions.conditions
+                FROM {self.schema}.s3_identity_fast_permissions permissions
+                WHERE permissions.principal_arn = ?"""
+        parameters: list[object] = [
+            PermissionEvaluationOwner.IDENTITY_FINAL.value,
+            principal_arn,
+            principal_arn,
+        ]
+        if resource_types:
+            placeholders = ", ".join("?" for _ in resource_types)
+            additional_permissions += f"""
+
+                UNION ALL
+
+                SELECT
+                    permissions.principal_arn,
+                    permissions.principal_account_id,
+                    permissions.action,
+                    permissions.resource_arn,
+                    permissions.resource_account_id,
+                    permissions.resource_type,
+                    permissions.resource_has_policy,
+                    permissions.conditions
+                FROM {self.schema}.direct_grant_permissions permissions
+                WHERE permissions.principal_arn = ?
+                  AND permissions.resource_type IN ({placeholders})"""
+            parameters.extend((principal_arn, *resource_types))
+
+        cursor = self.client.cursor()
+        try:
+            cursor.execute(
+                f"""SELECT *
+                FROM (
+                    SELECT
+                        permissions.principal_arn,
+                        permissions.principal_account_id,
+                        permissions.action,
+                        permissions.resource_arn,
+                        permissions.resource_account_id,
+                        permissions.resource_type,
+                        permissions.resource_has_policy,
+                        permissions.conditions
+                    FROM {self.schema}.principal_permission_edges permissions
+                    JOIN {self.schema}.action_evaluation_routes routes
+                      ON routes.action = permissions.action
+                    WHERE routes.evaluation_owner = ?
+                      AND permissions.principal_arn = ?
+                      AND (
+                          permissions.resource_account_id IS NULL
+                          OR permissions.principal_account_id
+                              = permissions.resource_account_id
+                      )
+                    {additional_permissions}
+                ) permissions
+                ORDER BY
+                    permissions.resource_type,
+                    permissions.resource_arn,
+                    permissions.action""",
+                parameters,
+            )
+            while rows := cursor.fetchmany(batch_size):
+                yield from rows
+        except duckdb.CatalogException as err:
+            logger.error("DuckDB lookup failed, missing table: %s", err)
+        except duckdb.Error as err:
+            logger.error("DuckDB lookup query failed: %s", err)
+        finally:
+            cursor.close()
+
     # Permission tuples can be large. Callers only need the current asset's
     # results to be reused across its edge generators.
     @lru_cache(maxsize=2)
     def principal_permissions(
-        self, principal_arn: str
+            self, principal_arn: str
     ) -> list[tuple]:
         """Return every normalized permission owned by one principal."""
         return self._permission_rows("principal_arn = ?", [principal_arn])
 
     @lru_cache(maxsize=2)
     def principal_evaluation_permissions(
-        self,
-        principal_arn: str,
+            self,
+            principal_arn: str,
     ) -> list[tuple]:
         """Return one principal's fixed action subset for principal evaluation."""
         return self._permission_rows(
@@ -326,15 +534,81 @@ class AWSLookup(LookupManager):
 
     @lru_cache(maxsize=2)
     def permissions_for_resource(
-        self, resource_arn: str
+            self, resource_arn: str
     ) -> list[tuple]:
         """Return every normalized permission targeting one graph resource."""
         return self._permission_rows("resource_arn = ?", [resource_arn])
 
     @lru_cache(maxsize=2)
+    def resource_model_permissions_for_resource(
+            self,
+            resource_arn: str,
+            additional_actions: frozenset[str] = frozenset(),
+    ) -> list[tuple]:
+        """Return resource-owned permissions plus explicit model prerequisites."""
+        additional_filter = ""
+        parameters: list[object] = [
+            resource_arn,
+            PermissionEvaluationOwner.RESOURCE_MODEL.value,
+        ]
+        if additional_actions:
+            placeholders = ", ".join("?" for _ in additional_actions)
+            additional_filter = f"OR permissions.action IN ({placeholders})"
+            parameters.extend(additional_actions)
+
+        return self._find_all_objects(
+            f"""SELECT
+                permissions.principal_arn,
+                permissions.principal_account_id,
+                permissions.action,
+                permissions.resource_arn,
+                permissions.resource_account_id,
+                permissions.resource_type,
+                permissions.resource_has_policy,
+                permissions.conditions
+            FROM {self.schema}.principal_permission_edges permissions
+            JOIN {self.schema}.action_evaluation_routes routes
+              ON routes.action = permissions.action
+            WHERE permissions.resource_arn = ?
+              AND (
+                  routes.evaluation_owner = ?
+                  {additional_filter}
+              )""",
+            parameters,
+        )
+
+    @lru_cache(maxsize=2)
+    def role_resource_model_permissions(
+            self,
+            account_id: str,
+    ) -> list[tuple]:
+        """Return raw resource-owned permission rows for every role in an account."""
+        return self._find_all_objects(
+            f"""SELECT
+                permissions.principal_arn,
+                permissions.principal_account_id,
+                permissions.action,
+                permissions.resource_arn,
+                permissions.resource_account_id,
+                permissions.resource_type,
+                permissions.resource_has_policy,
+                permissions.conditions
+            FROM {self.schema}.principal_permission_edges permissions
+            JOIN {self.schema}.action_evaluation_routes routes
+              ON routes.action = permissions.action
+            WHERE permissions.resource_account_id = ?
+              AND permissions.resource_type = 'iam:role'
+              AND routes.evaluation_owner = ?""",
+            [
+                account_id,
+                PermissionEvaluationOwner.RESOURCE_MODEL.value,
+            ],
+        )
+
+    @lru_cache(maxsize=2)
     def s3_permission_candidates(
-        self,
-        resource_arn: str,
+            self,
+            resource_arn: str,
     ) -> list[tuple]:
         """Return pre-expanded S3 authorization sources for one graph target."""
         return self._find_all_objects(
@@ -352,16 +626,96 @@ class AWSLookup(LookupManager):
                 conditions,
                 evaluation_arn,
                 policy_resource_arn,
-                resource_has_policy
+                resource_has_policy,
+                evaluation_complete
             FROM {self.schema}.s3_permission_candidates
-            WHERE resource_arn = ?
-            ORDER BY principal_arn, action, authorization_source, statement_id""",
+            WHERE resource_arn = ?""",
             [resource_arn],
         )
 
-    @lru_cache
+    def iter_s3_permission_candidates(
+            self,
+            resource_arn: str,
+            *,
+            batch_size: int = 2048,
+    ) -> Iterator[tuple]:
+        """Stream compact S3 requests without materializing a second typed copy."""
+        if batch_size < 1:
+            raise ValueError("batch_size must be greater than zero")
+
+        cursor = self.client.cursor()
+        try:
+            cursor.execute(
+                f"""SELECT
+                    principal_arn,
+                    principal_account_id,
+                    action,
+                    resource_arn,
+                    resource_account_id,
+                    resource_type,
+                    authorization_source,
+                    statement_id,
+                    condition::VARCHAR,
+                    boundary_mode,
+                    conditions,
+                    evaluation_arn,
+                    policy_resource_arn,
+                    resource_has_policy,
+                    evaluation_complete
+                FROM {self.schema}.s3_permission_candidates
+                WHERE resource_arn = ?""",
+                [resource_arn],
+            )
+            while rows := cursor.fetchmany(batch_size):
+                yield from rows
+        except duckdb.CatalogException as err:
+            logger.error("DuckDB lookup failed, missing table: %s", err)
+        except duckdb.Error as err:
+            logger.error("DuckDB lookup query failed: %s", err)
+        finally:
+            cursor.close()
+
+    def iter_direct_grant_permissions_for_resource(
+            self,
+            resource_arn: str,
+            *,
+            batch_size: int = 2048,
+    ) -> Iterator[tuple]:
+        """Stream SQL-final direct grants targeting one graph resource."""
+        if batch_size < 1:
+            raise ValueError("batch_size must be greater than zero")
+
+        cursor = self.client.cursor()
+        try:
+            cursor.execute(
+                f"""SELECT
+                    principal_arn,
+                    principal_account_id,
+                    action,
+                    resource_arn,
+                    resource_account_id,
+                    resource_type,
+                    authorization_source,
+                    conditions,
+                    evaluation_arn,
+                    policy_resource_arn,
+                    resource_has_policy
+                FROM {self.schema}.direct_grant_permissions
+                WHERE resource_arn = ?""",
+                [resource_arn],
+            )
+            while rows := cursor.fetchmany(batch_size):
+                yield from rows
+        except duckdb.CatalogException as err:
+            logger.error("DuckDB lookup failed, missing table: %s", err)
+        except duckdb.Error as err:
+            logger.error("DuckDB lookup query failed: %s", err)
+        finally:
+            cursor.close()
+
+    @lru_cache(maxsize=2)
     def permissions_for_account(
-        self, account_id: str
+            self, account_id: str
     ) -> list[tuple]:
         """Return account-targeted permissions for one resource account."""
         return self._permission_rows(
@@ -371,10 +725,10 @@ class AWSLookup(LookupManager):
 
     @lru_cache
     def kms_key(
-        self,
-        key_id: str,
-        account_id: str,
-        region: str,
+            self,
+            key_id: str,
+            account_id: str,
+            region: str,
     ) -> tuple[str, str | None] | None:
         """Resolve a KMS key ARN and manager from an ID, ARN, or alias."""
         return self._find_single_row(
@@ -400,7 +754,7 @@ class AWSLookup(LookupManager):
 
     @lru_cache(maxsize=256)
     def resource_policy_statements(
-        self, resource_arn: str
+            self, resource_arn: str
     ) -> list[tuple]:
         """Return policy statements owned by a resource or its path ancestor."""
         return self._find_all_objects(
@@ -424,69 +778,78 @@ class AWSLookup(LookupManager):
             [resource_arn, resource_arn],
         )
 
-    @lru_cache(maxsize=None)
+    @lru_cache(maxsize=256)
     def principal_constraint_statements(
-        self, principal_arn: str
-    ) -> list[tuple]:
+            self, principal_arn: str
+    ) -> tuple[ConstraintPolicyStatementRow, ...]:
         """Return identity and boundary statements for concrete reevaluation."""
-        return self._find_all_objects(
-            f"""SELECT
-                statement_id,
-                policy_eval_type,
-                policy_identifier AS evaluation_scope,
-                policy_identifier,
-                statement_json::VARCHAR,
-                condition::VARCHAR
-            FROM {self.schema}.policy_statements
-            WHERE principal_arn = ?
-            UNION ALL
-            SELECT
-                statement_id,
-                policy_eval_type,
-                policy_identifier AS evaluation_scope,
-                policy_identifier,
-                statement_json::VARCHAR,
-                condition::VARCHAR
-            FROM {self.schema}.permission_boundary_statements
-            WHERE principal_arn = ?
-            ORDER BY policy_eval_type, evaluation_scope, statement_id""",
-            [principal_arn, principal_arn],
+        return tuple(
+            ConstraintPolicyStatementRow(*row)
+            for row in self._find_all_objects(
+                f"""SELECT
+                    statement_id,
+                    policy_eval_type,
+                    policy_identifier AS evaluation_scope,
+                    policy_identifier,
+                    statement_json::VARCHAR,
+                    condition::VARCHAR
+                FROM {self.schema}.policy_statements
+                WHERE principal_arn = ?
+                UNION ALL
+                SELECT
+                    statement_id,
+                    policy_eval_type,
+                    policy_identifier AS evaluation_scope,
+                    policy_identifier,
+                    statement_json::VARCHAR,
+                    condition::VARCHAR
+                FROM {self.schema}.permission_boundary_statements
+                WHERE principal_arn = ?
+                ORDER BY policy_eval_type, evaluation_scope, statement_id""",
+                [principal_arn, principal_arn],
+            )
         )
 
     @lru_cache
     def organization_constraint_statements(
-        self,
-        policy_eval_type: str,
-        account_id: str,
-    ) -> list[tuple]:
+            self,
+            policy_eval_type: str,
+            account_id: str,
+    ) -> tuple[ConstraintPolicyStatementRow, ...]:
         """Return effective SCP or RCP statements for concrete reevaluation."""
-        return self._find_all_objects(
-            f"""SELECT
-                statement_id,
-                policy_eval_type,
-                attachment_target_id AS evaluation_scope,
-                policy_id AS policy_identifier,
-                statement_json::VARCHAR,
-                condition::VARCHAR
-            FROM {self.schema}.organization_policy_statements
-            WHERE policy_eval_type = ?
-              AND target_account_id = ?""",
-            [policy_eval_type, account_id],
+        return tuple(
+            ConstraintPolicyStatementRow(*row)
+            for row in self._find_all_objects(
+                f"""SELECT
+                    statement_id,
+                    policy_eval_type,
+                    attachment_target_id AS evaluation_scope,
+                    policy_id AS policy_identifier,
+                    statement_json::VARCHAR,
+                    condition::VARCHAR
+                FROM {self.schema}.organization_policy_statements
+                WHERE policy_eval_type = ?
+                  AND target_account_id = ?""",
+                [policy_eval_type, account_id],
+            )
         )
 
     @lru_cache
     def organization_policy_scopes(
-        self,
-        policy_eval_type: str,
-        account_id: str,
-    ) -> list[tuple[str]]:
+            self,
+            policy_eval_type: str,
+            account_id: str,
+    ) -> tuple[str, ...]:
         """Return every required organization attachment scope for an account."""
-        return self._find_all_objects(
-            f"""SELECT DISTINCT
-                attachment_target_id
-            FROM {self.schema}.effective_organization_policy_accounts
-            WHERE policy_eval_type = ?
-              AND target_account_id = ?
-              AND policy_document IS NOT NULL""",
-            [policy_eval_type, account_id],
+        return tuple(
+            row[0]
+            for row in self._find_all_objects(
+                f"""SELECT DISTINCT
+                    attachment_target_id
+                FROM {self.schema}.effective_organization_policy_accounts
+                WHERE policy_eval_type = ?
+                  AND target_account_id = ?
+                  AND policy_document IS NOT NULL""",
+                [policy_eval_type, account_id],
+            )
         )

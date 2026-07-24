@@ -1,5 +1,6 @@
 from dataclasses import dataclass, field
 from enum import StrEnum
+from typing import Any, Self
 
 from openhound_aws.permissions.evidence import ConditionEvidence
 
@@ -21,7 +22,7 @@ class MetaEdgeDefinition:
 
 @dataclass(frozen=True, slots=True)
 class ProvisionalPermission:
-    """Permission approved by the generic policy evaluator, ie. principal policies, permission boundaries, SCP's and RCPs"""
+    """Permission approved by IAM, boundary, SCP, and RCP evaluation."""
 
     principal_arn: str
     principal_account_id: str
@@ -31,6 +32,22 @@ class ProvisionalPermission:
     resource_type: str
     resource_has_policy: bool
     condition_evidence: ConditionEvidence = field(default_factory=ConditionEvidence)
+
+    @classmethod
+    def from_lookup_row(cls, row: Self | tuple[Any, ...]) -> Self:
+        """Deserialize a permission lookup row for evaluator use."""
+        if isinstance(row, tuple):
+            return cls(
+                principal_arn=row[0],
+                principal_account_id=row[1],
+                action=row[2],
+                resource_arn=row[3],
+                resource_account_id=row[4],
+                resource_type=row[5],
+                resource_has_policy=row[6],
+                condition_evidence=ConditionEvidence.from_json(row[7]),
+            )
+        return row
 
 
 @dataclass(frozen=True, slots=True)
@@ -62,10 +79,28 @@ class EvaluatedPermission:
             condition_evidence=permission.condition_evidence,
         )
 
+    @classmethod
+    def from_identity_final_lookup_row(
+        cls,
+        row: Self | tuple[Any, ...],
+    ) -> Self:
+        """Deserialize a DuckDB permission fact that needs no further evaluation."""
+        if isinstance(row, tuple):
+            return cls(
+                principal_arn=row[0],
+                principal_account_id=row[1],
+                action=row[2],
+                resource_arn=row[3],
+                resource_account_id=row[4],
+                resource_type=row[5],
+                condition_evidence=ConditionEvidence.from_json(row[7]),
+            )
+        return row
+
 
 @dataclass(frozen=True, slots=True)
 class ResourcePolicyStatementRow:
-    """Raw resource-owned policy statement returned by DuckDB."""
+    """Resource-owned policy statement used by Python evaluation."""
 
     statement_id: str
     policy_eval_type: str
@@ -80,6 +115,71 @@ class ResourcePolicyStatementRow:
     has_not_action: bool
     has_resource: bool
     has_not_resource: bool
+
+    @classmethod
+    def from_lookup_row(cls, row: Self | tuple[Any, ...]) -> Self:
+        """Deserialize a resource-policy lookup row for evaluator use."""
+        return cls(*row) if isinstance(row, tuple) else row
+
+
+@dataclass(frozen=True, slots=True)
+class S3PermissionCandidateRow:
+    """S3 authorization source expanded by DuckDB for Python evaluation."""
+
+    principal_arn: str
+    principal_account_id: str
+    action: str
+    resource_arn: str
+    resource_account_id: str
+    resource_type: str
+    authorization_source: str
+    statement_id: str | None
+    condition: str | None
+    boundary_mode: str | None
+    conditions: str
+    evaluation_arn: str
+    policy_resource_arn: str
+    resource_has_policy: bool
+    evaluation_complete: bool = False
+
+    @classmethod
+    def from_lookup_row(cls, row: Self | tuple[Any, ...]) -> Self:
+        """Deserialize an S3 candidate lookup row for evaluator use."""
+        return cls(*row) if isinstance(row, tuple) else row
+
+
+@dataclass(frozen=True, slots=True)
+class DirectGrantPermissionRow:
+    """Direct authorization request finalized by the DuckDB policy ceilings."""
+
+    principal_arn: str
+    principal_account_id: str
+    action: str
+    resource_arn: str
+    resource_account_id: str
+    resource_type: str
+    authorization_source: str
+    conditions: str
+    evaluation_arn: str
+    policy_resource_arn: str
+    resource_has_policy: bool
+
+    @classmethod
+    def from_lookup_row(cls, row: Self | tuple[Any, ...]) -> Self:
+        """Deserialize a SQL-final direct-grant lookup row."""
+        return cls(*row) if isinstance(row, tuple) else row
+
+    def as_evaluated_permission(self) -> EvaluatedPermission:
+        """Project the SQL-final request to its graph-facing permission fact."""
+        return EvaluatedPermission(
+            principal_arn=self.principal_arn,
+            principal_account_id=self.principal_account_id,
+            action=self.action,
+            resource_arn=self.resource_arn,
+            resource_account_id=self.resource_account_id,
+            resource_type=self.resource_type,
+            condition_evidence=ConditionEvidence.from_json(self.conditions),
+        )
 
 
 @dataclass(frozen=True, slots=True)
@@ -127,6 +227,8 @@ class PermissionEdgeCandidate:
     condition_evidence: ConditionEvidence = field(default_factory=ConditionEvidence)
     composed: bool = False
     traversable: bool = False
+
+    # These are optional and are only used when the PassRole is active
     services: str = ""
     services_via_trust_rewrite: str = ""
     has_trust_rewrite_path: bool = False

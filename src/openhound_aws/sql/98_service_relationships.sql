@@ -1,5 +1,56 @@
 -- Derive structural service relationships from normalized role trust statements.
 
+-- Purpose: Prepare the service principals trusted by every collected IAM role.
+-- Inputs: Role-trust statements and normalized action patterns.
+-- Output grain: One distinct account/role/service-principal tuple.
+-- Authorization: Conditions are not evaluated; this matches PassRole's structural trust check.
+-- Consumers: Account-batched PassRole composition during User and Role conversion.
+CREATE
+OR REPLACE TABLE __SCHEMA__.role_trusted_services AS
+SELECT DISTINCT
+    statements.resource_account_id AS account_id,
+    statements.policy_resource_arn AS role_arn,
+    json_extract_string(service.value, '$') AS trusted_service
+FROM __SCHEMA__.resource_policy_statements statements
+CROSS JOIN json_each(
+    CASE
+        WHEN json_type(statements.principal_json) = 'VARCHAR'
+            THEN json_array(statements.principal_json)
+        WHEN json_type(statements.principal_json, '$.Service') = 'ARRAY'
+            THEN json_extract(statements.principal_json, '$.Service')
+        WHEN json_type(statements.principal_json, '$.Service') = 'VARCHAR'
+            THEN json_array(
+                json_extract(statements.principal_json, '$.Service')
+            )
+        ELSE '[]'::JSON
+    END
+) service
+WHERE statements.policy_eval_type = 'role_trust'
+  AND lower(statements.effect) = 'allow'
+  AND json_extract_string(service.value, '$') IS NOT NULL
+  AND (
+      (
+          statements.has_action
+          AND EXISTS (
+              SELECT 1
+              FROM __SCHEMA__.resource_policy_action_patterns patterns
+              WHERE patterns.statement_id = statements.statement_id
+                AND lower('sts:AssumeRole') GLOB lower(patterns.action_pattern)
+          )
+      )
+      OR (
+          NOT statements.has_action
+          AND statements.has_not_action
+          AND NOT EXISTS (
+              SELECT 1
+              FROM __SCHEMA__.resource_policy_not_action_patterns patterns
+              WHERE patterns.statement_id = statements.statement_id
+                AND lower('sts:AssumeRole')
+                    GLOB lower(patterns.not_action_pattern)
+          )
+      )
+  );
+
 -- Purpose: Identify collected external accounts trusted by roles in each source account.
 -- Inputs: Role-trust statements, normalized action patterns, and collected accounts.
 -- Output grain: One distinct source account/trusted account pair.

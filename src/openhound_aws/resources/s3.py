@@ -65,10 +65,12 @@ def s3_buckets(account: Account, auth: AWSAuth):
     @safe_defer
     def _get_details(target_bucket: dict, bucket_client):
         bucket_name = target_bucket["Bucket"]["Name"]
+        policy = _get_policy(bucket_client, bucket_name)
         return {
             **target_bucket,
             "Acl": _get_acl(bucket_client, bucket_name),
-            "Policy": _get_policy(bucket_client, bucket_name),
+            "Policy": policy,
+            "HasBucketPolicy": policy is not None,
             "PolicyIsPublic": _get_policy_is_public(bucket_client, bucket_name),
             "PublicAccessBlockConfiguration": _get_public_access_block(
                 bucket_client, bucket_name
@@ -125,6 +127,7 @@ def s3_objects(
                 "Region": bucket.region,
                 "BucketName": bucket.bucket.name,
                 "BucketArn": bucket.arn,
+                "HasBucketPolicy": bucket.has_bucket_policy,
                 "PolicyIsPublic": bucket.policy_is_public,
                 "Object": obj,
             }

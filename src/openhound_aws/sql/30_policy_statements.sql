@@ -124,7 +124,12 @@ FROM policy_statement_patterns('__SCHEMA__.resource_policy_statements', 'NotActi
 CREATE
 OR REPLACE TABLE __SCHEMA__.resource_policy_resource_patterns AS
 SELECT statement_id, pattern AS resource_pattern
-FROM policy_statement_patterns('__SCHEMA__.resource_policy_statements', 'Resource');
+FROM policy_statement_patterns('__SCHEMA__.resource_policy_statements', 'Resource')
+UNION ALL
+SELECT statement_id, '*' AS resource_pattern
+FROM __SCHEMA__.resource_policy_statements
+WHERE NOT has_resource
+  AND NOT has_not_resource;
 
 -- Purpose: Normalize resource-policy NotResource selectors.
 -- Output grain: One statement/NotResource pattern.
@@ -136,3 +141,58 @@ FROM policy_statement_patterns(
     '__SCHEMA__.resource_policy_statements',
     'NotResource'
 );
+
+-- Purpose: Normalize AWS Principal selectors from resource and trust policies.
+-- Inputs: resource_policy_statements principal_json.
+-- Output grain: One statement/AWS principal selector.
+-- Consumers: Direct-grant request generation and complete policy evaluation.
+CREATE
+OR REPLACE TABLE __SCHEMA__.resource_policy_principal_patterns AS
+SELECT
+    statements.statement_id,
+    json_extract_string(selectors.value, '$') AS principal_pattern
+FROM __SCHEMA__.resource_policy_statements statements,
+json_each(
+    CASE
+        WHEN json_type(statements.principal_json) = 'VARCHAR'
+            THEN json_array(statements.principal_json)
+        WHEN json_type(statements.principal_json, '$.AWS') = 'ARRAY'
+            THEN json_extract(statements.principal_json, '$.AWS')
+        WHEN coalesce(
+            json_type(statements.principal_json, '$.AWS'),
+            'NULL'
+        ) != 'NULL'
+            THEN json_array(json_extract(statements.principal_json, '$.AWS'))
+        ELSE '[]'::JSON
+    END
+) selectors;
+
+-- Purpose: Normalize AWS NotPrincipal selectors from resource and trust policies.
+-- Output grain: One statement/AWS excluded-principal selector.
+-- Consumers: Direct-grant request generation and complete policy evaluation.
+CREATE
+OR REPLACE TABLE __SCHEMA__.resource_policy_not_principal_patterns AS
+SELECT
+    statements.statement_id,
+    json_extract_string(selectors.value, '$') AS not_principal_pattern
+FROM __SCHEMA__.resource_policy_statements statements,
+json_each(
+    CASE
+        WHEN json_type(
+            json_extract(statements.statement_json, '$.NotPrincipal')
+        ) = 'VARCHAR'
+            THEN json_array(
+                json_extract(statements.statement_json, '$.NotPrincipal')
+            )
+        WHEN json_type(statements.statement_json, '$.NotPrincipal.AWS') = 'ARRAY'
+            THEN json_extract(statements.statement_json, '$.NotPrincipal.AWS')
+        WHEN coalesce(
+            json_type(statements.statement_json, '$.NotPrincipal.AWS'),
+            'NULL'
+        ) != 'NULL'
+            THEN json_array(
+                json_extract(statements.statement_json, '$.NotPrincipal.AWS')
+            )
+        ELSE '[]'::JSON
+    END
+) selectors;

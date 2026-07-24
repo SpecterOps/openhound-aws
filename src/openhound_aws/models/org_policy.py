@@ -71,11 +71,14 @@ class ResourceControlPolicyProperties(NodeProperties):
 
 
 def _account_policy_edges(
-    policy_node: AWSNode, account_ids: list[str], edge_kind: str
+    policy_node: AWSNode,
+    account_rows: list[tuple[str]] | list[str],
+    edge_kind: str,
 ) -> Iterator[Edge]:
     policy_path = EdgePath(value=policy_node.id, match_by="id")
 
-    for account_id in account_ids:
+    for account_row in account_rows:
+        account_id = account_row[0] if isinstance(account_row, tuple) else account_row
         yield Edge(
             kind=edge_kind,
             start=EdgePath(value=account_node_id(account_id), match_by="id"),

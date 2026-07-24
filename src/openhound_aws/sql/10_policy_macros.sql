@@ -162,3 +162,23 @@ OR REPLACE  MACRO is_service_linked_role(principal_arn) AS (
         'role/aws-service-role/'
     )
 );
+
+-- Purpose: Apply the AWS-account forms supported by resource-policy Principal.
+-- Inputs: A collected IAM principal and one normalized AWS principal selector.
+-- Output grain: One boolean scalar.
+-- Authorization: Supports exact ARNs, account IDs, account-root delegation, and "*".
+-- Consumers: Direct resource-policy request generation and statement evaluation.
+CREATE
+OR REPLACE MACRO matches_aws_principal_selector(
+            principal_arn,
+            principal_account_id,
+            selector
+        ) AS (
+            selector = '*'
+            OR selector = principal_arn
+            OR selector = principal_account_id
+            OR (
+                ends_with(selector, ':root')
+                AND split_part(selector, ':', 5) = principal_account_id
+            )
+        );

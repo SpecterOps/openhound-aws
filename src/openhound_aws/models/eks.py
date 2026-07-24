@@ -1,4 +1,4 @@
-from collections.abc import Iterator
+from collections.abc import Iterable, Iterator
 from dataclasses import dataclass
 from datetime import datetime
 from typing import ClassVar
@@ -20,10 +20,9 @@ from openhound_aws.graph import (
 from openhound_aws.kinds import edges as ek
 from openhound_aws.kinds import nodes as nk
 from openhound_aws.main import app
-from openhound_aws.permissions.base import Permissions
 from openhound_aws.permissions.catalog import actions_for_resource_type
 from openhound_aws.permissions.edges import (
-    permission_edge,
+    finalized_permission_edges,
     permission_edge_definitions,
 )
 
@@ -108,6 +107,10 @@ class EKSClusterProperties(NodeProperties):
             kind=ek.CAN_ASSUME_ROLE_VIA_IRSA,
             description="EKS cluster workloads can assume an IAM role through IRSA",
         ),
+        *permission_edge_definitions(
+            "eks:cluster",
+            EKS_CLUSTER_PERMISSION_ACTIONS,
+        ),
     ],
 )
 class EKSCluster(BaseAsset):
@@ -186,22 +189,19 @@ class EKSCluster(BaseAsset):
                 ),
             )
 
-    @property
-    def _permission_edges(self) -> Iterator[Edge]:
-        permissions = Permissions(
-            self.arn,
-            self._lookup,
-            EKS_CLUSTER_PERMISSION_ACTIONS,
-        )
-        for candidate in permissions.permission_candidates:
-            yield permission_edge(candidate)
+    @classmethod
+    def identity_final_permission_edges(
+        cls,
+        rows: Iterable[tuple],
+    ) -> Iterator[Edge]:
+        """Project finalized permissions targeting an EKS cluster."""
+        yield from finalized_permission_edges(rows, cls.resource_type)
 
     @property
     def edges(self) -> Iterator[Edge]:
         yield from self._containment_edges
         yield from self._managed_by_edges
         yield from self._irsa_role_edges
-        yield from self._permission_edges
 
 
 class EKSNodeGroupScalingConfig(BaseModel):

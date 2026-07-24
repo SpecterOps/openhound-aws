@@ -1,4 +1,4 @@
--- Intersect SCP-effective permissions with every applicable RCP hierarchy scope.
+-- Intersect shared SCP-effective keys with every applicable RCP hierarchy scope.
 
 -- Purpose: Pair candidates with RCP statements effective for the resource account.
 -- Inputs: scp_effective_candidates and organization_policy_statements.

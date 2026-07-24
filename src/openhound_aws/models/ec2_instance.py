@@ -1,5 +1,5 @@
 import json
-from collections.abc import Iterator
+from collections.abc import Iterable, Iterator
 from dataclasses import dataclass
 from datetime import datetime
 from typing import Any, ClassVar
@@ -19,8 +19,17 @@ from openhound_aws.graph import (
 from openhound_aws.kinds import edges as ek
 from openhound_aws.kinds import nodes as nk
 from openhound_aws.main import app
-from openhound_aws.permissions.ec2_permissions import EC2InstancePermissions
-from openhound_aws.permissions.edges import permission_edge
+from openhound_aws.permissions.ec2_permissions import (
+    EC2_INSTANCE_PERMISSION_ACTIONS,
+    EC2_PERMISSION_ACTIONS,
+    EC2_VOLUME_SWAP_ACTIONS,
+    EC2InstancePermissions,
+)
+from openhound_aws.permissions.edges import (
+    finalized_permission_edges,
+    permission_edge,
+    permission_edge_definitions,
+)
 
 
 class EC2InstanceTags(BaseModel):
@@ -114,6 +123,10 @@ class EC2InstanceProperties(NodeProperties):
             end=nk.ROLE,
             kind=ek.RUNS_AS,
             description="EC2 instance executes as IAM instance profile role",
+        ),
+        *permission_edge_definitions(
+            "ec2:instance",
+            EC2_PERMISSION_ACTIONS,
         ),
     ],
 )
@@ -214,6 +227,26 @@ class EC2Instance(BaseAsset):
                     start=EdgePath(value=self.as_node.id, match_by="id"),
                     end=EdgePath(value=role_arn, match_by="id"),
                 )
+
+    @classmethod
+    def identity_final_permission_edges(
+        cls,
+        rows: Iterable[tuple],
+    ) -> Iterator[Edge]:
+        """Project ordinary EC2 permissions while deferring stateful actions."""
+
+        def ordinary_rows() -> Iterator[tuple]:
+            for row in rows:
+                action = row[2]
+                if action in EC2_VOLUME_SWAP_ACTIONS:
+                    continue
+                if action not in EC2_INSTANCE_PERMISSION_ACTIONS:
+                    raise ValueError(
+                        f"Unsupported identity-final EC2 action '{action}'"
+                    )
+                yield row
+
+        yield from finalized_permission_edges(ordinary_rows(), cls.resource_type)
 
     @property
     def _permission_edges(self) -> Iterator[Edge]:

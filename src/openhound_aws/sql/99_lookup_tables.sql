@@ -1,77 +1,9 @@
-SET VARIABLE s3_bucket_input_query = (
-    SELECT CASE
-        WHEN EXISTS (
-            SELECT 1
-            FROM information_schema.tables
-            WHERE table_schema = '__SCHEMA__'
-              AND table_name = 's3_buckets'
-        ) THEN 'SELECT * FROM __SCHEMA__.s3_buckets'
-        ELSE 'SELECT NULL::VARCHAR AS arn, NULL::VARCHAR AS account_id WHERE FALSE'
-    END
-);
+-- Build conversion-facing lookup tables from collected and evaluated data.
 
-SET VARIABLE s3_account_public_access_block_input_query = (
-    SELECT CASE
-        WHEN EXISTS (
-            SELECT 1
-            FROM information_schema.tables
-            WHERE table_schema = '__SCHEMA__'
-              AND table_name = 's3_account_public_access_blocks'
-        ) THEN 'SELECT * FROM __SCHEMA__.s3_account_public_access_blocks'
-        ELSE 'SELECT NULL::VARCHAR AS account_id WHERE FALSE'
-    END
-);
-
-CREATE
-OR REPLACE TABLE __SCHEMA__.s3_bucket_authorization_context AS
-WITH account_block_rows AS (
-    SELECT
-        json_extract_string(to_json(blocks), '$.account_id') AS account_id,
-        coalesce(try_cast(json_extract_string(
-            to_json(blocks),
-            '$.public_access_block_configuration.IgnorePublicAcls'
-        ) AS BOOLEAN), FALSE) AS ignore_public_acls,
-        coalesce(try_cast(json_extract_string(
-            to_json(blocks),
-            '$.public_access_block_configuration.RestrictPublicBuckets'
-        ) AS BOOLEAN), FALSE) AS restrict_public_buckets
-    FROM query(
-        getvariable('s3_account_public_access_block_input_query')
-    ) blocks
-), account_settings AS (
-    SELECT
-        account_id,
-        bool_or(ignore_public_acls) AS ignore_public_acls,
-        bool_or(restrict_public_buckets) AS restrict_public_buckets
-    FROM account_block_rows
-    GROUP BY account_id
-)
-SELECT
-    json_extract_string(to_json(buckets), '$.arn') AS bucket_arn,
-    json_extract_string(to_json(buckets), '$.account_id') AS account_id,
-    json_extract_string(
-        to_json(buckets),
-        '$.ownership_controls.Rules[0].ObjectOwnership'
-    ) AS object_ownership,
-    coalesce(try_cast(json_extract_string(
-        to_json(buckets),
-        '$.public_access_block_configuration.IgnorePublicAcls'
-    ) AS BOOLEAN), FALSE)
-        OR coalesce(accounts.ignore_public_acls, FALSE) AS ignore_public_acls,
-    coalesce(try_cast(json_extract_string(
-        to_json(buckets),
-        '$.public_access_block_configuration.RestrictPublicBuckets'
-    ) AS BOOLEAN), FALSE)
-        OR coalesce(accounts.restrict_public_buckets, FALSE)
-            AS restrict_public_buckets
-FROM query(getvariable('s3_bucket_input_query')) buckets
-LEFT JOIN account_settings accounts
-  ON accounts.account_id = json_extract_string(
-      to_json(buckets),
-      '$.account_id'
-  )
-ORDER BY bucket_arn;
-
+-- Purpose: Resolve collected instance profiles to their attached IAM roles.
+-- Inputs: Role instance_profile_list JSON.
+-- Output grain: One distinct account/profile/role relation.
+-- Consumers: EC2 instance conversion.
 CREATE
 OR REPLACE TABLE __SCHEMA__.instance_profile_roles AS
 SELECT DISTINCT roles.account_id,
@@ -81,6 +13,10 @@ FROM __SCHEMA__.roles roles
 CROSS JOIN json_each(coalesce(roles.instance_profile_list, '[]'::JSON)) profiles
 WHERE json_extract_string(profiles.value, '$.Arn') IS NOT NULL;
 
+-- Purpose: Identify managed policies referenced by attachments or boundaries.
+-- Inputs: policy_attachments and permission_boundaries.
+-- Output grain: One distinct used policy ARN.
+-- Consumers: Managed-policy model conversion.
 CREATE
 OR REPLACE TABLE __SCHEMA__.used_policies AS
 SELECT policy_arn
@@ -91,6 +27,11 @@ SELECT boundary_policy_arn
 FROM __SCHEMA__.permission_boundaries
 WHERE boundary_policy_arn IS NOT NULL;
 
+-- Purpose: Normalize effective permissions to their graph-facing resource targets.
+-- Inputs: Final permissions, target rules, synthetic targets, and unresolved evidence.
+-- Output grain: One principal/action/normalized-resource permission with condition metadata.
+-- Authorization: This is a permission lookup, not a graph edge; resource policies may remain deferred.
+-- Consumers: Generic resource evaluators and principal-wide composite evaluators.
 CREATE
 OR REPLACE TABLE __SCHEMA__.principal_permission_edges AS
 WITH normalized_permissions AS (
@@ -260,8 +201,11 @@ LEFT JOIN condition_metadata metadata
    AND metadata.action = permissions.action
    AND metadata.resource_arn = permissions.resource_arn;
 
--- Principal-owned composite evaluators use only this fixed action subset.
--- Clustering by principal keeps conversion lookups sequential without an ART index.
+-- Purpose: Retain only permissions used by principal-owned evaluators.
+-- Inputs: principal_permission_edges and principal_evaluation_actions.
+-- Output grain: One selected permission row, ordered by principal.
+-- Authorization: No new decision occurs; this is a fixed action subset.
+-- Consumers: User/role principal evaluation; ordering keeps lookups sequential without an ART index.
 CREATE
 OR REPLACE TABLE __SCHEMA__.principal_evaluation_permissions AS
 SELECT permissions.*

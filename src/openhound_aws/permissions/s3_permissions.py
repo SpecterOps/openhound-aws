@@ -37,6 +37,25 @@ S3_ACL_PERMISSION_ACTIONS = {
 }
 
 
+def has_modeled_public_acl(acl: dict | None) -> bool:
+    """Return whether a collected ACL can produce one of the modeled grants."""
+    if not isinstance(acl, dict):
+        return False
+
+    for grant in acl.get("Grants", ()):
+        grantee = grant.get("Grantee", {})
+        if grantee.get("Type") != "Group":
+            continue
+        if grantee.get("URI", "").rsplit("/", 1)[-1] not in {
+            "AllUsers",
+            "AuthenticatedUsers",
+        }:
+            continue
+        if grant.get("Permission") in S3_ACL_PERMISSION_ACTIONS:
+            return True
+    return False
+
+
 @dataclass(frozen=True, slots=True)
 class S3AuthorizationContext:
     object_ownership: str | None = None
@@ -80,7 +99,7 @@ class S3PermissionTarget:
             resource_arn=self.edge_arn,
             resource_account_id=self.account_id,
             resource_type=self.resource_type,
-            condition_evidence=condition_evidence or ConditionEvidence.empty(),
+            condition_evidence=condition_evidence or ConditionEvidence(),
         )
 
 
@@ -106,10 +125,17 @@ class S3Permissions(ResourcePolicyPermissions):
             tuple[ResourcePolicyStatementRow, ...],
         ] = {}
 
-    @cached_property
-    def candidate_rows(self) -> tuple[S3PermissionCandidateRow, ...]:
-        """Return S3 authorization sources already expanded by DuckDB."""
-        return self.lookup.s3_permission_candidates(self.resource_arn)
+    @property
+    def candidate_rows(self) -> Iterator[S3PermissionCandidateRow]:
+        """Stream request-grain S3 authorization sources expanded by DuckDB."""
+        iterator = getattr(self.lookup, "iter_s3_permission_candidates", None)
+        rows = (
+            iterator(self.resource_arn)
+            if callable(iterator)
+            else self.lookup.s3_permission_candidates(self.resource_arn)
+        )
+        for row in rows:
+            yield S3PermissionCandidateRow.from_lookup_row(row)
 
     @property
     def _bucket_arn(self) -> str:
@@ -304,18 +330,6 @@ class S3Permissions(ResourcePolicyPermissions):
         )
 
     @staticmethod
-    def _candidate_key(row: S3PermissionCandidateRow) -> tuple[str, ...]:
-        """Identify source rows that produce the same authorization request."""
-        return (
-            row.principal_arn,
-            row.principal_account_id,
-            row.action,
-            row.authorization_source,
-            row.boundary_mode or "",
-            row.evaluation_arn,
-        )
-
-    @staticmethod
     def _candidate_target(row: S3PermissionCandidateRow) -> S3PermissionTarget:
         """Build the policy and graph target materialized for an S3 candidate."""
         return S3PermissionTarget(
@@ -332,6 +346,20 @@ class S3Permissions(ResourcePolicyPermissions):
     ) -> EvaluatedPermission | None:
         """Apply the existing authorization path for one materialized source."""
         target = self._candidate_target(row)
+
+        if row.evaluation_complete:
+            if (
+                row.authorization_source == "s3_acl"
+                and row.principal_account_id != row.resource_account_id
+                and self.auth_context.restrict_public_buckets
+                and self.is_public
+            ):
+                return None
+            return target.permission(
+                row.principal_arn,
+                row.principal_account_id,
+                ConditionEvidence.from_json(row.conditions),
+            )
 
         if row.authorization_source == "identity":
             return self.identity_permission(
@@ -382,14 +410,8 @@ class S3Permissions(ResourcePolicyPermissions):
         )
 
     def _evaluate_permissions(self) -> Iterator[EvaluatedPermission]:
-        """Evaluate ordered S3 candidates expanded during preprocessing."""
-        previous_key: tuple[str, ...] | None = None
+        """Finalize compact identity requests and consume SQL-final direct grants."""
         for row in self.candidate_rows:
-            candidate_key = self._candidate_key(row)
-            if candidate_key == previous_key:
-                continue
-            previous_key = candidate_key
-
             permission = self._evaluate_candidate(row)
             if permission is not None:
                 yield permission

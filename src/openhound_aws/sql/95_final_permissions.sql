@@ -1,7 +1,7 @@
 -- Persist the generic authorization result and its unresolved Allow evidence.
 
 -- Purpose: Materialize permissions surviving identity, boundary, SCP, and RCP evaluation.
--- Inputs: rcp_effective_candidates and normalized resource-policy statements.
+-- Inputs: Identity candidates, shared ceiling decisions, and resource-policy statements.
 -- Output grain: One principal/action/resource permission.
 -- Authorization: Resource-policy presence is flagged but evaluated by the target model during conversion.
 -- Consumers: principal_permission_edges and service-specific candidate expansion.
@@ -17,7 +17,20 @@ SELECT permissions.*,
                   statements.policy_resource_arn || '/'
               )
        ) AS resource_has_policy
-FROM rcp_effective_candidates permissions;
+FROM identity_effective_candidates permissions
+JOIN rcp_effective_candidates effective
+  ON effective.principal_arn = permissions.principal_arn
+ AND effective.action = permissions.action
+ AND effective.resource_arn = permissions.resource_arn
+JOIN boundary_constraint_decisions boundaries
+  ON boundaries.principal_arn = permissions.principal_arn
+ AND boundaries.action = permissions.action
+ AND boundaries.resource_arn = permissions.resource_arn
+WHERE NOT boundaries.has_boundary
+   OR (
+       boundaries.has_allow
+       AND NOT boundaries.has_deny
+   );
 
 -- Purpose: Retain unresolved Allow conditions still required by surviving permissions.
 -- Inputs: All policy-layer resolutions and final_permission_triples.

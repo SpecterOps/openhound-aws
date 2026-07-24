@@ -1,4 +1,4 @@
-from collections.abc import Iterator
+from collections.abc import Iterable, Iterator
 from dataclasses import dataclass
 from datetime import datetime
 from typing import ClassVar
@@ -17,10 +17,9 @@ from openhound_aws.graph import (
 from openhound_aws.kinds import edges as ek
 from openhound_aws.kinds import nodes as nk
 from openhound_aws.main import app
-from openhound_aws.permissions.base import Permissions
 from openhound_aws.permissions.catalog import actions_for_resource_type
 from openhound_aws.permissions.edges import (
-    permission_edge,
+    finalized_permission_edges,
     permission_edge_definitions,
 )
 
@@ -67,6 +66,10 @@ class SAMLProviderProperties(NodeProperties):
             kind=ek.CONTAINS,
             description="AWS account contains IAM SAML identity provider",
         ),
+        *permission_edge_definitions(
+            "iam:saml-provider",
+            SAML_PROVIDER_PERMISSION_ACTIONS,
+        ),
     ],
 )
 class SAMLProvider(BaseAsset):
@@ -111,17 +114,14 @@ class SAMLProvider(BaseAsset):
     def _containment_edges(self) -> Iterator[Edge]:
         yield account_contains(self.as_node)
 
-    @property
-    def _permission_edges(self) -> Iterator[Edge]:
-        permissions = Permissions(
-            self.arn,
-            self._lookup,
-            SAML_PROVIDER_PERMISSION_ACTIONS,
-        )
-        for candidate in permissions.permission_candidates:
-            yield permission_edge(candidate)
+    @classmethod
+    def identity_final_permission_edges(
+        cls,
+        rows: Iterable[tuple],
+    ) -> Iterator[Edge]:
+        """Project finalized permissions targeting an IAM SAML provider."""
+        yield from finalized_permission_edges(rows, cls.resource_type)
 
     @property
     def edges(self) -> Iterator[Edge]:
         yield from self._containment_edges
-        yield from self._permission_edges

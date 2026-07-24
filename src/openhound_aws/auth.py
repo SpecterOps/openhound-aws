@@ -125,8 +125,8 @@ class AWSAuth:
         if not isinstance(self.credentials, AWSMultiProfileCredentials):
             return (self.credentials.profile_name,)
 
-        # Deduplicate the profiles
-        profile_names = set(self.credentials.profile_names or ())
+        # Deduplicate the profiles while preserving the configured fan-out order.
+        profile_names = tuple(dict.fromkeys(self.credentials.profile_names or ()))
         if not profile_names or any(
                 not profile_name.strip() for profile_name in profile_names
         ):

@@ -1,4 +1,4 @@
-from collections.abc import Iterator
+from collections.abc import Iterable, Iterator
 from dataclasses import dataclass
 from datetime import datetime
 from typing import ClassVar
@@ -12,6 +12,7 @@ from openhound_aws.kinds import edges as ek
 from openhound_aws.kinds import nodes as nk
 from openhound_aws.main import app
 from openhound_aws.permissions.edges import (
+    finalized_permission_edges,
     permission_edge,
     permission_edge_definitions,
 )
@@ -70,6 +71,10 @@ class S3ObjectProperties(NodeProperties):
             kind=ek.CONTAINS,
             description="S3 bucket contains object",
         ),
+        *permission_edge_definitions(
+            "s3:object",
+            S3_OBJECT_PERMISSION_ACTIONS,
+        ),
     ],
 )
 class S3Object(BaseAsset):
@@ -82,6 +87,7 @@ class S3Object(BaseAsset):
     region: str = Field(alias="Region")
     bucket_name: str = Field(alias="BucketName")
     bucket_arn: str = Field(alias="BucketArn")
+    has_bucket_policy: bool | None = Field(alias="HasBucketPolicy", default=None)
     policy_is_public: bool | None = Field(alias="PolicyIsPublic", default=None)
     object: S3ObjectData = Field(alias="Object")
 
@@ -120,8 +126,19 @@ class S3Object(BaseAsset):
             end=EdgePath(value=self.as_node.id, match_by="id"),
         )
 
+    @classmethod
+    def identity_final_permission_edges(
+            cls,
+            rows: Iterable[tuple],
+    ) -> Iterator[Edge]:
+        """Project SQL-final permissions targeting an S3 object."""
+        yield from finalized_permission_edges(rows, cls.resource_type)
+
     @property
     def _permission_edges(self) -> Iterator[Edge]:
+        if self.has_bucket_policy is False:
+            return
+
         permissions = S3Permissions(
             self.arn,
             self.account_id,
@@ -135,4 +152,4 @@ class S3Object(BaseAsset):
     @property
     def edges(self) -> Iterator[Edge]:
         yield from self._contains_edge
-        yield from self._permission_edges
+        # yield from self._permission_edges

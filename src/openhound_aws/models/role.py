@@ -1,4 +1,4 @@
-from collections.abc import Iterator
+from collections.abc import Iterable, Iterator
 from dataclasses import dataclass, replace
 from datetime import datetime
 from typing import ClassVar
@@ -24,19 +24,21 @@ from openhound_aws.models.iam import (
     RoleLastUsed,
 )
 from openhound_aws.permissions.base import PrincipalPermissionScope
+from openhound_aws.permissions.dispatcher import principal_final_permission_edges
 from openhound_aws.permissions.edges import (
+    finalized_permission_edges,
     permission_edge,
     permission_edge_definitions,
-)
-from openhound_aws.permissions.role_permissions import (
-    ROLE_PERMISSION_ACTIONS,
-    RolePermissions,
 )
 from openhound_aws.permissions.principal_compositions import (
     PrincipalCompositions,
     principal_composite_edge_definitions,
 )
 from openhound_aws.permissions.principal_evaluation import ROLE_SELF_PERMISSION_ACTIONS
+from openhound_aws.permissions.role_permissions import (
+    ROLE_PERMISSION_ACTIONS,
+    RolePermissions,
+)
 
 
 class RoleTags(BaseModel):
@@ -266,10 +268,15 @@ class Role(BaseAsset):
 
                 principal_account_id = self._account_id_from_principal(principal)
                 is_collected_account_root = (
-                    principal.endswith(":root")
-                    and principal_account_id is not None
-                    and self._lookup.account_exists(principal_account_id)
+                    principal.endswith(":root") and principal_account_id is not None
                 )
+                if is_collected_account_root:
+                    account_row = self._lookup.account_exists(principal_account_id)
+                    is_collected_account_root = (
+                        account_row[0]
+                        if isinstance(account_row, tuple)
+                        else bool(account_row)
+                    )
                 if principal_account_id == self.account_id or is_collected_account_root:
                     yield Edge(kind=ek.TRUSTS, start=role_path, end=principal_path)
                     yield Edge(kind=ek.TRUSTED_BY, start=principal_path, end=role_path)
@@ -319,6 +326,19 @@ class Role(BaseAsset):
                         end=role_path,
                     )
 
+    @classmethod
+    def identity_final_permission_edges(
+        cls,
+        rows: Iterable[tuple],
+    ) -> Iterator[Edge]:
+        """Project finalized permissions targeting an IAM role."""
+        yield from finalized_permission_edges(rows, cls.resource_type)
+
+    @property
+    def _owned_final_permission_edges(self) -> Iterator[Edge]:
+        """Dispatch this role's SQL-final permissions to their target models."""
+        yield from principal_final_permission_edges(self.arn, self._lookup)
+
     @property
     def _permission_edges(self) -> Iterator[Edge]:
         permissions = RolePermissions(
@@ -362,6 +382,7 @@ class Role(BaseAsset):
         yield from self._containment_edges
         yield from self._aws_principal_trust_edges
         yield from self._federated_provider_edges
+        yield from self._owned_final_permission_edges
+        yield from self._sts_self_permission_edges
         yield from self._permission_edges
-        # yield from self._sts_self_permission_edges
-        # yield from self._principal_composite_edges
+        yield from self._principal_composite_edges

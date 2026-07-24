@@ -1,14 +1,14 @@
 from pathlib import Path
+from time import perf_counter
 
 import duckdb
 
 from openhound_aws.permissions.catalog import PERMISSION_DEFINITIONS
-
-AWS_ACTIONS_PATH = Path(__file__).parent / "data" / "aws_actionsv2.json"
-AWS_ACTION_TARGETS_PATH = Path(__file__).parent / "data" / "aws_action_targets.json"
-AWS_PRINCIPAL_EVALUATION_ACTIONS_PATH = (
-    Path(__file__).parent / "data" / "aws_principal_evaluation_actions.json"
+from openhound_aws.permissions.principal_evaluation import (
+    PRINCIPAL_EVALUATION_ACTIONS,
 )
+
+AWS_ACTIONS_PATH = Path(__file__).parent / "data" / "aws_actions.jsonl"
 SQL_TRANSFORMS_PATH = Path(__file__).parent / "sql"
 
 SQL_TRANSFORMS_FILES = (
@@ -17,34 +17,42 @@ SQL_TRANSFORMS_FILES = (
     "20_policy_inputs.sql",
     "30_policy_statements.sql",
     "40_condition_evaluation.sql",
+    "45_s3_authorization_context.sql",
     "50_permission_candidates.sql",
+    "55_s3_direct_grant_candidates.sql",
+    "56_direct_grant_requests.sql",
     "60_identity_evaluation.sql",
+    "65_direct_resource_policy_matching.sql",
+    "65_direct_resource_policy_condition_contexts.sql",
+    "65_direct_resource_policy_condition_evaluation.sql",
+    "65_direct_resource_policy_condition_projection.sql",
+    "65_direct_resource_policy_decisions.sql",
+    "66_direct_identity_deny_evaluation.sql",
+    "67_constraint_candidate_keys.sql",
     "70_boundary_evaluation.sql",
     "80_scp_evaluation.sql",
     "90_rcp_evaluation.sql",
     "95_final_permissions.sql",
+    "96_direct_grant_permissions.sql",
     "98_service_relationships.sql",
     "99_lookup_tables.sql",
+    "105_service_permission_candidates.sql",
+    "110_lookup_indexes.sql",
 )
 
 
 def _render_sql(query: str, schema: str) -> str:
     """TODO: Replace this with JINJA2? Not necessarily needed for now."""
-    return (
-        query.replace("__SCHEMA__", schema)
-        .replace("__AWS_ACTIONS_PATH__", str(AWS_ACTIONS_PATH))
-        .replace("__AWS_ACTION_TARGETS_PATH__", str(AWS_ACTION_TARGETS_PATH))
-        .replace(
-            "__AWS_PRINCIPAL_EVALUATION_ACTIONS_PATH__",
-            str(AWS_PRINCIPAL_EVALUATION_ACTIONS_PATH),
-        )
+    return query.replace("__SCHEMA__", schema).replace(
+        "__AWS_ACTIONS_PATH__", str(AWS_ACTIONS_PATH)
     )
 
 
 def create_action_resource_types(
-    con: duckdb.DuckDBPyConnection,
-    schema: str,
+        con: duckdb.DuckDBPyConnection,
+        schema: str,
 ) -> None:
+    """Materialize every modeled action/resource-type pair for SQL matching."""
     con.execute(
         f"""CREATE OR REPLACE TABLE {schema}.action_resource_types (
             action VARCHAR,
@@ -56,17 +64,148 @@ def create_action_resource_types(
         tuple(
             (definition.action, resource_type)
             for definition in PERMISSION_DEFINITIONS
-            for resource_type in sorted(definition.resource_types)
+            for resource_type in definition.resource_types
         ),
     )
 
 
+def create_action_evaluation_routes(
+        con: duckdb.DuckDBPyConnection,
+        schema: str,
+) -> None:
+    """Materialize the Python component that owns each action's final evaluation."""
+    resource_reasons = {
+        "kms": "kms_key_policy_or_grant",
+        "lambda": "lambda_resource_policy",
+        "s3": "s3_resource_policy_or_acl",
+        "ssm": "ssm_collected_resource_state",
+        "sts": "iam_role_trust_policy",
+    }
+    principal_reasons = {
+        "cloudformation": "cloudformation_principal_composition",
+        "iam": "pass_role_composition",
+        "sts": "sts_principal_self_projection",
+    }
+
+    def evaluation_reason(action: str, owner: str) -> str | None:
+        service = action.partition(":")[0]
+        if owner == "resource_model":
+            return resource_reasons.get(service, "resource_model_state")
+        if owner == "principal_model":
+            return principal_reasons.get(service, "principal_composition")
+        return None
+
+    con.execute(
+        f"""CREATE OR REPLACE TABLE {schema}.action_evaluation_routes (
+            action VARCHAR,
+            evaluation_owner VARCHAR,
+            evaluation_reason VARCHAR
+        )"""
+    )
+    con.executemany(
+        f"INSERT INTO {schema}.action_evaluation_routes VALUES (?, ?, ?)",
+        tuple(
+            (
+                definition.action,
+                definition.evaluation_owner.value,
+                evaluation_reason(
+                    definition.action,
+                    definition.evaluation_owner.value,
+                ),
+            )
+            for definition in PERMISSION_DEFINITIONS
+        ),
+    )
+
+
+def create_principal_evaluation_actions(
+        con: duckdb.DuckDBPyConnection,
+        schema: str,
+) -> None:
+    """Materialize actions required by principal-owned evaluators."""
+    con.execute(
+        f"""CREATE OR REPLACE TABLE {schema}.principal_evaluation_actions (
+            action VARCHAR
+        )"""
+    )
+    con.executemany(
+        f"INSERT INTO {schema}.principal_evaluation_actions VALUES (?)",
+        tuple((action,) for action in PRINCIPAL_EVALUATION_ACTIONS),
+    )
+
+
+def action_target_rule_rows() -> tuple[tuple[object, ...], ...]:
+    """Return SQL rows for modeled actions with exceptional target behavior."""
+    rows: list[tuple[object, ...]] = []
+    for definition in PERMISSION_DEFINITIONS:
+        target = definition.target
+        if target is None:
+            continue
+        if len(definition.resource_types) != 1:
+            raise ValueError(
+                f"Targeted action {definition.action} must have one resource type"
+            )
+
+        rows.append(
+            (
+                definition.action,
+                target.mode,
+                definition.action.partition(":")[0],
+                target.resource_path,
+                next(iter(definition.resource_types)),
+                target.action_scope,
+                target.region_scope,
+                target.preserve_evaluation_target,
+                target.account_local,
+                target.parent_resource_type,
+                target.resource_suffix,
+            )
+        )
+    return tuple(rows)
+
+
+def create_action_target_rules(
+        con: duckdb.DuckDBPyConnection,
+        schema: str,
+) -> None:
+    """Materialize exceptional policy-evaluation and graph-target rules."""
+    con.execute(
+        f"""CREATE OR REPLACE TABLE {schema}.action_target_rules (
+            action VARCHAR,
+            target_mode VARCHAR,
+            evaluation_service VARCHAR,
+            evaluation_resource_path VARCHAR,
+            evaluation_resource_type VARCHAR,
+            evaluation_action_scope VARCHAR,
+            evaluation_region_scope VARCHAR,
+            preserve_evaluation_target BOOLEAN,
+            account_local BOOLEAN,
+            evaluation_parent_resource_type VARCHAR,
+            evaluation_resource_suffix VARCHAR
+        )"""
+    )
+    con.executemany(
+        f"INSERT INTO {schema}.action_target_rules VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+        action_target_rule_rows(),
+    )
+
+
 def transforms(con: duckdb.DuckDBPyConnection, schema: str = "aws") -> None:
+    """Create the permission catalog, then execute SQL transforms in phase order."""
     create_action_resource_types(con, schema)
+    create_action_evaluation_routes(con, schema)
+    create_principal_evaluation_actions(con, schema)
+    create_action_target_rules(con, schema)
 
     for filename in SQL_TRANSFORMS_FILES:
         query_content = SQL_TRANSFORMS_PATH.joinpath(filename).read_text(
             encoding="utf-8"
         )
         query_rendered = _render_sql(query_content, schema)
+        print(f"Running query file {filename}")
+        started = perf_counter()
         con.execute(query_rendered)
+        print(
+            f"Finished query file {filename} "
+            f"in {perf_counter() - started:.3f} seconds"
+        )

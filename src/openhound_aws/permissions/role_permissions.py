@@ -1,4 +1,6 @@
 from collections.abc import Iterator
+from functools import lru_cache
+from typing import TYPE_CHECKING
 
 from openhound_aws.permissions.base import ResourcePolicyPermissions
 from openhound_aws.permissions.catalog import actions_for_resource_type
@@ -9,6 +11,9 @@ from openhound_aws.permissions.types import (
     ProvisionalPermission,
 )
 from openhound_aws.statements import EvaluationContext
+
+if TYPE_CHECKING:
+    from openhound_aws.lookup import AWSLookup
 
 
 ROLE_ASSUME_PERMISSION_ACTION = "sts:AssumeRole"
@@ -22,6 +27,34 @@ ROLE_MANAGEMENT_PERMISSION_ACTIONS = ROLE_PERMISSION_ACTIONS - {
 
 
 class RolePermissions(ResourcePolicyPermissions):
+    @staticmethod
+    @lru_cache(maxsize=2)
+    def _permissions_by_role(
+        lookup: "AWSLookup",
+        account_id: str,
+    ) -> dict[str, list[tuple]]:
+        """Group one account's raw permission rows without deserializing them."""
+        grouped: dict[str, list[tuple]] = {}
+        for row in lookup.role_resource_model_permissions(account_id):
+            grouped.setdefault(row[3], []).append(row)
+        return grouped
+
+    def _lookup_permissions(
+        self,
+    ) -> list[tuple] | tuple[ProvisionalPermission, ...]:
+        """Read this role's rows from the account-batched raw permission set."""
+        batched_lookup = getattr(
+            self.lookup,
+            "role_resource_model_permissions",
+            None,
+        )
+        if not callable(batched_lookup):
+            return super()._lookup_permissions()
+        return self._permissions_by_role(
+            self.lookup,
+            self.resource_account_id,
+        ).get(self.resource_arn, ())
+
     def _evaluation_context(
         self,
         request: PermissionRequest,
@@ -54,10 +87,6 @@ class RolePermissions(ResourcePolicyPermissions):
             return None
         return self._evaluated_provisional(permission, decision.condition_evidence)
 
-    def _management_permissions(self) -> Iterator[EvaluatedPermission]:
-        """Accept IAM role-management actions; trust policies govern only STS."""
-        yield from self.identity_permissions(ROLE_MANAGEMENT_PERMISSION_ACTIONS)
-
     def _identity_assume_role_permissions(
         self,
     ) -> Iterator[EvaluatedPermission]:
@@ -73,10 +102,7 @@ class RolePermissions(ResourcePolicyPermissions):
         self,
     ) -> Iterator[EvaluatedPermission]:
         """Evaluate exact same-account principals granted directly by trust."""
-        for principal_arn in self.exact_principals(
-            ROLE_ASSUME_PERMISSION_ACTION,
-            self.resource_arn,
-        ):
+        for principal_arn in self.exact_principals(ROLE_ASSUME_PERMISSION_ACTION):
             principal_account_id = self.principal_account_id(principal_arn)
             if (
                 principal_account_id is None
@@ -96,7 +122,13 @@ class RolePermissions(ResourcePolicyPermissions):
                 yield self._evaluated_permission(request, decision.condition_evidence)
 
     def _evaluate_permissions(self) -> Iterator[EvaluatedPermission]:
-        """Combine ordinary IAM management with both STS trust paths."""
-        yield from self._management_permissions()
+        """Combine identity-derived and direct role-assumption trust paths."""
         yield from self._identity_assume_role_permissions()
+        if self.principal_direct_grants_available:
+            return
+        if self.sql_direct_grants_available:
+            yield from self.direct_grant_permissions(
+                actions={ROLE_ASSUME_PERMISSION_ACTION}
+            )
+            return
         yield from self._direct_assume_role_permissions()

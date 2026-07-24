@@ -17,6 +17,10 @@ OR REPLACE TEMP VIEW policy_statements_with_conditions AS
             SELECT policy_eval_type, statement_id,
                    NULL::VARCHAR AS principal_arn, condition
             FROM __SCHEMA__.organization_policy_statements
+            UNION ALL
+            SELECT policy_eval_type, statement_id,
+                   NULL::VARCHAR AS principal_arn, condition
+            FROM __SCHEMA__.resource_policy_statements
         )
 SELECT *
 FROM statements

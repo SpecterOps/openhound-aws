@@ -1,4 +1,4 @@
--- Intersect boundary-effective permissions with every applicable SCP hierarchy scope.
+-- Intersect shared boundary-effective keys with every applicable SCP hierarchy scope.
 
 -- Purpose: Pair candidates with SCP statements effective for the principal account.
 -- Inputs: boundary_effective_candidates and organization_policy_statements.

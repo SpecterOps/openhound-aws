@@ -1,5 +1,5 @@
 import json
-from collections.abc import Iterator
+from collections.abc import Iterable, Iterator
 from dataclasses import dataclass
 from datetime import datetime
 from typing import Any, ClassVar
@@ -20,12 +20,14 @@ from openhound_aws.kinds import nodes as nk
 from openhound_aws.main import app
 from openhound_aws.models.iam import ResourcePolicy
 from openhound_aws.permissions.edges import (
+    finalized_permission_edges,
     permission_edge,
     permission_edge_definitions,
 )
 from openhound_aws.permissions.s3_permissions import (
     S3_BUCKET_PERMISSION_ACTIONS,
     S3Permissions,
+    has_modeled_public_acl,
 )
 
 
@@ -80,6 +82,10 @@ class BucketTags(BaseModel):
             kind=ek.CONTAINS,
             description="AWS account contains S3 bucket",
         ),
+        *permission_edge_definitions(
+            "s3:bucket",
+            S3_BUCKET_PERMISSION_ACTIONS,
+        ),
     ],
 )
 class S3Bucket(BaseAsset):
@@ -93,6 +99,7 @@ class S3Bucket(BaseAsset):
     region: str = Field(alias="Region")
     bucket: S3BucketData = Field(alias="Bucket")
     policy: ResourcePolicy | None = Field(alias="Policy", default=None)
+    has_bucket_policy: bool | None = Field(alias="HasBucketPolicy", default=None)
     policy_is_public: bool | None = Field(alias="PolicyIsPublic", default=None)
     acl: dict | None = Field(alias="Acl", default=None)
     public_access_block: dict | None = Field(
@@ -141,8 +148,22 @@ class S3Bucket(BaseAsset):
     def _containment_edges(self) -> Iterator[Edge]:
         yield account_contains(self.as_node)
 
+    @classmethod
+    def identity_final_permission_edges(
+            cls,
+            rows: Iterable[tuple],
+    ) -> Iterator[Edge]:
+        """Project SQL-final permissions targeting an S3 bucket."""
+        yield from finalized_permission_edges(rows, cls.resource_type)
+
     @property
     def _permission_edges(self) -> Iterator[Edge]:
+        if (
+                self.has_bucket_policy is False
+                and not has_modeled_public_acl(self.acl)
+        ):
+            return
+
         permissions = S3Permissions(
             self.arn,
             self.account_id,
@@ -156,7 +177,7 @@ class S3Bucket(BaseAsset):
     @property
     def edges(self) -> Iterator[Edge]:
         yield from self._containment_edges
-        yield from self._permission_edges
+        # yield from self._permission_edges
 
 
 @app.asset(description="AWS S3 account public access block support asset.")

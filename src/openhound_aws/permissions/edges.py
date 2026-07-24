@@ -1,4 +1,4 @@
-from collections.abc import Iterable
+from collections.abc import Iterable, Iterator
 
 from openhound.core.asset import EdgeDef
 
@@ -6,9 +6,11 @@ from openhound_aws.graph import Edge, EdgePath, PermissionEdgeProperties
 from openhound_aws.kinds import nodes as nk
 from openhound_aws.kinds.mapping import SERVICE_TO_NODE_KIND
 from openhound_aws.kinds.meta import META_EDGE_DEFINITIONS
+from openhound_aws.permissions.base import PermissionProjector
 from openhound_aws.permissions.catalog import ACTION_TO_EDGE_KIND
 from openhound_aws.permissions.evidence import require_condition_evidence
 from openhound_aws.permissions.types import (
+    EvaluatedPermission,
     PermissionEdgeCandidate,
     ProvisionalPermission,
 )
@@ -31,6 +33,23 @@ def permission_edge(candidate: PermissionEdgeCandidate) -> Edge:
             has_trust_rewrite_path=candidate.has_trust_rewrite_path,
         ),
     )
+
+
+def finalized_permission_edges(
+    rows: Iterable[tuple],
+    resource_type: str,
+) -> Iterator[Edge]:
+    """Project finalized lookup rows for one target model without reevaluation."""
+    permissions = (
+        EvaluatedPermission.from_identity_final_lookup_row(row) for row in rows
+    )
+    for candidate in PermissionProjector().project(permissions):
+        if candidate.resource_type != resource_type:
+            raise ValueError(
+                f"Permission for '{candidate.resource_type}' was dispatched to "
+                f"'{resource_type}'"
+            )
+        yield permission_edge(candidate)
 
 
 def composite_permission_candidate(

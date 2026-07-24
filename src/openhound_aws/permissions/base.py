@@ -2,7 +2,7 @@ import json
 from collections.abc import Collection, Iterable, Iterator
 from dataclasses import replace
 from functools import cached_property
-from typing import TYPE_CHECKING, Literal
+from typing import TYPE_CHECKING, Any, Literal, cast
 
 from openhound_aws.kinds.meta import META_EDGE_DEFINITIONS
 from openhound_aws.permissions.catalog import ACTION_TO_EDGE_KIND
@@ -15,6 +15,7 @@ from openhound_aws.permissions.evidence import (
 from openhound_aws.permissions.types import (
     AuthorizationDecision,
     BoundaryMode,
+    DirectGrantPermissionRow,
     EvaluatedPermission,
     PermissionEdgeCandidate,
     PermissionRequest,
@@ -27,71 +28,8 @@ if TYPE_CHECKING:
     from openhound_aws.lookup import AWSLookup
 
 
-class Permissions:
-    """Evaluate "simple" identity permissions and return accepted permissions."""
-
-    def __init__(
-        self,
-        resource_arn: str,
-        lookup: "AWSLookup",
-        actions: Collection[str] | None = None,
-    ) -> None:
-        """Initializes a shared Permissions class that takes the (re)source ARN and the AWSLookup as input, together with the actions that are in scope for the service. These are
-        defined in the permissions/catalog.py file. This class contains all the methods required to evaluate identity-based permissions, but does not evaluate resource-specific permissions. These
-        are implemented seperately by a custom XPermissions class, such as S3Permissions.
-
-        """
-        self.resource_arn = resource_arn
-        self.lookup = lookup
-        self.actions = actions
-
-    def _lookup_permissions(self) -> tuple[ProvisionalPermission, ...]:
-        """Fetch the generic AWS policy result targeting this resource ARN. The data contains:
-        a principal arn, action allowed, resource in scope and if the evaluation has a condition.
-        This can be overwritten by a custom permission class."""
-
-        return self.lookup.permissions_for_resource(self.resource_arn)
-
-    @cached_property
-    def permissions(self) -> tuple[ProvisionalPermission, ...]:
-        """Return permissions already allowed by IAM, boundaries, SCPs, and RCPs."""
-        return self._lookup_permissions()
-
-    def identity_permissions(
-        self,
-        actions: Collection[str] | None = None,
-        *,
-        permissions: Iterable[ProvisionalPermission] | None = None,
-    ) -> Iterator[EvaluatedPermission]:
-        """Accept identity-derived permissions for ordinary same-account actions.
-
-        Cross-account access requires a resource-based authorization path and is
-        therefore excluded. Callers pass only actions that are not governed by a
-        resource policy; the presence of an unrelated policy on the target does
-        not change AWS authorization for those actions.
-        """
-
-        # Get all the current permissions for this resource from DuckDB
-        rows = self.permissions if permissions is None else permissions
-
-        for permission in rows:
-            # Skip cross-account permissions, ie. where the principal account ID is different compared to the resource account id
-            if (
-                permission.resource_account_id is not None
-                and permission.principal_account_id != permission.resource_account_id
-            ):
-                continue
-
-            # Skip actions that are not in scope for this resource/service
-            if actions is not None and permission.action not in actions:
-                continue
-
-            # So only yield permissions that are in scope, and not cross-account
-            yield EvaluatedPermission.from_provisional(permission)
-
-    def _evaluate_permissions(self) -> Iterator[EvaluatedPermission]:
-        """Apply the default AWS evaluation path for resources without policy exceptions."""
-        yield from self.identity_permissions(self.actions)
+class PermissionProjector:
+    """Project finalized AWS permission facts into primitive and meta candidates."""
 
     def _primitive_candidate(
         self,
@@ -208,6 +146,89 @@ class Permissions:
         for candidates_by_kind in candidates_by_endpoint.values():
             yield from self._meta_candidates(candidates_by_kind)
 
+    def project(
+        self,
+        permissions: Iterable[EvaluatedPermission],
+    ) -> Iterator[PermissionEdgeCandidate]:
+        """Project finalized permissions without performing authorization evaluation."""
+
+        # Yields the same permissions but enriched with the mapped BloodHound edge
+        edge_candidates = self._edge_candidates(permissions)
+
+        # Finalize the edges by adding optional meta edges, ie. a combination of permissions resulting
+        # in a "grouped" edge.
+        yield from self._finalize_candidates(edge_candidates)
+
+
+class Permissions(PermissionProjector):
+    """Evaluate "simple" identity permissions and return accepted permissions."""
+
+    def __init__(
+        self,
+        resource_arn: str,
+        lookup: "AWSLookup",
+        actions: Collection[str] | None = None,
+    ) -> None:
+        """Initializes a shared Permissions class that takes the (re)source ARN and the AWSLookup as input, together with the actions that are in scope for the service. These are
+        defined in the permissions/catalog.py file. This class contains all the methods required to evaluate identity-based permissions, but does not evaluate resource-specific permissions. These
+        are implemented seperately by a custom XPermissions class, such as S3Permissions.
+
+        """
+        self.resource_arn = resource_arn
+        self.lookup = lookup
+        self.actions = actions
+
+    def _lookup_permissions(self) -> list[tuple] | tuple[ProvisionalPermission, ...]:
+        """Fetch the generic AWS policy result targeting this resource ARN. The data contains:
+        a principal arn, action allowed, resource in scope and if the evaluation has a condition.
+        This can be overwritten by a custom permission class."""
+
+        return self.lookup.permissions_for_resource(self.resource_arn)
+
+    @cached_property
+    def permissions(self) -> tuple[ProvisionalPermission, ...]:
+        """Return permissions already allowed by IAM, boundaries, SCPs, and RCPs."""
+        return tuple(
+            ProvisionalPermission.from_lookup_row(row)
+            for row in self._lookup_permissions()
+        )
+
+    def identity_permissions(
+        self,
+        actions: Collection[str] | None = None,
+        *,
+        permissions: Iterable[ProvisionalPermission] | None = None,
+    ) -> Iterator[EvaluatedPermission]:
+        """Accept identity-derived permissions for ordinary same-account actions.
+
+        Cross-account access requires a resource-based authorization path and is
+        therefore excluded. Callers pass only actions that are not governed by a
+        resource policy; the presence of an unrelated policy on the target does
+        not change AWS authorization for those actions.
+        """
+
+        # Get all the current permissions for this resource from DuckDB
+        rows = self.permissions if permissions is None else permissions
+
+        for permission in rows:
+            # Skip cross-account permissions, ie. where the principal account ID is different compared to the resource account id
+            if (
+                permission.resource_account_id is not None
+                and permission.principal_account_id != permission.resource_account_id
+            ):
+                continue
+
+            # Skip actions that are not in scope for this resource/service
+            if actions is not None and permission.action not in actions:
+                continue
+
+            # So only yield permissions that are in scope, and not cross-account
+            yield EvaluatedPermission.from_provisional(permission)
+
+    def _evaluate_permissions(self) -> Iterator[EvaluatedPermission]:
+        """Apply the default AWS evaluation path for resources without policy exceptions."""
+        yield from self.identity_permissions(self.actions)
+
     @property
     def permission_candidates(self) -> Iterator[PermissionEdgeCandidate]:
         """Return the final graph projection of effective AWS permissions. This is a combination of both "primitive" edges and "meta" edges"""
@@ -215,19 +236,13 @@ class Permissions:
         # Yields valuated permissions. In this case, already evaluated by the DuckDB pipeline but filtered
         # for permissions that are in scope based on a list of resource-specific actions
         evaluated_permissions = self._evaluate_permissions()
-
-        # Yields the same permissions but enriched with the mapped BloodHound edge
-        edge_candidates = self._edge_candidates(evaluated_permissions)
-
-        # Finalize the edges by adding optional meta edges, ie. a combination of permissions resulting
-        # in a "grouped" edge.
-        yield from self._finalize_candidates(edge_candidates)
+        yield from self.project(evaluated_permissions)
 
 
 class PrincipalPermissionScope(Permissions):
     """Evaluate the bounded permission subset looked up by principal ARN."""
 
-    def _lookup_permissions(self) -> tuple[ProvisionalPermission, ...]:
+    def _lookup_permissions(self) -> list[tuple] | tuple[ProvisionalPermission, ...]:
         """Fetch only actions required by principal-owned evaluators."""
         return self.lookup.principal_evaluation_permissions(self.resource_arn)
 
@@ -243,7 +258,7 @@ class AccountPermissions(Permissions):
         super().__init__(resource_arn, lookup, actions)
         self.account_id = account_id
 
-    def _lookup_permissions(self) -> tuple[ProvisionalPermission, ...]:
+    def _lookup_permissions(self) -> list[tuple] | tuple[ProvisionalPermission, ...]:
         return self.lookup.permissions_for_account(self.account_id)
 
 
@@ -263,6 +278,50 @@ class ResourcePolicyPermissions(Permissions):
         # Store the resource metadata required to build requests and evaluated permissions.
         self.resource_account_id = resource_account_id
         self.resource_type = resource_type
+
+    def _lookup_permissions(self) -> list[tuple] | tuple[ProvisionalPermission, ...]:
+        """Fetch only permissions that require finalization by this resource."""
+        return self.lookup.resource_model_permissions_for_resource(self.resource_arn)
+
+    @property
+    def sql_direct_grants_available(self) -> bool:
+        """Return whether lookup exposes materialized direct-grant decisions."""
+        return callable(
+            getattr(self.lookup, "iter_direct_grant_permissions_for_resource", None)
+        )
+
+    @property
+    def principal_direct_grants_available(self) -> bool:
+        """Return whether direct grants are transported by principal conversion."""
+        return callable(
+            getattr(self.lookup, "iter_final_permissions_for_principal", None)
+        )
+
+    def direct_grant_permissions(
+        self,
+        *,
+        actions: Collection[str] | None = None,
+        authorization_sources: Collection[str] | None = None,
+    ) -> Iterator[EvaluatedPermission]:
+        """Yield SQL-final direct grants owned by this resource evaluator."""
+        lookup = getattr(
+            self.lookup,
+            "iter_direct_grant_permissions_for_resource",
+            None,
+        )
+        if not callable(lookup):
+            return
+
+        for raw_row in lookup(self.resource_arn):
+            row = DirectGrantPermissionRow.from_lookup_row(raw_row)
+            if actions is not None and row.action not in actions:
+                continue
+            if (
+                authorization_sources is not None
+                and row.authorization_source not in authorization_sources
+            ):
+                continue
+            yield row.as_evaluated_permission()
 
     def principal_account_id(self, principal_arn: str) -> str | None:
         """Resolve the owning account ID for a collected IAM principal."""
@@ -303,7 +362,7 @@ class ResourcePolicyPermissions(Permissions):
             resource_arn=request.resource_arn,
             resource_account_id=request.resource_account_id,
             resource_type=self.resource_type,
-            condition_evidence=condition_evidence or ConditionEvidence.empty(),
+            condition_evidence=condition_evidence or ConditionEvidence(),
         )
 
     @staticmethod
@@ -322,7 +381,7 @@ class ResourcePolicyPermissions(Permissions):
             resource_account_id=permission.resource_account_id,
             resource_type=permission.resource_type,
             condition_evidence=permission.condition_evidence.require(
-                condition_evidence or ConditionEvidence.empty()
+                condition_evidence or ConditionEvidence()
             ),
         )
 
@@ -336,7 +395,12 @@ class ResourcePolicyPermissions(Permissions):
         """Load and cache the normalized policy statements governing the resource."""
 
         # Descendant resources can override statement_resource_arn to use a parent policy.
-        return self.lookup.resource_policy_statements(self.statement_resource_arn)
+        return tuple(
+            ResourcePolicyStatementRow.from_lookup_row(row)
+            for row in self.lookup.resource_policy_statements(
+                self.statement_resource_arn
+            )
+        )
 
     def _evaluation_context(
         self,
@@ -429,7 +493,10 @@ class ResourcePolicyPermissions(Permissions):
 
         # Preserve valid condition JSON as structured data and malformed input as raw text.
         try:
-            condition: object = json.loads(row.condition) if row.condition else None
+            condition = cast(
+                "dict[str, Any] | str | None",
+                json.loads(row.condition) if row.condition else None,
+            )
         except json.JSONDecodeError:
             condition = row.condition
 

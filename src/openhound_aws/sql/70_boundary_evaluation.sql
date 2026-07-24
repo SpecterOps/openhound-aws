@@ -1,7 +1,7 @@
--- Intersect identity-effective permissions with each principal's permissions boundary.
+-- Evaluate permissions boundaries once for shared identity/direct authorization keys.
 
--- Purpose: Pair identity candidates with every statement in their attached boundary.
--- Inputs: identity_effective_candidates and permission_boundary_statements.
+-- Purpose: Pair shared authorization keys with every statement in their attached boundary.
+-- Inputs: constraint_candidate_keys and permission_boundary_statements.
 -- Output grain: One candidate/boundary-statement pair.
 -- Consumers: boundary_statement_matches.
 CREATE
@@ -18,7 +18,7 @@ SELECT candidates.*,
        statements.has_not_action,
        statements.has_resource,
        statements.has_not_resource
-FROM identity_effective_candidates candidates
+FROM constraint_candidate_keys candidates
          JOIN __SCHEMA__.permission_boundary_statements statements
               ON statements.principal_arn = candidates.principal_arn;
 
@@ -58,43 +58,69 @@ FROM evaluate_policy_statement_conditions(
         'boundary_policy_statement_matches'
      );
 
--- Purpose: Apply the boundary as a maximum-permissions intersection.
--- Inputs: Identity candidates, known boundary documents, and boundary resolutions.
--- Output grain: One surviving principal/action/resource candidate.
--- Authorization: Known boundaries require a possible Allow and reject known-true Denies.
--- Consumers: SCP evaluation.
+-- Purpose: Materialize reusable boundary decisions for every authorization key.
+-- Inputs: Shared authorization keys, known boundary documents, and resolutions.
+-- Output grain: One principal/action/resource boundary decision.
+-- Consumers: Identity/direct path filtering and SCP candidate selection.
+CREATE
+OR REPLACE TABLE boundary_constraint_decisions AS
+WITH known_boundary_principals AS (
+    SELECT DISTINCT principal_arn
+    FROM __SCHEMA__.permission_boundary_policies
+    WHERE policy_document IS NOT NULL
+), decisions AS (
+    SELECT
+        principal_arn,
+        action,
+        resource_arn,
+        bool_or(
+            effect = 'Allow'
+            AND condition_result IS NOT FALSE
+        ) AS has_allow,
+        bool_or(
+            effect = 'Deny'
+            AND condition_result IS TRUE
+        ) AS has_deny
+    FROM boundary_statement_resolutions
+    GROUP BY principal_arn, action, resource_arn
+)
+SELECT
+    candidates.principal_arn,
+    candidates.action,
+    candidates.resource_arn,
+    boundaries.principal_arn IS NOT NULL AS has_boundary,
+    coalesce(decisions.has_allow, FALSE) AS has_allow,
+    coalesce(decisions.has_deny, FALSE) AS has_deny
+FROM constraint_candidate_keys candidates
+LEFT JOIN known_boundary_principals boundaries
+  ON boundaries.principal_arn = candidates.principal_arn
+LEFT JOIN decisions
+  ON decisions.principal_arn = candidates.principal_arn
+ AND decisions.action = candidates.action
+ AND decisions.resource_arn = candidates.resource_arn;
+
+-- Purpose: Retain keys for which at least one identity or direct path survives.
+-- Authorization: Identity and require-Allow direct paths need a possible
+-- boundary Allow; deny-only direct paths need only avoid a known-true Deny.
 CREATE
 OR REPLACE TABLE boundary_effective_candidates AS
-        WITH known_boundary_principals AS (
-            SELECT DISTINCT principal_arn
-            FROM __SCHEMA__.permission_boundary_policies
-            WHERE policy_document IS NOT NULL
-        ), boundary_decisions AS (
-            SELECT
-                principal_arn,
-                action,
-                resource_arn,
-                bool_or(
-                    effect = 'Allow'
-                    AND condition_result IS NOT FALSE
-                ) AS has_allow,
-                bool_or(
-                    effect = 'Deny'
-                    AND condition_result IS TRUE
-                ) AS has_deny
-            FROM boundary_statement_resolutions
-            GROUP BY principal_arn, action, resource_arn
-        )
 SELECT candidates.*
-FROM identity_effective_candidates candidates
-         LEFT JOIN known_boundary_principals boundaries
-                   ON boundaries.principal_arn = candidates.principal_arn
-         LEFT JOIN boundary_decisions decisions
-                   ON decisions.principal_arn = candidates.principal_arn
-                       AND decisions.action = candidates.action
-                       AND decisions.resource_arn = candidates.resource_arn
-WHERE boundaries.principal_arn IS NULL
+FROM constraint_candidate_keys candidates
+JOIN boundary_constraint_decisions decisions
+  ON decisions.principal_arn = candidates.principal_arn
+ AND decisions.action = candidates.action
+ AND decisions.resource_arn = candidates.resource_arn
+WHERE NOT decisions.has_boundary
    OR (
-    coalesce(decisions.has_allow, FALSE)
-        AND NOT coalesce(decisions.has_deny, FALSE)
-    );
+       NOT decisions.has_deny
+       AND (
+           (
+               decisions.has_allow
+               AND (
+                   candidates.has_identity_path
+                   OR candidates.has_direct_require_allow_path
+               )
+           )
+           OR candidates.has_direct_deny_only_path
+       )
+   );

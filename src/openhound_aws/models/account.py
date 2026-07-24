@@ -1,4 +1,4 @@
-from collections.abc import Iterator
+from collections.abc import Iterable, Iterator
 from dataclasses import dataclass
 from typing import ClassVar
 
@@ -17,9 +17,8 @@ from openhound_aws.graph import (
 from openhound_aws.kinds import edges as ek
 from openhound_aws.kinds import nodes as nk
 from openhound_aws.main import app
-from openhound_aws.permissions.base import AccountPermissions
 from openhound_aws.permissions.edges import (
-    permission_edge,
+    finalized_permission_edges,
     permission_edge_definitions,
 )
 
@@ -79,6 +78,7 @@ class AccountProperties(NodeProperties):
             kind=ek.HAS_EXTERNAL_ROLE_TRUST,
             description="AWS account has a role that trusts another AWS account",
         ),
+        *permission_edge_definitions("aws:account", ACCOUNT_PERMISSION_ACTIONS),
     ],
 )
 class Account(BaseAsset):
@@ -111,27 +111,26 @@ class Account(BaseAsset):
     @property
     def _external_role_trust_edges(self) -> Iterator[Edge]:
         start = EdgePath(value=self.as_node.id, match_by="id")
-        for trusted_account_id in self._lookup.external_role_trust_accounts(
+        for account_row in self._lookup.external_role_trust_accounts(
             self.account_id
         ):
+            trusted_account_id = (
+                account_row[0] if isinstance(account_row, tuple) else account_row
+            )
             yield Edge(
                 kind=ek.HAS_EXTERNAL_ROLE_TRUST,
                 start=start,
                 end=EdgePath(value=account_node_id(trusted_account_id), match_by="id"),
             )
 
-    @property
-    def _permission_edges(self) -> Iterator[Edge]:
-        permissions = AccountPermissions(
-            account_arn(self.account_id),
-            self.account_id,
-            self._lookup,
-            ACCOUNT_PERMISSION_ACTIONS,
-        )
-        for candidate in permissions.permission_candidates:
-            yield permission_edge(candidate)
+    @classmethod
+    def identity_final_permission_edges(
+        cls,
+        rows: Iterable[tuple],
+    ) -> Iterator[Edge]:
+        """Project finalized permissions targeting an AWS account."""
+        yield from finalized_permission_edges(rows, cls.resource_type)
 
     @property
     def edges(self) -> Iterator[Edge]:
         yield from self._external_role_trust_edges
-        yield from self._permission_edges

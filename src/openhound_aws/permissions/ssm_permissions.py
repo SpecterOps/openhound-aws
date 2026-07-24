@@ -5,7 +5,7 @@ from typing import TYPE_CHECKING
 from openhound_aws.permissions.base import Permissions
 from openhound_aws.permissions.catalog import actions_for_resource_type
 from openhound_aws.permissions.kms_permissions import KMSPermissions
-from openhound_aws.permissions.types import EvaluatedPermission
+from openhound_aws.permissions.types import EvaluatedPermission, ProvisionalPermission
 from openhound_aws.statements import EvaluationContext
 
 if TYPE_CHECKING:
@@ -40,6 +40,10 @@ class SSMParameterPermissions(Permissions):
         self.parameter_type = parameter_type
         self.key_id = key_id
 
+    def _lookup_permissions(self) -> list[tuple] | tuple[ProvisionalPermission, ...]:
+        """Fetch only SSM data actions finalized by the parameter model."""
+        return self.lookup.resource_model_permissions_for_resource(self.resource_arn)
+
     @property
     def requires_kms_permission(self) -> bool:
         """Return whether SecureString data access needs a customer-key action."""
@@ -47,12 +51,6 @@ class SSMParameterPermissions(Permissions):
             return False
         return self.key_id != "alias/aws/ssm" and not self.key_id.endswith(
             ":alias/aws/ssm"
-        )
-
-    def _delete_permissions(self) -> Iterator[EvaluatedPermission]:
-        """Return IAM-approved deletion, which does not decrypt parameter data."""
-        yield from self.identity_permissions(
-            SSM_PARAMETER_DELETE_ACTIONS,
         )
 
     def _plain_data_permissions(self) -> Iterator[EvaluatedPermission]:
@@ -132,8 +130,7 @@ class SSMParameterPermissions(Permissions):
             )
 
     def _evaluate_permissions(self) -> Iterator[EvaluatedPermission]:
-        """Combine deletion with plain or KMS-constrained SSM data actions."""
-        yield from self._delete_permissions()
+        """Return plain or KMS-constrained SSM parameter data actions."""
         if self.requires_kms_permission:
             yield from self._customer_key_data_permissions()
         else:
