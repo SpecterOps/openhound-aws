@@ -1,0 +1,1 @@
+Data-derived edge from an EKS cluster to an IAM role mapped via an EKS Pod Identity association. Traversable because a Kubernetes admin can run a pod using the mapped service account, and the EKS Pod Identity Agent injects the role's credentials automatically.

@@ -1,0 +1,1 @@
+Principal can call cloudformation:CreateStack (account-scoped) to provision a stack. Wave-0 primitive that, combined with iam:PassRole, feeds the pass_role_via_cloudformation composite to act as a passed stack role.

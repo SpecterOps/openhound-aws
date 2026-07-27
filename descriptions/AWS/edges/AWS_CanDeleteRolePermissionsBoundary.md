@@ -1,0 +1,1 @@
+Principal can call iam:DeleteRolePermissionsBoundary to remove a permissions boundary from a role, widening its effective permissions. Non-traversable: deleting a boundary does not by itself grant control of the role.

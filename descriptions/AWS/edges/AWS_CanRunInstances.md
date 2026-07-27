@@ -1,0 +1,1 @@
+Principal can call ec2:RunInstances (account-scoped) to launch EC2 instances. Wave-0 primitive that, combined with iam:PassRole, feeds the pass_role_via_ec2 composite to run code under a passed instance-profile role.

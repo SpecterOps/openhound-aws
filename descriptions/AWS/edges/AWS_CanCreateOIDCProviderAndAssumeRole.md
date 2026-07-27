@@ -1,0 +1,1 @@
+Principal can create a malicious OIDC identity provider and rewrite a role's trust policy to trust it, then assume the role via sts:AssumeRoleWithWebIdentity using tokens from the attacker-controlled provider.

@@ -97,7 +97,7 @@
     {
       "name": "AWS_S3Object",
       "display_name": "AWS S3 Object",
-      "description": "An object stored within an S3 bucket",
+      "description": "An object (key) stored within an S3 bucket, identified by its s3:::bucket/key ARN and carrying size, storage class, ETag, and last-modified metadata.",
       "is_display_kind": true,
       "icon": "file",
       "color": "#7CB342"
@@ -137,7 +137,7 @@
     {
       "name": "AWS_EC2Instance",
       "display_name": "AWS EC2 Instance",
-      "description": "An Amazon EC2 virtual machine instance",
+      "description": "An Amazon EC2 virtual machine instance, with its instance type, state, VPC/subnet placement, security groups, and attached IAM instance profile.",
       "is_display_kind": true,
       "icon": "server",
       "color": "#F48120"
@@ -145,7 +145,7 @@
     {
       "name": "AWS_EKSCluster",
       "display_name": "AWS EKS Cluster",
-      "description": "An AWS EKS Cluster.",
+      "description": "An Amazon EKS (managed Kubernetes) cluster, including its Kubernetes version, API endpoint, cluster IAM role, and OIDC issuer used for IRSA.",
       "is_display_kind": true,
       "icon": "circle-nodes",
       "color": "#F68D11"
@@ -153,7 +153,7 @@
     {
       "name": "AWS_EKSNodeGroup",
       "display_name": "AWS EKS Node Group",
-      "description": "An AWS EKS Node Group.",
+      "description": "An EKS managed node group — a pool of EC2 worker instances backing a cluster, sharing a node IAM role, AMI type, capacity type, and scaling configuration.",
       "is_display_kind": true,
       "icon": "cubes",
       "color": "#F68D11"
@@ -191,7 +191,7 @@
     },
     {
       "name": "AWS_MemberOf",
-      "description": "IAM user is a member of an IAM group",
+      "description": "Structural edge: an IAM user is a member of an IAM group (derived from the user's GroupList), inheriting the group's attached and inline policies.",
       "is_traversable": false
     },
     {
@@ -201,7 +201,7 @@
     },
     {
       "name": "AWS_HasMember",
-      "description": "IAM group has a user as a member",
+      "description": "Structural edge: an IAM group has an IAM user as a member (inverse of AWS_MemberOf), extending the group's attached and inline policies to that user.",
       "is_traversable": false
     },
     {
@@ -576,12 +576,12 @@
     },
     {
       "name": "AWS_CanAttachRolePolicyWildcard",
-      "description": "Can Attach Role Policy Wildcard relationship.",
+      "description": "Principal can call iam:AttachRolePolicy against the wildcard resource arn:aws:iam::{account}:role/* — authority to attach a managed policy to any role, including yet-to-be-created ones. Wave-0 primitive feeding the CreateAndPassAdminRole composite.",
       "is_traversable": false
     },
     {
       "name": "AWS_CanPutRolePolicyWildcard",
-      "description": "Can Put Role Policy Wildcard relationship.",
+      "description": "Principal can call iam:PutRolePolicy against the wildcard resource arn:aws:iam::{account}:role/* — authority to write an inline policy onto any role, including yet-to-be-created ones. Wave-0 primitive feeding the CreateAndPassAdminRole composite.",
       "is_traversable": false
     },
     {
@@ -761,7 +761,7 @@
     },
     {
       "name": "AWS_CanCreateSSMDocument",
-      "description": "Can Create SSM Document relationship.",
+      "description": "Principal can call ssm:CreateDocument (account-scoped), letting them author a Systems Manager document. Wave-0 primitive that feeds the pass_role_via_ssm_association composite.",
       "is_traversable": false
     },
     {
@@ -826,7 +826,7 @@
     },
     {
       "name": "AWS_CanCreateLambdaFunction",
-      "description": "Can Create Lambda Function relationship.",
+      "description": "Principal can call lambda:CreateFunction (account-scoped) to create a Lambda function. Wave-0 primitive that, combined with iam:PassRole, feeds the pass_role_via_lambda composite to execute code as a passed role.",
       "is_traversable": false
     },
     {
@@ -886,12 +886,12 @@
     },
     {
       "name": "AWS_CanRunInstances",
-      "description": "Can Run Instances relationship.",
+      "description": "Principal can call ec2:RunInstances (account-scoped) to launch EC2 instances. Wave-0 primitive that, combined with iam:PassRole, feeds the pass_role_via_ec2 composite to run code under a passed instance-profile role.",
       "is_traversable": false
     },
     {
       "name": "AWS_CanRequestSpotInstances",
-      "description": "Can Request Spot Instances relationship.",
+      "description": "Principal can call ec2:RequestSpotInstances (account-scoped); the request's LaunchSpecification carries an IamInstanceProfile and UserData, granting the same launch-with-a-role plus code-execution primitive as ec2:RunInstances. Wave-0 primitive feeding the pass_role_via_ec2_spot_instances composite.",
       "is_traversable": false
     },
     {
@@ -906,12 +906,12 @@
     },
     {
       "name": "AWS_CanCreateCloudFormationStack",
-      "description": "Can Create Cloud Formation Stack relationship.",
+      "description": "Principal can call cloudformation:CreateStack (account-scoped) to provision a stack. Wave-0 primitive that, combined with iam:PassRole, feeds the pass_role_via_cloudformation composite to act as a passed stack role.",
       "is_traversable": false
     },
     {
       "name": "AWS_CanCreateCloudFormationStackSet",
-      "description": "Can Create Cloud Formation Stack Set relationship.",
+      "description": "Principal can call cloudformation:CreateStackSet (account-scoped) to create a StackSet deployed across accounts/regions. Wave-0 primitive feeding the pass_role_via_cloudformation_stack_set composite.",
       "is_traversable": false
     },
     {
@@ -931,22 +931,22 @@
     },
     {
       "name": "AWS_ClusterHasNodeGroup",
-      "description": "Cluster Has Node Group relationship.",
+      "description": "Structural edge from an EKS cluster to one of its managed node groups (derived from the node group's clusterName). Traversable because a Kubernetes admin on the cluster can schedule a pod on the node group via nodeSelector and read the node role's credentials from IMDS.",
       "is_traversable": true
     },
     {
       "name": "AWS_NodeGroupHasRole",
-      "description": "Node Group Has Role relationship.",
+      "description": "Structural edge from an EKS node group to its node IAM role (from the node group's nodeRole). Traversable because scheduling a pod on the node group exposes that role's credentials via the EC2 Instance Metadata Service at 169.254.169.254.",
       "is_traversable": true
     },
     {
       "name": "AWS_CanAssumeRoleViaIRSA",
-      "description": "Can Assume Role Via IRSA relationship.",
+      "description": "Data-derived edge from an EKS cluster to an IAM role whose trust policy references the cluster's OIDC provider (IAM Roles for Service Accounts). Traversable because a Kubernetes admin can run a pod using the annotated service account, and the IRSA webhook injects the role's web-identity credentials into the pod.",
       "is_traversable": true
     },
     {
       "name": "AWS_CanAssumeRoleViaPodIdentity",
-      "description": "Can Assume Role Via Pod Identity relationship.",
+      "description": "Data-derived edge from an EKS cluster to an IAM role mapped via an EKS Pod Identity association. Traversable because a Kubernetes admin can run a pod using the mapped service account, and the EKS Pod Identity Agent injects the role's credentials automatically.",
       "is_traversable": true
     },
     {
@@ -956,7 +956,7 @@
     },
     {
       "name": "AWS_CanCreateEKSNodegroup",
-      "description": "Can Create EKS Nodegroup relationship.",
+      "description": "Principal can call eks:CreateNodegroup on at least one collected EKS cluster (the action authorizes against the cluster resource, so it is evaluated per existing cluster). Wave-0 primitive feeding the pass_role_via_eks_node_group composite to pass a node IAM role.",
       "is_traversable": false
     },
     {

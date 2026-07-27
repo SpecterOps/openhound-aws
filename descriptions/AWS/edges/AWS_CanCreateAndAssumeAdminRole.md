@@ -1,0 +1,1 @@
+Principal can create a new IAM role (iam:CreateRole), attach an admin policy to it (iam:AttachRolePolicy/PutRolePolicy on role/*), and assume it (sts:AssumeRole) — a self-trusting admin role they assume directly, gaining account admin.

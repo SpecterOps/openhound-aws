@@ -1,0 +1,1 @@
+Principal can create a malicious SAML identity provider and rewrite a role's trust policy to trust it, then assume the role via sts:AssumeRoleWithSAML using assertions from the attacker-controlled provider.

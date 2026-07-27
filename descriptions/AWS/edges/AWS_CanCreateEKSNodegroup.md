@@ -1,0 +1,1 @@
+Principal can call eks:CreateNodegroup on at least one collected EKS cluster (the action authorizes against the cluster resource, so it is evaluated per existing cluster). Wave-0 primitive feeding the pass_role_via_eks_node_group composite to pass a node IAM role.
