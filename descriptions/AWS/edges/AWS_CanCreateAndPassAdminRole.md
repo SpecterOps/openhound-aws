@@ -1,0 +1,1 @@
+Principal can create a new IAM role, attach an admin policy to it, and pass it to one or more AWS services (EC2/Lambda/CloudFormation/EKS) to execute as it — account takeover. The services/methods properties record which services are usable.

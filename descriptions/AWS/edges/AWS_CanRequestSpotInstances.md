@@ -1,0 +1,1 @@
+Principal can call ec2:RequestSpotInstances (account-scoped); the request's LaunchSpecification carries an IamInstanceProfile and UserData, granting the same launch-with-a-role plus code-execution primitive as ec2:RunInstances. Wave-0 primitive feeding the pass_role_via_ec2_spot_instances composite.

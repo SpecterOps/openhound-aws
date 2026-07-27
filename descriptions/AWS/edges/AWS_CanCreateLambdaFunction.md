@@ -1,0 +1,1 @@
+Principal can call lambda:CreateFunction (account-scoped) to create a Lambda function. Wave-0 primitive that, combined with iam:PassRole, feeds the pass_role_via_lambda composite to execute code as a passed role.

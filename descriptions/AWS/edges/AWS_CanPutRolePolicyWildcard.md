@@ -1,0 +1,1 @@
+Principal can call iam:PutRolePolicy against the wildcard resource arn:aws:iam::{account}:role/* — authority to write an inline policy onto any role, including yet-to-be-created ones. Wave-0 primitive feeding the CreateAndPassAdminRole composite.

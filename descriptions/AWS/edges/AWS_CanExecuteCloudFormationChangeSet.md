@@ -1,0 +1,1 @@
+Principal can call both cloudformation:CreateChangeSet and cloudformation:ExecuteChangeSet to apply a rewritten template to an existing stack, which CloudFormation executes as the stack's execution role (no iam:PassRole needed); the compromise continues to that role via AWS_RunsAs.

@@ -1,0 +1,1 @@
+Principal can call iam:AttachRolePolicy against the wildcard resource arn:aws:iam::{account}:role/* — authority to attach a managed policy to any role, including yet-to-be-created ones. Wave-0 primitive feeding the CreateAndPassAdminRole composite.
