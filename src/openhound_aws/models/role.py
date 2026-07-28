@@ -18,6 +18,7 @@ from openhound_aws.graph import (
 from openhound_aws.kinds import edges as ek
 from openhound_aws.kinds import nodes as nk
 from openhound_aws.main import app
+from openhound_aws.models import Policy
 from openhound_aws.models.iam import (
     AssumeRolePolicyDocument,
     InstanceProfileReference,
@@ -29,6 +30,11 @@ from openhound_aws.permissions.edges import finalized_permission_edges
 class RoleTags(BaseModel):
     key: str | None = Field(alias="Key")
     value: str | None = Field(alias="Value")
+
+
+class RolePolicy(BaseModel):
+    policy_name: str = Field(alias="PolicyName")
+    policy_document: dict = Field(alias="PolicyDocument")
 
 
 @dataclass
@@ -60,6 +66,7 @@ class RoleProperties(NodeProperties):
     last_used_region: str | None = None
     tags: list[str] | None = None
     permissions_boundary_arn: str | None = None
+    inline_policies: list[str] | None = None
 
 
 @app.asset(
@@ -162,6 +169,9 @@ class Role(BaseAsset):
         alias="InstanceProfileList", default_factory=list
     )
     account_id: str | None = Field(alias="AccountId", default=None)
+    role_policy_list: list[RolePolicy] = Field(
+        alias="RolePolicyList", default_factory=list
+    )
 
     @property
     def tags_flat(self) -> list[str] | None:
@@ -197,6 +207,9 @@ class Role(BaseAsset):
             tags=self.tags_flat,
             permissions_boundary_arn=self._lookup.permission_boundary(self.arn),
             environmentid=account_node_id(self.account_id),
+            inline_policies=[
+                policy.model_dump_json() for policy in self.role_policy_list
+            ],
         )
         node = AWSNode(kinds=[nk.ROLE], properties=properties)
         return node

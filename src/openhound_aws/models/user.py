@@ -42,11 +42,17 @@ class UserProperties(NodeProperties):
     password_last_used: str | None = None
     tags: list[str] | None = None
     permissions_boundary_arn: str | None = None
+    inline_policies: list[str] | None = None
 
 
 class UserTags(BaseModel):
     key: str | None = Field(alias="Key")
     value: str | None = Field(alias="Value")
+
+
+class UserPolicy(BaseModel):
+    policy_name: str = Field(alias="PolicyName")
+    policy_document: dict = Field(alias="PolicyDocument")
 
 
 @app.asset(
@@ -94,6 +100,9 @@ class User(BaseAsset):
     account_id: str | None = Field(alias="AccountId", default=None)
     group_list: list[str] = Field(alias="GroupList")
     tags: list[UserTags] | None = Field(alias="Tags", default_factory=list)
+    user_policy_list: list[UserPolicy] = Field(
+        alias="UserPolicyList", default_factory=list
+    )
 
     @property
     def tags_flat(self) -> list[str] | None:
@@ -110,6 +119,9 @@ class User(BaseAsset):
             region="global",
             user_name=self.user_name,
             # create_date=self.create_date.isoformat(),
+            inline_policies=[
+                policy.model_dump_json() for policy in self.user_policy_list
+            ],
             user_id=self.user_id,
             arn=self.arn,
             path=self.path,

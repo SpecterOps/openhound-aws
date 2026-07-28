@@ -26,57 +26,57 @@ class InlinePolicyProperties(NodeProperties):
 
 @app.asset(
     description="AWS Inline policy asset, returns a node representing an AWS Inline Policy and its attachment to an IAM principal.",
-    node=NodeDef(
-        kind=nk.INLINE_POLICY,
-        properties=InlinePolicyProperties,
-        icon="file-contract",
-        description="AWS Inline Policy node",
-        color="#FB923C",
-    ),
-    edges=[
-        EdgeDef(
-            start=nk.ACCOUNT,
-            end=nk.INLINE_POLICY,
-            kind=ek.CONTAINS,
-            description="AWS account contains IAM inline policy",
-        ),
-        EdgeDef(
-            start=nk.USER,
-            end=nk.INLINE_POLICY,
-            kind=ek.HAS_POLICY,
-            description="IAM user has inline policy",
-        ),
-        EdgeDef(
-            start=nk.GROUP,
-            end=nk.INLINE_POLICY,
-            kind=ek.HAS_POLICY,
-            description="IAM group has inline policy",
-        ),
-        EdgeDef(
-            start=nk.ROLE,
-            end=nk.INLINE_POLICY,
-            kind=ek.HAS_POLICY,
-            description="IAM role has inline policy",
-        ),
-        EdgeDef(
-            start=nk.INLINE_POLICY,
-            end=nk.USER,
-            kind=ek.ATTACHED_TO,
-            description="Inline policy is attached to IAM user",
-        ),
-        EdgeDef(
-            start=nk.INLINE_POLICY,
-            end=nk.GROUP,
-            kind=ek.ATTACHED_TO,
-            description="Inline policy is attached to IAM group",
-        ),
-        EdgeDef(
-            start=nk.INLINE_POLICY,
-            end=nk.ROLE,
-            kind=ek.ATTACHED_TO,
-            description="Inline policy is attached to IAM role",
-        ),
-    ],
+    # node=NodeDef(
+    #     kind=nk.INLINE_POLICY,
+    #     properties=InlinePolicyProperties,
+    #     icon="file-contract",
+    #     description="AWS Inline Policy node",
+    #     color="#FB923C",
+    # ),
+    # edges=[
+    #     EdgeDef(
+    #         start=nk.ACCOUNT,
+    #         end=nk.INLINE_POLICY,
+    #         kind=ek.CONTAINS,
+    #         description="AWS account contains IAM inline policy",
+    #     ),
+    #     EdgeDef(
+    #         start=nk.USER,
+    #         end=nk.INLINE_POLICY,
+    #         kind=ek.HAS_POLICY,
+    #         description="IAM user has inline policy",
+    #     ),
+    #     EdgeDef(
+    #         start=nk.GROUP,
+    #         end=nk.INLINE_POLICY,
+    #         kind=ek.HAS_POLICY,
+    #         description="IAM group has inline policy",
+    #     ),
+    #     EdgeDef(
+    #         start=nk.ROLE,
+    #         end=nk.INLINE_POLICY,
+    #         kind=ek.HAS_POLICY,
+    #         description="IAM role has inline policy",
+    #     ),
+    #     EdgeDef(
+    #         start=nk.INLINE_POLICY,
+    #         end=nk.USER,
+    #         kind=ek.ATTACHED_TO,
+    #         description="Inline policy is attached to IAM user",
+    #     ),
+    #     EdgeDef(
+    #         start=nk.INLINE_POLICY,
+    #         end=nk.GROUP,
+    #         kind=ek.ATTACHED_TO,
+    #         description="Inline policy is attached to IAM group",
+    #     ),
+    #     EdgeDef(
+    #         start=nk.INLINE_POLICY,
+    #         end=nk.ROLE,
+    #         kind=ek.ATTACHED_TO,
+    #         description="Inline policy is attached to IAM role",
+    #     ),
+    # ],
 )
 class InlinePolicy(BaseAsset):
     model_config = ConfigDict(populate_by_name=True)

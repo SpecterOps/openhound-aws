@@ -5,7 +5,7 @@ from typing import ClassVar
 
 from dlt.common.libs.pydantic import DltConfig
 from openhound.core.asset import BaseAsset, EdgeDef, NodeDef
-from pydantic import ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field
 
 from openhound_aws.graph import (
     AWSNode,
@@ -41,6 +41,12 @@ class GroupProperties(NodeProperties):
     create_date: str
     group_id: str
     path: str
+    inline_policies: list[str] | None = None
+
+
+class GroupPolicy(BaseModel):
+    policy_name: str = Field(alias="PolicyName")
+    policy_document: dict = Field(alias="PolicyDocument")
 
 
 @app.asset(
@@ -74,6 +80,9 @@ class Group(BaseAsset):
     path: str = Field(alias="Path")
     create_date: datetime = Field(alias="CreateDate")
     account_id: str | None = Field(alias="AccountId", default=None)
+    group_policy_list: list[GroupPolicy] = Field(
+        alias="GroupPolicyList", default_factory=list
+    )
 
     @property
     def as_node(self) -> AWSNode:
@@ -88,6 +97,9 @@ class Group(BaseAsset):
             arn=self.arn,
             path=self.path,
             environmentid=account_node_id(self.account_id),
+            inline_policies=[
+                policy.model_dump_json() for policy in self.group_policy_list
+            ],
         )
         node = AWSNode(kinds=[nk.GROUP], properties=properties)
         return node
