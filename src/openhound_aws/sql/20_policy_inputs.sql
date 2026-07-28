@@ -130,7 +130,12 @@ OR REPLACE TABLE __SCHEMA__.organization_entity_accounts AS
               ON accounts.organization_id = relationships.organization_id
              AND accounts.entity_id = relationships.child_id
         )
-SELECT DISTINCT *
+SELECT DISTINCT
+    organization_id,
+    entity_id,
+    entity_type,
+    target_account_id,
+    distance_to_account
 FROM entity_accounts;
 
 -- Purpose: Normalize direct SCP and RCP target attachments.
@@ -164,7 +169,14 @@ ON organizations.account_id = policies.management_account_id,
 -- Consumers: Organization statements and required-scope evaluation.
 CREATE
 OR REPLACE TABLE __SCHEMA__.effective_organization_policy_accounts AS
-SELECT attachments.*,
+SELECT attachments.policy_eval_type,
+       attachments.management_account_id,
+       attachments.organization_id,
+       attachments.policy_id,
+       attachments.policy_name,
+       attachments.policy_document,
+       attachments.attachment_target_id,
+       attachments.attachment_target_type,
        accounts.target_account_id,
        accounts.distance_to_account
 FROM __SCHEMA__.organization_policy_attachments attachments

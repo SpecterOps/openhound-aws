@@ -2,6 +2,9 @@ from collections import defaultdict
 from collections.abc import Iterable
 from dataclasses import dataclass
 
+from openhound_aws.permissions.definitions.iam import (
+    is_unsupported_service_linked_role_action,
+)
 from openhound_aws.permissions.types import ProvisionalPermission
 
 
@@ -21,6 +24,14 @@ class PrincipalPermissionIndex:
         permissions: tuple[ProvisionalPermission, ...],
     ) -> "PrincipalPermissionIndex":
         """Build the indexes reused by all composition families."""
+        supported_permissions = tuple(
+            permission
+            for permission in permissions
+            if not is_unsupported_service_linked_role_action(
+                permission.action,
+                permission.resource_arn,
+            )
+        )
         by_action: dict[str, list[ProvisionalPermission]] = defaultdict(list)
         by_resource: dict[str, list[ProvisionalPermission]] = defaultdict(list)
         wildcard_by_action: dict[str, list[ProvisionalPermission]] = defaultdict(list)
@@ -28,7 +39,7 @@ class PrincipalPermissionIndex:
             defaultdict(list)
         )
 
-        for permission in permissions:
+        for permission in supported_permissions:
             by_action[permission.action].append(permission)
             by_resource[permission.resource_arn].append(permission)
             if any(character in permission.resource_arn for character in "*?["):
@@ -37,7 +48,7 @@ class PrincipalPermissionIndex:
                 wildcard_principal_resources[permission.resource_arn].append(permission)
 
         return cls(
-            permissions=permissions,
+            permissions=supported_permissions,
             by_action={key: tuple(values) for key, values in by_action.items()},
             by_resource={key: tuple(values) for key, values in by_resource.items()},
             wildcard_by_action={

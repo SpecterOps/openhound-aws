@@ -38,7 +38,7 @@ def _(mo):
 def _(mo):
     _df = mo.sql(
         f"""
-        select * from lookup.aws.groups
+        select * FROM lookup.aws.resources_with_identities where service = 's3'
         """
     )
     return
@@ -841,7 +841,32 @@ def _(mo):
 
 
 @app.cell
-def _(mo):
+def _():
+    from openhound_aws.permissions.catalog import PERMISSION_DEFINITIONS
+    from openhound_aws.transforms import action_target_rule_rows
+
+    action_resource_type_values = ",\n".join(
+        f"({definition.action!r}, {resource_type!r})"
+        for definition in PERMISSION_DEFINITIONS
+        for resource_type in sorted(definition.resource_types)
+    )
+
+    def sql_literal(value):
+        if value is None:
+            return "NULL"
+        if isinstance(value, bool):
+            return str(value).upper()
+        return repr(value)
+
+    action_target_rule_values = ",\n".join(
+        f"({', '.join(sql_literal(value) for value in row)})"
+        for row in action_target_rule_rows()
+    )
+    return action_resource_type_values, action_target_rule_values
+
+
+@app.cell
+def _(action_resource_type_values, mo):
     _df = mo.sql(
         f"""
         CREATE OR REPLACE TABLE aws.action_resource_types AS
@@ -849,20 +874,33 @@ def _(mo):
             action,
             resource_type
         FROM
-            read_json_auto('src/openhound_aws/data/aws_types.json'),
-            UNNEST(resource_types) AS t(resource_type)
+            (VALUES {action_resource_type_values}) AS types(action, resource_type)
         """
     )
     return
 
 
 @app.cell
-def _(mo):
+def _(action_target_rule_values, mo):
     _df = mo.sql(
         f"""
         CREATE OR REPLACE TABLE aws.action_target_rules AS
-        SELECT *
-        FROM read_json_auto('src/openhound_aws/data/aws_action_targets.json')
+        SELECT
+            *
+        FROM
+            (VALUES {action_target_rule_values}) AS rules(
+                action,
+                target_mode,
+                evaluation_service,
+                evaluation_resource_path,
+                evaluation_resource_type,
+                evaluation_action_scope,
+                evaluation_region_scope,
+                preserve_evaluation_target,
+                account_local,
+                evaluation_parent_resource_type,
+                evaluation_resource_suffix
+            )
         """
     )
     return
@@ -884,7 +922,7 @@ def _(mo):
 def _(mo):
     mo.md(r"""
     ## Resources with Identities
-    Create a unified table containing identities + AWS resources
+    Use the unified resource inventory collected by DLT.
     """)
     return
 
@@ -893,88 +931,15 @@ def _(mo):
 def _(mo):
     _df = mo.sql(
         f"""
-        CREATE OR REPLACE TABLE aws.resources_with_identities AS
-        -- Make sure the service is lowercase when adding additional resources
+        CREATE OR REPLACE VIEW aws.resources_with_identities AS
         SELECT
             arn,
-            account_id AS owning_account_id,
-            'global' AS region,
-            'iam:group' AS resource_type,
-            'iam' AS service
-        FROM
-            lookup.aws.groups
-        UNION ALL
-        SELECT
-            arn,
-            account_id AS owning_account_id,
-            'global' AS region,
-            'iam:user' AS resource_type,
-            'iam' AS service
-        FROM
-            lookup.aws.users
-        UNION ALL
-        SELECT
-            arn,
-            account_id AS owning_account_id,
-            'global' AS region,
-            'iam:role' AS resource_type,
-            'iam' AS service
-        FROM
-            lookup.aws.roles
-        UNION ALL
-        SELECT
-            arn,
-            account_id AS owning_account_id,
-            'global' AS region,
-            'iam:policy' AS resource_type,
-            'iam' AS service
-        FROM
-            lookup.aws.policies
-        UNION ALL
-        SELECT
-            arn,
-            account_id AS owning_account_id,
+            owning_account_id,
             region,
-            'ec2:instance' AS resource_type,
-            'ec2' AS service
+            resource_type,
+            service
         FROM
-            lookup.aws.ec2_instances
-        UNION ALL
-        SELECT
-            arn,
-            account_id AS owning_account_id,
-            region,
-            's3:bucket' AS resource_type,
-            's3' AS service
-        FROM
-            lookup.aws.s3_buckets
-        UNION ALL
-        SELECT
-            function_arn as arn,
-            account_id AS owning_account_id,
-            region,
-            'lambda:function' AS resource_type,
-            'lambda' AS service
-        FROM
-            lookup.aws.lambda_functions
-        UNION ALL
-        SELECT
-            arn,
-            account_id AS owning_account_id,
-            region,
-            'kms:key' AS resource_type,
-            'kms' AS service
-        FROM
-            lookup.aws.kms_keys
-        UNION ALL
-        SELECT
-            stack->>'$.StackId' as arn,
-            account_id AS owning_account_id,
-            region,
-            'cloudformation:stacks' AS resource_type,
-            'cloudformation' AS service
-        FROM
-            lookup.aws.cloudformation_stacks
+            lookup.aws.resources_with_identities
         """
     )
     return
@@ -2312,7 +2277,7 @@ def _(mo):
 
 
 @app.cell
-def _(mo, resource_patterns):
+def _(mo, policy_resources, resource_patterns):
     _df = mo.sql(
         f"""
         CREATE OR REPLACE TEMP TABLE matched_resource_patterns AS
@@ -2347,7 +2312,7 @@ def _(mo, resource_patterns):
 
 
 @app.cell
-def _(mo, not_resource_patterns):
+def _(mo, not_resource_patterns, policy_resources):
     _df = mo.sql(
         f"""
         CREATE OR REPLACE TEMP TABLE matched_not_resource_patterns AS
@@ -2388,35 +2353,21 @@ def _(matched_not_resource_patterns, matched_resource_patterns, mo):
     _df = mo.sql(
         f"""
         CREATE OR REPLACE TEMP TABLE matched_resources AS
-        -- Create a (pre) table containing both resources and notresources
-        WITH
-            resource_rows AS (
-                SELECT
-                    statement_id,
-                    policy_eval_type,
-                    effect,
-                    resource AS resource,
-                    NULL::VARCHAR AS action
-                FROM
-                    matched_resource_patterns
-                UNION ALL
-                SELECT
-                    statement_id,
-                    policy_eval_type,
-                    effect,
-                    not_resource AS resource,
-                    NULL::VARCHAR AS action
-                FROM
-                    matched_not_resource_patterns
-            )
         SELECT
             statement_id,
             policy_eval_type,
             effect,
-            resource,
-            action
+            resource
         FROM
-            resource_rows
+            matched_resource_patterns
+        UNION ALL
+        SELECT
+            statement_id,
+            policy_eval_type,
+            effect,
+            not_resource
+        FROM
+            matched_not_resource_patterns
         """
     )
     return
@@ -2502,10 +2453,11 @@ def _(
     matched_not_action_patterns,
     matched_resources,
     mo,
+    policy_resources,
 ):
     _df = mo.sql(
         f"""
-        CREATE OR REPLACE TEMP TABLE statement_permission_triples AS
+        CREATE OR REPLACE TABLE aws.identity_statement_matches AS
         -- Create a table, where each row contains the principal_arn, resource_arn, effect and action
         WITH
             statement_actions AS (
@@ -2583,21 +2535,35 @@ def _(
     return
 
 
-@app.cell(hide_code=True)
-def _(mo, statement_permission_triples):
+@app.cell
+def _(mo):
     _df = mo.sql(
         f"""
-        SELECT * FROM statement_permission_triples
+        CREATE OR REPLACE VIEW aws.statement_permission_triples AS
+        SELECT
+            *
+        FROM
+            aws.identity_statement_matches
+        """
+    )
+    return
+
+
+@app.cell(hide_code=True)
+def _(mo):
+    _df = mo.sql(
+        f"""
+        SELECT * FROM aws.statement_permission_triples
         """
     )
     return
 
 
 @app.cell
-def _(mo, statement_permission_triples):
+def _(mo):
     _df = mo.sql(
         f"""
-        CREATE OR REPLACE TEMP TABLE permission_candidates AS
+        CREATE OR REPLACE TABLE aws.permission_candidates AS
         SELECT DISTINCT
             principal_arn,
             principal_account_id,
@@ -2606,7 +2572,7 @@ def _(mo, statement_permission_triples):
             resource_account_id,
             resource_type
         FROM
-            statement_permission_triples
+            aws.identity_statement_matches
         WHERE
             effect = 'Allow'
         """
@@ -2807,7 +2773,7 @@ def _(mo):
 
 
 @app.cell
-def _(mo, statement_permission_triples):
+def _(mo):
     _df = mo.sql(
         f"""
         CREATE OR REPLACE TEMP VIEW identity_policy_statement_matches AS
@@ -2825,7 +2791,7 @@ def _(mo, statement_permission_triples):
             effect,
             condition
         FROM
-            statement_permission_triples
+            aws.statement_permission_triples
         """
     )
     return
@@ -2845,39 +2811,41 @@ def _(mo):
     return
 
 
-app._unparsable_cell(
-    r"""
-    CREATE OR REPLACE TEMP TABLE identity_effective_candidates AS
-    WITH
-        applicable_denies AS (
-            SELECT
-                principal_arn,
-                action,
-                resource_arn
-            FROM
-                identity_statement_resolutions
-            WHERE
-                effect = 'Deny'
-                AND condition_result IS TRUE
-        )
-    SELECT DISTINCT
-        allowed.principal_arn,
-        allowed.principal_account_id,
-        allowed.action,
-        allowed.resource_arn,
-        allowed.resource_account_id,
-        allowed.resource_type
-    FROM
-        identity_statement_resolutions allowed
-        ANTI JOIN applicable_denies denied ON denied.principal_arn = allowed.principal_arn
-        AND denied.action = allowed.action
-        AND denied.resource_arn = allowed.resource_arn
-    WHERE
-        allowed.effect = 'Allow'
-        AND allowed.condition_result IS NOT FALSE
-    """,
-    name="_"
-)
+@app.cell
+def _(identity_statement_resolutions, mo):
+    _df = mo.sql(
+        f"""
+        CREATE OR REPLACE TEMP TABLE identity_effective_candidates AS
+        WITH
+            applicable_denies AS (
+                SELECT
+                    principal_arn,
+                    action,
+                    resource_arn
+                FROM
+                    identity_statement_resolutions
+                WHERE
+                    effect = 'Deny'
+                    AND condition_result IS TRUE
+            )
+        SELECT DISTINCT
+            allowed.principal_arn,
+            allowed.principal_account_id,
+            allowed.action,
+            allowed.resource_arn,
+            allowed.resource_account_id,
+            allowed.resource_type
+        FROM
+            identity_statement_resolutions allowed
+            ANTI JOIN applicable_denies denied ON denied.principal_arn = allowed.principal_arn
+            AND denied.action = allowed.action
+            AND denied.resource_arn = allowed.resource_arn
+        WHERE
+            allowed.effect = 'Allow'
+            AND allowed.condition_result IS NOT FALSE
+        """
+    )
+    return
 
 
 @app.cell(hide_code=True)
@@ -3091,7 +3059,7 @@ def _(mo):
 
 
 @app.cell(hide_code=True)
-def _(boundary_effective_candidates, mo):
+def _(boundary_effective_candidates, mo, policy_resources):
     _df = mo.sql(
         f"""
         -- Independent permission sources do not require an identity-policy Allow.
@@ -3948,14 +3916,7 @@ def _(mo, rcp_effective_candidates):
 
 
 @app.cell(hide_code=True)
-def _(
-    mo,
-    resource_policy_action_patterns,
-    resource_policy_candidate_statements,
-    resource_policy_not_action_patterns,
-    resource_policy_not_resource_patterns,
-    resource_policy_resource_patterns,
-):
+def _(mo):
     _df = mo.sql(
         f"""
         CREATE OR REPLACE TEMP TABLE resource_policy_statement_matches AS
@@ -3998,7 +3959,7 @@ def _(mo, resource_policy_statement_matches):
 
 
 @app.cell(hide_code=True)
-def _(mo, resource_policy_condition_matches):
+def _(mo):
     _df = mo.sql(
         f"""
         CREATE OR REPLACE TEMP TABLE resource_policy_statement_resolutions AS
@@ -4057,10 +4018,10 @@ def _(
     rcp_effective_candidates,
     resource_policy_decisions,
     resource_policy_statement_resolutions,
+    s3_bucket_authorization_context,
 ):
     _df = mo.sql(
         f"""
-
         -- Only identity-policy candidates use the generic IAM authorization rules.
         -- Independent resource-policy sources are finalized separately so the exact
         -- statement that created a candidate must resolve as an applicable Allow.
@@ -4322,7 +4283,6 @@ def _(kms_effective_permissions, mo, standard_effective_permissions):
 @app.cell(hide_code=True)
 def _(
     boundary_statement_resolutions,
-    final_permission_triples,
     identity_statement_resolutions,
     independent_boundary_statement_resolutions,
     kms_effective_grant_sources,
@@ -4687,7 +4647,15 @@ def _(mo):
 
 
 @app.cell(hide_code=True)
-def _(mo):
+def _(
+    boundary_effective_candidates,
+    boundary_statement_resolutions,
+    identity_statement_resolutions,
+    mo,
+    rcp_effective_candidates,
+    rcp_statement_resolutions,
+    scp_statement_resolutions,
+):
     _df = mo.sql(
         f"""
         CREATE OR REPLACE TABLE aws.pretrust_assume_role_edges AS
@@ -4869,6 +4837,83 @@ def _(mo):
 def _(mo):
     _df = mo.sql(
         f"""
+        CREATE OR REPLACE TABLE aws.role_trust_statements AS
+        SELECT
+            statements.policy_resource_arn AS arn,
+            roles.role_name,
+            statements.effect,
+            'sts:AssumeRole' AS action,
+            statements.condition,
+            statements.principal_json AS principal
+        FROM
+            aws.resource_policy_statements statements
+            JOIN lookup.aws.roles roles ON roles.arn = statements.policy_resource_arn
+        WHERE
+            statements.policy_eval_type = 'role_trust'
+            AND (
+                (
+                    statements.has_action
+                    AND EXISTS (
+                        SELECT
+                            1
+                        FROM
+                            aws.resource_policy_action_patterns patterns
+                        WHERE
+                            patterns.statement_id = statements.statement_id
+                            AND (
+                                patterns.action_pattern = '*'
+                                OR lower('sts:AssumeRole') GLOB lower(patterns.action_pattern)
+                            )
+                    )
+                )
+                OR (
+                    statements.has_not_action
+                    AND NOT EXISTS (
+                        SELECT
+                            1
+                        FROM
+                            aws.resource_policy_not_action_patterns patterns
+                        WHERE
+                            patterns.statement_id = statements.statement_id
+                            AND (
+                                patterns.not_action_pattern = '*'
+                                OR lower('sts:AssumeRole') GLOB lower(patterns.not_action_pattern)
+                            )
+                    )
+                )
+            );
+        """
+    )
+    return
+
+
+@app.cell(hide_code=True)
+def _(mo):
+    _df = mo.sql(
+        f"""
+        CREATE OR REPLACE TABLE aws.used_policies AS
+        SELECT
+            policy_arn
+        FROM
+            lookup.aws.policy_attachments
+        WHERE
+            policy_arn IS NOT NULL
+        UNION
+        SELECT
+            boundary_policy_arn
+        FROM
+            lookup.aws.permission_boundaries
+        WHERE
+            boundary_policy_arn IS NOT NULL;
+        """
+    )
+    return
+
+
+@app.cell(hide_code=True)
+def _(mo):
+    _df = mo.sql(
+        f"""
         CREATE OR REPLACE TABLE aws.instance_profile_roles AS
         SELECT DISTINCT
             roles.account_id,
@@ -4887,7 +4932,7 @@ def _(mo):
 
 
 @app.cell(hide_code=True)
-def _(mo):
+def _(evaluation_policy_resources, mo):
     _df = mo.sql(
         f"""
         CREATE OR REPLACE TABLE aws.principal_permission_edges AS

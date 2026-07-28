@@ -1,15 +1,29 @@
-from openhound_aws.kinds import edges as ek
-
-from .types import PermissionDefinition
+from .types import PermissionDefinition, PermissionEvaluationOwner
 
 
 EKS_PERMISSION_DEFINITIONS = (
     PermissionDefinition(
-        "eks:CreateNodegroup", ek.CAN_CREATE_EKS_NODEGROUP, frozenset({"aws:account"})
+        "eks:AssociateAccessPolicy",
+        None,
+        frozenset({"eks:access-entry"}),
+        PermissionEvaluationOwner.PRINCIPAL_MODEL,
+    ),
+    PermissionDefinition(
+        "eks:CreateAccessEntry",
+        None,
+        frozenset({"eks:cluster"}),
+        PermissionEvaluationOwner.PRINCIPAL_MODEL,
+    ),
+    PermissionDefinition(
+        "eks:CreateNodegroup",
+        None,
+        frozenset({"eks:cluster"}),
+        PermissionEvaluationOwner.PRINCIPAL_MODEL,
     ),
     PermissionDefinition(
         "eks:CreatePodIdentityAssociation",
-        ek.CAN_CREATE_EKS_POD_IDENTITY_ASSOCIATION,
+        None,
         frozenset({"eks:cluster"}),
+        PermissionEvaluationOwner.PRINCIPAL_MODEL,
     ),
 )

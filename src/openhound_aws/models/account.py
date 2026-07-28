@@ -18,6 +18,7 @@ from openhound_aws.kinds import edges as ek
 from openhound_aws.kinds import nodes as nk
 from openhound_aws.main import app
 from openhound_aws.permissions.dispatcher import (
+    account_eks_permission_edges,
     account_final_permission_edges,
     account_kms_permission_edges,
     account_permission_edge_definitions,
@@ -127,6 +128,11 @@ class Account(BaseAsset):
         )
 
     @property
+    def _eks_permission_edges(self) -> Iterator[Edge]:
+        """Generate account-batched EKS capability edges."""
+        yield from account_eks_permission_edges(self.account_id, self._lookup)
+
+    @property
     def _role_permission_edges(self) -> Iterator[Edge]:
         """Generate resource-policy-aware permissions targeting account roles."""
         yield from account_role_permission_edges(self.account_id, self._lookup)
@@ -141,5 +147,6 @@ class Account(BaseAsset):
         yield from self._external_role_trust_edges
         yield from self._final_permission_edges
         yield from self._principal_permission_edges
+        yield from self._eks_permission_edges
         yield from self._role_permission_edges
         yield from self._kms_permission_edges

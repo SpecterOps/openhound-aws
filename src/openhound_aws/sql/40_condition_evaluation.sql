@@ -8,23 +8,51 @@
 CREATE
 OR REPLACE TEMP VIEW policy_statements_with_conditions AS
         WITH statements AS (
-            SELECT policy_eval_type, statement_id, principal_arn, condition
+            SELECT
+                policy_eval_type,
+                statement_id,
+                principal_arn,
+                policy_version,
+                has_condition_variables,
+                condition
             FROM __SCHEMA__.policy_statements
             UNION ALL
-            SELECT policy_eval_type, statement_id, principal_arn, condition
+            SELECT
+                policy_eval_type,
+                statement_id,
+                principal_arn,
+                policy_version,
+                has_condition_variables,
+                condition
             FROM __SCHEMA__.permission_boundary_statements
             UNION ALL
-            SELECT policy_eval_type, statement_id,
-                   NULL::VARCHAR AS principal_arn, condition
+            SELECT
+                policy_eval_type,
+                statement_id,
+                NULL::VARCHAR AS principal_arn,
+                policy_version,
+                has_condition_variables,
+                condition
             FROM __SCHEMA__.organization_policy_statements
             UNION ALL
-            SELECT policy_eval_type, statement_id,
-                   NULL::VARCHAR AS principal_arn, condition
+            SELECT
+                policy_eval_type,
+                statement_id,
+                NULL::VARCHAR AS principal_arn,
+                policy_version,
+                has_condition_variables,
+                condition
             FROM __SCHEMA__.resource_policy_statements
         )
-SELECT *
+SELECT
+    statements.policy_eval_type,
+    statements.statement_id,
+    statements.principal_arn,
+    statements.policy_version,
+    statements.has_condition_variables,
+    statements.condition
 FROM statements
-WHERE condition IS NOT NULL;
+WHERE statements.condition IS NOT NULL;
 
 -- Purpose: Parse condition operators into set mode, base operator, and IfExists behavior.
 -- Inputs: policy_statements_with_conditions and extract_condition_atoms.
@@ -32,23 +60,99 @@ WHERE condition IS NOT NULL;
 -- Consumers: evaluate_policy_statement_conditions.
 CREATE
 OR REPLACE TABLE policy_condition_atoms AS
-SELECT policy_eval_type,
-       statement_id,
-       principal_arn,
-       operator,
-       nullif(
-               regexp_extract(operator, '^(ForAnyValue|ForAllValues):', 1),
-               ''
-       )                               AS set_operator,
-       regexp_replace(
-               regexp_replace(operator, '^(ForAnyValue|ForAllValues):', ''),
-               'IfExists$',
-               ''
-       )                               AS base_operator,
-       ends_with(operator, 'IfExists') AS if_exists,
-       context_key,
-       policy_values
-FROM extract_condition_atoms('policy_statements_with_conditions');
+WITH atoms AS (
+    SELECT
+        extracted.policy_eval_type,
+        extracted.statement_id,
+        extracted.principal_arn,
+        extracted.policy_version,
+        extracted.operator,
+        nullif(
+            regexp_extract(
+                extracted.operator,
+                '^(ForAnyValue|ForAllValues):',
+                1
+            ),
+            ''
+        ) AS set_operator,
+        regexp_replace(
+            regexp_replace(
+                extracted.operator,
+                '^(ForAnyValue|ForAllValues):',
+                ''
+            ),
+            'IfExists$',
+            ''
+        ) AS base_operator,
+        ends_with(extracted.operator, 'IfExists') AS if_exists,
+        extracted.context_key,
+        extracted.policy_values
+    FROM extract_condition_atoms(
+        'policy_statements_with_conditions'
+    ) extracted
+)
+SELECT
+    atoms.policy_eval_type,
+    atoms.statement_id,
+    atoms.principal_arn,
+    atoms.policy_version,
+    atoms.operator,
+    atoms.set_operator,
+    atoms.base_operator,
+    atoms.if_exists,
+    atoms.context_key,
+    atoms.policy_values,
+    (
+        atoms.policy_version = '2012-10-17'
+        AND contains(
+            CAST(atoms.policy_values AS VARCHAR),
+            '$' || chr(123)
+        )
+    ) AS uses_policy_variables,
+    atoms.base_operator IN (
+        'Null',
+        'StringEquals',
+        'StringNotEquals',
+        'StringEqualsIgnoreCase',
+        'StringNotEqualsIgnoreCase',
+        'StringLike',
+        'StringNotLike',
+        'ArnEquals',
+        'ArnNotEquals',
+        'ArnLike',
+        'ArnNotLike',
+        'Bool'
+    ) AS operator_supported,
+    CASE
+        WHEN lower(atoms.context_key) IN (
+            'aws:principalarn',
+            'aws:principalaccount',
+            'aws:resourceaccount'
+        ) THEN 'request'
+        WHEN lower(atoms.context_key) IN (
+            'aws:principalorgid',
+            'aws:principalorgpaths'
+        ) THEN 'principal_organization'
+        WHEN lower(atoms.context_key) IN (
+            'aws:resourceorgid',
+            'aws:resourceorgpaths'
+        ) THEN 'resource_organization'
+        WHEN lower(atoms.context_key) IN (
+            'aws:principaltype',
+            'aws:username',
+            'aws:userid'
+        )
+          OR starts_with(
+              lower(atoms.context_key),
+              'aws:principaltag/'
+          ) THEN 'principal'
+        WHEN starts_with(
+            lower(atoms.context_key),
+            'aws:resourcetag/'
+        ) THEN 'resource'
+        ELSE 'unsupported'
+    END AS context_family
+FROM atoms;
 
 -- Purpose: Build organization-aware condition context for collected accounts.
 -- Inputs: Organization entity/account mappings and organization metadata.
@@ -109,12 +213,138 @@ WITH principals AS (
            FALSE
     FROM __SCHEMA__.roles
 )
-SELECT principals.*,
+SELECT principals.principal_arn,
+       principals.account_id,
+       principals.principal_type,
+       principals.username,
+       principals.userid,
+       principals.userid_prefix,
+       principals.tags,
+       principals.principal_tags_known,
        organizations.org_id,
        organizations.org_path
 FROM principals
 LEFT JOIN __SCHEMA__.account_organization_context organizations
   ON organizations.account_id = principals.account_id;
+
+-- Purpose: Pack the statically known request context used by policy variables
+-- and conditions.
+-- Inputs: Principal, organization, IAM resource, and S3 bucket context.
+-- Output grain: One context struct for a principal/resource request.
+-- Authorization: Known empty tag inventories remain distinguishable from
+-- unavailable resource context.
+-- Consumers: Resource selector and condition policy-value resolution.
+CREATE
+OR REPLACE TEMP MACRO policy_request_context(
+            request_principal_arn,
+            request_principal_account_id,
+            request_resource_arn,
+            request_resource_account_id
+        ) AS (
+            struct_pack(
+                principal_arn := request_principal_arn,
+                principal_account_id := request_principal_account_id,
+                principal_org_id := (
+                    SELECT org_id
+                    FROM __SCHEMA__.account_organization_context
+                    WHERE account_id = request_principal_account_id
+                    LIMIT 1
+                ),
+                principal_org_paths := (
+                    SELECT org_path
+                    FROM __SCHEMA__.account_organization_context
+                    WHERE account_id = request_principal_account_id
+                    LIMIT 1
+                ),
+                principal_type := (
+                    SELECT principal_type
+                    FROM __SCHEMA__.principal_condition_context
+                    WHERE principal_arn = request_principal_arn
+                    LIMIT 1
+                ),
+                username := (
+                    SELECT username
+                    FROM __SCHEMA__.principal_condition_context
+                    WHERE principal_arn = request_principal_arn
+                    LIMIT 1
+                ),
+                userid := (
+                    SELECT userid
+                    FROM __SCHEMA__.principal_condition_context
+                    WHERE principal_arn = request_principal_arn
+                    LIMIT 1
+                ),
+                principal_tags := coalesce(
+                    (
+                        SELECT tags
+                        FROM __SCHEMA__.principal_condition_context
+                        WHERE principal_arn = request_principal_arn
+                        LIMIT 1
+                    ),
+                    json('[]')
+                ),
+                principal_tags_known := coalesce(
+                    (
+                        SELECT principal_tags_known
+                        FROM __SCHEMA__.principal_condition_context
+                        WHERE principal_arn = request_principal_arn
+                        LIMIT 1
+                    ),
+                    FALSE
+                ),
+                resource_account_id := request_resource_account_id,
+                resource_org_id := (
+                    SELECT org_id
+                    FROM __SCHEMA__.account_organization_context
+                    WHERE account_id = request_resource_account_id
+                    LIMIT 1
+                ),
+                resource_org_paths := (
+                    SELECT org_path
+                    FROM __SCHEMA__.account_organization_context
+                    WHERE account_id = request_resource_account_id
+                    LIMIT 1
+                ),
+                resource_tags := coalesce(
+                    (
+                        SELECT tags
+                        FROM __SCHEMA__.principal_condition_context
+                        WHERE principal_arn = request_resource_arn
+                        LIMIT 1
+                    ),
+                    (
+                        SELECT resource_tags
+                        FROM __SCHEMA__.s3_bucket_authorization_context
+                        WHERE bucket_arn = split_part(
+                            request_resource_arn,
+                            '/',
+                            1
+                        )
+                          AND account_id = request_resource_account_id
+                        LIMIT 1
+                    ),
+                    json('[]')
+                ),
+                resource_tags_known := (
+                    EXISTS (
+                        SELECT 1
+                        FROM __SCHEMA__.principal_condition_context
+                        WHERE principal_arn = request_resource_arn
+                    )
+                    OR EXISTS (
+                        SELECT 1
+                        FROM __SCHEMA__.s3_bucket_authorization_context
+                        WHERE bucket_arn = split_part(
+                            request_resource_arn,
+                            '/',
+                            1
+                        )
+                          AND account_id = request_resource_account_id
+                          AND resource_tags_known
+                    )
+                )
+            )
+        );
 
 -- Purpose: Resolve a supported condition key from a packed request context.
 -- Inputs: Condition key and principal/resource/account/tag context.
@@ -238,20 +468,28 @@ OR REPLACE TEMP MACRO resolve_condition_key(
                     FROM classified
                 )
                 SELECT struct_pack(
-                    state := CASE WHEN known THEN 'present' ELSE 'unknown' END,
+                    state := CASE
+                        WHEN NOT known THEN 'unknown'
+                        WHEN len(coalesce(resolved_values, []::VARCHAR[])) = 0
+                            THEN 'absent'
+                        ELSE 'present'
+                    END,
                     resolved_values := coalesce(resolved_values, []::VARCHAR[])
                 )
                 FROM resolved
             )
         );
 
--- Purpose: Evaluate one normalized condition atom with three-valued semantics.
--- Inputs: Operator settings, resolved request values, policy values, and request context.
+-- Purpose: Evaluate one normalized atom selected for static SQL evaluation.
+-- Inputs: Operator settings, resolved request values, policy values, and the
+-- packed request context retained as one correlated value.
 -- Output grain: One true, false, or NULL/unknown result.
--- Authorization: Supports string, ARN, boolean, null, set, IfExists, and whole-value variables.
--- Consumers: evaluate_policy_statement_conditions.
+-- Authorization: The caller bypasses this macro for every variable-bearing
+-- atom. Its compatibility variable branches therefore cannot resolve a policy
+-- variable in the static path.
+-- Consumers: Static policy-family condition evaluation.
 CREATE
-OR REPLACE TEMP MACRO evaluate_condition_operator(
+OR REPLACE TEMP MACRO evaluate_static_condition_operator(
             base_operator,
             set_operator,
             if_exists,
@@ -279,16 +517,25 @@ OR REPLACE TEMP MACRO evaluate_condition_operator(
                              AND ends_with(expected, chr(125))
                              AND length(expected) > 3
                              AND NOT contains(
-                                substring(expected, 3, length(expected) - 3),
+                                substring(
+                                    expected,
+                                    3,
+                                    length(expected) - 3
+                                ),
                                 chr(125)
                              ) THEN resolve_condition_key(
-                                substring(expected, 3, length(expected) - 3),
+                                substring(
+                                    expected,
+                                    3,
+                                    length(expected) - 3
+                                ),
                                 condition_context
                             )
-                            WHEN contains(expected, '$' || chr(123)) THEN struct_pack(
-                                state := 'unknown',
-                                resolved_values := []::VARCHAR[]
-                            )
+                            WHEN contains(expected, '$' || chr(123))
+                                THEN struct_pack(
+                                    state := 'unknown',
+                                    resolved_values := []::VARCHAR[]
+                                )
                             ELSE struct_pack(
                                 state := 'present',
                                 resolved_values := [expected]::VARCHAR[]
@@ -354,9 +601,15 @@ OR REPLACE TEMP MACRO evaluate_condition_operator(
                     CROSS JOIN operator_settings
                 ), comparison_summary AS (
                     SELECT
-                        count(*) FILTER (WHERE comparison_result IS TRUE) AS true_count,
-                        count(*) FILTER (WHERE comparison_result IS FALSE) AS false_count,
-                        count(*) FILTER (WHERE comparison_result IS NULL) AS unknown_count
+                        count(*) FILTER (
+                            WHERE comparison_result IS TRUE
+                        ) AS true_count,
+                        count(*) FILTER (
+                            WHERE comparison_result IS FALSE
+                        ) AS false_count,
+                        count(*) FILTER (
+                            WHERE comparison_result IS NULL
+                        ) AS unknown_count
                     FROM comparison_results
                 )
                 SELECT CASE
@@ -376,7 +629,9 @@ OR REPLACE TEMP MACRO evaluate_condition_operator(
                             ),
                             FALSE
                         )
-                        FROM unnest(policy_values::VARCHAR[]) values(expected)
+                        FROM unnest(
+                            policy_values::VARCHAR[]
+                        ) values(expected)
                     )
                     WHEN base_operator NOT IN (
                         'StringEquals',
@@ -418,19 +673,34 @@ OR REPLACE TEMP MACRO evaluate_condition_operator(
             )
         );
 
--- Purpose: Evaluate every condition atom and reduce them to a statement result.
--- Inputs: Candidate/statement matches plus condition atoms and static request context.
--- Output grain: The input row shape with one true, false, or unknown condition_result.
--- Authorization: Atoms are ANDed; false dominates unknown; unconditioned statements are true.
--- Consumers: Identity, boundary, SCP, and RCP statement-resolution tables.
+-- Purpose: Evaluate statement conditions through disjoint context routes.
+-- Inputs: Candidate/statement matches and normalized condition atoms.
+-- Output grain: The fixed input row shape plus one true, false, or unknown
+-- condition_result.
+-- Authorization: Atoms are ANDed; false dominates unknown. Unconditioned rows
+-- bypass atom and context evaluation entirely.
+-- Consumers: Identity, boundary, direct-resource, SCP, and RCP evaluation.
 CREATE
 OR REPLACE TEMP MACRO evaluate_policy_statement_conditions(
             source_table
         ) AS TABLE (
             WITH statements AS (
-                SELECT *
-                FROM query_table(source_table)
-            ), matched_atoms AS (
+                SELECT
+                    source.principal_arn,
+                    source.principal_account_id,
+                    source.action,
+                    source.resource_arn,
+                    source.resource_account_id,
+                    source.resource_type,
+                    source.evaluation_type,
+                    source.evaluation_scope,
+                    source.statement_id,
+                    source.policy_identifier,
+                    source.effect,
+                    source.condition,
+                    source.resource_selector_result
+                FROM query_table(source_table) source
+            ), conditioned_atoms AS (
                 SELECT
                     statements.principal_arn,
                     statements.principal_account_id,
@@ -438,90 +708,238 @@ OR REPLACE TEMP MACRO evaluate_policy_statement_conditions(
                     statements.resource_arn,
                     statements.resource_account_id,
                     statements.evaluation_type,
+                    statements.evaluation_scope,
                     statements.statement_id,
                     atoms.set_operator,
                     atoms.base_operator,
                     atoms.if_exists,
                     atoms.context_key,
                     atoms.policy_values,
+                    atoms.uses_policy_variables,
+                    atoms.operator_supported,
+                    atoms.context_family,
                     struct_pack(
                         principal_arn := statements.principal_arn,
-                        principal_account_id := statements.principal_account_id,
-                        principal_org_id := principal_organization.org_id,
-                        principal_org_paths := principal_organization.org_path,
-                        principal_type := principal_context.principal_type,
+                        principal_account_id :=
+                            statements.principal_account_id,
+                        principal_org_id :=
+                            principal_organization.org_id,
+                        principal_org_paths :=
+                            principal_organization.org_path,
+                        principal_type :=
+                            principal_context.principal_type,
                         username := principal_context.username,
                         userid := principal_context.userid,
                         principal_tags := principal_context.tags,
-                        principal_tags_known := principal_context.principal_tags_known,
-                        resource_account_id := statements.resource_account_id,
-                        resource_org_id := resource_organization.org_id,
-                        resource_org_paths := resource_organization.org_path,
+                        principal_tags_known := coalesce(
+                            principal_context.principal_tags_known,
+                            FALSE
+                        ),
+                        resource_account_id :=
+                            statements.resource_account_id,
+                        resource_org_id :=
+                            resource_organization.org_id,
+                        resource_org_paths :=
+                            resource_organization.org_path,
                         resource_tags := resource_context.tags,
-                        resource_tags_known := resource_context.principal_arn IS NOT NULL
+                        resource_tags_known :=
+                            resource_context.principal_arn IS NOT NULL
                     ) AS condition_context
                 FROM statements
                 JOIN policy_condition_atoms atoms
                   ON atoms.policy_eval_type = statements.evaluation_type
                  AND atoms.statement_id = statements.statement_id
-                LEFT JOIN __SCHEMA__.principal_condition_context principal_context
-                  ON principal_context.principal_arn = statements.principal_arn
-                LEFT JOIN __SCHEMA__.principal_condition_context resource_context
-                  ON resource_context.principal_arn = statements.resource_arn
-                LEFT JOIN __SCHEMA__.account_organization_context principal_organization
-                  ON principal_organization.account_id = statements.principal_account_id
-                LEFT JOIN __SCHEMA__.account_organization_context resource_organization
-                  ON resource_organization.account_id = statements.resource_account_id
+                LEFT JOIN __SCHEMA__.account_organization_context
+                    principal_organization
+                  ON NOT atoms.uses_policy_variables
+                 AND atoms.operator_supported
+                 AND atoms.context_family = 'principal_organization'
+                 AND principal_organization.account_id
+                     = statements.principal_account_id
+                LEFT JOIN __SCHEMA__.account_organization_context
+                    resource_organization
+                  ON NOT atoms.uses_policy_variables
+                 AND atoms.operator_supported
+                 AND atoms.context_family = 'resource_organization'
+                 AND resource_organization.account_id
+                     = statements.resource_account_id
+                LEFT JOIN __SCHEMA__.principal_condition_context
+                    principal_context
+                  ON NOT atoms.uses_policy_variables
+                 AND atoms.operator_supported
+                 AND atoms.context_family = 'principal'
+                 AND principal_context.principal_arn
+                     = statements.principal_arn
+                LEFT JOIN __SCHEMA__.principal_condition_context
+                    resource_context
+                  ON NOT atoms.uses_policy_variables
+                 AND atoms.operator_supported
+                 AND atoms.context_family = 'resource'
+                 AND resource_context.principal_arn
+                     = statements.resource_arn
                 WHERE statements.condition IS NOT NULL
             ), atom_results AS (
                 SELECT
-                    principal_arn,
-                    action,
-                    resource_arn,
-                    evaluation_type,
-                    statement_id,
-                    evaluate_condition_operator(
-                        base_operator,
-                        set_operator,
-                        if_exists,
-                        resolve_condition_key(context_key, condition_context),
-                        policy_values,
-                        condition_context
-                    ) AS atom_result
-                FROM matched_atoms
-            ), conditioned_statements AS (
-                SELECT
-                    principal_arn,
-                    action,
-                    resource_arn,
-                    evaluation_type,
-                    statement_id,
+                    atoms.principal_arn,
+                    atoms.principal_account_id,
+                    atoms.action,
+                    atoms.resource_arn,
+                    atoms.resource_account_id,
+                    atoms.evaluation_type,
+                    atoms.evaluation_scope,
+                    atoms.statement_id,
                     CASE
-                        WHEN count(*) FILTER (WHERE atom_result IS FALSE) > 0
-                            THEN FALSE
-                        WHEN count(*) FILTER (WHERE atom_result IS NULL) > 0
+                        WHEN atoms.uses_policy_variables
+                          OR NOT atoms.operator_supported
+                          OR atoms.context_family = 'unsupported'
                             THEN NULL::BOOLEAN
+                        ELSE evaluate_static_condition_operator(
+                            atoms.base_operator,
+                            atoms.set_operator,
+                            atoms.if_exists,
+                            resolve_condition_key(
+                                atoms.context_key,
+                                atoms.condition_context
+                            ),
+                            atoms.policy_values,
+                            atoms.condition_context
+                        )
+                    END AS atom_result
+                FROM conditioned_atoms atoms
+            ), conditioned_statement_results AS (
+                SELECT
+                    results.principal_arn,
+                    results.principal_account_id,
+                    results.action,
+                    results.resource_arn,
+                    results.resource_account_id,
+                    results.evaluation_type,
+                    results.evaluation_scope,
+                    results.statement_id,
+                    CASE
+                        WHEN count(*) FILTER (
+                            WHERE results.atom_result IS FALSE
+                        ) > 0 THEN FALSE
+                        WHEN count(*) FILTER (
+                            WHERE results.atom_result IS NULL
+                        ) > 0 THEN NULL::BOOLEAN
                         ELSE TRUE
                     END AS condition_result
-                FROM atom_results
+                FROM atom_results results
                 GROUP BY
-                    principal_arn,
-                    action,
-                    resource_arn,
-                    evaluation_type,
-                    statement_id
+                    results.principal_arn,
+                    results.principal_account_id,
+                    results.action,
+                    results.resource_arn,
+                    results.resource_account_id,
+                    results.evaluation_type,
+                    results.evaluation_scope,
+                    results.statement_id
             )
             SELECT
-                statements.*,
+                statements.principal_arn,
+                statements.principal_account_id,
+                statements.action,
+                statements.resource_arn,
+                statements.resource_account_id,
+                statements.resource_type,
+                statements.evaluation_type,
+                statements.evaluation_scope,
+                statements.statement_id,
+                statements.policy_identifier,
+                statements.effect,
+                statements.condition,
+                statements.resource_selector_result,
+                statements.resource_selector_result AS condition_result
+            FROM statements
+            WHERE statements.condition IS NULL
+
+            UNION ALL
+
+            SELECT
+                statements.principal_arn,
+                statements.principal_account_id,
+                statements.action,
+                statements.resource_arn,
+                statements.resource_account_id,
+                statements.resource_type,
+                statements.evaluation_type,
+                statements.evaluation_scope,
+                statements.statement_id,
+                statements.policy_identifier,
+                statements.effect,
+                statements.condition,
+                statements.resource_selector_result,
                 CASE
-                    WHEN statements.condition IS NULL THEN TRUE
-                    ELSE conditioned.condition_result
+                    WHEN statements.resource_selector_result IS FALSE
+                        THEN FALSE
+                    WHEN results.condition_result IS FALSE
+                        THEN FALSE
+                    WHEN statements.resource_selector_result IS NULL
+                      OR results.condition_result IS NULL
+                        THEN NULL::BOOLEAN
+                    ELSE TRUE
                 END AS condition_result
             FROM statements
-            LEFT JOIN conditioned_statements conditioned
-              ON conditioned.principal_arn = statements.principal_arn
-             AND conditioned.action = statements.action
-             AND conditioned.resource_arn = statements.resource_arn
-             AND conditioned.evaluation_type = statements.evaluation_type
-             AND conditioned.statement_id = statements.statement_id
+            JOIN conditioned_statement_results results
+              ON results.principal_arn = statements.principal_arn
+             AND results.principal_account_id IS NOT DISTINCT FROM
+                 statements.principal_account_id
+             AND results.action = statements.action
+             AND results.resource_arn = statements.resource_arn
+             AND results.resource_account_id IS NOT DISTINCT FROM
+                 statements.resource_account_id
+             AND results.evaluation_type = statements.evaluation_type
+             AND results.evaluation_scope IS NOT DISTINCT FROM
+                 statements.evaluation_scope
+             AND results.statement_id = statements.statement_id
+            WHERE statements.condition IS NOT NULL
+        );
+
+-- Purpose: Apply one resource-policy selector without resolving variables in SQL.
+-- Inputs: One candidate/statement key and normalized selector-pattern relations.
+-- Output grain: One true, false, or unknown selector result.
+-- Authorization: Static selectors use the original GLOB path. Variable-bearing
+-- selectors remain unknown here and are resolved by the Python resource-policy
+-- evaluator after conversion has the complete request context.
+-- Consumers: Direct resource-policy matching phases.
+CREATE
+OR REPLACE TEMP MACRO resource_policy_selector_result(
+            statement_id,
+            candidate_resource_arn,
+            has_resource_variables,
+            has_resource,
+            has_not_resource,
+            resource_patterns_table,
+            not_resource_patterns_table
+        ) AS (
+            CASE
+                WHEN has_resource_variables
+                    THEN NULL::BOOLEAN
+                WHEN has_resource
+                    THEN EXISTS (
+                        SELECT 1
+                        FROM query_table(resource_patterns_table) patterns
+                        WHERE patterns.statement_id = statement_id
+                          AND (
+                              patterns.resource_pattern = '*'
+                              OR candidate_resource_arn
+                                  GLOB patterns.resource_pattern
+                          )
+                    )
+                WHEN has_not_resource
+                    THEN NOT EXISTS (
+                        SELECT 1
+                        FROM query_table(
+                            not_resource_patterns_table
+                        ) patterns
+                        WHERE patterns.statement_id = statement_id
+                          AND (
+                              patterns.not_resource_pattern = '*'
+                              OR candidate_resource_arn
+                                  GLOB patterns.not_resource_pattern
+                          )
+                    )
+                ELSE FALSE
+            END
         );

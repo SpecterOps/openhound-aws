@@ -70,7 +70,7 @@ class RolePermissions(ResourcePolicyPermissions):
         request: PermissionRequest,
     ) -> EvaluationContext:
         """Add target-role context used by IAM trust-policy conditions."""
-        return (
+        context = (
             super()
             ._evaluation_context(request)
             .with_resource_principal(
@@ -78,6 +78,12 @@ class RolePermissions(ResourcePolicyPermissions):
                 self.resource_arn,
             )
         )
+        if self._metrics is not None:
+            if context.resource_tags is None:
+                self._metrics.resource_tag_contexts_unavailable += 1
+            else:
+                self._metrics.resource_tag_contexts_known += 1
+        return context
 
     @cached_property
     def _assume_role_statements(self) -> tuple[ResourcePolicyStatementRow, ...]:
@@ -89,7 +95,10 @@ class RolePermissions(ResourcePolicyPermissions):
                 continue
             if not statement.matches_action(ROLE_ASSUME_PERMISSION_ACTION):
                 continue
-            if not statement.matches_resource(self.resource_arn):
+            if (
+                not statement.has_resource_policy_variables
+                and not statement.matches_resource(self.resource_arn)
+            ):
                 continue
             selected.append(row)
         return tuple(selected)
@@ -108,7 +117,16 @@ class RolePermissions(ResourcePolicyPermissions):
             request,
             require_allow=True,
             statements=self._assume_role_statements,
-            statements_match_action_resource=True,
+            statements_match_action_resource=not any(
+                (
+                    statement is not None
+                    and statement.has_resource_policy_variables
+                )
+                for statement in (
+                    self._parsed_statement(row)
+                    for row in self._assume_role_statements
+                )
+            ),
             metrics=self._metrics,
         )
         if not decision.allowed:

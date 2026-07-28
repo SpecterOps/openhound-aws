@@ -12,6 +12,7 @@ from openhound_aws.permissions.catalog import actions_for_resource_type
 from openhound_aws.permissions.evidence import ConditionEvidence
 from openhound_aws.permissions.types import (
     BoundaryMode,
+    DirectGrantPermissionRow,
     EvaluatedPermission,
     PermissionEdgeCandidate,
     PermissionRequest,
@@ -50,7 +51,9 @@ class KMSPermissions(ResourcePolicyPermissions):
         grants: list[dict],
         lookup: "AWSLookup",
         permission_rows: Iterable[tuple | ProvisionalPermission] | None = None,
-        direct_permission_rows: Iterable[tuple | EvaluatedPermission] | None = None,
+        direct_permission_rows: Iterable[
+            tuple | DirectGrantPermissionRow
+        ] | None = None,
         statement_rows: Iterable[
             tuple | ResourcePolicyStatementRow
         ] | None = None,
@@ -71,7 +74,7 @@ class KMSPermissions(ResourcePolicyPermissions):
         )
         self._provided_direct_permissions = (
             tuple(
-                EvaluatedPermission.from_identity_final_lookup_row(row)
+                DirectGrantPermissionRow.from_lookup_row(row)
                 for row in direct_permission_rows
             )
             if direct_permission_rows is not None
@@ -103,8 +106,15 @@ class KMSPermissions(ResourcePolicyPermissions):
         """Intersect one IAM-approved action with this key's policy."""
         if not self.supports_action(permission.action):
             return None
-        if context is not None and not permission.condition_evidence.allows(context):
+        if context is not None and not permission.condition_evidence.allows(
+            context,
+            permission.resource_arn,
+        ):
             return None
+        statements = self._applicable_statements_by_action.get(
+            permission.action,
+            (),
+        )
         decision = self.evaluate_resource_policy(
             self._request(
                 permission.principal_arn,
@@ -113,11 +123,16 @@ class KMSPermissions(ResourcePolicyPermissions):
             ),
             require_allow=True,
             context=context,
-            statements=self._applicable_statements_by_action.get(
-                permission.action,
-                (),
+            statements=statements,
+            statements_match_action_resource=not any(
+                (
+                    statement is not None
+                    and statement.has_resource_policy_variables
+                )
+                for statement in (
+                    self._parsed_statement(row) for row in statements
+                )
             ),
-            statements_match_action_resource=True,
             metrics=self._metrics,
         )
         if not decision.allowed:
@@ -141,7 +156,10 @@ class KMSPermissions(ResourcePolicyPermissions):
 
         for row in self.statements:
             statement = self._parsed_statement(row)
-            if statement is None or not statement.matches_resource(self.resource_arn):
+            if statement is None or (
+                not statement.has_resource_policy_variables
+                and not statement.matches_resource(self.resource_arn)
+            ):
                 dropped_rows += 1
                 continue
 
@@ -196,11 +214,20 @@ class KMSPermissions(ResourcePolicyPermissions):
         if not self.supports_action(action):
             return None
 
+        statements = self._applicable_statements_by_action.get(action, ())
         decision = self.evaluate_resource_policy(
             self._request(row[0], row[1], action),
             require_allow=True,
-            statements=self._applicable_statements_by_action.get(action, ()),
-            statements_match_action_resource=True,
+            statements=statements,
+            statements_match_action_resource=not any(
+                (
+                    statement is not None
+                    and statement.has_resource_policy_variables
+                    and statement_row.policy_version == "2012-10-17"
+                )
+                for statement_row in statements
+                for statement in (self._parsed_statement(statement_row),)
+            ),
             metrics=self._metrics,
         )
         if not decision.allowed:
@@ -346,8 +373,9 @@ class KMSPermissions(ResourcePolicyPermissions):
     def _sql_direct_permissions(self) -> Iterator[EvaluatedPermission]:
         """Consume SQL-final key-policy and KMS grant requests."""
         if self._provided_direct_permissions is not None:
-            for permission in self._provided_direct_permissions:
-                if self.supports_action(permission.action):
+            for row in self._provided_direct_permissions:
+                permission = self.evaluate_direct_grant_row(row)
+                if permission is not None and self.supports_action(permission.action):
                     yield permission
             return
 

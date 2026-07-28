@@ -6,11 +6,35 @@
 -- Consumers: Identity selector expansion, condition evaluation, and concrete reevaluation.
 CREATE
 OR REPLACE TABLE __SCHEMA__.policy_statements AS
-SELECT concat_ws(':', policy_source, principal_arn, policy_identifier, statement_index) AS statement_id,
-       policy_source,
-       policy_eval_type,
-       principal_arn,
-       policy_identifier,
+SELECT concat_ws(':', policies.policy_source, policies.principal_arn,
+                 policies.policy_identifier, statements.statement_index) AS statement_id,
+       policies.policy_source,
+       policies.policy_eval_type,
+       policies.principal_arn,
+       policies.policy_identifier,
+       statements.policy_version,
+       policy_version = '2012-10-17'
+           AND (
+               contains(
+                   coalesce(
+                       CAST(json_extract(statement_json, '$.Resource') AS VARCHAR),
+                       ''
+                   ),
+                   '$' || chr(123)
+               )
+               OR contains(
+                   coalesce(
+                       CAST(json_extract(statement_json, '$.NotResource') AS VARCHAR),
+                       ''
+                   ),
+                   '$' || chr(123)
+               )
+           ) AS has_resource_variables,
+       policy_version = '2012-10-17'
+           AND contains(
+               coalesce(CAST(condition AS VARCHAR), ''),
+               '$' || chr(123)
+           ) AS has_condition_variables,
        statement_json,
        effect,
        condition,
@@ -18,7 +42,8 @@ SELECT concat_ws(':', policy_source, principal_arn, policy_identifier, statement
        has_not_action,
        has_resource,
        has_not_resource
-FROM unnest_policy_statements('__SCHEMA__.principal_policies');
+FROM __SCHEMA__.principal_policies policies,
+LATERAL unnest_policy_statements(policies.policy_document) statements;
 
 -- Purpose: Expand permissions-boundary policies into normalized statements.
 -- Inputs: permission_boundary_policies and unnest_policy_statements.
@@ -26,11 +51,35 @@ FROM unnest_policy_statements('__SCHEMA__.principal_policies');
 -- Consumers: Boundary selector matching, condition evaluation, and concrete reevaluation.
 CREATE
 OR REPLACE TABLE __SCHEMA__.permission_boundary_statements AS
-SELECT concat_ws(':', policy_source, principal_arn, policy_identifier, statement_index) AS statement_id,
-       policy_source,
-       policy_eval_type,
-       principal_arn,
-       policy_identifier,
+SELECT concat_ws(':', policies.policy_source, policies.principal_arn,
+                 policies.policy_identifier, statements.statement_index) AS statement_id,
+       policies.policy_source,
+       policies.policy_eval_type,
+       policies.principal_arn,
+       policies.policy_identifier,
+       statements.policy_version,
+       policy_version = '2012-10-17'
+           AND (
+               contains(
+                   coalesce(
+                       CAST(json_extract(statement_json, '$.Resource') AS VARCHAR),
+                       ''
+                   ),
+                   '$' || chr(123)
+               )
+               OR contains(
+                   coalesce(
+                       CAST(json_extract(statement_json, '$.NotResource') AS VARCHAR),
+                       ''
+                   ),
+                   '$' || chr(123)
+               )
+           ) AS has_resource_variables,
+       policy_version = '2012-10-17'
+           AND contains(
+               coalesce(CAST(condition AS VARCHAR), ''),
+               '$' || chr(123)
+           ) AS has_condition_variables,
        statement_json,
        effect,
        condition,
@@ -38,7 +87,8 @@ SELECT concat_ws(':', policy_source, principal_arn, policy_identifier, statement
        has_not_action,
        has_resource,
        has_not_resource
-FROM unnest_policy_statements('__SCHEMA__.permission_boundary_policies');
+FROM __SCHEMA__.permission_boundary_policies policies,
+LATERAL unnest_policy_statements(policies.policy_document) statements;
 
 -- Purpose: Expand effective SCP/RCP documents into normalized statements.
 -- Inputs: effective_organization_policy_accounts and unnest_policy_statements.
@@ -46,13 +96,37 @@ FROM unnest_policy_statements('__SCHEMA__.permission_boundary_policies');
 -- Consumers: SCP/RCP evaluation and concrete organization-constraint reevaluation.
 CREATE
 OR REPLACE TABLE __SCHEMA__.organization_policy_statements AS
-SELECT concat_ws(':', organization_id, policy_eval_type, policy_id,
-                 attachment_target_id, target_account_id, statement_index) AS statement_id,
-       organization_id,
-       policy_eval_type,
-       target_account_id,
-       attachment_target_id,
-       policy_id,
+SELECT concat_ws(':', policies.organization_id, policies.policy_eval_type,
+                 policies.policy_id, policies.attachment_target_id,
+                 policies.target_account_id, statements.statement_index) AS statement_id,
+       policies.organization_id,
+       policies.policy_eval_type,
+       policies.target_account_id,
+       policies.attachment_target_id,
+       policies.policy_id,
+       statements.policy_version,
+       policy_version = '2012-10-17'
+           AND (
+               contains(
+                   coalesce(
+                       CAST(json_extract(statement_json, '$.Resource') AS VARCHAR),
+                       ''
+                   ),
+                   '$' || chr(123)
+               )
+               OR contains(
+                   coalesce(
+                       CAST(json_extract(statement_json, '$.NotResource') AS VARCHAR),
+                       ''
+                   ),
+                   '$' || chr(123)
+               )
+           ) AS has_resource_variables,
+       policy_version = '2012-10-17'
+           AND contains(
+               coalesce(CAST(condition AS VARCHAR), ''),
+               '$' || chr(123)
+           ) AS has_condition_variables,
        statement_json,
        effect,
        condition,
@@ -60,7 +134,8 @@ SELECT concat_ws(':', organization_id, policy_eval_type, policy_id,
        has_not_action,
        has_resource,
        has_not_resource
-FROM unnest_policy_statements('__SCHEMA__.effective_organization_policy_accounts');
+FROM __SCHEMA__.effective_organization_policy_accounts policies,
+LATERAL unnest_policy_statements(policies.policy_document) statements;
 
 -- Purpose: Normalize collected resource policies and IAM role trust policies.
 -- Inputs: resource_policies, resources_with_identities, and roles.
@@ -86,11 +161,34 @@ WITH resource_policy_inputs AS (
            roles.assume_role_policy_document
     FROM __SCHEMA__.roles roles
 )
-SELECT concat_ws(':', resource_arn, statement_index) AS statement_id,
-       policy_eval_type,
-       resource_arn AS policy_resource_arn,
-       resource_type,
-       resource_account_id,
+SELECT concat_ws(':', policies.resource_arn, statements.statement_index) AS statement_id,
+       policies.policy_eval_type,
+       policies.resource_arn AS policy_resource_arn,
+       policies.resource_type,
+       policies.resource_account_id,
+       statements.policy_version,
+       policy_version = '2012-10-17'
+           AND (
+               contains(
+                   coalesce(
+                       CAST(json_extract(statement_json, '$.Resource') AS VARCHAR),
+                       ''
+                   ),
+                   '$' || chr(123)
+               )
+               OR contains(
+                   coalesce(
+                       CAST(json_extract(statement_json, '$.NotResource') AS VARCHAR),
+                       ''
+                   ),
+                   '$' || chr(123)
+               )
+           ) AS has_resource_variables,
+       policy_version = '2012-10-17'
+           AND contains(
+               coalesce(CAST(condition AS VARCHAR), ''),
+               '$' || chr(123)
+           ) AS has_condition_variables,
        statement_json,
        effect,
        principal_json,
@@ -99,7 +197,8 @@ SELECT concat_ws(':', resource_arn, statement_index) AS statement_id,
        has_not_action,
        has_resource,
        has_not_resource
-FROM unnest_policy_statements('resource_policy_inputs');
+FROM resource_policy_inputs policies,
+LATERAL unnest_policy_statements(policies.policy_document) statements;
 
 -- Purpose: Normalize the four resource-policy selector dimensions.
 -- Inputs: resource_policy_statements and policy_statement_patterns.

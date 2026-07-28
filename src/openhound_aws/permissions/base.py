@@ -46,6 +46,16 @@ class ResourcePolicyEvaluationMetrics:
     unconditional_requests: int = 0
     conditional_requests: int = 0
     condition_context_builds: int = 0
+    resource_tag_contexts_known: int = 0
+    resource_tag_contexts_unavailable: int = 0
+    variable_selector_evaluations: int = 0
+    variable_resource_selector_evaluations: int = 0
+    variable_not_resource_selector_evaluations: int = 0
+    variable_selector_resolved_matches: int = 0
+    variable_selector_known_non_matches: int = 0
+    variable_selector_unresolved: int = 0
+    variable_selector_context_builds: int = 0
+    variable_selector_expansions: int = 0
     unconditional_statement_evaluations: int = 0
     conditional_statement_evaluations: int = 0
     statement_candidates: int = 0
@@ -252,6 +262,33 @@ class Permissions(PermissionProjector):
             if actions is not None and permission.action not in actions:
                 continue
 
+            if permission.condition_evidence.has_resource_selectors:
+                context = (
+                    EvaluationContext.from_principal(
+                        self.lookup,
+                        permission.principal_arn,
+                    )
+                    .with_resource_account(
+                        self.lookup,
+                        permission.resource_account_id,
+                    )
+                )
+                if permission.resource_type in {"iam:role", "iam:user"}:
+                    context = context.with_resource_principal(
+                        self.lookup,
+                        permission.resource_arn,
+                    )
+                resolved_evidence = permission.condition_evidence.resolve(
+                    context,
+                    permission.resource_arn,
+                )
+                if resolved_evidence is None:
+                    continue
+                permission = replace(
+                    permission,
+                    condition_evidence=resolved_evidence,
+                )
+
             # So only yield permissions that are in scope, and not cross-account
             yield EvaluatedPermission.from_provisional(permission)
 
@@ -348,6 +385,7 @@ class ResourcePolicyPermissions(Permissions):
         *,
         actions: Collection[str] | None = None,
         authorization_sources: Collection[str] | None = None,
+        python_evaluation_only: bool = False,
     ) -> Iterator[EvaluatedPermission]:
         """Yield SQL-final direct grants owned by this resource evaluator."""
         lookup = getattr(
@@ -360,6 +398,8 @@ class ResourcePolicyPermissions(Permissions):
 
         for raw_row in lookup(self.resource_arn):
             row = DirectGrantPermissionRow.from_lookup_row(raw_row)
+            if python_evaluation_only and not row.contains_policy_variables:
+                continue
             if actions is not None and row.action not in actions:
                 continue
             if (
@@ -367,7 +407,55 @@ class ResourcePolicyPermissions(Permissions):
                 and row.authorization_source not in authorization_sources
             ):
                 continue
-            yield row.as_evaluated_permission()
+            permission = self.evaluate_direct_grant_row(row)
+            if permission is not None:
+                yield permission
+
+    def evaluate_direct_grant_row(
+        self,
+        row: DirectGrantPermissionRow | tuple,
+    ) -> EvaluatedPermission | None:
+        """Resolve only SQL-final rows explicitly marked for Python evaluation."""
+        row = DirectGrantPermissionRow.from_lookup_row(row)
+        if not row.contains_policy_variables:
+            return row.as_evaluated_permission()
+
+        request = PermissionRequest(
+            principal_arn=row.principal_arn,
+            principal_account_id=row.principal_account_id,
+            action=row.action,
+            resource_arn=row.evaluation_arn,
+            resource_account_id=row.resource_account_id,
+        )
+        if row.requires_python_evaluation:
+            decision = self.evaluate_direct_grant(
+                request,
+                BoundaryMode(row.boundary_mode),
+                require_policy_allow=row.authorization_source in {
+                    "resource_policy_exact",
+                    "resource_policy_wildcard",
+                },
+            )
+            if not decision.allowed:
+                return None
+            condition_evidence = decision.condition_evidence
+        else:
+            condition_evidence = ConditionEvidence.from_json(row.conditions)
+            if not condition_evidence.allows(
+                self._evaluation_context(request),
+                request.resource_arn,
+            ):
+                return None
+
+        return EvaluatedPermission(
+            principal_arn=row.principal_arn,
+            principal_account_id=row.principal_account_id,
+            action=row.action,
+            resource_arn=row.resource_arn,
+            resource_account_id=row.resource_account_id,
+            resource_type=row.resource_type,
+            condition_evidence=condition_evidence,
+        )
 
     def principal_account_id(self, principal_arn: str) -> str | None:
         """Resolve the owning account ID for a collected IAM principal."""
@@ -515,10 +603,43 @@ class ResourcePolicyPermissions(Permissions):
                 # Statements outside the concrete request do not participate in the decision.
                 if not statement.matches_principal(request.principal_arn):
                     continue
+                selector_result = ConditionResult.TRUE
                 if not statements_match_action_resource:
                     if not statement.matches_action(request.action):
                         continue
-                    if not statement.matches_resource(request.resource_arn):
+                    variables_enabled = row.policy_version == "2012-10-17"
+                    has_variable_selector = (
+                        variables_enabled
+                        and statement.has_resource_policy_variables
+                    )
+                    if has_variable_selector and evaluation_context is None:
+                        evaluation_context = self._evaluation_context(request)
+                        if metrics is not None:
+                            metrics.condition_context_builds += 1
+                            metrics.variable_selector_context_builds += 1
+                    selector_result, expansion_count = (
+                        statement.resource_match_details(
+                            request.resource_arn,
+                            evaluation_context
+                            if has_variable_selector
+                            else None,
+                            variables_enabled=variables_enabled,
+                        )
+                    )
+                    if metrics is not None and has_variable_selector:
+                        metrics.variable_selector_evaluations += 1
+                        metrics.variable_selector_expansions += expansion_count
+                        if statement.resource is not None:
+                            metrics.variable_resource_selector_evaluations += 1
+                        else:
+                            metrics.variable_not_resource_selector_evaluations += 1
+                        if selector_result == ConditionResult.TRUE:
+                            metrics.variable_selector_resolved_matches += 1
+                        elif selector_result == ConditionResult.FALSE:
+                            metrics.variable_selector_known_non_matches += 1
+                        else:
+                            metrics.variable_selector_unresolved += 1
+                    if selector_result == ConditionResult.FALSE:
                         continue
 
                 if metrics is not None:
@@ -538,10 +659,18 @@ class ResourcePolicyPermissions(Permissions):
                         if metrics is not None:
                             metrics.condition_context_builds += 1
                     condition_result = statement.evaluate_conditions(
-                        evaluation_context
+                        evaluation_context,
+                        variables_enabled=row.policy_version == "2012-10-17",
                     )
                     if metrics is not None:
                         metrics.conditional_statement_evaluations += 1
+
+                if (
+                    selector_result == ConditionResult.UNKNOWN
+                    and condition_result != ConditionResult.FALSE
+                ):
+                    condition_result = ConditionResult.UNKNOWN
+                    used_condition_context = True
 
                 # A known Deny blocks immediately; an unknown Deny is retained as evidence.
                 if statement.is_deny:
@@ -620,6 +749,7 @@ class ResourcePolicyPermissions(Permissions):
         *,
         require_policy_allow: bool = True,
         statements: Iterable[ResourcePolicyStatementRow] | None = None,
+        metrics: ResourcePolicyEvaluationMetrics | None = None,
     ) -> AuthorizationDecision:
         """Intersect a direct resource grant with boundary and organization constraints."""
 
@@ -632,6 +762,7 @@ class ResourcePolicyPermissions(Permissions):
             require_allow=require_policy_allow,
             context=context,
             statements=statements,
+            metrics=metrics,
         )
         if not policy_decision.allowed:
             return policy_decision
@@ -670,7 +801,10 @@ class ResourcePolicyPermissions(Permissions):
                 continue
             if not statement.is_allow or not statement.matches_action(action):
                 continue
-            if not statement.matches_resource(self.resource_arn):
+            if (
+                not statement.has_resource_policy_variables
+                and not statement.matches_resource(self.resource_arn)
+            ):
                 continue
 
             # Keep only exact IAM user/role ARNs; wildcard selectors use a separate path.
@@ -697,7 +831,10 @@ class ResourcePolicyPermissions(Permissions):
                 continue
             if not statement.matches_action(action):
                 continue
-            if not statement.matches_resource(self.resource_arn):
+            if (
+                not statement.has_resource_policy_variables
+                and not statement.matches_resource(self.resource_arn)
+            ):
                 continue
 
             # Denies must be retained because they can restrict any expanded principal.

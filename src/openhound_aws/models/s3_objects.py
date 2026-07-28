@@ -128,8 +128,8 @@ class S3Object(BaseAsset):
 
     @classmethod
     def identity_final_permission_edges(
-            cls,
-            rows: Iterable[tuple],
+        cls,
+        rows: Iterable[tuple],
     ) -> Iterator[Edge]:
         """Project SQL-final permissions targeting an S3 object."""
         yield from finalized_permission_edges(rows, cls.resource_type)
@@ -152,4 +152,4 @@ class S3Object(BaseAsset):
     @property
     def edges(self) -> Iterator[Edge]:
         yield from self._contains_edge
-        # yield from self._permission_edges
+        yield from self._permission_edges

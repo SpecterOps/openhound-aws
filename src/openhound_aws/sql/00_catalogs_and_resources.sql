@@ -21,6 +21,19 @@ FROM read_json_auto('__AWS_ACTIONS_PATH__');
 -- Consumers: evaluation_policy_resources and final target normalization.
 CREATE
 OR REPLACE  VIEW account_evaluation_policy_resources AS
+WITH account_rules AS (
+    SELECT
+        action,
+        evaluation_service,
+        evaluation_resource_path,
+        evaluation_resource_type,
+        evaluation_action_scope,
+        preserve_evaluation_target,
+        account_local
+    FROM __SCHEMA__.action_target_rules
+    WHERE evaluation_resource_path IS NOT NULL
+      AND coalesce(evaluation_region_scope, 'global') = 'global'
+)
 SELECT
     'arn:aws:' || rules.evaluation_service || '::' || accounts.account_id
         || ':' || rules.evaluation_resource_path AS arn,
@@ -37,10 +50,8 @@ SELECT
     rules.account_local,
     NULL::VARCHAR AS output_arn,
     NULL::VARCHAR AS output_resource_type
-FROM __SCHEMA__.action_target_rules rules
-CROSS JOIN __SCHEMA__.accounts accounts
-WHERE rules.evaluation_resource_path IS NOT NULL
-  AND coalesce(rules.evaluation_region_scope, 'global') = 'global';
+FROM account_rules rules
+CROSS JOIN __SCHEMA__.accounts accounts;
 
 -- Purpose: Synthesize regional resources in every collected account/region pair.
 -- Inputs: action_target_rules and regions observed on collected resources.
@@ -49,7 +60,19 @@ WHERE rules.evaluation_resource_path IS NOT NULL
 -- Consumers: evaluation_policy_resources and final target normalization.
 CREATE
 OR REPLACE VIEW regional_evaluation_policy_resources AS
-WITH account_regions AS (
+WITH regional_rules AS (
+    SELECT
+        action,
+        evaluation_service,
+        evaluation_resource_path,
+        evaluation_resource_type,
+        evaluation_action_scope,
+        preserve_evaluation_target,
+        account_local
+    FROM __SCHEMA__.action_target_rules
+    WHERE evaluation_resource_path IS NOT NULL
+      AND evaluation_region_scope = 'regional'
+), account_regions AS (
     SELECT DISTINCT
         owning_account_id AS account_id,
         region
@@ -73,10 +96,8 @@ SELECT
     rules.account_local,
     NULL::VARCHAR AS output_arn,
     NULL::VARCHAR AS output_resource_type
-FROM __SCHEMA__.action_target_rules rules
-JOIN account_regions regions ON TRUE
-WHERE rules.evaluation_resource_path IS NOT NULL
-  AND rules.evaluation_region_scope = 'regional';
+FROM regional_rules rules
+CROSS JOIN account_regions regions;
 
 -- Purpose: Create child evaluation targets that project back to a collected parent.
 -- Inputs: action_target_rules and collected parent resources.
@@ -85,6 +106,19 @@ WHERE rules.evaluation_resource_path IS NOT NULL
 -- Consumers: evaluation_policy_resources and final target normalization.
 CREATE
 OR REPLACE VIEW parent_evaluation_policy_resources AS
+WITH parent_rules AS (
+    SELECT
+        action,
+        evaluation_service,
+        evaluation_resource_type,
+        evaluation_action_scope,
+        preserve_evaluation_target,
+        account_local,
+        evaluation_parent_resource_type,
+        evaluation_resource_suffix
+    FROM __SCHEMA__.action_target_rules
+    WHERE evaluation_resource_suffix IS NOT NULL
+)
 SELECT
     parents.arn || rules.evaluation_resource_suffix AS arn,
     parents.owning_account_id,
@@ -100,22 +134,90 @@ SELECT
     rules.account_local,
     parents.arn AS output_arn,
     parents.resource_type AS output_resource_type
-FROM __SCHEMA__.action_target_rules rules
+FROM parent_rules rules
 JOIN __SCHEMA__.resources_with_identities parents
-  ON parents.resource_type = rules.evaluation_parent_resource_type
-WHERE rules.evaluation_resource_suffix IS NOT NULL;
+  ON parents.resource_type = rules.evaluation_parent_resource_type;
+
+-- Purpose: Model the not-yet-created access-entry resource used by
+-- eks:AssociateAccessPolicy and normalize it back to its collected cluster.
+-- Inputs: Collected EKS cluster resources.
+-- Output grain: One synthetic access-entry evaluation target per cluster.
+-- Authorization: Only AssociateAccessPolicy can match this resource type/action.
+-- Consumers: policy_resources and graph-facing target normalization.
+CREATE
+OR REPLACE VIEW eks_access_entry_evaluation_policy_resources AS
+SELECT
+    replace(clusters.arn, ':cluster/', ':access-entry/')
+        || '/type/principal-id/entry-id' AS arn,
+    clusters.owning_account_id,
+    clusters.region,
+    'eks:access-entry' AS resource_type,
+    'eks' AS service,
+    'eks:AssociateAccessPolicy' AS evaluation_action,
+    NULL::VARCHAR AS preserve_action,
+    FALSE AS account_local,
+    clusters.arn AS output_arn,
+    clusters.resource_type AS output_resource_type
+FROM __SCHEMA__.resources_with_identities clusters
+WHERE clusters.resource_type = 'eks:cluster';
 
 -- Purpose: Combine every synthetic evaluation-resource source into one relation.
--- Inputs: Account, regional, and parent evaluation-resource views.
+-- Inputs: Account, regional, parent, and EKS evaluation-resource views.
 -- Output grain: One row per synthetic policy-evaluation resource.
 -- Consumers: policy_resources and 99_lookup_tables.sql.
 CREATE
 OR REPLACE TABLE evaluation_policy_resources AS
-SELECT * FROM account_evaluation_policy_resources
+SELECT
+    arn,
+    owning_account_id,
+    region,
+    resource_type,
+    service,
+    evaluation_action,
+    preserve_action,
+    account_local,
+    output_arn,
+    output_resource_type
+FROM account_evaluation_policy_resources
 UNION ALL
-SELECT * FROM regional_evaluation_policy_resources
+SELECT
+    arn,
+    owning_account_id,
+    region,
+    resource_type,
+    service,
+    evaluation_action,
+    preserve_action,
+    account_local,
+    output_arn,
+    output_resource_type
+FROM regional_evaluation_policy_resources
 UNION ALL
-SELECT * FROM parent_evaluation_policy_resources;
+SELECT
+    arn,
+    owning_account_id,
+    region,
+    resource_type,
+    service,
+    evaluation_action,
+    preserve_action,
+    account_local,
+    output_arn,
+    output_resource_type
+FROM parent_evaluation_policy_resources
+UNION ALL
+SELECT
+    arn,
+    owning_account_id,
+    region,
+    resource_type,
+    service,
+    evaluation_action,
+    preserve_action,
+    account_local,
+    output_arn,
+    output_resource_type
+FROM eks_access_entry_evaluation_policy_resources;
 
 -- Purpose: Define the finite resource universe used to expand policy selectors.
 -- Inputs: Collected resources, collected accounts, and synthetic evaluation resources.

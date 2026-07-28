@@ -110,6 +110,10 @@ class LambdaPermissions(ResourcePolicyPermissions):
         yield from self._management_permissions()
         yield from self._identity_invoke_permissions()
         if self.account_direct_grants_available:
+            yield from self.direct_grant_permissions(
+                actions={LAMBDA_INVOKE_PERMISSION_ACTION},
+                python_evaluation_only=True,
+            )
             return
         if self.sql_direct_grants_available:
             yield from self.direct_grant_permissions(

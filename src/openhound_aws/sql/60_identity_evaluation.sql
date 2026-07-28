@@ -7,7 +7,7 @@
 CREATE
 OR REPLACE TEMP VIEW identity_policy_statement_matches AS
 SELECT principal_arn,
-       principal_account_id, action, resource_arn, resource_account_id, resource_type, policy_eval_type AS evaluation_type, 'identity' AS evaluation_scope, statement_id, policy_identifier, effect, condition
+       principal_account_id, action, resource_arn, resource_account_id, resource_type, policy_eval_type AS evaluation_type, 'identity' AS evaluation_scope, statement_id, policy_identifier, effect, condition, resource_selector_result
 FROM __SCHEMA__.statement_permission_triples;
 
 -- Purpose: Resolve every identity statement condition to true, false, or unknown.
@@ -16,10 +16,24 @@ FROM __SCHEMA__.statement_permission_triples;
 -- Consumers: Identity decisions and final unresolved condition evidence.
 CREATE
 OR REPLACE TABLE identity_statement_resolutions AS
-SELECT *
+SELECT
+    resolutions.principal_arn,
+    resolutions.principal_account_id,
+    resolutions.action,
+    resolutions.resource_arn,
+    resolutions.resource_account_id,
+    resolutions.resource_type,
+    resolutions.evaluation_type,
+    resolutions.evaluation_scope,
+    resolutions.statement_id,
+    resolutions.policy_identifier,
+    resolutions.effect,
+    resolutions.condition,
+    resolutions.resource_selector_result,
+    resolutions.condition_result
 FROM evaluate_policy_statement_conditions(
         'identity_policy_statement_matches'
-     );
+     ) resolutions;
 
 -- Purpose: Produce permissions allowed by identity policies after Deny precedence.
 -- Inputs: identity_statement_resolutions.
@@ -44,7 +58,13 @@ OR REPLACE TABLE identity_effective_candidates AS
             WHERE effect = 'Deny'
               AND condition_result IS TRUE
         )
-SELECT allowed.*
+SELECT
+    allowed.principal_arn,
+    allowed.principal_account_id,
+    allowed.action,
+    allowed.resource_arn,
+    allowed.resource_account_id,
+    allowed.resource_type
 FROM applicable_allows allowed ANTI JOIN applicable_denies denied
 ON denied.principal_arn = allowed.principal_arn
     AND denied.action = allowed.action

@@ -58,14 +58,18 @@ def s3_buckets(account: Account, auth: AWSAuth):
     def _get_tags(s3_client, bucket_name: str):
         try:
             response = s3_client.get_bucket_tagging(Bucket=bucket_name)
-            return response.get("TagSet", [])
-        except ClientError:
-            return []
+            return response.get("TagSet", []), True
+        except ClientError as err:
+            error_code = err.response.get("Error", {}).get("Code")
+            if error_code in {"NoSuchTagSet", "NoSuchTagSetError"}:
+                return [], True
+            return [], False
 
     @safe_defer
     def _get_details(target_bucket: dict, bucket_client):
         bucket_name = target_bucket["Bucket"]["Name"]
         policy = _get_policy(bucket_client, bucket_name)
+        tags, tags_known = _get_tags(bucket_client, bucket_name)
         return {
             **target_bucket,
             "Acl": _get_acl(bucket_client, bucket_name),
@@ -76,7 +80,8 @@ def s3_buckets(account: Account, auth: AWSAuth):
                 bucket_client, bucket_name
             ),
             "OwnershipControls": _get_ownership_controls(bucket_client, bucket_name),
-            "Tags": _get_tags(bucket_client, bucket_name),
+            "Tags": tags,
+            "TagsKnown": tags_known,
         }
 
     response = s3.list_buckets()

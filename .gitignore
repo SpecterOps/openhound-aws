@@ -4,6 +4,8 @@
 .idea
 .vscode
 
+models_back/
+
 ## DLT
 *.duckdb
 ui_catalog.db

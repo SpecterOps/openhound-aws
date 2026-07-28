@@ -6,6 +6,37 @@ from .types import (
     PermissionEvaluationOwner,
 )
 
+SYNTHETIC_IAM_PRINCIPAL_TARGET_SUFFIXES = (":role/*", ":user/*")
+SERVICE_LINKED_ROLE_ARN_MARKER = ":role/aws-service-role/"
+SERVICE_LINKED_ROLE_IMMUTABLE_ACTIONS = frozenset(
+    {
+        "iam:AttachRolePolicy",
+        "iam:DeleteRole",
+        "iam:DeleteRolePermissionsBoundary",
+        "iam:DeleteRolePolicy",
+        "iam:DetachRolePolicy",
+        "iam:PutRolePermissionsBoundary",
+        "iam:PutRolePolicy",
+        "iam:UpdateAssumeRolePolicy",
+    }
+)
+
+
+def is_synthetic_iam_principal_target(resource_arn: str) -> bool:
+    """Return whether an ARN is a lookup-only IAM principal wildcard."""
+    return resource_arn.endswith(SYNTHETIC_IAM_PRINCIPAL_TARGET_SUFFIXES)
+
+
+def is_unsupported_service_linked_role_action(
+    action: str,
+    resource_arn: str,
+) -> bool:
+    """Return whether IAM cannot apply the action to a service-linked role."""
+    return (
+        SERVICE_LINKED_ROLE_ARN_MARKER in resource_arn
+        and action in SERVICE_LINKED_ROLE_IMMUTABLE_ACTIONS
+    )
+
 
 IAM_PERMISSION_DEFINITIONS = (
     PermissionDefinition(

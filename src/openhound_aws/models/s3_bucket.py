@@ -107,6 +107,7 @@ class S3Bucket(BaseAsset):
     )
     ownership_controls: dict | None = Field(alias="OwnershipControls", default=None)
     tags: list[BucketTags] = Field(alias="Tags", default_factory=list)
+    tags_known: bool = Field(alias="TagsKnown", default=False)
 
     @property
     def tags_flat(self) -> list[str] | None:

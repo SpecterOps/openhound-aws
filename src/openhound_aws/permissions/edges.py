@@ -8,6 +8,10 @@ from openhound_aws.kinds.mapping import SERVICE_TO_NODE_KIND
 from openhound_aws.kinds.meta import META_EDGE_DEFINITIONS
 from openhound_aws.permissions.base import PermissionProjector
 from openhound_aws.permissions.catalog import ACTION_TO_EDGE_KIND
+from openhound_aws.permissions.definitions.iam import (
+    is_synthetic_iam_principal_target,
+    is_unsupported_service_linked_role_action,
+)
 from openhound_aws.permissions.evidence import require_condition_evidence
 from openhound_aws.permissions.types import (
     EvaluatedPermission,
@@ -40,10 +44,27 @@ def finalized_permission_edges(
     resource_type: str,
 ) -> Iterator[Edge]:
     """Project finalized lookup rows for one target model without reevaluation."""
-    permissions = (
-        EvaluatedPermission.from_identity_final_lookup_row(row) for row in rows
-    )
-    for candidate in PermissionProjector().project(permissions):
+    def supported_permissions() -> Iterator[EvaluatedPermission]:
+        for row in rows:
+            permission = EvaluatedPermission.from_identity_final_lookup_row(row)
+            if permission.resource_type != resource_type:
+                raise ValueError(
+                    f"Permission for '{permission.resource_type}' was dispatched to "
+                    f"'{resource_type}'"
+                )
+            if (
+                resource_type in {"iam:role", "iam:user"}
+                and is_synthetic_iam_principal_target(permission.resource_arn)
+            ):
+                continue
+            if is_unsupported_service_linked_role_action(
+                permission.action,
+                permission.resource_arn,
+            ):
+                continue
+            yield permission
+
+    for candidate in PermissionProjector().project(supported_permissions()):
         if candidate.resource_type != resource_type:
             raise ValueError(
                 f"Permission for '{candidate.resource_type}' was dispatched to "

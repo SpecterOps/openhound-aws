@@ -1,14 +1,14 @@
 -- Reusable normalization and matching primitives shared by all policy layers.
 
 -- Purpose: Normalize policy documents into one row per statement.
--- Inputs: A relation containing policy_document plus policy-source metadata.
--- Output grain: One row per policy statement, preserving all source columns.
+-- Inputs: One policy document.
+-- Output grain: One normalized statement row from that document.
 -- Authorization: Records selector presence and raw condition/principal JSON; it does not decide access.
 -- Consumers: Identity, boundary, organization, resource, and role-trust statement tables.
 CREATE
-OR REPLACE  MACRO unnest_policy_statements(source_table) AS TABLE (
+OR REPLACE MACRO unnest_policy_statements(policy_document) AS TABLE (
             SELECT
-                policies.* EXCLUDE (policy_document),
+                policy_document ->> '$.Version' AS policy_version,
                 statement.key::VARCHAR AS statement_index,
                 statement.value AS statement_json,
                 statement.value ->> '$.Effect' AS effect,
@@ -25,15 +25,14 @@ OR REPLACE  MACRO unnest_policy_statements(source_table) AS TABLE (
                          AND len(json_keys(statement.value, '$.Condition')) > 0
                         THEN json_extract(statement.value, '$.Condition')
                 END AS condition
-            FROM query_table(source_table) policies,
-                 json_each(
-                     CASE json_type(policies.policy_document, '$.Statement')
-                         WHEN 'ARRAY' THEN json_extract(policies.policy_document, '$.Statement')
-                         WHEN 'OBJECT' THEN json_array(json_extract(policies.policy_document, '$.Statement'))
+            FROM json_each(
+                     CASE json_type(policy_document, '$.Statement')
+                         WHEN 'ARRAY' THEN json_extract(policy_document, '$.Statement')
+                         WHEN 'OBJECT' THEN json_array(json_extract(policy_document, '$.Statement'))
                          ELSE '[]'::JSON
                      END
                  ) statement
-            WHERE policies.policy_document IS NOT NULL
+            WHERE policy_document IS NOT NULL
         );
 
 -- Purpose: Normalize a scalar or array policy selector into pattern rows.
@@ -52,6 +51,7 @@ OR REPLACE  MACRO policy_statement_patterns(
                 statements.has_not_action,
                 statements.has_resource,
                 statements.has_not_resource,
+                statements.policy_version,
                 statements.condition,
                 json_extract_string(item.value, '$') AS pattern
             FROM query_table(source_table) statements,
@@ -75,14 +75,38 @@ OR REPLACE  MACRO policy_statement_patterns(
 -- Authorization: Positive selectors require a match; negative selectors require no match.
 -- Consumers: Boundary, SCP, and RCP statement-matching phases.
 CREATE
-OR REPLACE  MACRO match_policy_statements(
+OR REPLACE MACRO match_policy_statements(
             source_table,
             action_patterns_table,
             not_action_patterns_table,
             resource_patterns_table,
             not_resource_patterns_table
         ) AS TABLE (
-            SELECT pairs.*
+            SELECT
+                pairs.principal_arn,
+                pairs.principal_account_id,
+                pairs.action,
+                pairs.resource_arn,
+                pairs.resource_account_id,
+                pairs.resource_type,
+                pairs.candidate_action,
+                pairs.candidate_resource_arn,
+                pairs.constraint_type,
+                pairs.constraint_statement_id,
+                pairs.constraint_policy_identifier,
+                pairs.constraint_level_id,
+                pairs.constraint_effect,
+                pairs.constraint_condition,
+                pairs.policy_version,
+                pairs.has_resource_variables,
+                pairs.has_action,
+                pairs.has_not_action,
+                pairs.has_resource,
+                pairs.has_not_resource,
+                CASE
+                    WHEN pairs.has_resource_variables THEN NULL::BOOLEAN
+                    ELSE TRUE
+                END AS resource_selector_result
             FROM query_table(source_table) pairs
             WHERE (
                 (pairs.has_action AND EXISTS (
@@ -102,6 +126,8 @@ OR REPLACE  MACRO match_policy_statements(
                 ))
             )
             AND (
+                pairs.has_resource_variables
+                OR
                 (pairs.has_resource AND EXISTS (
                     SELECT 1 FROM query_table(resource_patterns_table) patterns
                     WHERE patterns.statement_id = pairs.constraint_statement_id
@@ -118,6 +144,44 @@ OR REPLACE  MACRO match_policy_statements(
             )
         );
 
+-- Purpose: Test Action/NotAction before a principal-specific request context exists.
+-- Inputs: One candidate/statement key plus normalized action pattern relations.
+-- Output grain: One boolean scalar.
+-- Consumers: Direct S3 and non-S3 resource-policy principal expansion.
+CREATE
+OR REPLACE MACRO policy_action_selectors_match(
+            statement_id,
+            candidate_action,
+            has_action,
+            has_not_action,
+            action_patterns_table,
+            not_action_patterns_table
+        ) AS (
+            (
+                (has_action AND EXISTS (
+                    SELECT 1
+                    FROM query_table(action_patterns_table) patterns
+                    WHERE patterns.statement_id = statement_id
+                      AND (
+                          patterns.action_pattern = '*'
+                          OR lower(candidate_action)
+                              GLOB lower(patterns.action_pattern)
+                      )
+                ))
+                OR
+                (has_not_action AND NOT EXISTS (
+                    SELECT 1
+                    FROM query_table(not_action_patterns_table) patterns
+                    WHERE patterns.statement_id = statement_id
+                      AND (
+                          patterns.not_action_pattern = '*'
+                          OR lower(candidate_action)
+                              GLOB lower(patterns.not_action_pattern)
+                      )
+                ))
+            )
+        );
+
 -- Purpose: Normalize condition JSON into independently evaluable atoms.
 -- Inputs: A normalized statement relation containing condition JSON.
 -- Output grain: One row per statement/operator/context-key combination.
@@ -129,6 +193,8 @@ OR REPLACE  MACRO extract_condition_atoms(source_table) AS TABLE (
                     statements.policy_eval_type,
                     statements.statement_id,
                     statements.principal_arn,
+                    statements.policy_version,
+                    statements.has_condition_variables,
                     operator.key AS operator,
                     operator.value AS condition_entries
                 FROM query_table(source_table) statements,
@@ -139,6 +205,8 @@ OR REPLACE  MACRO extract_condition_atoms(source_table) AS TABLE (
                 policy_eval_type,
                 statement_id,
                 principal_arn,
+                policy_version,
+                has_condition_variables,
                 operator,
                 condition_entry.key AS context_key,
                 CASE json_type(condition_entry.value)
