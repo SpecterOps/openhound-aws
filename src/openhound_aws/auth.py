@@ -40,6 +40,7 @@ class BucketPolicyConfiguration(BaseConfiguration):
     max_objects: int = 10
     rule: list[BucketPolicyRuleConfiguration] | None = None
 
+    @property
     def rules(self) -> Iterator[BucketPolicyRuleConfiguration]:
         for value in self.rule or ():
             yield BucketPolicyRuleConfiguration.from_init_value(value)
@@ -47,7 +48,7 @@ class BucketPolicyConfiguration(BaseConfiguration):
     @property
     def bucket_whitelist(self) -> list[Rule]:
         bucket_rules = []
-        for rule in self.rules():
+        for rule in self.rules:
             if rule.match_bucket:
                 bucket_rules.append(Rule(match=rule.match_bucket, include=rule.include))
         return bucket_rules
@@ -55,7 +56,7 @@ class BucketPolicyConfiguration(BaseConfiguration):
     @property
     def object_whitelist(self) -> list[Rule]:
         object_rules = []
-        for rule in self.rules():
+        for rule in self.rules:
             if rule.match_object:
                 object_rules.append(Rule(match=rule.match_object, include=rule.include))
         return object_rules
