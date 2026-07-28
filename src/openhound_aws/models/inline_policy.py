@@ -17,6 +17,7 @@ from openhound_aws.kinds import edges as ek
 from openhound_aws.kinds import nodes as nk
 from openhound_aws.main import app
 
+
 @dataclass
 class InlinePolicyProperties(NodeProperties):
     source_entity: str
@@ -89,19 +90,20 @@ class InlinePolicy(BaseAsset):
     account_id: str = Field(alias="AccountId")
 
     @property
-    def as_node(self) -> AWSNode:
-        properties = InlinePolicyProperties(
-            arn=None,
-            name=f"{self.entity_name}_{self.policy_name}",
-            displayname=f"{self.entity_name}_{self.policy_name}",
-            account_id=self.account_id,
-            region="global",
-            environmentid=account_node_id(self.account_id),
-            source_entity=self.entity_arn,
-            source_entity_type=self.entity_type,
-        )
-        node = AWSNode(kinds=[nk.INLINE_POLICY, nk.POLICY], properties=properties)
-        return node
+    def as_node(self) -> AWSNode | None:
+        # properties = InlinePolicyProperties(
+        #     arn=None,
+        #     name=f"{self.entity_name}_{self.policy_name}",
+        #     displayname=f"{self.entity_name}_{self.policy_name}",
+        #     account_id=self.account_id,
+        #     region="global",
+        #     environmentid=account_node_id(self.account_id),
+        #     source_entity=self.entity_arn,
+        #     source_entity_type=self.entity_type,
+        # )
+        # node = AWSNode(kinds=[nk.INLINE_POLICY, nk.POLICY], properties=properties)
+        # return node
+        return None
 
     @property
     def _principal_path(self) -> EdgePath:
@@ -119,6 +121,7 @@ class InlinePolicy(BaseAsset):
 
     @property
     def edges(self) -> Iterator[Edge]:
-        yield account_contains(self.as_node)
-        yield self._has_policy
-        yield self._attached_to
+        # yield account_contains(self.as_node)
+        # yield self._has_policy
+        # yield self._attached_to
+        yield from ()
