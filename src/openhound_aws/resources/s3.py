@@ -1,7 +1,9 @@
+import re
+
 from botocore.exceptions import ClientError
 from dlt.extract import DltResource
 
-from ..auth import AWSAuth
+from ..auth import AWSAuth, BucketPolicyConfiguration, Rule
 from ..main import app
 from ..models import (
     Account,
@@ -13,8 +15,24 @@ from ..models import (
 from .common import resource_identity, safe_defer
 
 
+def _is_explicitly_included(value: str, rules: list[Rule]) -> bool:
+    included = False
+    for rule in rules:
+        if re.search(rule.match, value) is None:
+            continue
+
+        if not rule.include:
+            return False
+
+        included = True
+
+    return included
+
+
 @app.transformer(name="s3_buckets", parallelized=True, columns=S3Bucket)
-def s3_buckets(account: Account, auth: AWSAuth):
+def s3_buckets(
+    account: Account, auth: AWSAuth, bucket_policy: BucketPolicyConfiguration
+):
     """DLT resource, fetches S3 buckets and their region context."""
     ctx = auth[account.account_id]
     s3 = ctx.session.client("s3", endpoint_url=ctx.endpoint_url)
@@ -84,37 +102,48 @@ def s3_buckets(account: Account, auth: AWSAuth):
             "TagsKnown": tags_known,
         }
 
-    response = s3.list_buckets()
-    for bucket in response.get("Buckets", []):
-        bucket_name = bucket.get("Name")
-        if not bucket_name:
-            continue
+    if bucket_policy.include:
+        response = s3.list_buckets()
+        for bucket in response.get("Buckets", []):
+            bucket_name = bucket.get("Name")
+            if not bucket_name:
+                continue
 
-        location = s3.get_bucket_location(Bucket=bucket_name)
-        region_name = location.get("LocationConstraint") or "us-east-1"
-        bucket_client = ctx.session.client(
-            "s3", region_name=region_name, endpoint_url=ctx.endpoint_url
-        )
-        yield _get_details(
-            {
-                "AccountId": ctx.account_id,
-                "Arn": f"arn:aws:s3:::{bucket_name}",
-                "Region": region_name,
-                "Bucket": bucket,
-            },
-            bucket_client,
-        )
+            location = s3.get_bucket_location(Bucket=bucket_name)
+            region_name = location.get("LocationConstraint") or "us-east-1"
+            bucket_client = ctx.session.client(
+                "s3", region_name=region_name, endpoint_url=ctx.endpoint_url
+            )
+            yield _get_details(
+                {
+                    "AccountId": ctx.account_id,
+                    "Arn": f"arn:aws:s3:::{bucket_name}",
+                    "Region": region_name,
+                    "Bucket": bucket,
+                },
+                bucket_client,
+            )
+    else:
+        return
 
 
 @app.transformer(name="s3_objects", parallelized=True, columns=S3Object)
 def s3_objects(
     bucket: S3Bucket,
     auth: AWSAuth,
-    max_objects_per_bucket: int,
+    bucket_policy: BucketPolicyConfiguration,
 ):
     """DLT transformer, fetches a bounded S3 object inventory."""
-    if max_objects_per_bucket <= 0:
+    if bucket_policy.max_objects <= 0:
         return
+
+    bucket_name = bucket.bucket.name
+    if not _is_explicitly_included(
+        bucket_name,
+        bucket_policy.bucket_whitelist,
+    ):
+        return
+
     ctx = auth[bucket.account_id]
     s3 = ctx.session.client(
         "s3", region_name=bucket.region, endpoint_url=ctx.endpoint_url
@@ -123,10 +152,18 @@ def s3_objects(
     paginator = s3.get_paginator("list_objects_v2")
     pages = paginator.paginate(
         Bucket=bucket.bucket.name,
-        PaginationConfig={"MaxItems": max_objects_per_bucket},
+        PaginationConfig={"MaxItems": bucket_policy.max_objects},
     )
+    object_rules = bucket_policy.object_whitelist
     for page in pages:
         for obj in page.get("Contents", []):
+            object_name = obj.get("Key")
+            if not object_name or not _is_explicitly_included(
+                object_name,
+                object_rules,
+            ):
+                continue
+
             yield {
                 "AccountId": bucket.account_id,
                 "Region": bucket.region,
@@ -137,7 +174,7 @@ def s3_objects(
                 "Object": obj,
             }
             seen += 1
-            if seen >= max_objects_per_bucket:
+            if seen >= bucket_policy.max_objects:
                 return
 
 
@@ -181,10 +218,12 @@ def s3_resource_policies(resource: S3Bucket):
 
 
 def all_resources(
-    accounts_resource: DltResource, auth: AWSAuth, max_objects_per_bucket: int
+    accounts_resource: DltResource,
+    auth: AWSAuth,
+    bucket_policy: BucketPolicyConfiguration,
 ):
-    buckets_resource = accounts_resource | s3_buckets(auth)
-    objects_resource = buckets_resource | s3_objects(auth, max_objects_per_bucket)
+    buckets_resource = accounts_resource | s3_buckets(auth, bucket_policy)
+    objects_resource = buckets_resource | s3_objects(auth, bucket_policy)
     return (
         buckets_resource,
         objects_resource,
