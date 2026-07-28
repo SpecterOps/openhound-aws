@@ -181,7 +181,7 @@ class EKSCluster(BaseAsset):
     @property
     def edges(self) -> Iterator[Edge]:
         yield from self._containment_edges
-        yield from self._managed_by_edges
+        # yield from self._managed_by_edges
         yield from self._irsa_role_edges
 
 
@@ -404,4 +404,5 @@ class EKSAccessEntry(BaseAsset):
 
     @property
     def edges(self) -> Iterator[Edge]:
-        yield from self._access_policy_edges
+        # yield from self._access_policy_edges
+        yield from ()
