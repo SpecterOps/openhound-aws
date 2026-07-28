@@ -8,9 +8,15 @@ from boto3.session import Session
 from botocore.config import Config
 from botocore.exceptions import BotoCoreError, ClientError
 from dlt.common.configuration import configspec
-from dlt.common.configuration.specs import CredentialsConfiguration
+from dlt.common.configuration.specs import BaseConfiguration, CredentialsConfiguration
 
 logger = logging.getLogger(__name__)
+
+
+@dataclass
+class Rule:
+    match: str
+    include: bool
 
 
 @dataclass
@@ -19,6 +25,40 @@ class SourceContext:
     endpoint_url: str | None
     region_name: str | None
     session: Session
+
+
+@configspec
+class BucketPolicyRuleConfiguration(BaseConfiguration):
+    include: bool = True
+    match_bucket: str | None = None
+    match_object: str | None = None
+
+
+@configspec
+class BucketPolicyConfiguration(BaseConfiguration):
+    include: bool = False
+    max_objects: int = 10
+    rule: list[BucketPolicyRuleConfiguration] | None = None
+
+    def rules(self) -> Iterator[BucketPolicyRuleConfiguration]:
+        for value in self.rule or ():
+            yield BucketPolicyRuleConfiguration.from_init_value(value)
+
+    @property
+    def bucket_whitelist(self) -> list[Rule]:
+        bucket_rules = []
+        for rule in self.rules():
+            if rule.match_bucket:
+                bucket_rules.append(Rule(match=rule.match_bucket, include=rule.include))
+        return bucket_rules
+
+    @property
+    def object_whitelist(self) -> list[Rule]:
+        object_rules = []
+        for rule in self.rules():
+            if rule.match_object:
+                object_rules.append(Rule(match=rule.match_object, include=rule.include))
+        return object_rules
 
 
 @configspec
@@ -61,16 +101,16 @@ class AWSOrganizationProfileCredentials(AWSCredentials):
 
 class AWSAuth:
     def __init__(
-            self,
-            credentials: (
-                    AWSProfileCredentials
-                    | AWSMultiProfileCredentials
-                    | AWSOrganizationProfileCredentials
-            ),
-            max_pool_connections: int = 50,
-            connect_timeout: int = 15,
-            read_timeout: int = 15,
-            max_attempts: int = 3,
+        self,
+        credentials: (
+            AWSProfileCredentials
+            | AWSMultiProfileCredentials
+            | AWSOrganizationProfileCredentials
+        ),
+        max_pool_connections: int = 50,
+        connect_timeout: int = 15,
+        read_timeout: int = 15,
+        max_attempts: int = 3,
     ):
         self.credentials = credentials
         self._client_config = Config(
@@ -111,7 +151,7 @@ class AWSAuth:
 
     @property
     def organization_credentials(
-            self,
+        self,
     ) -> AWSOrganizationProfileCredentials | None:
         if isinstance(self.credentials, AWSOrganizationProfileCredentials):
             return self.credentials
@@ -128,7 +168,7 @@ class AWSAuth:
         # Deduplicate the profiles while preserving the configured fan-out order.
         profile_names = tuple(dict.fromkeys(self.credentials.profile_names or ()))
         if not profile_names or any(
-                not profile_name.strip() for profile_name in profile_names
+            not profile_name.strip() for profile_name in profile_names
         ):
             raise ValueError("AWS profile names must not be empty")
 
