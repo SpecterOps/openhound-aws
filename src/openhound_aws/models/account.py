@@ -37,12 +37,14 @@ class AccountProperties(NodeProperties):
         org_id: AWS Organizations organization ID containing the account.
         org_path: PrincipalOrgPaths-style hierarchy for the account.
         management_account_id: Management account ID for the organization.
+        collected: OpenGraph property to indicate this account was a targetted collection.
     """
 
     account_id: str
     org_id: str | None = None
     org_path: str | None = None
     management_account_id: str | None = None
+    collected: str = True
 
 
 @app.asset(
@@ -94,9 +96,7 @@ class Account(BaseAsset):
     @property
     def _external_role_trust_edges(self) -> Iterator[Edge]:
         start = EdgePath(value=self.as_node.id, match_by="id")
-        for account_row in self._lookup.external_role_trust_accounts(
-            self.account_id
-        ):
+        for account_row in self._lookup.external_role_trust_accounts(self.account_id):
             trusted_account_id = (
                 account_row[0] if isinstance(account_row, tuple) else account_row
             )
