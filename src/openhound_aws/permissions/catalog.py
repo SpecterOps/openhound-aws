@@ -22,6 +22,7 @@ __all__ = [
     "PERMISSION_DEFINITIONS",
     "PermissionDefinition",
     "PermissionEvaluationOwner",
+    "action_target_rule_rows",
     "actions_for_resource_type",
 ]
 
@@ -64,3 +65,33 @@ def actions_for_resource_type(resource_type: str) -> frozenset[str]:
         if resource_type in definition.resource_types
         and definition.edge_kind is not None
     )
+
+
+def action_target_rule_rows() -> tuple[tuple[object, ...], ...]:
+    """Return SQL rows for actions with exceptional evaluation targets."""
+    rows: list[tuple[object, ...]] = []
+    for definition in PERMISSION_DEFINITIONS:
+        target = definition.target
+        if target is None:
+            continue
+        if len(definition.resource_types) != 1:
+            raise ValueError(
+                f"Targeted action {definition.action} must have one resource type"
+            )
+
+        rows.append(
+            (
+                definition.action,
+                target.mode,
+                definition.action.partition(":")[0],
+                target.resource_path,
+                next(iter(definition.resource_types)),
+                target.action_scope,
+                target.region_scope,
+                target.preserve_evaluation_target,
+                target.account_local,
+                target.parent_resource_type,
+                target.resource_suffix,
+            )
+        )
+    return tuple(rows)

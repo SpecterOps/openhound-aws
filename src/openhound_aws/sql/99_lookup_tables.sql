@@ -368,7 +368,7 @@ ORDER BY
 DROP TABLE __SCHEMA__.principal_permission_edges_unordered;
 
 -- This query retains only permissions used by principal-owned evaluators.
--- It uses principal_permission_edges and principal_evaluation_actions.
+-- It uses principal_permission_edges and the modeled action evaluation routes.
 -- Each output row represents one selected permission row, ordered by principal.
 -- When evaluating access, no new decision occurs; this is a fixed action subset.
 -- These rows are used later by User/role principal evaluation; ordering keeps each principal's rows grouped.
@@ -384,8 +384,9 @@ SELECT
     permissions.resource_has_policy,
     permissions.conditions
 FROM __SCHEMA__.principal_permission_edges permissions
-SEMI JOIN __SCHEMA__.principal_evaluation_actions actions
-  ON actions.action = permissions.action
+SEMI JOIN __SCHEMA__.action_evaluation_routes routes
+  ON routes.action = permissions.action
+ AND routes.evaluation_owner = 'principal_model'
 ORDER BY
     permissions.principal_arn,
     permissions.resource_type,

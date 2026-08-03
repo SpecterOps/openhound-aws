@@ -26,8 +26,9 @@ from openhound_aws.permissions.edges import (
 )
 from openhound_aws.permissions.s3_permissions import (
     S3_BUCKET_PERMISSION_ACTIONS,
+    S3_OBJECT_PERMISSION_ACTIONS,
+    S3_OBJECT_PERMISSION_EDGE_KINDS,
     S3Permissions,
-    has_modeled_public_acl,
 )
 
 
@@ -86,9 +87,20 @@ class BucketTags(BaseModel):
             "s3:bucket",
             S3_BUCKET_PERMISSION_ACTIONS,
         ),
+        *permission_edge_definitions(
+            "s3:object",
+            S3_OBJECT_PERMISSION_ACTIONS,
+        ),
     ],
 )
 class S3Bucket(BaseAsset):
+    """Represent a bucket and permissions owned by its graph node.
+
+    An object-action edge ending at this node represents authorization against
+    the modeled object namespace for the bucket. It does not assert access to
+    every concrete object key.
+    """
+
     model_config = ConfigDict(populate_by_name=True)
     dlt_config: ClassVar[DltConfig] = {"return_validated_models": True}
     service: ClassVar[str] = "s3"
@@ -159,9 +171,6 @@ class S3Bucket(BaseAsset):
 
     @property
     def _permission_edges(self) -> Iterator[Edge]:
-        if self.has_bucket_policy is False and not has_modeled_public_acl(self.acl):
-            return
-
         permissions = S3Permissions(
             self.arn,
             self.account_id,
@@ -169,7 +178,21 @@ class S3Bucket(BaseAsset):
             self._lookup,
             policy_is_public=self.policy_is_public,
         )
+        covered_namespace_capabilities: set[tuple[str, str]] = set()
         for candidate in permissions.permission_candidates:
+            if (
+                candidate.resource_type == self.resource_type
+                and candidate.kind in S3_OBJECT_PERMISSION_EDGE_KINDS
+                and not candidate.condition_evidence
+            ):
+                covered_namespace_capabilities.add(
+                    (candidate.principal_arn, candidate.kind)
+                )
+            yield permission_edge(candidate)
+        for candidate in permissions.object_permission_candidates(
+            self._lookup.s3_object_arns(self.arn),
+            covered_namespace_capabilities=covered_namespace_capabilities,
+        ):
             yield permission_edge(candidate)
 
     @property

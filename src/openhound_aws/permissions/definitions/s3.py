@@ -7,6 +7,13 @@ from .types import (
 )
 
 
+S3_OBJECT_NAMESPACE_TARGET = ActionTargetDefinition(
+    mode="parent",
+    parent_resource_type="s3:bucket",
+    resource_suffix="/*",
+)
+
+
 S3_PERMISSION_DEFINITIONS = (
     PermissionDefinition(
         "s3:DeleteBucket",
@@ -25,6 +32,7 @@ S3_PERMISSION_DEFINITIONS = (
         ek.CAN_DELETE_OBJECT,
         frozenset({"s3:object"}),
         evaluation_owner=PermissionEvaluationOwner.RESOURCE_MODEL,
+        target=S3_OBJECT_NAMESPACE_TARGET,
     ),
     PermissionDefinition(
         "s3:GetBucketAcl",
@@ -43,12 +51,14 @@ S3_PERMISSION_DEFINITIONS = (
         ek.CAN_GET_OBJECT,
         frozenset({"s3:object"}),
         evaluation_owner=PermissionEvaluationOwner.RESOURCE_MODEL,
+        target=S3_OBJECT_NAMESPACE_TARGET,
     ),
     PermissionDefinition(
         "s3:GetObjectAcl",
         ek.CAN_GET_OBJECT_ACL,
         frozenset({"s3:object"}),
         evaluation_owner=PermissionEvaluationOwner.RESOURCE_MODEL,
+        target=S3_OBJECT_NAMESPACE_TARGET,
     ),
     PermissionDefinition(
         "s3:ListAllMyBuckets", ek.CAN_LIST_ALL_MY_BUCKETS, frozenset({"aws:account"})
@@ -93,16 +103,13 @@ S3_PERMISSION_DEFINITIONS = (
         ek.CAN_PUT_OBJECT,
         frozenset({"s3:object"}),
         evaluation_owner=PermissionEvaluationOwner.RESOURCE_MODEL,
-        target=ActionTargetDefinition(
-            mode="parent",
-            parent_resource_type="s3:bucket",
-            resource_suffix="/*",
-        ),
+        target=S3_OBJECT_NAMESPACE_TARGET,
     ),
     PermissionDefinition(
         "s3:PutObjectAcl",
         ek.CAN_PUT_OBJECT_ACL,
         frozenset({"s3:object"}),
         evaluation_owner=PermissionEvaluationOwner.RESOURCE_MODEL,
+        target=S3_OBJECT_NAMESPACE_TARGET,
     ),
 )

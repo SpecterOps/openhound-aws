@@ -5,11 +5,6 @@ SET preserve_insertion_order=false;
 SET memory_limit='32GB';
 SET temp_directory = '/tmp/duckdb.tmp/';
 
--- Remove the obsolete full AWS action catalog from reused lookup databases.
--- Permission matching is bounded by action_resource_types, which is generated
--- directly from the modeled permission definitions.
-DROP TABLE IF EXISTS __SCHEMA__.action_catalog;
-
 -- This query synthesizes global, account-scoped resources required for policy evaluation.
 -- It uses action_target_rules and collected accounts.
 -- Each output row represents one synthetic evaluation resource per matching rule/account.

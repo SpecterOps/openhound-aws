@@ -2,10 +2,7 @@ from collections.abc import Iterable, Iterator
 from functools import cached_property
 from typing import TYPE_CHECKING
 
-from openhound_aws.permissions.base import (
-    ResourcePolicyEvaluationMetrics,
-    ResourcePolicyPermissions,
-)
+from openhound_aws.permissions.base import ResourcePolicyPermissions
 from openhound_aws.permissions.catalog import actions_for_resource_type
 from openhound_aws.permissions.types import (
     BoundaryMode,
@@ -38,7 +35,6 @@ class RolePermissions(ResourcePolicyPermissions):
         resource_type: str,
         lookup: "AWSLookup",
         permission_rows: Iterable[tuple | ProvisionalPermission] | None = None,
-        metrics: ResourcePolicyEvaluationMetrics | None = None,
     ) -> None:
         """Initialize role evaluation with optional account-streamed rows."""
         super().__init__(
@@ -55,7 +51,6 @@ class RolePermissions(ResourcePolicyPermissions):
             if permission_rows is not None
             else None
         )
-        self._metrics = metrics
 
     def _lookup_permissions(
         self,
@@ -78,11 +73,6 @@ class RolePermissions(ResourcePolicyPermissions):
                 self.resource_arn,
             )
         )
-        if self._metrics is not None:
-            if context.resource_tags is None:
-                self._metrics.resource_tag_contexts_unavailable += 1
-            else:
-                self._metrics.resource_tag_contexts_known += 1
         return context
 
     @cached_property
@@ -127,7 +117,6 @@ class RolePermissions(ResourcePolicyPermissions):
                     for row in self._assume_role_statements
                 )
             ),
-            metrics=self._metrics,
         )
         if not decision.allowed:
             return None

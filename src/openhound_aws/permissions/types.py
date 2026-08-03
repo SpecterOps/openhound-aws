@@ -122,6 +122,7 @@ class ResourcePolicyStatementRow:
     has_not_action: bool
     has_resource: bool
     has_not_resource: bool
+    policy_version: str | None = None
 
     @classmethod
     def from_lookup_row(cls, row: Self | tuple[Any, ...]) -> Self:
@@ -148,10 +149,27 @@ class S3PermissionCandidateRow:
     policy_resource_arn: str
     resource_has_policy: bool
     evaluation_complete: bool = False
+    contains_policy_variables: bool = False
+    requires_resource_context: bool = False
+    requires_condition_evaluation: bool = False
 
     @classmethod
     def from_lookup_row(cls, row: Self | tuple[Any, ...]) -> Self:
         """Deserialize an S3 candidate lookup row for evaluator use."""
+        return cls(*row) if isinstance(row, tuple) else row
+
+
+@dataclass(frozen=True, slots=True)
+class S3ObjectPermissionRequestRow:
+    """Principal/action request routed to one bucket's bounded object inventory."""
+
+    principal_arn: str
+    principal_account_id: str
+    action: str
+
+    @classmethod
+    def from_lookup_row(cls, row: Self | tuple[Any, ...]) -> Self:
+        """Deserialize one compact exact-object authorization request."""
         return cls(*row) if isinstance(row, tuple) else row
 
 
@@ -166,10 +184,13 @@ class DirectGrantPermissionRow:
     resource_account_id: str
     resource_type: str
     authorization_source: str
+    boundary_mode: str
     conditions: str
     evaluation_arn: str
     policy_resource_arn: str
     resource_has_policy: bool
+    requires_python_evaluation: bool = False
+    contains_policy_variables: bool = False
 
     @classmethod
     def from_lookup_row(cls, row: Self | tuple[Any, ...]) -> Self:
@@ -199,6 +220,29 @@ class ConstraintPolicyStatementRow:
     policy_identifier: str
     statement_json: str
     condition: str | None
+    policy_version: str | None = None
+
+
+@dataclass(frozen=True, slots=True)
+class PrincipalConstraintInput:
+    """Batched principal context and statements for concrete reevaluation."""
+
+    principal_arn: str
+    condition_values: (
+        tuple[
+            str | None,
+            str | None,
+            str | None,
+            str | None,
+            str,
+            bool,
+            str | None,
+            str | None,
+        ]
+        | None
+    )
+    has_boundary: bool
+    statements: tuple[ConstraintPolicyStatementRow, ...]
 
 
 @dataclass(frozen=True, slots=True)

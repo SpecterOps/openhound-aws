@@ -1,4 +1,4 @@
-from collections.abc import Iterable, Iterator
+from collections.abc import Iterator
 from dataclasses import dataclass
 from datetime import datetime
 from typing import ClassVar
@@ -11,15 +11,6 @@ from openhound_aws.graph import AWSNode, Edge, EdgePath, NodeProperties, account
 from openhound_aws.kinds import edges as ek
 from openhound_aws.kinds import nodes as nk
 from openhound_aws.main import app
-from openhound_aws.permissions.edges import (
-    finalized_permission_edges,
-    permission_edge,
-    permission_edge_definitions,
-)
-from openhound_aws.permissions.s3_permissions import (
-    S3_OBJECT_PERMISSION_ACTIONS,
-    S3Permissions,
-)
 
 
 class S3ObjectData(BaseModel):
@@ -71,13 +62,11 @@ class S3ObjectProperties(NodeProperties):
             kind=ek.CONTAINS,
             description="S3 bucket contains object",
         ),
-        *permission_edge_definitions(
-            "s3:object",
-            S3_OBJECT_PERMISSION_ACTIONS,
-        ),
     ],
 )
 class S3Object(BaseAsset):
+    """Represent one bounded inventory item owned by its parent bucket."""
+
     model_config = ConfigDict(populate_by_name=True)
     dlt_config: ClassVar[DltConfig] = {"return_validated_models": True}
     service: ClassVar[str] = "s3"
@@ -126,30 +115,6 @@ class S3Object(BaseAsset):
             end=EdgePath(value=self.as_node.id, match_by="id"),
         )
 
-    @classmethod
-    def identity_final_permission_edges(
-        cls,
-        rows: Iterable[tuple],
-    ) -> Iterator[Edge]:
-        """Project SQL-final permissions targeting an S3 object."""
-        yield from finalized_permission_edges(rows, cls.resource_type)
-
-    @property
-    def _permission_edges(self) -> Iterator[Edge]:
-        if self.has_bucket_policy is False:
-            return
-
-        permissions = S3Permissions(
-            self.arn,
-            self.account_id,
-            self.resource_type,
-            self._lookup,
-            policy_is_public=self.policy_is_public,
-        )
-        for candidate in permissions.permission_candidates:
-            yield permission_edge(candidate)
-
     @property
     def edges(self) -> Iterator[Edge]:
         yield from self._contains_edge
-        yield from self._permission_edges

@@ -1,13 +1,15 @@
 import json
 from collections.abc import Collection, Iterable, Iterator
-from dataclasses import dataclass, replace
+from dataclasses import replace
 from functools import cached_property
-from time import perf_counter
 from typing import TYPE_CHECKING, Any, Literal, cast
 
 from openhound_aws.kinds.meta import META_EDGE_DEFINITIONS
 from openhound_aws.permissions.catalog import ACTION_TO_EDGE_KIND
-from openhound_aws.permissions.constraints import evaluate_direct_grant_constraints
+from openhound_aws.permissions.constraints import (
+    PreparedPrincipalConstraints,
+    evaluate_direct_grant_constraints,
+)
 from openhound_aws.permissions.evidence import (
     EMPTY_CONDITION_EVIDENCE,
     ConditionEvidence,
@@ -33,39 +35,6 @@ from openhound_aws.statements import (
 
 if TYPE_CHECKING:
     from openhound_aws.lookup import AWSLookup
-
-
-@dataclass(slots=True)
-class ResourcePolicyEvaluationMetrics:
-    """Optional counters for benchmarking resource-policy evaluation."""
-
-    authorization_requests: int = 0
-    matching_requests: int = 0
-    statically_rejected_requests: int = 0
-    matched_statements: int = 0
-    unconditional_requests: int = 0
-    conditional_requests: int = 0
-    condition_context_builds: int = 0
-    resource_tag_contexts_known: int = 0
-    resource_tag_contexts_unavailable: int = 0
-    variable_selector_evaluations: int = 0
-    variable_resource_selector_evaluations: int = 0
-    variable_not_resource_selector_evaluations: int = 0
-    variable_selector_resolved_matches: int = 0
-    variable_selector_known_non_matches: int = 0
-    variable_selector_unresolved: int = 0
-    variable_selector_context_builds: int = 0
-    variable_selector_expansions: int = 0
-    unconditional_statement_evaluations: int = 0
-    conditional_statement_evaluations: int = 0
-    statement_candidates: int = 0
-    preselected_statement_rows: int = 0
-    dropped_statement_rows: int = 0
-    statement_action_routes: int = 0
-    permission_rows: int = 0
-    materialized_permissions: int = 0
-    permission_materialization_seconds: float = 0.0
-    resource_policy_evaluation_seconds: float = 0.0
 
 
 class PermissionProjector:
@@ -263,15 +232,12 @@ class Permissions(PermissionProjector):
                 continue
 
             if permission.condition_evidence.has_resource_selectors:
-                context = (
-                    EvaluationContext.from_principal(
-                        self.lookup,
-                        permission.principal_arn,
-                    )
-                    .with_resource_account(
-                        self.lookup,
-                        permission.resource_account_id,
-                    )
+                context = EvaluationContext.from_principal(
+                    self.lookup,
+                    permission.principal_arn,
+                ).with_resource_account(
+                    self.lookup,
+                    permission.resource_account_id,
                 )
                 if permission.resource_type in {"iam:role", "iam:user"}:
                     context = context.with_resource_principal(
@@ -338,9 +304,7 @@ class ResourcePolicyPermissions(Permissions):
         resource_account_id: str,
         resource_type: str,
         lookup: "AWSLookup",
-        statement_rows: Iterable[
-            tuple | ResourcePolicyStatementRow
-        ] | None = None,
+        statement_rows: Iterable[tuple | ResourcePolicyStatementRow] | None = None,
     ) -> None:
         """Initialize the evaluator with the target resource and lookup context."""
         super().__init__(resource_arn, lookup)
@@ -431,7 +395,8 @@ class ResourcePolicyPermissions(Permissions):
             decision = self.evaluate_direct_grant(
                 request,
                 BoundaryMode(row.boundary_mode),
-                require_policy_allow=row.authorization_source in {
+                require_policy_allow=row.authorization_source
+                in {
                     "resource_policy_exact",
                     "resource_policy_wildcard",
                 },
@@ -570,157 +535,130 @@ class ResourcePolicyPermissions(Permissions):
         context: EvaluationContext | None = None,
         statements: Iterable[ResourcePolicyStatementRow] | None = None,
         statements_match_action_resource: bool = False,
-        metrics: ResourcePolicyEvaluationMetrics | None = None,
     ) -> AuthorizationDecision:
         """Evaluate matching resource-policy Allows, Denies, and conditions."""
 
-        started = perf_counter() if metrics is not None else 0.0
-        matched_request = False
-        used_condition_context = False
-        if metrics is not None:
-            metrics.authorization_requests += 1
+        # When an Allow is not required, the resource policy acts only as a Deny filter.
+        has_unconditional_allow = not require_allow
 
-        try:
-            # When an Allow is not required, the resource policy acts only as a Deny filter.
-            has_unconditional_allow = not require_allow
+        # Unknown Denies remain prerequisites; unknown Allows are alternative grant paths.
+        required_evidence: list[ConditionEvidence] = []
+        allow_alternatives: list[ConditionEvidence] = []
 
-            # Unknown Denies remain prerequisites; unknown Allows are alternative grant paths.
-            required_evidence: list[ConditionEvidence] = []
-            allow_alternatives: list[ConditionEvidence] = []
+        # Callers can limit evaluation to preselected statements for wildcard expansion.
+        rows = self.statements if statements is None else statements
+        evaluation_context = context
 
-            # Callers can limit evaluation to preselected statements for wildcard expansion.
-            rows = self.statements if statements is None else statements
-            evaluation_context = context
+        # Evaluate every statement that applies to this principal, action, and resource.
+        for row in rows:
+            statement = self._parsed_statement(row)
+            if statement is None:
+                continue
 
-            # Evaluate every statement that applies to this principal, action, and resource.
-            for row in rows:
-                if metrics is not None:
-                    metrics.statement_candidates += 1
-                statement = self._parsed_statement(row)
-                if statement is None:
+            # Statements outside the concrete request do not participate in the decision.
+            if not statement.matches_principal(request.principal_arn):
+                continue
+            selector_result = ConditionResult.TRUE
+            if not statements_match_action_resource:
+                if not statement.matches_action(request.action):
+                    continue
+                variables_enabled = row.policy_version == "2012-10-17"
+                has_variable_selector = (
+                    variables_enabled and statement.has_resource_policy_variables
+                )
+                if has_variable_selector and evaluation_context is None:
+                    evaluation_context = self._evaluation_context(request)
+                selector_result, _ = statement.resource_match_details(
+                    request.resource_arn,
+                    evaluation_context if has_variable_selector else None,
+                    variables_enabled=variables_enabled,
+                )
+                if selector_result == ConditionResult.FALSE:
                     continue
 
-                # Statements outside the concrete request do not participate in the decision.
-                if not statement.matches_principal(request.principal_arn):
-                    continue
-                selector_result = ConditionResult.TRUE
-                if not statements_match_action_resource:
-                    if not statement.matches_action(request.action):
-                        continue
-                    variables_enabled = row.policy_version == "2012-10-17"
-                    has_variable_selector = (
-                        variables_enabled
-                        and statement.has_resource_policy_variables
-                    )
-                    if has_variable_selector and evaluation_context is None:
-                        evaluation_context = self._evaluation_context(request)
-                        if metrics is not None:
-                            metrics.condition_context_builds += 1
-                            metrics.variable_selector_context_builds += 1
-                    selector_result, expansion_count = (
-                        statement.resource_match_details(
-                            request.resource_arn,
-                            evaluation_context
-                            if has_variable_selector
-                            else None,
-                            variables_enabled=variables_enabled,
-                        )
-                    )
-                    if metrics is not None and has_variable_selector:
-                        metrics.variable_selector_evaluations += 1
-                        metrics.variable_selector_expansions += expansion_count
-                        if statement.resource is not None:
-                            metrics.variable_resource_selector_evaluations += 1
-                        else:
-                            metrics.variable_not_resource_selector_evaluations += 1
-                        if selector_result == ConditionResult.TRUE:
-                            metrics.variable_selector_resolved_matches += 1
-                        elif selector_result == ConditionResult.FALSE:
-                            metrics.variable_selector_known_non_matches += 1
-                        else:
-                            metrics.variable_selector_unresolved += 1
-                    if selector_result == ConditionResult.FALSE:
-                        continue
+            if not statement.conditions:
+                condition_result = ConditionResult.TRUE
+            else:
+                if evaluation_context is None:
+                    evaluation_context = self._evaluation_context(request)
+                condition_result = statement.evaluate_conditions(
+                    evaluation_context,
+                    variables_enabled=row.policy_version == "2012-10-17",
+                )
 
-                if metrics is not None:
-                    metrics.matched_statements += 1
-                    if not matched_request:
-                        metrics.matching_requests += 1
-                matched_request = True
+            if (
+                selector_result == ConditionResult.UNKNOWN
+                and condition_result != ConditionResult.FALSE
+            ):
+                condition_result = ConditionResult.UNKNOWN
 
-                if not statement.conditions:
-                    condition_result = ConditionResult.TRUE
-                    if metrics is not None:
-                        metrics.unconditional_statement_evaluations += 1
-                else:
-                    used_condition_context = True
-                    if evaluation_context is None:
-                        evaluation_context = self._evaluation_context(request)
-                        if metrics is not None:
-                            metrics.condition_context_builds += 1
-                    condition_result = statement.evaluate_conditions(
-                        evaluation_context,
-                        variables_enabled=row.policy_version == "2012-10-17",
-                    )
-                    if metrics is not None:
-                        metrics.conditional_statement_evaluations += 1
-
-                if (
-                    selector_result == ConditionResult.UNKNOWN
-                    and condition_result != ConditionResult.FALSE
-                ):
-                    condition_result = ConditionResult.UNKNOWN
-                    used_condition_context = True
-
-                # A known Deny blocks immediately; an unknown Deny is retained as evidence.
-                if statement.is_deny:
-                    if condition_result == ConditionResult.TRUE:
-                        return AuthorizationDecision(allowed=False)
-                    if condition_result == ConditionResult.UNKNOWN:
-                        required_evidence.append(
-                            self._condition_evidence(row, "Deny")
-                        )
-                    continue
-
-                # Only Allow statements can satisfy a required resource-policy grant.
-                if not statement.is_allow:
-                    continue
+            # A known Deny blocks immediately; an unknown Deny is retained as evidence.
+            if statement.is_deny:
                 if condition_result == ConditionResult.TRUE:
-                    has_unconditional_allow = True
-                elif condition_result == ConditionResult.UNKNOWN and require_allow:
-                    allow_alternatives.append(
-                        self._condition_evidence(row, "Allow")
+                    return AuthorizationDecision(allowed=False)
+                if condition_result == ConditionResult.UNKNOWN:
+                    required_evidence.append(
+                        self._condition_evidence(
+                            row,
+                            "Deny",
+                            statement=(
+                                statement
+                                if selector_result == ConditionResult.UNKNOWN
+                                else None
+                            ),
+                            evaluation_resource_arn=(
+                                request.resource_arn
+                                if selector_result == ConditionResult.UNKNOWN
+                                else None
+                            ),
+                        )
                     )
+                continue
 
-            # Every unresolved Deny must be avoided for the permission to remain usable.
-            evidence = require_condition_evidence(required_evidence)
-
-            # If no unconditional Allow exists, any unresolved Allow can satisfy the grant.
-            if not has_unconditional_allow and allow_alternatives:
-                evidence = evidence.require(
-                    alternative_condition_evidence(allow_alternatives)
+            # Only Allow statements can satisfy a required resource-policy grant.
+            if not statement.is_allow:
+                continue
+            if condition_result == ConditionResult.TRUE:
+                has_unconditional_allow = True
+            elif condition_result == ConditionResult.UNKNOWN and require_allow:
+                allow_alternatives.append(
+                    self._condition_evidence(
+                        row,
+                        "Allow",
+                        statement=(
+                            statement
+                            if selector_result == ConditionResult.UNKNOWN
+                            else None
+                        ),
+                        evaluation_resource_arn=(
+                            request.resource_arn
+                            if selector_result == ConditionResult.UNKNOWN
+                            else None
+                        ),
+                    )
                 )
 
-            return AuthorizationDecision(
-                allowed=has_unconditional_allow or bool(allow_alternatives),
-                condition_evidence=evidence,
+        # Every unresolved Deny must be avoided for the permission to remain usable.
+        evidence = require_condition_evidence(required_evidence)
+
+        # If no unconditional Allow exists, any unresolved Allow can satisfy the grant.
+        if not has_unconditional_allow and allow_alternatives:
+            evidence = evidence.require(
+                alternative_condition_evidence(allow_alternatives)
             )
-        finally:
-            if metrics is not None:
-                if not matched_request:
-                    metrics.statically_rejected_requests += 1
-                elif used_condition_context:
-                    metrics.conditional_requests += 1
-                else:
-                    metrics.unconditional_requests += 1
-                metrics.resource_policy_evaluation_seconds += (
-                    perf_counter() - started
-                )
+
+        return AuthorizationDecision(
+            allowed=has_unconditional_allow or bool(allow_alternatives),
+            condition_evidence=evidence,
+        )
 
     @staticmethod
     def _condition_evidence(
         row: ResourcePolicyStatementRow,
         effect: Literal["Allow", "Deny"],
+        *,
+        statement: Statement | None = None,
+        evaluation_resource_arn: str | None = None,
     ) -> ConditionEvidence:
         """Convert an unresolved statement condition into scoped edge evidence."""
 
@@ -739,6 +677,10 @@ class ResourcePolicyPermissions(Permissions):
             evaluation_scope=row.policy_resource_arn,
             statement_id=row.statement_id,
             condition=condition,
+            resource=statement.resource if statement is not None else None,
+            not_resource=statement.not_resource if statement is not None else None,
+            evaluation_resource_arn=evaluation_resource_arn,
+            policy_version=row.policy_version,
             effect=effect,
         )
 
@@ -749,12 +691,15 @@ class ResourcePolicyPermissions(Permissions):
         *,
         require_policy_allow: bool = True,
         statements: Iterable[ResourcePolicyStatementRow] | None = None,
-        metrics: ResourcePolicyEvaluationMetrics | None = None,
+        statements_match_action_resource: bool = False,
+        context: EvaluationContext | None = None,
+        prepared_constraints: PreparedPrincipalConstraints | None = None,
     ) -> AuthorizationDecision:
         """Intersect a direct resource grant with boundary and organization constraints."""
 
         # Reuse one request context for the resource policy and all principal constraints.
-        context = self._evaluation_context(request)
+        if context is None:
+            context = self._evaluation_context(request)
 
         # First establish that the resource policy does not deny, and allows when required.
         policy_decision = self.evaluate_resource_policy(
@@ -762,7 +707,7 @@ class ResourcePolicyPermissions(Permissions):
             require_allow=require_policy_allow,
             context=context,
             statements=statements,
-            metrics=metrics,
+            statements_match_action_resource=statements_match_action_resource,
         )
         if not policy_decision.allowed:
             return policy_decision
@@ -773,6 +718,7 @@ class ResourcePolicyPermissions(Permissions):
             request,
             boundary_mode,
             context=context,
+            prepared=prepared_constraints,
         )
         if not constraint_decision.allowed:
             return constraint_decision

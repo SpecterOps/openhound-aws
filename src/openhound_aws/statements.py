@@ -109,8 +109,19 @@ class EvaluationContext(BaseModel):
     ) -> Self:
         """Construct EvaluationContext by querying DuckDB for the principal ARN."""
 
-        # Query DuckDB and return any field that can be used as context for evaluation
-        principal_values = lookup.principal_condition_values(principal_arn)
+        return cls.from_principal_values(
+            principal_arn,
+            lookup.principal_condition_values(principal_arn),
+        )
+
+    @classmethod
+    def from_principal_values(
+        cls,
+        principal_arn: str,
+        principal_values: tuple | None,
+    ) -> Self:
+        """Construct a principal context from an individual or batched lookup."""
+
         principal_tags = (
             cls._parse_tags(principal_values[4])
             if principal_values and len(principal_values) > 5 and principal_values[5]

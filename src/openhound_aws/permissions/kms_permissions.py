@@ -1,13 +1,9 @@
 from collections.abc import Iterable, Iterator
 from functools import cached_property
-from time import perf_counter
 from typing import TYPE_CHECKING
 
 from openhound_aws.kinds import edges as ek
-from openhound_aws.permissions.base import (
-    ResourcePolicyEvaluationMetrics,
-    ResourcePolicyPermissions,
-)
+from openhound_aws.permissions.base import ResourcePolicyPermissions
 from openhound_aws.permissions.catalog import actions_for_resource_type
 from openhound_aws.permissions.evidence import ConditionEvidence
 from openhound_aws.permissions.types import (
@@ -57,7 +53,6 @@ class KMSPermissions(ResourcePolicyPermissions):
         statement_rows: Iterable[
             tuple | ResourcePolicyStatementRow
         ] | None = None,
-        metrics: ResourcePolicyEvaluationMetrics | None = None,
     ) -> None:
         """Bind key-policy and grant evaluation to one KMS key."""
         super().__init__(
@@ -80,7 +75,6 @@ class KMSPermissions(ResourcePolicyPermissions):
             if direct_permission_rows is not None
             else None
         )
-        self._metrics = metrics
 
     def _lookup_permissions(
         self,
@@ -133,7 +127,6 @@ class KMSPermissions(ResourcePolicyPermissions):
                     self._parsed_statement(row) for row in statements
                 )
             ),
-            metrics=self._metrics,
         )
         if not decision.allowed:
             return None
@@ -150,9 +143,6 @@ class KMSPermissions(ResourcePolicyPermissions):
             if self.supports_action(action)
         )
         selected = {action: [] for action in actions}
-        selected_rows = 0
-        dropped_rows = 0
-        action_routes = 0
 
         for row in self.statements:
             statement = self._parsed_statement(row)
@@ -160,25 +150,16 @@ class KMSPermissions(ResourcePolicyPermissions):
                 not statement.has_resource_policy_variables
                 and not statement.matches_resource(self.resource_arn)
             ):
-                dropped_rows += 1
                 continue
 
             matched_actions = tuple(
                 action for action in actions if statement.matches_action(action)
             )
             if not matched_actions:
-                dropped_rows += 1
                 continue
 
-            selected_rows += 1
-            action_routes += len(matched_actions)
             for action in matched_actions:
                 selected[action].append(row)
-
-        if self._metrics is not None:
-            self._metrics.preselected_statement_rows += selected_rows
-            self._metrics.dropped_statement_rows += dropped_rows
-            self._metrics.statement_action_routes += action_routes
 
         return {
             action: tuple(statements)
@@ -192,15 +173,7 @@ class KMSPermissions(ResourcePolicyPermissions):
         """Materialize condition evidence only after key-policy acceptance."""
         if isinstance(row, ProvisionalPermission):
             return row
-
-        started = perf_counter() if self._metrics is not None else 0.0
-        permission = ProvisionalPermission.from_lookup_row(row)
-        if self._metrics is not None:
-            self._metrics.materialized_permissions += 1
-            self._metrics.permission_materialization_seconds += (
-                perf_counter() - started
-            )
-        return permission
+        return ProvisionalPermission.from_lookup_row(row)
 
     def _evaluate_identity_row(
         self,
@@ -228,7 +201,6 @@ class KMSPermissions(ResourcePolicyPermissions):
                 for statement_row in statements
                 for statement in (self._parsed_statement(statement_row),)
             ),
-            metrics=self._metrics,
         )
         if not decision.allowed:
             return None
@@ -278,8 +250,6 @@ class KMSPermissions(ResourcePolicyPermissions):
     def _identity_permissions(self) -> Iterator[EvaluatedPermission]:
         """Evaluate every IAM-approved key action against the key policy."""
         for row in self._lookup_permissions():
-            if self._metrics is not None:
-                self._metrics.permission_rows += 1
             evaluated = self._evaluate_identity_row(row)
             if evaluated is not None:
                 yield evaluated

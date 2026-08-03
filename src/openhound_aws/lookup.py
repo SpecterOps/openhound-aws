@@ -6,7 +6,10 @@ from duckdb import DuckDBPyConnection
 from openhound.core.lookup import LookupManager, logger
 
 from openhound_aws.permissions.definitions import PermissionEvaluationOwner
-from openhound_aws.permissions.types import ConstraintPolicyStatementRow
+from openhound_aws.permissions.types import (
+    ConstraintPolicyStatementRow,
+    PrincipalConstraintInput,
+)
 
 
 class AWSLookup(LookupManager):
@@ -14,6 +17,7 @@ class AWSLookup(LookupManager):
         super().__init__(client, schema)
         self.schema = schema
         self.client = client
+        self._principal_constraint_inputs: dict[str, PrincipalConstraintInput] = {}
 
     def _find_single_row(self, *args) -> tuple | None:
         """Execute a lookup and return one row while logging DuckDB failures."""
@@ -93,6 +97,21 @@ class AWSLookup(LookupManager):
             [principal_arn],
         )
 
+    @lru_cache(maxsize=None)
+    def principal_resource_tags(self, principal_arn: str) -> str | None:
+        """Return collected IAM tags when the principal is the target resource."""
+        return self._find_single_object(
+            f"""SELECT
+                coalesce(
+                    json_extract(to_json(context), '$.tags'),
+                    json('[]')
+                )::VARCHAR
+            FROM {self.schema}.principal_condition_context context
+            WHERE principal_arn = ?;
+            """,
+            [principal_arn],
+        )
+
     @lru_cache
     def iam_principals(self) -> list[tuple[str, str, str]]:
         """Return the finite IAM principal inventory used for policy expansion."""
@@ -134,18 +153,60 @@ class AWSLookup(LookupManager):
             self,
             bucket_arn: str,
             account_id: str,
-    ) -> tuple[str | None, bool, bool] | None:
+    ) -> tuple[str | None, bool, bool, str, bool] | None:
         """Return effective ownership and public-access controls for a bucket."""
         return self._find_single_row(
             f"""SELECT
                 object_ownership,
                 ignore_public_acls,
-                restrict_public_buckets
-            FROM {self.schema}.s3_bucket_authorization_context
+                restrict_public_buckets,
+                coalesce(
+                    json_extract(to_json(context), '$.resource_tags'),
+                    json('[]')
+                )::VARCHAR,
+                coalesce(
+                    try_cast(
+                        json_extract_string(
+                            to_json(context),
+                            '$.resource_tags_known'
+                        ) AS BOOLEAN
+                    ),
+                    FALSE
+                )
+            FROM {self.schema}.s3_bucket_authorization_context context
             WHERE bucket_arn = ?
               AND account_id = ?;
             """,
             [bucket_arn, account_id],
+        )
+
+    def s3_object_permission_requests(
+            self,
+            bucket_arn: str,
+    ) -> list[tuple[str, str, str]]:
+        """Return compact identity requests for a bucket's collected objects."""
+        return self._find_all_objects(
+            f"""SELECT
+                principal_arn,
+                principal_account_id,
+                action
+            FROM {self.schema}.s3_object_permission_requests
+            WHERE bucket_arn = ?
+            ORDER BY principal_arn, action""",
+            [bucket_arn],
+        )
+
+    def s3_object_arns(self, bucket_arn: str) -> tuple[str, ...]:
+        """Return the bounded object inventory owned by one collected bucket."""
+        return tuple(
+            row[0]
+            for row in self._find_all_objects(
+                f"""SELECT object_arn
+                FROM {self.schema}.s3_object_inventory
+                WHERE bucket_arn = ?
+                ORDER BY object_arn""",
+                [bucket_arn],
+            )
         )
 
     @lru_cache
@@ -466,7 +527,8 @@ class AWSLookup(LookupManager):
                     permissions.conditions
                 FROM {self.schema}.direct_grant_permissions permissions
                 WHERE permissions.principal_account_id = ?
-                  AND permissions.resource_type IN ?"""
+                  AND permissions.resource_type IN ?
+                  AND NOT permissions.contains_policy_variables"""
             parameters.extend((principal_account_id, list(resource_types)))
 
         cursor = self.client.cursor()
@@ -567,6 +629,51 @@ class AWSLookup(LookupManager):
                 ORDER BY
                     principal_arn,
                     resource_type,
+                    resource_arn,
+                    action""",
+                [principal_account_id],
+            )
+            while rows := cursor.fetchmany(batch_size):
+                yield from rows
+        except duckdb.CatalogException as err:
+            logger.error("DuckDB lookup failed, missing table: %s", err)
+        except duckdb.Error as err:
+            logger.error("DuckDB lookup query failed: %s", err)
+        finally:
+            cursor.close()
+
+    def iter_eks_composition_permissions_for_account(
+            self,
+            principal_account_id: str,
+            *,
+            batch_size: int = 2048,
+    ) -> Iterator[tuple]:
+        """Stream one account's EKS composition rows grouped by principal."""
+        if batch_size < 1:
+            raise ValueError("batch_size must be greater than zero")
+
+        cursor = self.client.cursor()
+        try:
+            cursor.execute(
+                f"""SELECT
+                    principal_arn,
+                    principal_account_id,
+                    action,
+                    resource_arn,
+                    resource_account_id,
+                    resource_type,
+                    resource_has_policy,
+                    conditions
+                FROM {self.schema}.principal_evaluation_permissions
+                WHERE principal_account_id = ?
+                  AND action IN (
+                      'eks:AssociateAccessPolicy',
+                      'eks:CreateAccessEntry',
+                      'eks:CreateNodegroup',
+                      'eks:CreatePodIdentityAssociation'
+                  )
+                ORDER BY
+                    principal_arn,
                     resource_arn,
                     action""",
                 [principal_account_id],
@@ -690,8 +797,14 @@ class AWSLookup(LookupManager):
                     resource_arn,
                     resource_account_id,
                     resource_type,
+                    authorization_source,
+                    boundary_mode,
+                    conditions,
+                    evaluation_arn,
+                    policy_resource_arn,
                     resource_has_policy,
-                    conditions
+                    requires_python_evaluation,
+                    contains_policy_variables
                 FROM {self.schema}.direct_grant_permissions
                 WHERE resource_account_id = ?
                   AND resource_type = 'iam:role'
@@ -776,8 +889,14 @@ class AWSLookup(LookupManager):
                     resource_arn,
                     resource_account_id,
                     resource_type,
+                    authorization_source,
+                    boundary_mode,
+                    conditions,
+                    evaluation_arn,
+                    policy_resource_arn,
                     resource_has_policy,
-                    conditions
+                    requires_python_evaluation,
+                    contains_policy_variables
                 FROM {self.schema}.direct_grant_permissions
                 WHERE resource_account_id = ?
                   AND resource_type = 'kms:key'
@@ -831,8 +950,12 @@ class AWSLookup(LookupManager):
                 has_action,
                 has_not_action,
                 has_resource,
-                has_not_resource
-            FROM {self.schema}.resource_policy_statements
+                has_not_resource,
+                json_extract_string(
+                    to_json(statements),
+                    '$.policy_version'
+                ) AS policy_version
+            FROM {self.schema}.resource_policy_statements statements
             WHERE resource_account_id = ?
               AND resource_type = 'kms:key'
             ORDER BY policy_resource_arn, statement_id""",
@@ -861,7 +984,10 @@ class AWSLookup(LookupManager):
                 evaluation_arn,
                 policy_resource_arn,
                 resource_has_policy,
-                evaluation_complete
+                evaluation_complete,
+                contains_policy_variables,
+                requires_resource_context,
+                requires_condition_evaluation
             FROM {self.schema}.s3_permission_candidates
             WHERE resource_arn = ?""",
             [resource_arn],
@@ -895,7 +1021,10 @@ class AWSLookup(LookupManager):
                     evaluation_arn,
                     policy_resource_arn,
                     resource_has_policy,
-                    evaluation_complete
+                    evaluation_complete,
+                    contains_policy_variables,
+                    requires_resource_context,
+                    requires_condition_evaluation
                 FROM {self.schema}.s3_permission_candidates
                 WHERE resource_arn = ?""",
                 [resource_arn],
@@ -930,10 +1059,13 @@ class AWSLookup(LookupManager):
                     resource_account_id,
                     resource_type,
                     authorization_source,
+                    boundary_mode,
                     conditions,
                     evaluation_arn,
                     policy_resource_arn,
-                    resource_has_policy
+                    resource_has_policy,
+                    requires_python_evaluation,
+                    contains_policy_variables
                 FROM {self.schema}.direct_grant_permissions
                 WHERE resource_arn = ?""",
                 [resource_arn],
@@ -1005,8 +1137,12 @@ class AWSLookup(LookupManager):
                 has_action,
                 has_not_action,
                 has_resource,
-                has_not_resource
-            FROM {self.schema}.resource_policy_statements
+                has_not_resource,
+                json_extract_string(
+                    to_json(statements),
+                    '$.policy_version'
+                ) AS policy_version
+            FROM {self.schema}.resource_policy_statements statements
             WHERE policy_resource_arn = ?
                OR starts_with(?, policy_resource_arn || '/')""",
             [resource_arn, resource_arn],
@@ -1026,8 +1162,12 @@ class AWSLookup(LookupManager):
                     policy_identifier AS evaluation_scope,
                     policy_identifier,
                     statement_json::VARCHAR,
-                    condition::VARCHAR
-                FROM {self.schema}.policy_statements
+                    condition::VARCHAR,
+                    json_extract_string(
+                        to_json(statements),
+                        '$.policy_version'
+                    ) AS policy_version
+                FROM {self.schema}.policy_statements statements
                 WHERE principal_arn = ?
                 UNION ALL
                 SELECT
@@ -1036,12 +1176,103 @@ class AWSLookup(LookupManager):
                     policy_identifier AS evaluation_scope,
                     policy_identifier,
                     statement_json::VARCHAR,
-                    condition::VARCHAR
-                FROM {self.schema}.permission_boundary_statements
+                    condition::VARCHAR,
+                    json_extract_string(
+                        to_json(statements),
+                        '$.policy_version'
+                    ) AS policy_version
+                FROM {self.schema}.permission_boundary_statements statements
                 WHERE principal_arn = ?
                 ORDER BY policy_eval_type, evaluation_scope, statement_id""",
                 [principal_arn, principal_arn],
             )
+        )
+
+    def principal_constraint_inputs(
+            self,
+            principal_arns: Collection[str],
+    ) -> tuple[PrincipalConstraintInput, ...]:
+        """Load unseen principal contexts and constraints in one bounded query."""
+        requested = tuple(dict.fromkeys(principal_arns))
+        missing = tuple(
+            principal_arn
+            for principal_arn in requested
+            if principal_arn not in self._principal_constraint_inputs
+        )
+        if missing:
+            rows = self._find_all_objects(
+                f"""SELECT
+                    principal_arn,
+                    has_context,
+                    account_id,
+                    principal_type,
+                    username,
+                    userid,
+                    tags,
+                    principal_tags_known,
+                    org_id,
+                    org_path,
+                    has_boundary,
+                    statement_id,
+                    policy_eval_type,
+                    evaluation_scope,
+                    policy_identifier,
+                    statement_json,
+                    condition,
+                    policy_version
+                FROM {self.schema}.principal_constraint_inputs
+                WHERE principal_arn IN ?
+                ORDER BY
+                    principal_arn,
+                    policy_eval_type,
+                    evaluation_scope,
+                    statement_id""",
+                [list(missing)],
+            )
+            statements_by_principal: dict[
+                str,
+                list[ConstraintPolicyStatementRow],
+            ] = {principal_arn: [] for principal_arn in missing}
+            condition_values_by_principal: dict[str, tuple | None] = {}
+            boundary_principals: set[str] = set()
+            for row in rows:
+                principal_arn = row[0]
+                condition_values_by_principal[principal_arn] = (
+                    (
+                        row[2],
+                        row[3],
+                        row[4],
+                        row[5],
+                        row[6],
+                        row[7],
+                        row[8],
+                        row[9],
+                    )
+                    if row[1]
+                    else None
+                )
+                if row[10]:
+                    boundary_principals.add(principal_arn)
+                if row[11] is not None:
+                    statements_by_principal[principal_arn].append(
+                        ConstraintPolicyStatementRow(*row[11:18])
+                    )
+
+            for principal_arn in missing:
+                self._principal_constraint_inputs[principal_arn] = (
+                    PrincipalConstraintInput(
+                        principal_arn=principal_arn,
+                        condition_values=condition_values_by_principal.get(
+                            principal_arn
+                        ),
+                        has_boundary=principal_arn in boundary_principals,
+                        statements=tuple(statements_by_principal[principal_arn]),
+                    )
+                )
+
+        return tuple(
+            self._principal_constraint_inputs[principal_arn]
+            for principal_arn in requested
         )
 
     @lru_cache
@@ -1060,8 +1291,12 @@ class AWSLookup(LookupManager):
                     attachment_target_id AS evaluation_scope,
                     policy_id AS policy_identifier,
                     statement_json::VARCHAR,
-                    condition::VARCHAR
-                FROM {self.schema}.organization_policy_statements
+                    condition::VARCHAR,
+                    json_extract_string(
+                        to_json(statements),
+                        '$.policy_version'
+                    ) AS policy_version
+                FROM {self.schema}.organization_policy_statements statements
                 WHERE policy_eval_type = ?
                   AND target_account_id = ?""",
                 [policy_eval_type, account_id],

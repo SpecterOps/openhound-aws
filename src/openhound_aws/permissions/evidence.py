@@ -6,7 +6,6 @@ from pydantic import BaseModel, ConfigDict, ValidationError
 
 from openhound_aws.statements import ConditionResult, EvaluationContext, Statement
 
-
 class ConditionAlternative(BaseModel):
     """One unresolved policy statement that may satisfy a policy scope."""
 
@@ -130,8 +129,7 @@ class ConditionScope(BaseModel):
     def has_resource_selectors(self) -> bool:
         """Return whether any alternative carries a deferred selector."""
         return any(
-            alternative.has_resource_selector
-            for alternative in self.alternatives
+            alternative.has_resource_selector for alternative in self.alternatives
         )
 
     def allows(
@@ -373,7 +371,12 @@ def require_condition_evidence(
 ) -> ConditionEvidence:
     """Combine a sequence of simultaneously required evidence sets."""
     result = EMPTY_CONDITION_EVIDENCE
+    seen: set[str] = set()
     for item in evidence:
+        key = item.to_json()
+        if key in seen:
+            continue
+        seen.add(key)
         result = result.require(item)
     return result
 
@@ -382,7 +385,10 @@ def alternative_condition_evidence(
     evidence: Iterable[ConditionEvidence],
 ) -> ConditionEvidence:
     """Combine alternative authorization sources, including unconditional ones."""
-    items = tuple(evidence)
+    items_by_key: dict[str, ConditionEvidence] = {}
+    for item in evidence:
+        items_by_key.setdefault(item.to_json(), item)
+    items = tuple(items_by_key.values())
     if not items or any(not item for item in items):
         return EMPTY_CONDITION_EVIDENCE
     result = items[0]
