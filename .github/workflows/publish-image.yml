@@ -1,0 +1,52 @@
+name: Build and push image to ECR
+on:
+  workflow_dispatch:
+  push:
+    branches: [ main, BED-8886-deSOLv2 ]
+
+permissions:
+  id-token: write   # This is required for requesting the JWT
+  contents: read    # This is required for actions/checkout
+jobs:
+  build-and-push:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          submodules: recursive
+          token: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: configure aws credentials
+        uses: aws-actions/configure-aws-credentials@v3
+        with:
+          role-to-assume: ${{ vars.AWS_ROLE_ARN }}
+          role-session-name: github-actions-ecr
+          aws-region: ${{ vars.AWS_REGION }}
+
+      - name: Login to Amazon ECR
+        id: login-ecr
+        uses: aws-actions/amazon-ecr-login@v2
+
+      - name: Build and push
+        env:
+          REGISTRY: ${{ steps.login-ecr.outputs.registry }}
+          REPOSITORY: ${{ vars.ECR_REPOSITORY }}
+          IMAGE_TAG: ${{ github.sha }}
+          BRANCH_TAG: ${{ github.ref_name }}
+        run: |
+          # Tag and push based on the sha hash
+          docker build -t $REGISTRY/$REPOSITORY:$IMAGE_TAG --target enterprise .
+          docker push $REGISTRY/$REPOSITORY:$IMAGE_TAG
+
+          # Tag and push based on the branch name
+          docker tag $REGISTRY/$REPOSITORY:$IMAGE_TAG $REGISTRY/$REPOSITORY:$BRANCH_TAG
+          docker push $REGISTRY/$REPOSITORY:$BRANCH_TAG
+
+          # Also tag latest
+          # If main branch, also tag as latest
+          if [ "$BRANCH_TAG" = "main" ]; then
+            docker tag $REGISTRY/$REPOSITORY:$IMAGE_TAG $REGISTRY/$REPOSITORY:latest
+            docker push $REGISTRY/$REPOSITORY:latest
+          fi
+          
