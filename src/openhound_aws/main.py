@@ -41,6 +41,7 @@ def preproc(ctx: PreProcContext):
         "ec2_instances": "ec2_instances",
         "eks_clusters": "eks",
         "s3_buckets": "s3_buckets",
+        "s3_objects": "s3_objects",
         "s3_account_public_access_blocks": "s3_account_public_access_blocks",
         "ssm_parameters": "ssm_parameters",
         "ssm_managed_instances": "ssm_managed_instances",
