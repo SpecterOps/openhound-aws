@@ -1,12 +1,17 @@
--- Intersect shared boundary-effective keys with applicable SCP hierarchy scopes.
+-- SCPs limit what principals in an account may do; they do not grant access.
+-- Policies attached at the same organization scope are combined, but every
+-- inherited scope must permit the request. This phase matches actions and
+-- resources, evaluates conditions, requires a possible Allow in each scope that
+-- lacks a universal-Allow baseline, and removes a candidate when any applicable
+-- scope contains a known-true Deny. Service-linked roles bypass SCP evaluation.
 
--- Purpose: Pair candidates only with SCP statements that can still affect
+-- This query pairs candidates only with SCP statements that can still affect
 -- their principal account's scope decision.
--- Inputs: Boundary-effective candidates and compact organization evaluation
+-- It uses boundary-effective candidates and compact organization evaluation
 -- statements.
--- Output grain: One candidate/SCP-statement pair.
--- Authorization: Service-linked roles bypass control-policy evaluation.
--- Consumers: scp_statement_matches.
+-- Each output row represents one candidate/SCP-statement pair.
+-- When evaluating access, service-linked roles bypass control-policy evaluation.
+-- These rows are used later by scp_statement_matches.
 CREATE
 OR REPLACE TEMP VIEW scp_candidate_statements AS
 SELECT
@@ -36,10 +41,10 @@ JOIN organization_policy_evaluation_statements statements
  AND statements.policy_eval_type = 'scp'
 WHERE NOT is_service_linked_role(candidates.principal_arn);
 
--- Purpose: Retain SCP statements whose action and resource selectors match.
--- Inputs: SCP candidate pairs and normalized organization selector tables.
--- Output grain: One matched candidate/SCP-statement pair.
--- Consumers: scp_policy_statement_matches.
+-- This query retains SCP statements whose action and resource selectors match.
+-- It uses SCP candidate pairs and normalized organization selector tables.
+-- Each output row represents one matched candidate/SCP-statement pair.
+-- These rows are used later by scp_policy_statement_matches.
 CREATE
 OR REPLACE TABLE scp_statement_matches AS
 SELECT
@@ -72,10 +77,10 @@ FROM __CONSTRAINT_STATEMENT_MATCHER__(
         'organization_not_resource_patterns'
      ) matches;
 
--- Purpose: Project SCP matches into the shared condition-evaluator shape.
--- Inputs: scp_statement_matches.
--- Output grain: One matched SCP statement per candidate and attachment scope.
--- Consumers: scp_statement_resolutions.
+-- This query projects SCP matches into the shared condition-evaluator shape.
+-- It uses scp_statement_matches.
+-- Each output row represents one matched SCP statement per candidate and attachment scope.
+-- These rows are used later by scp_statement_resolutions.
 CREATE
 OR REPLACE TEMP VIEW scp_policy_statement_matches AS
 SELECT
@@ -94,10 +99,10 @@ SELECT
     matches.resource_selector_result
 FROM scp_statement_matches matches;
 
--- Purpose: Resolve every matching SCP statement condition.
--- Inputs: scp_policy_statement_matches and shared condition evaluation.
--- Output grain: One resolved SCP statement match.
--- Consumers: SCP decisions and final unresolved condition evidence.
+-- This query resolves every matching SCP statement condition.
+-- It uses scp_policy_statement_matches and shared condition evaluation.
+-- Each output row represents one resolved SCP statement match.
+-- These rows are used later by SCP decisions and final unresolved condition evidence.
 CREATE
 OR REPLACE TABLE scp_statement_resolutions AS
 SELECT
@@ -119,14 +124,14 @@ FROM evaluate_policy_statement_conditions(
         'scp_policy_statement_matches'
      ) resolutions;
 
--- Purpose: Apply SCP scope union/intersection semantics to each candidate.
--- Inputs: Boundary-effective candidates, compact scope requirements, and SCP
+-- This query applies SCP scope union/intersection semantics to each candidate.
+-- It uses boundary-effective candidates, compact scope requirements, and SCP
 -- resolutions.
--- Output grain: One surviving principal/action/resource candidate.
--- Authorization: Known universal-Allow scopes are already allowed. Every
+-- Each output row represents one surviving principal/action/resource candidate.
+-- When evaluating access, known universal-Allow scopes are already allowed. Every
 -- non-baseline scope still requires a possible Allow, and a known Deny in any
 -- scope blocks the candidate.
--- Consumers: RCP evaluation.
+-- These rows are used later by RCP evaluation.
 CREATE
 OR REPLACE TABLE scp_effective_candidates AS
 WITH candidate_decisions AS (

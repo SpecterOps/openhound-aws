@@ -1,12 +1,17 @@
--- Intersect shared SCP-effective keys with applicable RCP hierarchy scopes.
+-- RCPs limit access to resources owned by an account; they do not grant access.
+-- Their hierarchy behavior mirrors SCP evaluation, but the applicable scopes
+-- come from the resource account rather than the principal account. Every scope
+-- without a universal-Allow baseline needs a possible Allow, and a known-true
+-- Deny in any applicable scope removes the candidate. Service-linked roles
+-- bypass RCP evaluation.
 
--- Purpose: Pair candidates only with RCP statements that can still affect
+-- This query pairs candidates only with RCP statements that can still affect
 -- their resource account's scope decision.
--- Inputs: SCP-effective candidates and compact organization evaluation
+-- It uses SCP-effective candidates and compact organization evaluation
 -- statements.
--- Output grain: One candidate/RCP-statement pair.
--- Authorization: Service-linked roles bypass control-policy evaluation.
--- Consumers: rcp_statement_matches.
+-- Each output row represents one candidate/RCP-statement pair.
+-- When evaluating access, service-linked roles bypass control-policy evaluation.
+-- These rows are used later by rcp_statement_matches.
 CREATE
 OR REPLACE TEMP VIEW rcp_candidate_statements AS
 SELECT
@@ -36,10 +41,10 @@ JOIN organization_policy_evaluation_statements statements
  AND statements.policy_eval_type = 'rcp'
 WHERE NOT is_service_linked_role(candidates.principal_arn);
 
--- Purpose: Retain RCP statements whose action and resource selectors match.
--- Inputs: RCP candidate pairs and normalized organization selector tables.
--- Output grain: One matched candidate/RCP-statement pair.
--- Consumers: rcp_policy_statement_matches.
+-- This query retains RCP statements whose action and resource selectors match.
+-- It uses RCP candidate pairs and normalized organization selector tables.
+-- Each output row represents one matched candidate/RCP-statement pair.
+-- These rows are used later by rcp_policy_statement_matches.
 CREATE
 OR REPLACE TABLE rcp_statement_matches AS
 SELECT
@@ -72,10 +77,10 @@ FROM __CONSTRAINT_STATEMENT_MATCHER__(
         'organization_not_resource_patterns'
      ) matches;
 
--- Purpose: Project RCP matches into the shared condition-evaluator shape.
--- Inputs: rcp_statement_matches.
--- Output grain: One matched RCP statement per candidate and attachment scope.
--- Consumers: rcp_statement_resolutions.
+-- This query projects RCP matches into the shared condition-evaluator shape.
+-- It uses rcp_statement_matches.
+-- Each output row represents one matched RCP statement per candidate and attachment scope.
+-- These rows are used later by rcp_statement_resolutions.
 CREATE
 OR REPLACE TEMP VIEW rcp_policy_statement_matches AS
 SELECT
@@ -94,10 +99,10 @@ SELECT
     matches.resource_selector_result
 FROM rcp_statement_matches matches;
 
--- Purpose: Resolve every matching RCP statement condition.
--- Inputs: rcp_policy_statement_matches and shared condition evaluation.
--- Output grain: One resolved RCP statement match.
--- Consumers: RCP decisions and final unresolved condition evidence.
+-- This query resolves every matching RCP statement condition.
+-- It uses rcp_policy_statement_matches and shared condition evaluation.
+-- Each output row represents one resolved RCP statement match.
+-- These rows are used later by RCP decisions and final unresolved condition evidence.
 CREATE
 OR REPLACE TABLE rcp_statement_resolutions AS
 SELECT
@@ -119,14 +124,14 @@ FROM evaluate_policy_statement_conditions(
         'rcp_policy_statement_matches'
      ) resolutions;
 
--- Purpose: Apply RCP scope union/intersection semantics to each candidate.
--- Inputs: SCP-effective candidates, compact scope requirements, and RCP
+-- This query applies RCP scope union/intersection semantics to each candidate.
+-- It uses SCP-effective candidates, compact scope requirements, and RCP
 -- resolutions.
--- Output grain: One surviving principal/action/resource candidate.
--- Authorization: Known universal-Allow scopes are already allowed. Every
+-- Each output row represents one surviving principal/action/resource candidate.
+-- When evaluating access, known universal-Allow scopes are already allowed. Every
 -- non-baseline scope still requires a possible Allow, and a known Deny in any
 -- scope blocks the candidate.
--- Consumers: Final generic permission materialization.
+-- These rows are used later by final generic permission materialization.
 CREATE
 OR REPLACE TABLE rcp_effective_candidates AS
 WITH candidate_decisions AS (

@@ -1,9 +1,12 @@
 -- Normalize policy documents into statement and selector relations.
 
--- Purpose: Expand effective identity policies into normalized statements.
--- Inputs: principal_policies and unnest_policy_statements.
--- Output grain: One statement per effective principal/policy document/index.
--- Consumers: Identity selector expansion, condition evaluation, and concrete reevaluation.
+-- This query expands every identity-policy document that applies to an IAM
+-- user or role. Each output row contains one principal, the policy source and
+-- identifier, the statement position, the original statement JSON, its
+-- Allow/Deny effect, selectors, and condition. Later phases can therefore
+-- evaluate principal permissions one statement at a time without repeatedly
+-- parsing the original policy documents. Phase 40 evaluates conditions and
+-- phase 50 expands the action and resource selectors.
 CREATE
 OR REPLACE TABLE __SCHEMA__.policy_statements AS
 SELECT concat_ws(':', policies.policy_source, policies.principal_arn,
@@ -45,10 +48,11 @@ SELECT concat_ws(':', policies.policy_source, policies.principal_arn,
 FROM __SCHEMA__.principal_policies policies,
 LATERAL unnest_policy_statements(policies.policy_document) statements;
 
--- Purpose: Expand permissions-boundary policies into normalized statements.
--- Inputs: permission_boundary_policies and unnest_policy_statements.
--- Output grain: One statement per principal/boundary policy/index.
--- Consumers: Boundary selector matching, condition evaluation, and concrete reevaluation.
+-- This query expands the permissions boundary attached to each principal.
+-- Each output row contains one boundary statement together with its principal,
+-- policy identifier, statement position, effect, selectors, and condition.
+-- Phase 40 evaluates its conditions and phase 70 checks whether the boundary
+-- still permits each candidate permission.
 CREATE
 OR REPLACE TABLE __SCHEMA__.permission_boundary_statements AS
 SELECT concat_ws(':', policies.policy_source, policies.principal_arn,
@@ -90,10 +94,11 @@ SELECT concat_ws(':', policies.policy_source, policies.principal_arn,
 FROM __SCHEMA__.permission_boundary_policies policies,
 LATERAL unnest_policy_statements(policies.policy_document) statements;
 
--- Purpose: Expand effective SCP/RCP documents into normalized statements.
--- Inputs: effective_organization_policy_accounts and unnest_policy_statements.
--- Output grain: One statement per policy/attachment scope/affected account/index.
--- Consumers: SCP/RCP evaluation and concrete organization-constraint reevaluation.
+-- This query expands every SCP and RCP that applies to an account, including
+-- policies inherited from an organization root or organizational unit. Each
+-- output row contains one statement, the attachment scope that introduced it,
+-- the affected account, its selectors, effect, and condition. Phases 80 and 90
+-- use these rows to apply SCP and RCP limits independently for each scope.
 CREATE
 OR REPLACE TABLE __SCHEMA__.organization_policy_statements AS
 SELECT concat_ws(':', policies.organization_id, policies.policy_eval_type,
@@ -137,11 +142,12 @@ SELECT concat_ws(':', policies.organization_id, policies.policy_eval_type,
 FROM __SCHEMA__.effective_organization_policy_accounts policies,
 LATERAL unnest_policy_statements(policies.policy_document) statements;
 
--- Purpose: Normalize collected resource policies and IAM role trust policies.
--- Inputs: resource_policies, resources_with_identities, and roles.
--- Output grain: One statement per policy-owning resource/index.
--- Authorization: Statements are retained for service-specific evaluation; access is not decided here.
--- Consumers: Service evaluators, role trust, IRSA, external trust, and S3 expansion.
+-- This query expands policies owned by resources, plus IAM role trust policies.
+-- Each output row contains one statement and identifies the resource that owns
+-- the policy. This table does not grant access: service-specific evaluators must
+-- still match the Principal, action, resource, condition, and any service rules.
+-- Later phases use it for role trust, IRSA, external-account trust, S3 access,
+-- KMS policies, Lambda policies, and other resource-owned authorization.
 CREATE
 OR REPLACE TABLE __SCHEMA__.resource_policy_statements AS
 WITH resource_policy_inputs AS (
@@ -200,26 +206,27 @@ SELECT concat_ws(':', policies.resource_arn, statements.statement_index) AS stat
 FROM resource_policy_inputs policies,
 LATERAL unnest_policy_statements(policies.policy_document) statements;
 
--- Purpose: Normalize the four resource-policy selector dimensions.
--- Inputs: resource_policy_statements and policy_statement_patterns.
--- Output grain: One row per statement/selector value in each corresponding table.
--- Consumers: Service relationship transforms, S3 expansion, and Python resource-policy evaluation.
+-- This query normalizes the four resource-policy selector dimensions.
+-- It uses resource_policy_statements and policy_statement_patterns.
+-- Each output row represents one statement/selector value in each corresponding table.
+-- These rows are used later by service relationship transforms, S3 expansion,
+-- and Python resource-policy evaluation.
 CREATE
 OR REPLACE TABLE __SCHEMA__.resource_policy_action_patterns AS
 SELECT statement_id, pattern AS action_pattern
 FROM policy_statement_patterns('__SCHEMA__.resource_policy_statements', 'Action');
 
--- Purpose: Normalize resource-policy NotAction selectors.
--- Output grain: One statement/NotAction pattern.
--- Consumers: Resource-policy action complement matching.
+-- This query normalizes resource-policy NotAction selectors.
+-- Each output row represents one statement/NotAction pattern.
+-- These rows are used later by resource-policy action complement matching.
 CREATE
 OR REPLACE TABLE __SCHEMA__.resource_policy_not_action_patterns AS
 SELECT statement_id, pattern AS not_action_pattern
 FROM policy_statement_patterns('__SCHEMA__.resource_policy_statements', 'NotAction');
 
--- Purpose: Normalize resource-policy Resource selectors.
--- Output grain: One statement/Resource pattern.
--- Consumers: Resource-policy target matching.
+-- This query normalizes resource-policy Resource selectors.
+-- Each output row represents one statement/Resource pattern.
+-- These rows are used later by resource-policy target matching.
 CREATE
 OR REPLACE TABLE __SCHEMA__.resource_policy_resource_patterns AS
 SELECT statement_id, pattern AS resource_pattern
@@ -230,9 +237,9 @@ FROM __SCHEMA__.resource_policy_statements
 WHERE NOT has_resource
   AND NOT has_not_resource;
 
--- Purpose: Normalize resource-policy NotResource selectors.
--- Output grain: One statement/NotResource pattern.
--- Consumers: Resource-policy target complement matching.
+-- This query normalizes resource-policy NotResource selectors.
+-- Each output row represents one statement/NotResource pattern.
+-- These rows are used later by resource-policy target complement matching.
 CREATE
 OR REPLACE TABLE __SCHEMA__.resource_policy_not_resource_patterns AS
 SELECT statement_id, pattern AS not_resource_pattern
@@ -241,10 +248,10 @@ FROM policy_statement_patterns(
     'NotResource'
 );
 
--- Purpose: Normalize AWS Principal selectors from resource and trust policies.
--- Inputs: resource_policy_statements principal_json.
--- Output grain: One statement/AWS principal selector.
--- Consumers: Direct-grant request generation and complete policy evaluation.
+-- This query normalizes AWS Principal selectors from resource and trust policies.
+-- It uses resource_policy_statements principal_json.
+-- Each output row represents one statement/AWS principal selector.
+-- These rows are used later by direct-grant request generation and complete policy evaluation.
 CREATE
 OR REPLACE TABLE __SCHEMA__.resource_policy_principal_patterns AS
 SELECT
@@ -266,9 +273,9 @@ json_each(
     END
 ) selectors;
 
--- Purpose: Normalize AWS NotPrincipal selectors from resource and trust policies.
--- Output grain: One statement/AWS excluded-principal selector.
--- Consumers: Direct-grant request generation and complete policy evaluation.
+-- This query normalizes AWS NotPrincipal selectors from resource and trust policies.
+-- Each output row represents one statement/AWS excluded-principal selector.
+-- These rows are used later by direct-grant request generation and complete policy evaluation.
 CREATE
 OR REPLACE TABLE __SCHEMA__.resource_policy_not_principal_patterns AS
 SELECT

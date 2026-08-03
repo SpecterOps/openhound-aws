@@ -1,9 +1,14 @@
--- Evaluate permissions boundaries once for shared identity/direct authorization keys.
+-- A permissions boundary is a maximum-permissions policy; it never grants
+-- access by itself. This phase matches each authorization key against the
+-- principal's boundary, evaluates matching conditions, and records whether the
+-- boundary has a possible Allow or a known Deny. Identity paths and direct
+-- paths marked require-Allow need a possible boundary Allow. Deny-only direct
+-- paths only need to avoid a known-true boundary Deny.
 
--- Purpose: Pair shared authorization keys with every statement in their attached boundary.
--- Inputs: constraint_candidate_keys and permission_boundary_statements.
--- Output grain: One candidate/boundary-statement pair.
--- Consumers: boundary_statement_matches.
+-- This query pairs shared authorization keys with every statement in their attached boundary.
+-- It uses constraint_candidate_keys and permission_boundary_statements.
+-- Each output row represents one candidate/boundary-statement pair.
+-- These rows are used later by boundary_statement_matches.
 CREATE
 OR REPLACE TEMP VIEW boundary_candidate_statements AS
 SELECT
@@ -31,10 +36,10 @@ FROM constraint_candidate_keys candidates
 JOIN __SCHEMA__.permission_boundary_statements statements
   ON statements.principal_arn = candidates.principal_arn;
 
--- Purpose: Retain boundary statements whose action and resource selectors match.
--- Inputs: Boundary candidate pairs and normalized boundary selector tables.
--- Output grain: One matched candidate/boundary-statement pair.
--- Consumers: boundary_policy_statement_matches.
+-- This query retains boundary statements whose action and resource selectors match.
+-- It uses boundary candidate pairs and normalized boundary selector tables.
+-- Each output row represents one matched candidate/boundary-statement pair.
+-- These rows are used later by boundary_policy_statement_matches.
 CREATE
 OR REPLACE TABLE boundary_statement_matches AS
 SELECT
@@ -67,20 +72,20 @@ FROM __CONSTRAINT_STATEMENT_MATCHER__(
         'boundary_not_resource_patterns'
      ) matches;
 
--- Purpose: Project boundary matches into the shared condition-evaluator shape.
--- Inputs: boundary_statement_matches.
--- Output grain: One matched boundary statement per candidate.
--- Consumers: boundary_statement_resolutions.
+-- This query projects boundary matches into the shared condition-evaluator shape.
+-- It uses boundary_statement_matches.
+-- Each output row represents one matched boundary statement per candidate.
+-- These rows are used later by boundary_statement_resolutions.
 CREATE
 OR REPLACE TEMP VIEW boundary_policy_statement_matches AS
 SELECT principal_arn,
        principal_account_id, action, resource_arn, resource_account_id, resource_type, constraint_type AS evaluation_type, constraint_policy_identifier AS evaluation_scope, constraint_statement_id AS statement_id, constraint_policy_identifier AS policy_identifier, constraint_effect AS effect, constraint_condition AS condition, resource_selector_result
 FROM boundary_statement_matches;
 
--- Purpose: Resolve every matching boundary statement condition.
--- Inputs: boundary_policy_statement_matches and shared condition evaluation.
--- Output grain: One resolved boundary statement match.
--- Consumers: Boundary decisions and final unresolved condition evidence.
+-- This query resolves every matching boundary statement condition.
+-- It uses boundary_policy_statement_matches and shared condition evaluation.
+-- Each output row represents one resolved boundary statement match.
+-- These rows are used later by boundary decisions and final unresolved condition evidence.
 CREATE
 OR REPLACE TABLE boundary_statement_resolutions AS
 SELECT
@@ -102,10 +107,10 @@ FROM evaluate_policy_statement_conditions(
         'boundary_policy_statement_matches'
      ) resolutions;
 
--- Purpose: Materialize reusable boundary decisions for every authorization key.
--- Inputs: Shared authorization keys, known boundary documents, and resolutions.
--- Output grain: One principal/action/resource boundary decision.
--- Consumers: Identity/direct path filtering and SCP candidate selection.
+-- This query materializes reusable boundary decisions for every authorization key.
+-- It uses shared authorization keys, known boundary documents, and resolutions.
+-- Each output row represents one principal/action/resource boundary decision.
+-- These rows are used later by identity/direct path filtering and SCP candidate selection.
 CREATE
 OR REPLACE TABLE boundary_constraint_decisions AS
 WITH known_boundary_principals AS (
@@ -143,8 +148,8 @@ LEFT JOIN decisions
  AND decisions.action = candidates.action
  AND decisions.resource_arn = candidates.resource_arn;
 
--- Purpose: Retain keys for which at least one identity or direct path survives.
--- Authorization: Identity and require-Allow direct paths need a possible
+-- This query retains keys for which at least one identity or direct path survives.
+-- When evaluating access, identity and require-Allow direct paths need a possible
 -- boundary Allow; deny-only direct paths need only avoid a known-true Deny.
 CREATE
 OR REPLACE TABLE boundary_effective_candidates AS

@@ -1,10 +1,14 @@
--- Build static condition context and reusable three-valued condition evaluation.
+-- This phase prepares the request context used by IAM conditions, such as the
+-- principal ARN, account and organization IDs, tags, and resource attributes.
+-- Conditions are evaluated as TRUE, FALSE, or NULL. NULL means that SQL does
+-- not have enough request context to decide safely; conversion-time Python
+-- evaluators receive the original condition and resolve it when possible.
 
--- Purpose: Collect conditioned statements handled by the generic policy pipeline.
--- Inputs: Identity, boundary, and organization statement tables.
--- Output grain: One row per conditioned statement.
--- Authorization: Resource-policy conditions remain deferred to service evaluators.
--- Consumers: policy_condition_atoms.
+-- This query collects conditioned statements handled by the generic policy pipeline.
+-- It uses identity, boundary, and organization statement tables.
+-- Each output row represents one conditioned statement.
+-- When evaluating access, resource-policy conditions remain deferred to service evaluators.
+-- These rows are used later by policy_condition_atoms.
 CREATE
 OR REPLACE TEMP VIEW policy_statements_with_conditions AS
         WITH statements AS (
@@ -54,10 +58,10 @@ SELECT
 FROM statements
 WHERE statements.condition IS NOT NULL;
 
--- Purpose: Parse condition operators into set mode, base operator, and IfExists behavior.
--- Inputs: policy_statements_with_conditions and extract_condition_atoms.
--- Output grain: One row per statement/operator/context-key atom.
--- Consumers: evaluate_policy_statement_conditions.
+-- This query parses condition operators into set mode, base operator, and IfExists behavior.
+-- It uses policy_statements_with_conditions and extract_condition_atoms.
+-- Each output row represents one statement/operator/context-key atom.
+-- These rows are used later by evaluate_policy_statement_conditions.
 CREATE
 OR REPLACE TABLE policy_condition_atoms AS
 WITH atoms AS (
@@ -154,10 +158,11 @@ SELECT
     END AS context_family
 FROM atoms;
 
--- Purpose: Build organization-aware condition context for collected accounts.
--- Inputs: Organization entity/account mappings and organization metadata.
--- Output grain: One row per account/organization membership.
--- Consumers: Principal context, static condition evaluation, and Python statement evaluation.
+-- This query builds organization-aware condition context for collected accounts.
+-- It uses organization entity/account mappings and organization metadata.
+-- Each output row represents one account/organization membership.
+-- These rows are used later by principal context, static condition evaluation,
+-- and Python statement evaluation.
 CREATE
 OR REPLACE TABLE __SCHEMA__.account_organization_context AS
 WITH account_paths AS (
@@ -181,11 +186,11 @@ FROM account_paths paths
 LEFT JOIN __SCHEMA__.organizations organizations
   ON organizations.organization ->> '$.Id' = paths.organization_id;
 
--- Purpose: Build the statically known IAM principal condition context.
--- Inputs: Users, roles, and account organization context.
--- Output grain: One row per IAM user or role.
--- Authorization: User tags are known; role session tags are not assumed statically authoritative.
--- Consumers: SQL and Python condition evaluation plus principal inventories.
+-- This query builds the statically known IAM principal condition context.
+-- It uses Users, roles, and account organization context.
+-- Each output row represents one IAM user or role.
+-- When evaluating access, user tags are known; role session tags are not assumed statically authoritative.
+-- These rows are used later by SQL and Python condition evaluation plus principal inventories.
 CREATE
 OR REPLACE TABLE __SCHEMA__.principal_condition_context AS
 WITH principals AS (
@@ -227,13 +232,13 @@ FROM principals
 LEFT JOIN __SCHEMA__.account_organization_context organizations
   ON organizations.account_id = principals.account_id;
 
--- Purpose: Pack the statically known request context used by policy variables
+-- This query packs the statically known request context used by policy variables
 -- and conditions.
--- Inputs: Principal, organization, IAM resource, and S3 bucket context.
--- Output grain: One context struct for a principal/resource request.
--- Authorization: Known empty tag inventories remain distinguishable from
+-- It uses principal, organization, IAM resource, and S3 bucket context.
+-- Each output row represents one context struct for a principal/resource request.
+-- When evaluating access, known empty tag inventories remain distinguishable from
 -- unavailable resource context.
--- Consumers: Resource selector and condition policy-value resolution.
+-- These rows are used later by resource selector and condition policy-value resolution.
 CREATE
 OR REPLACE TEMP MACRO policy_request_context(
             request_principal_arn,
@@ -346,11 +351,11 @@ OR REPLACE TEMP MACRO policy_request_context(
             )
         );
 
--- Purpose: Resolve a supported condition key from a packed request context.
--- Inputs: Condition key and principal/resource/account/tag context.
--- Output grain: One state plus zero or more resolved values.
--- Authorization: Unavailable or unsupported context resolves to unknown, never implicitly true.
--- Consumers: Condition operators and whole-value policy-variable substitution.
+-- This query resolves a supported condition key from a packed request context.
+-- It uses condition key and principal/resource/account/tag context.
+-- Each output row represents one state plus zero or more resolved values.
+-- When evaluating access, unavailable or unsupported context resolves to unknown, never implicitly true.
+-- These rows are used later by condition operators and whole-value policy-variable substitution.
 CREATE
 OR REPLACE TEMP MACRO resolve_condition_key(
             condition_key,
@@ -480,14 +485,14 @@ OR REPLACE TEMP MACRO resolve_condition_key(
             )
         );
 
--- Purpose: Evaluate one normalized atom selected for static SQL evaluation.
--- Inputs: Operator settings, resolved request values, policy values, and the
+-- This query evaluates one normalized atom selected for static SQL evaluation.
+-- It uses Operator settings, resolved request values, policy values, and the
 -- packed request context retained as one correlated value.
--- Output grain: One true, false, or NULL/unknown result.
--- Authorization: The caller bypasses this macro for every variable-bearing
+-- Each output row represents one true, false, or NULL/unknown result.
+-- When evaluating access, the caller bypasses this macro for every variable-bearing
 -- atom. Its compatibility variable branches therefore cannot resolve a policy
 -- variable in the static path.
--- Consumers: Static policy-family condition evaluation.
+-- These rows are used later by static policy-family condition evaluation.
 CREATE
 OR REPLACE TEMP MACRO evaluate_static_condition_operator(
             base_operator,
@@ -673,13 +678,13 @@ OR REPLACE TEMP MACRO evaluate_static_condition_operator(
             )
         );
 
--- Purpose: Evaluate statement conditions through disjoint context routes.
--- Inputs: Candidate/statement matches and normalized condition atoms.
--- Output grain: The fixed input row shape plus one true, false, or unknown
+-- This query evaluates statement conditions through disjoint context routes.
+-- It uses Candidate/statement matches and normalized condition atoms.
+-- Each output row contains the fixed input row shape plus one true, false, or unknown
 -- condition_result.
--- Authorization: Atoms are ANDed; false dominates unknown. Unconditioned rows
+-- When evaluating access, atoms are ANDed; false dominates unknown. Unconditioned rows
 -- bypass atom and context evaluation entirely.
--- Consumers: Identity, boundary, direct-resource, SCP, and RCP evaluation.
+-- These rows are used later by identity, boundary, direct-resource, SCP, and RCP evaluation.
 CREATE
 OR REPLACE TEMP MACRO evaluate_policy_statement_conditions(
             source_table
@@ -896,13 +901,13 @@ OR REPLACE TEMP MACRO evaluate_policy_statement_conditions(
             WHERE statements.condition IS NOT NULL
         );
 
--- Purpose: Apply one resource-policy selector without resolving variables in SQL.
--- Inputs: One candidate/statement key and normalized selector-pattern relations.
--- Output grain: One true, false, or unknown selector result.
--- Authorization: Static selectors use the original GLOB path. Variable-bearing
+-- This query applies one resource-policy selector without resolving variables in SQL.
+-- It accepts one candidate/statement key and normalized selector-pattern relations.
+-- Each output row represents one true, false, or unknown selector result.
+-- When evaluating access, static selectors use the original GLOB path. Variable-bearing
 -- selectors remain unknown here and are resolved by the Python resource-policy
 -- evaluator after conversion has the complete request context.
--- Consumers: Direct resource-policy matching phases.
+-- These rows are used later by direct resource-policy matching phases.
 CREATE
 OR REPLACE TEMP MACRO resource_policy_selector_result(
             statement_id,

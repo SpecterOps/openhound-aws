@@ -1,10 +1,14 @@
--- Derive structural service relationships from normalized role trust statements.
+-- This phase derives structural relationships from role trust policies. It
+-- records which services a role names, which collected external accounts are
+-- trusted, and which EKS clusters share an OIDC issuer with a trusted federated
+-- principal. These are relationship candidates rather than complete AssumeRole
+-- decisions; conditions remain available for later evaluation where required.
 
--- Purpose: Prepare the service principals trusted by every collected IAM role.
--- Inputs: Role-trust statements and normalized action patterns.
--- Output grain: One distinct account/role/service-principal tuple.
--- Authorization: Conditions are not evaluated; this matches PassRole's structural trust check.
--- Consumers: Account-batched PassRole composition during User and Role conversion.
+-- This query prepares the service principals trusted by every collected IAM role.
+-- It uses role-trust statements and normalized action patterns.
+-- Each output row represents one distinct account/role/service-principal tuple.
+-- When evaluating access, conditions are not evaluated; this matches PassRole's structural trust check.
+-- These rows are used later by account-batched PassRole composition during User and Role conversion.
 CREATE
 OR REPLACE TABLE __SCHEMA__.role_trusted_services AS
 SELECT DISTINCT
@@ -51,11 +55,11 @@ WHERE statements.policy_eval_type = 'role_trust'
       )
   );
 
--- Purpose: Identify collected external accounts trusted by roles in each source account.
--- Inputs: Role-trust statements, normalized action patterns, and collected accounts.
--- Output grain: One distinct source account/trusted account pair.
--- Authorization: Conditions are not evaluated; this is a structural trust declaration.
--- Consumers: Account external-trust edge conversion.
+-- This query identifies collected external accounts trusted by roles in each source account.
+-- It uses role-trust statements, normalized action patterns, and collected accounts.
+-- Each output row represents one distinct source account/trusted account pair.
+-- When evaluating access, conditions are not evaluated; this is a structural trust declaration.
+-- These rows are used later by account external-trust edge conversion.
 CREATE
 OR REPLACE TABLE __SCHEMA__.external_role_trust_accounts AS
 WITH trust_principals AS (
@@ -124,10 +128,10 @@ WHERE trusts.source_account_id != accounts.account_id
       )
   );
 
--- Purpose: Select the collected EKS input or an empty typed fallback query.
--- Inputs: information_schema table inventory.
--- Output grain: One DuckDB query string variable.
--- Consumers: eks_irsa_role_edges.
+-- This query selects the collected EKS input or an empty typed fallback query.
+-- It uses information_schema table inventory.
+-- Each output row represents one DuckDB query string variable.
+-- These rows are used later by eks_irsa_role_edges.
 SET VARIABLE eks_cluster_input_query = (
     SELECT CASE
         WHEN EXISTS (
@@ -140,11 +144,11 @@ SET VARIABLE eks_cluster_input_query = (
     END
 );
 
--- Purpose: Match EKS OIDC issuers to Federated role-trust principals.
--- Inputs: Optional EKS clusters and AssumeRoleWithWebIdentity trust statements.
--- Output grain: One distinct cluster/role relationship with raw condition JSON.
--- Authorization: This is structural issuer matching; trust conditions remain unevaluated.
--- Consumers: EKS IRSA edge conversion.
+-- This query matches EKS OIDC issuers to Federated role-trust principals.
+-- It uses optional EKS clusters and AssumeRoleWithWebIdentity trust statements.
+-- Each output row represents one distinct cluster/role relationship with raw condition JSON.
+-- When evaluating access, this is structural issuer matching; trust conditions remain unevaluated.
+-- These rows are used later by EKS IRSA edge conversion.
 CREATE
 OR REPLACE TABLE __SCHEMA__.eks_irsa_role_edges AS
 WITH cluster_issuers AS (

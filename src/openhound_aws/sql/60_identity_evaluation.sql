@@ -1,19 +1,23 @@
--- Resolve identity-policy conditions and explicit Deny precedence.
+-- This phase decides which identity-policy candidates remain possible. It
+-- evaluates each matching statement condition, keeps permissions supported by
+-- at least one true or unresolved Allow, and removes any permission blocked by
+-- a known-true explicit Deny. The result is then passed to permissions-boundary
+-- and organization-policy evaluation.
 
--- Purpose: Project identity statement matches into the shared condition-evaluator shape.
--- Inputs: statement_permission_triples.
--- Output grain: One matched identity statement/principal/action/resource row.
--- Consumers: identity_statement_resolutions.
+-- This query projects identity statement matches into the shared condition-evaluator shape.
+-- It uses statement_permission_triples.
+-- Each output row represents one matched identity statement/principal/action/resource row.
+-- These rows are used later by identity_statement_resolutions.
 CREATE
 OR REPLACE TEMP VIEW identity_policy_statement_matches AS
 SELECT principal_arn,
        principal_account_id, action, resource_arn, resource_account_id, resource_type, policy_eval_type AS evaluation_type, 'identity' AS evaluation_scope, statement_id, policy_identifier, effect, condition, resource_selector_result
 FROM __SCHEMA__.statement_permission_triples;
 
--- Purpose: Resolve every identity statement condition to true, false, or unknown.
--- Inputs: identity_policy_statement_matches and shared condition macros/context.
--- Output grain: One resolved identity statement match.
--- Consumers: Identity decisions and final unresolved condition evidence.
+-- This query resolves every identity statement condition to true, false, or unknown.
+-- It uses identity_policy_statement_matches and shared condition macros/context.
+-- Each output row represents one resolved identity statement match.
+-- These rows are used later by identity decisions and final unresolved condition evidence.
 CREATE
 OR REPLACE TABLE identity_statement_resolutions AS
 SELECT
@@ -35,11 +39,11 @@ FROM evaluate_policy_statement_conditions(
         'identity_policy_statement_matches'
      ) resolutions;
 
--- Purpose: Produce permissions allowed by identity policies after Deny precedence.
--- Inputs: identity_statement_resolutions.
--- Output grain: One distinct principal/action/resource candidate.
--- Authorization: Possible Allows survive; a known-true matching Deny blocks.
--- Consumers: Permissions-boundary evaluation.
+-- This query produces permissions allowed by identity policies after Deny precedence.
+-- It uses identity_statement_resolutions.
+-- Each output row represents one distinct principal/action/resource candidate.
+-- When evaluating access, possible Allows survive; a known-true matching Deny blocks.
+-- These rows are used later by Permissions-boundary evaluation.
 CREATE
 OR REPLACE TABLE identity_effective_candidates AS
         WITH applicable_allows AS (

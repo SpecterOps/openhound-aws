@@ -1,10 +1,16 @@
--- Persist the generic authorization result and its unresolved Allow evidence.
+-- This phase stores the permissions that survived identity-policy, boundary,
+-- SCP, and RCP evaluation. Each row identifies a principal, modeled action,
+-- and evaluation resource. A resource-policy flag tells conversion-time service
+-- evaluators whether they must still apply policy rules owned by the target.
+-- Unresolved conditions are stored separately as evidence so Python can finish
+-- evaluation with request context that is unavailable during preprocessing.
 
--- Purpose: Materialize permissions surviving identity, boundary, SCP, and RCP evaluation.
--- Inputs: Final shared ceiling decisions and resource-policy statements.
--- Output grain: One principal/action/resource permission.
--- Authorization: Resource-policy presence is flagged but evaluated by the target model during conversion.
--- Consumers: principal_permission_edges and service-specific candidate expansion.
+-- This query materializes permissions surviving identity, boundary, SCP, and RCP evaluation.
+-- It uses final shared ceiling decisions and resource-policy statements.
+-- Each output row represents one principal/action/resource permission.
+-- Resource-policy presence is flagged here, but the target model evaluates that
+-- policy during conversion.
+-- These rows are used later by principal_permission_edges and service-specific candidate expansion.
 CREATE
 OR REPLACE TABLE __SCHEMA__.final_permission_triples AS
 SELECT permissions.principal_arn,
@@ -25,12 +31,12 @@ SELECT permissions.principal_arn,
 FROM rcp_effective_candidates permissions
 WHERE permissions.has_identity_path;
 
--- Purpose: Retain unresolved Allow conditions/selectors and target-dependent
+-- This query retains unresolved Allow conditions/selectors and target-dependent
 -- identity Denies still required by surviving permissions.
--- Inputs: All policy-layer resolutions and final_permission_triples.
--- Output grain: One unresolved statement proof per permission/evaluation scope.
--- Authorization: Evidence is omitted when a known-true Allow already satisfies the same scope.
--- Consumers: Condition metadata in principal_permission_edges.
+-- It uses All policy-layer resolutions and final_permission_triples.
+-- Each output row represents one unresolved statement proof per permission/evaluation scope.
+-- When evaluating access, evidence is omitted when a known-true Allow already satisfies the same scope.
+-- These rows are used later by condition metadata in principal_permission_edges.
 CREATE
 OR REPLACE TABLE __SCHEMA__.final_permission_condition_evidence AS
 WITH resolutions AS (

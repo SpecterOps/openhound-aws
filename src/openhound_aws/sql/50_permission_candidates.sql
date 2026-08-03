@@ -1,10 +1,16 @@
 -- __OPENHOUND_TRANSFORM_SECTION__:selector_patterns
--- Expand identity-policy selectors over the finite modeled action/resource universe.
+-- This phase turns normalized identity-policy statements into concrete
+-- principal/action/resource candidates. Action and NotAction selectors expand
+-- only over actions for which OpenHound can emit or evaluate an edge. Resource
+-- and NotResource selectors expand only over collected or deliberately modeled
+-- targets. A row produced here is still a candidate: phase 60 applies identity
+-- conditions and Deny precedence, and phases 70-90 apply boundaries, SCPs, and
+-- RCPs.
 
--- Purpose: Normalize identity Action/NotAction and Resource/NotResource selectors.
--- Inputs: policy_statements and policy_statement_patterns.
--- Output grain: One row per identity statement/selector value in the corresponding table.
--- Consumers: Identity action/resource expansion below.
+-- This query normalizes identity Action/NotAction and Resource/NotResource selectors.
+-- It uses policy_statements and policy_statement_patterns.
+-- Each output row represents one identity statement/selector value in the corresponding table.
+-- These rows are used later by identity action/resource expansion below.
 CREATE
 OR REPLACE TABLE action_patterns AS
 SELECT statement_id,
@@ -15,9 +21,9 @@ FROM policy_statement_patterns('__SCHEMA__.policy_statements', 'Action')
 WHERE has_action
   AND NOT has_not_action;
 
--- Purpose: Normalize identity NotAction selectors.
--- Output grain: One statement/NotAction pattern.
--- Consumers: Identity action complement expansion.
+-- This query normalizes identity NotAction selectors.
+-- Each output row represents one statement/NotAction pattern.
+-- These rows are used later by identity action complement expansion.
 CREATE
 OR REPLACE TABLE not_action_patterns AS
 SELECT statement_id,
@@ -28,9 +34,9 @@ FROM policy_statement_patterns('__SCHEMA__.policy_statements', 'NotAction')
 WHERE has_not_action
   AND NOT has_action;
 
--- Purpose: Normalize identity Resource selectors.
--- Output grain: One statement/Resource pattern.
--- Consumers: Identity resource expansion.
+-- This query normalizes identity Resource selectors.
+-- Each output row represents one statement/Resource pattern.
+-- These rows are used later by identity resource expansion.
 CREATE
 OR REPLACE TABLE resource_patterns AS
 SELECT statement_id,
@@ -42,9 +48,9 @@ FROM policy_statement_patterns('__SCHEMA__.policy_statements', 'Resource')
 WHERE has_resource
   AND NOT has_not_resource;
 
--- Purpose: Normalize identity NotResource selectors.
--- Output grain: One statement/NotResource pattern.
--- Consumers: Identity resource complement expansion.
+-- This query normalizes identity NotResource selectors.
+-- Each output row represents one statement/NotResource pattern.
+-- These rows are used later by identity resource complement expansion.
 CREATE
 OR REPLACE TABLE not_resource_patterns AS
 SELECT statement_id,
@@ -56,10 +62,10 @@ FROM policy_statement_patterns('__SCHEMA__.policy_statements', 'NotResource')
 WHERE has_not_resource
   AND NOT has_resource;
 
--- Purpose: Normalize permissions-boundary selectors for candidate intersection.
--- Inputs: permission_boundary_statements and policy_statement_patterns.
--- Output grain: One row per boundary statement/selector value in the corresponding table.
--- Consumers: Boundary matching in 70_boundary_evaluation.sql.
+-- This query normalizes permissions-boundary selectors for candidate intersection.
+-- It uses permission_boundary_statements and policy_statement_patterns.
+-- Each output row represents one boundary statement/selector value in the corresponding table.
+-- These rows are used later by boundary matching in 70_boundary_evaluation.sql.
 CREATE
 OR REPLACE TABLE boundary_action_patterns AS
 SELECT statement_id,
@@ -71,9 +77,9 @@ FROM policy_statement_patterns(
 WHERE has_action
   AND NOT has_not_action;
 
--- Purpose: Normalize boundary NotAction selectors.
--- Output grain: One statement/NotAction pattern.
--- Consumers: Boundary action complement matching.
+-- This query normalizes boundary NotAction selectors.
+-- Each output row represents one statement/NotAction pattern.
+-- These rows are used later by boundary action complement matching.
 CREATE
 OR REPLACE TABLE boundary_not_action_patterns AS
 SELECT statement_id,
@@ -85,9 +91,9 @@ FROM policy_statement_patterns(
 WHERE has_not_action
   AND NOT has_action;
 
--- Purpose: Normalize boundary Resource selectors.
--- Output grain: One statement/Resource pattern.
--- Consumers: Boundary resource matching.
+-- This query normalizes boundary Resource selectors.
+-- Each output row represents one statement/Resource pattern.
+-- These rows are used later by boundary resource matching.
 CREATE
 OR REPLACE TABLE boundary_resource_patterns AS
 SELECT statement_id,
@@ -99,9 +105,9 @@ FROM policy_statement_patterns(
 WHERE has_resource
   AND NOT has_not_resource;
 
--- Purpose: Normalize boundary NotResource selectors.
--- Output grain: One statement/NotResource pattern.
--- Consumers: Boundary resource complement matching.
+-- This query normalizes boundary NotResource selectors.
+-- Each output row represents one statement/NotResource pattern.
+-- These rows are used later by boundary resource complement matching.
 CREATE
 OR REPLACE TABLE boundary_not_resource_patterns AS
 SELECT statement_id,
@@ -113,10 +119,10 @@ FROM policy_statement_patterns(
 WHERE has_not_resource
   AND NOT has_resource;
 
--- Purpose: Normalize shared SCP/RCP selectors for organization constraints.
--- Inputs: organization_policy_statements and policy_statement_patterns.
--- Output grain: One row per organization statement/selector value in the corresponding table.
--- Consumers: SCP and RCP matching phases.
+-- This query normalizes shared SCP/RCP selectors for organization constraints.
+-- It uses organization_policy_statements and policy_statement_patterns.
+-- Each output row represents one organization statement/selector value in the corresponding table.
+-- These rows are used later by SCP and RCP matching phases.
 CREATE
 OR REPLACE TABLE organization_action_patterns AS
 SELECT statement_id,
@@ -128,9 +134,9 @@ FROM policy_statement_patterns(
 WHERE has_action
   AND NOT has_not_action;
 
--- Purpose: Normalize organization-policy NotAction selectors.
--- Output grain: One statement/NotAction pattern.
--- Consumers: SCP/RCP action complement matching.
+-- This query normalizes organization-policy NotAction selectors.
+-- Each output row represents one statement/NotAction pattern.
+-- These rows are used later by SCP/RCP action complement matching.
 CREATE
 OR REPLACE TABLE organization_not_action_patterns AS
 SELECT statement_id,
@@ -142,9 +148,9 @@ FROM policy_statement_patterns(
 WHERE has_not_action
   AND NOT has_action;
 
--- Purpose: Normalize organization-policy Resource selectors.
--- Output grain: One statement/Resource pattern.
--- Consumers: SCP/RCP resource matching.
+-- This query normalizes organization-policy Resource selectors.
+-- Each output row represents one statement/Resource pattern.
+-- These rows are used later by SCP/RCP resource matching.
 CREATE
 OR REPLACE TABLE organization_resource_patterns AS
 SELECT statement_id,
@@ -156,9 +162,9 @@ FROM policy_statement_patterns(
 WHERE has_resource
   AND NOT has_not_resource;
 
--- Purpose: Normalize organization-policy NotResource selectors.
--- Output grain: One statement/NotResource pattern.
--- Consumers: SCP/RCP resource complement matching.
+-- This query normalizes organization-policy NotResource selectors.
+-- Each output row represents one statement/NotResource pattern.
+-- These rows are used later by SCP/RCP resource complement matching.
 CREATE
 OR REPLACE TABLE organization_not_resource_patterns AS
 SELECT statement_id,
@@ -171,11 +177,11 @@ WHERE has_not_resource
   AND NOT has_resource;
 
 -- __OPENHOUND_TRANSFORM_SECTION__:action_matching
--- Purpose: Expand positive identity Action patterns over supported modeled actions.
--- Inputs: Identity action patterns and action_resource_types.
--- Output grain: One statement/matched action pair.
--- Authorization: Action matching is case-insensitive and excludes unsupported actions.
--- Consumers: matched_actions and compatible resource expansion.
+-- This query expands positive identity Action patterns over supported modeled actions.
+-- It uses identity action patterns and action_resource_types.
+-- Each output row represents one statement/matched action pair.
+-- When evaluating access, action matching is case-insensitive and excludes unsupported actions.
+-- These rows are used later by matched_actions and compatible resource expansion.
 CREATE
 OR REPLACE TABLE matched_action_patterns AS
 WITH supported_actions AS (
@@ -237,12 +243,12 @@ SELECT DISTINCT
     action
 FROM matches;
 
--- Purpose: Expand NotAction as a complement over supported modeled actions.
--- Inputs: Identity NotAction patterns and action_resource_types.
--- Output grain: One statement/action pair not matched by any negative pattern.
--- Authorization: Complements are bounded by supported modeled actions.
--- Consumers: matched_actions and compatible resource expansion.
--- IMPORTANT: This only uses the supported actions/edges, not the full AWS catalog
+-- This query expands NotAction as a complement over supported modeled actions.
+-- It uses identity NotAction patterns and action_resource_types.
+-- Each output row represents one statement/action pair not matched by any negative pattern.
+-- When evaluating access, complements are bounded by supported modeled actions.
+-- These rows are used later by matched_actions and compatible resource expansion.
+-- Important: This only uses the supported actions/edges, not the full AWS catalog
 CREATE
 OR REPLACE TABLE matched_not_action_patterns AS
 WITH supported_actions AS (
@@ -279,10 +285,10 @@ WHERE NOT EXISTS (
       )
 );
 
--- Purpose: Present Action and statement-wide NotAction expansion through one relation.
--- Inputs: Positive and negative action-match tables.
--- Output grain: One unique statement/matched action pair.
--- Consumers: Resource expansion.
+-- This query presents Action and statement-wide NotAction expansion through one relation.
+-- It uses positive and negative action-match tables.
+-- Each output row represents one unique statement/matched action pair.
+-- These rows are used later by resource expansion.
 CREATE
 OR REPLACE TABLE matched_actions AS
 SELECT statement_id, policy_eval_type, effect, action
@@ -291,11 +297,11 @@ UNION ALL
 SELECT statement_id, policy_eval_type, effect, not_action AS action
 FROM matched_not_action_patterns;
 
--- Purpose: Add the principal-account and target-mode context needed to reject
+-- This query adds the principal-account and target-mode context needed to reject
 -- account-local resources while each selector branch is being expanded.
--- Inputs: Matched actions, policy statements, and action target rules.
--- Output grain: One statement/action with its account-local evaluation context.
--- Consumers: Positive and negative Resource expansion.
+-- It uses matched actions, policy statements, and action target rules.
+-- Each output row represents one statement/action with its account-local evaluation context.
+-- These rows are used later by positive and negative Resource expansion.
 CREATE
 OR REPLACE TABLE matched_action_contexts AS
 SELECT
@@ -316,13 +322,13 @@ LEFT JOIN __SCHEMA__.action_target_rules target_rules
   ON target_rules.action = actions.action;
 
 -- __OPENHOUND_TRANSFORM_SECTION__:cross_account_s3_identity_matching
--- Purpose: Match cross-account S3 identity statements directly to compact
--- bucket-policy Principal routes and apply the identity Resource selector.
--- Inputs: Matched identity action contexts and compact S3 Allow routes.
--- Output grain: One matched identity statement/action/evaluation target.
--- Authorization: The bucket policy only keeps a target possible. Its exact
+-- This query matches cross-account S3 identity statements directly to compact
+-- bucket-policy principal routes and applies the identity Resource selector.
+-- It uses matched identity action contexts and compact S3 Allow routes.
+-- Each output row represents one matched identity statement/action/evaluation target.
+-- When evaluating access, the bucket policy only keeps a target possible. Its exact
 -- condition and variable evaluation remains deferred to the S3 evaluator.
--- Consumers: matched_resources and phase-105 S3 routing.
+-- These rows are used later by matched_resources and phase-105 S3 routing.
 CREATE
 OR REPLACE TEMP TABLE s3_cross_account_identity_matches AS
 WITH candidate_routes AS (
@@ -452,13 +458,13 @@ FROM resolutions
 WHERE resolutions.resource_selector_result IS NOT FALSE;
 
 -- __OPENHOUND_TRANSFORM_SECTION__:resource_pattern_routing
--- Purpose: Classify and deduplicate positive identity Resource patterns before
+-- This query classifies and deduplicates positive identity Resource patterns before
 -- expanding them over the resource inventory.
--- Inputs: Identity resource patterns and statement variable flags.
--- Output grain: One static statement/resource-pattern/classification row.
--- Authorization: Variable-bearing statements bypass selector matching and are
+-- It uses identity resource patterns and statement variable flags.
+-- Each output row represents one static statement/resource-pattern/classification row.
+-- When evaluating access, variable-bearing statements bypass selector matching and are
 -- transported as compatible candidates for exact Python evaluation.
--- Consumers: Static universal, exact, and wildcard selector branches.
+-- These rows are used later by static universal, exact, and wildcard selector branches.
 CREATE
 OR REPLACE TABLE prepared_resource_patterns AS
 SELECT DISTINCT
@@ -481,11 +487,11 @@ WHERE NOT EXISTS (
 );
 
 -- __OPENHOUND_TRANSFORM_SECTION__:resource_universal_matching
--- Purpose: Materialize universal Resource expansion independently so its
+-- This query materializes universal Resource expansion independently so its
 -- action/resource joins can finish and spill before another branch starts.
--- Inputs: Matched actions, classified patterns, action types, and policy resources.
--- Output grain: One raw universal selector match.
--- Consumers: static_matched_resource_patterns.
+-- It uses matched actions, classified patterns, action types, and policy resources.
+-- Each output row represents one raw universal selector match.
+-- These rows are used later by static_matched_resource_patterns.
 CREATE
 OR REPLACE TABLE universal_resource_selector_matches AS
 SELECT
@@ -532,10 +538,10 @@ JOIN policy_resources resources
  );
 
 -- __OPENHOUND_TRANSFORM_SECTION__:resource_exact_matching
--- Purpose: Materialize exact Resource expansion independently.
--- Inputs: Matched actions, classified patterns, action types, and policy resources.
--- Output grain: One raw exact selector match.
--- Consumers: matched_resource_patterns.
+-- This query materializes exact Resource expansion independently.
+-- It uses matched actions, classified patterns, action types, and policy resources.
+-- Each output row represents one raw exact selector match.
+-- These rows are used later by matched_resource_patterns.
 CREATE
 OR REPLACE TABLE exact_resource_selector_matches AS
 SELECT
@@ -583,10 +589,10 @@ JOIN policy_resources resources
  );
 
 -- __OPENHOUND_TRANSFORM_SECTION__:resource_wildcard_matching
--- Purpose: Materialize wildcard Resource expansion independently.
--- Inputs: Matched actions, classified patterns, action types, and policy resources.
--- Output grain: One raw wildcard selector match.
--- Consumers: matched_resource_patterns.
+-- This query materializes wildcard Resource expansion independently.
+-- It uses matched actions, classified patterns, action types, and policy resources.
+-- Each output row represents one raw wildcard selector match.
+-- These rows are used later by matched_resource_patterns.
 CREATE
 OR REPLACE TABLE wildcard_resource_selector_matches AS
 SELECT
@@ -633,10 +639,10 @@ JOIN policy_resources resources
      OR actions.principal_account_id = resources.owning_account_id
  );
 
--- Purpose: Consolidate the already-evaluated static Resource branches once.
--- Inputs: Universal, exact, and wildcard selector matches.
--- Output grain: One unique statement/action/complete policy-resource row.
--- Consumers: Variable-match suppression and matched_resource_patterns.
+-- This query consolidates the already-evaluated static Resource branches once.
+-- It uses Universal, exact, and wildcard selector matches.
+-- Each output row represents one unique statement/action/complete policy-resource row.
+-- These rows are used later by Variable-match suppression and matched_resource_patterns.
 CREATE
 OR REPLACE TABLE static_matched_resource_patterns AS
 SELECT DISTINCT
@@ -684,13 +690,13 @@ FROM (
 );
 
 -- __OPENHOUND_TRANSFORM_SECTION__:resource_variable_candidates
--- Purpose: Expand the rare variable-bearing identity statements only over
+-- This query expands the rare variable-bearing identity statements only over
 -- structurally compatible resources.
--- Inputs: Matched actions, statement variable flags, action types, and resources.
--- Output grain: One possible variable statement/action/resource match.
--- Authorization: No policy variable is resolved here. The raw statement is
+-- It uses matched actions, statement variable flags, action types, and resources.
+-- Each output row represents one possible variable statement/action/resource match.
+-- When evaluating access, no policy variable is resolved here. The raw statement is
 -- transported as unknown evidence and Python evaluates it with request context.
--- Consumers: matched_resource_patterns and final condition evidence.
+-- These rows are used later by matched_resource_patterns and final condition evidence.
 CREATE
 OR REPLACE TABLE variable_resource_selector_matches AS
 SELECT
@@ -735,10 +741,10 @@ JOIN policy_resources resources
      OR actions.principal_account_id = resources.owning_account_id
  );
 
--- Purpose: Append static selector matches and deferred variable candidates.
--- Inputs: Consolidated static and variable matches.
--- Output grain: One unique statement/action/complete policy-resource row.
--- Consumers: matched_resources.
+-- This query appends static selector matches and deferred variable candidates.
+-- It uses consolidated static and variable matches.
+-- Each output row represents one unique statement/action/complete policy-resource row.
+-- These rows are used later by matched_resources.
 CREATE
 OR REPLACE TABLE matched_resource_patterns AS
 SELECT
@@ -766,12 +772,12 @@ SELECT
 FROM variable_resource_selector_matches;
 
 -- __OPENHOUND_TRANSFORM_SECTION__:not_resource_pattern_routing
--- Purpose: Deduplicate static NotResource patterns before complement expansion.
--- Inputs: Identity NotResource patterns and statement variable flags.
--- Output grain: One static statement/NotResource pattern.
--- Authorization: Variable-bearing statements use the compatible candidate
+-- This query deduplicates static NotResource patterns before complement expansion.
+-- It uses identity NotResource patterns and statement variable flags.
+-- Each output row represents one static statement/NotResource pattern.
+-- When evaluating access, variable-bearing statements use the compatible candidate
 -- branch above and are evaluated exactly by Python.
--- Consumers: not_resource_pattern_statements and matched_not_resource_patterns.
+-- These rows are used later by not_resource_pattern_statements and matched_not_resource_patterns.
 CREATE
 OR REPLACE TABLE prepared_not_resource_patterns AS
 SELECT DISTINCT
@@ -785,10 +791,10 @@ WHERE NOT EXISTS (
       AND statements.has_resource_variables
 );
 
--- Purpose: Materialize static statement keys that use NotResource.
--- Inputs: Static NotResource patterns.
--- Output grain: One negative-resource statement.
--- Consumers: matched_not_resource_patterns.
+-- This query materializes static statement keys that use NotResource.
+-- It uses static NotResource patterns.
+-- Each output row represents one negative-resource statement.
+-- These rows are used later by matched_not_resource_patterns.
 CREATE
 OR REPLACE TABLE not_resource_pattern_statements AS
 SELECT DISTINCT
@@ -804,11 +810,11 @@ WHERE NOT EXISTS (
 );
 
 -- __OPENHOUND_TRANSFORM_SECTION__:not_resource_static_matching
--- Purpose: Expand static NotResource statements through the original fast
+-- This query expands static NotResource statements through the original fast
 -- anti-join path.
--- Inputs: Matched actions and static NotResource patterns.
--- Output grain: One statement/action/complete resource row.
--- Consumers: matched_resources.
+-- It uses matched actions and static NotResource patterns.
+-- Each output row represents one statement/action/complete resource row.
+-- These rows are used later by matched_resources.
 CREATE
 OR REPLACE TABLE matched_not_resource_patterns AS
 SELECT
@@ -864,10 +870,10 @@ WHERE NOT EXISTS (
 );
 
 -- __OPENHOUND_TRANSFORM_SECTION__:statement_projection
--- Purpose: Present Resource and statement-wide NotResource expansion through one relation.
--- Inputs: Positive and negative complete resource-match tables.
--- Output grain: One unique statement/action/complete resource row.
--- Consumers: identity_statement_matches.
+-- This query presents Resource and statement-wide NotResource expansion through one relation.
+-- It uses positive and negative complete resource-match tables.
+-- Each output row represents one unique statement/action/complete resource row.
+-- These rows are used later by identity_statement_matches.
 CREATE
 OR REPLACE TABLE matched_resources AS
 SELECT
@@ -905,11 +911,12 @@ SELECT
     resource_selector_result
 FROM s3_cross_account_identity_matches;
 
--- Purpose: Join identity statements to every compatible modeled action/resource target.
--- Inputs: Expanded selectors, policy statements, action/resource type definitions, and target rules.
--- Output grain: One contributing statement/principal/action/resource match.
--- Authorization: Enforces modeled type compatibility and configured account-local target rules.
--- Consumers: Identity evaluation and concrete constraint reevaluation.
+-- This query joins identity statements to every compatible modeled action/resource target.
+-- It uses Expanded selectors, policy statements, action/resource type definitions, and target rules.
+-- Each output row represents one contributing statement/principal/action/resource match.
+-- When evaluating access, this query enforces modeled type compatibility and
+-- configured account-local target rules.
+-- These rows are used later by identity evaluation and concrete constraint reevaluation.
 CREATE
 OR REPLACE TABLE __SCHEMA__.identity_statement_matches AS
 SELECT
@@ -931,10 +938,10 @@ JOIN __SCHEMA__.policy_statements statements
   ON statements.statement_id = resources.statement_id;
 -- Account-local filtering above prevents wildcard IAM statements such as
 -- Resource: "*" from expanding across users, roles, and groups in other accounts.
--- Purpose: Name the statement-match output as the input boundary of identity decisions.
--- Inputs: identity_statement_matches.
--- Output grain: Identical to identity_statement_matches; no transformation is applied.
--- Consumers: 60_identity_evaluation.sql.
+-- This query names the statement-match output as the input boundary of identity decisions.
+-- It uses identity_statement_matches.
+-- The output rows are identical to identity_statement_matches; no transformation is applied.
+-- These rows are used later by 60_identity_evaluation.sql.
 CREATE
 OR REPLACE VIEW __SCHEMA__.statement_permission_triples AS
 SELECT

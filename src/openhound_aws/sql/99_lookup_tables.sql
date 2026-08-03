@@ -1,9 +1,14 @@
--- Build conversion-facing lookup tables from collected and evaluated data.
+-- This phase reshapes preprocessing results for efficient conversion-time
+-- lookups. It resolves instance profiles, records managed policies that are
+-- actually referenced, packages principal-local statements and condition
+-- context, normalizes graph-facing permission targets, and groups permissions
+-- in the physical order used by resource and principal evaluators. It does not
+-- introduce new authorization decisions.
 
--- Purpose: Resolve collected instance profiles to their attached IAM roles.
--- Inputs: Role instance_profile_list JSON.
--- Output grain: One distinct account/profile/role relation.
--- Consumers: EC2 instance conversion.
+-- This query resolves collected instance profiles to their attached IAM roles.
+-- It uses role instance_profile_list JSON.
+-- Each output row represents one distinct account/profile/role relation.
+-- These rows are used later by EC2 instance conversion.
 CREATE
 OR REPLACE TABLE __SCHEMA__.instance_profile_roles AS
 SELECT DISTINCT roles.account_id,
@@ -13,10 +18,10 @@ FROM __SCHEMA__.roles roles
 CROSS JOIN json_each(coalesce(roles.instance_profile_list, '[]'::JSON)) profiles
 WHERE json_extract_string(profiles.value, '$.Arn') IS NOT NULL;
 
--- Purpose: Identify managed policies referenced by attachments or boundaries.
--- Inputs: policy_attachments and permission_boundaries.
--- Output grain: One distinct used policy ARN.
--- Consumers: Managed-policy model conversion.
+-- This query identifies managed policies referenced by attachments or boundaries.
+-- It uses policy_attachments and permission_boundaries.
+-- Each output row represents one distinct used policy ARN.
+-- These rows are used later by Managed-policy model conversion.
 CREATE
 OR REPLACE TABLE __SCHEMA__.used_policies AS
 SELECT policy_arn
@@ -27,12 +32,92 @@ SELECT boundary_policy_arn
 FROM __SCHEMA__.permission_boundaries
 WHERE boundary_policy_arn IS NOT NULL;
 
--- Purpose: Normalize effective permissions to their graph-facing resource targets.
--- Inputs: Final permissions, target rules, synthetic targets, and unresolved evidence.
--- Output grain: One principal/action/normalized-resource permission with condition metadata,
+-- This query materializes all principal-local inputs needed for concrete
+-- permissions-boundary and identity-policy reevaluation.
+-- It uses principal condition context, effective identity statements, and
+-- permissions-boundary statements.
+-- Each output row represents one principal/constraint-statement row, or one row with a null
+-- statement for a known principal without constraint statements.
+-- These rows are used later by Batched conversion-time constraint lookup.
+CREATE
+OR REPLACE TABLE __SCHEMA__.principal_constraint_inputs AS
+WITH principal_arns AS (
+    SELECT context.principal_arn
+    FROM __SCHEMA__.principal_condition_context context
+    WHERE context.principal_arn IS NOT NULL
+    UNION
+    SELECT statements.principal_arn
+    FROM __SCHEMA__.policy_statements statements
+    WHERE statements.principal_arn IS NOT NULL
+    UNION
+    SELECT statements.principal_arn
+    FROM __SCHEMA__.permission_boundary_statements statements
+    WHERE statements.principal_arn IS NOT NULL
+    UNION
+    SELECT boundaries.principal_arn
+    FROM __SCHEMA__.permission_boundaries boundaries
+    WHERE boundaries.principal_arn IS NOT NULL
+), constraint_statements AS (
+    SELECT
+        statements.principal_arn,
+        statements.statement_id,
+        statements.policy_eval_type,
+        statements.policy_identifier AS evaluation_scope,
+        statements.policy_identifier,
+        statements.statement_json::VARCHAR AS statement_json,
+        statements.condition::VARCHAR AS condition,
+        statements.policy_version
+    FROM __SCHEMA__.policy_statements statements
+
+    UNION ALL
+
+    SELECT
+        statements.principal_arn,
+        statements.statement_id,
+        statements.policy_eval_type,
+        statements.policy_identifier AS evaluation_scope,
+        statements.policy_identifier,
+        statements.statement_json::VARCHAR AS statement_json,
+        statements.condition::VARCHAR AS condition,
+        statements.policy_version
+    FROM __SCHEMA__.permission_boundary_statements statements
+)
+SELECT
+    principals.principal_arn,
+    context.principal_arn IS NOT NULL AS has_context,
+    context.account_id,
+    context.principal_type,
+    context.username,
+    context.userid,
+    coalesce(context.tags, json('[]'))::VARCHAR AS tags,
+    coalesce(context.principal_tags_known, FALSE) AS principal_tags_known,
+    context.org_id,
+    context.org_path,
+    EXISTS (
+        SELECT 1
+        FROM __SCHEMA__.permission_boundaries boundaries
+        WHERE boundaries.principal_arn = principals.principal_arn
+    ) AS has_boundary,
+    statements.statement_id,
+    statements.policy_eval_type,
+    statements.evaluation_scope,
+    statements.policy_identifier,
+    statements.statement_json,
+    statements.condition,
+    statements.policy_version
+FROM principal_arns principals
+LEFT JOIN __SCHEMA__.principal_condition_context context
+  ON context.principal_arn = principals.principal_arn
+LEFT JOIN constraint_statements statements
+  ON statements.principal_arn = principals.principal_arn;
+
+-- This query normalizes effective permissions to their graph-facing resource targets.
+-- It uses final permissions, target rules, synthetic targets, and unresolved evidence.
+-- Each output row represents one principal/action/normalized-resource permission with condition metadata,
 -- ordered by resource ARN for conversion-time point lookups.
--- Authorization: This is a permission lookup, not a graph edge; resource policies may remain deferred.
--- Consumers: Generic resource evaluators and principal-wide composite evaluators.
+-- This is a permission lookup rather than a graph edge. Resource-policy
+-- evaluation may still be deferred to the target model.
+-- These rows are used later by Generic resource evaluators and principal-wide composite evaluators.
 CREATE
 OR REPLACE TABLE __SCHEMA__.principal_permission_edges_unordered AS
 WITH normalized_permission_rows AS (
@@ -260,6 +345,7 @@ LEFT JOIN condition_metadata metadata
    AND metadata.action = permissions.action
    AND metadata.resource_arn = permissions.resource_arn;
 
+-- __OPENHOUND_TRANSFORM_SECTION__:benchmark_materialization_metrics
 -- Persist only scalar cardinalities needed to measure the blocking phase
 -- without replaying its large normalization joins in the benchmark.
 CREATE
@@ -274,6 +360,32 @@ WITH totals AS MATERIALIZED (
         sum(permissions.normalized_evidence_rows)::HUGEINT
             AS evidence_output_rows
     FROM __SCHEMA__.principal_permission_edges_unordered permissions
+), s3_route_totals AS MATERIALIZED (
+    SELECT
+        (
+            SELECT count(*)::HUGEINT
+            FROM s3_policy_possible_allow_targets
+        ) AS possible_allow_targets,
+        (
+            SELECT count(*)::HUGEINT
+            FROM s3_policy_exact_principal_allow_targets
+        ) AS exact_principal_routes,
+        (
+            SELECT count(*)::HUGEINT
+            FROM s3_policy_account_principal_allow_targets
+        ) AS account_principal_routes,
+        (
+            SELECT count(*)::HUGEINT
+            FROM s3_policy_wildcard_principal_allow_targets
+        ) AS wildcard_principal_routes,
+        (
+            SELECT count(*)::HUGEINT
+            FROM s3_policy_not_principal_allow_targets
+        ) AS not_principal_routes,
+        (
+            SELECT count(*)::HUGEINT
+            FROM s3_cross_account_identity_matches
+        ) AS identity_matches
 )
 SELECT
     'phase99'::VARCHAR AS phase,
@@ -294,8 +406,51 @@ SELECT
     'principal_permission_sort',
     totals.permission_output_rows,
     totals.permission_output_rows
-FROM totals;
+FROM totals
+UNION ALL
+SELECT
+    'phase47',
+    's3_possible_allow_targets',
+    s3_route_totals.possible_allow_targets,
+    s3_route_totals.possible_allow_targets
+FROM s3_route_totals
+UNION ALL
+SELECT
+    'phase47',
+    's3_exact_principal_routes',
+    s3_route_totals.exact_principal_routes,
+    s3_route_totals.exact_principal_routes
+FROM s3_route_totals
+UNION ALL
+SELECT
+    'phase47',
+    's3_account_principal_routes',
+    s3_route_totals.account_principal_routes,
+    s3_route_totals.account_principal_routes
+FROM s3_route_totals
+UNION ALL
+SELECT
+    'phase47',
+    's3_wildcard_principal_routes',
+    s3_route_totals.wildcard_principal_routes,
+    s3_route_totals.wildcard_principal_routes
+FROM s3_route_totals
+UNION ALL
+SELECT
+    'phase47',
+    's3_not_principal_routes',
+    s3_route_totals.not_principal_routes,
+    s3_route_totals.not_principal_routes
+FROM s3_route_totals
+UNION ALL
+SELECT
+    'phase50',
+    's3_cross_account_identity_matching',
+    s3_route_totals.identity_matches,
+    s3_route_totals.identity_matches
+FROM s3_route_totals;
 
+-- __OPENHOUND_TRANSFORM_SECTION__:principal_permission_sort
 -- Keep the large sort separate from the aggregation/evidence query above so
 -- DuckDB can complete and spill each blocking workload independently.
 CREATE
@@ -317,11 +472,11 @@ ORDER BY
 
 DROP TABLE __SCHEMA__.principal_permission_edges_unordered;
 
--- Purpose: Retain only permissions used by principal-owned evaluators.
--- Inputs: principal_permission_edges and principal_evaluation_actions.
--- Output grain: One selected permission row, ordered by principal.
--- Authorization: No new decision occurs; this is a fixed action subset.
--- Consumers: User/role principal evaluation; ordering keeps each principal's rows grouped.
+-- This query retains only permissions used by principal-owned evaluators.
+-- It uses principal_permission_edges and principal_evaluation_actions.
+-- Each output row represents one selected permission row, ordered by principal.
+-- When evaluating access, no new decision occurs; this is a fixed action subset.
+-- These rows are used later by User/role principal evaluation; ordering keeps each principal's rows grouped.
 CREATE
 OR REPLACE TABLE __SCHEMA__.principal_evaluation_permissions AS
 SELECT

@@ -1,10 +1,11 @@
 -- Reusable normalization and matching primitives shared by all policy layers.
 
--- Purpose: Normalize policy documents into one row per statement.
--- Inputs: One policy document.
--- Output grain: One normalized statement row from that document.
--- Authorization: Records selector presence and raw condition/principal JSON; it does not decide access.
--- Consumers: Identity, boundary, organization, resource, and role-trust statement tables.
+-- This query normalizes policy documents into one row per statement.
+-- It accepts one policy document.
+-- Each output row represents one normalized statement row from that document.
+-- This helper records selector presence and raw condition/principal JSON. It
+-- does not decide access.
+-- These rows are used later by identity, boundary, organization, resource, and role-trust statement tables.
 CREATE
 OR REPLACE MACRO unnest_policy_statements(policy_document) AS TABLE (
             SELECT
@@ -35,10 +36,10 @@ OR REPLACE MACRO unnest_policy_statements(policy_document) AS TABLE (
             WHERE policy_document IS NOT NULL
         );
 
--- Purpose: Normalize a scalar or array policy selector into pattern rows.
--- Inputs: A normalized statement relation and selector field name.
--- Output grain: One row per statement/selector value.
--- Consumers: Action/resource pattern tables for every policy evaluation layer.
+-- This query normalizes a scalar or array policy selector into pattern rows.
+-- It accepts a normalized statement relation and selector field name.
+-- Each output row represents one statement/selector value.
+-- These rows are used later by action/resource pattern tables for every policy evaluation layer.
 CREATE
 OR REPLACE  MACRO policy_statement_patterns(
             source_table, selector_name
@@ -69,11 +70,11 @@ OR REPLACE  MACRO policy_statement_patterns(
                  ) item
         );
 
--- Purpose: Apply Action/NotAction and Resource/NotResource selectors to candidates.
--- Inputs: Candidate/constraint pairs and four normalized selector-pattern relations.
--- Output grain: One row per candidate/statement pair satisfying both selector dimensions.
--- Authorization: Positive selectors require a match; negative selectors require no match.
--- Consumers: Boundary, SCP, and RCP statement-matching phases.
+-- This query applies Action/NotAction and Resource/NotResource selectors to candidates.
+-- It uses Candidate/constraint pairs and four normalized selector-pattern relations.
+-- Each output row represents one candidate/statement pair satisfying both selector dimensions.
+-- When evaluating access, positive selectors require a match; negative selectors require no match.
+-- These rows are used later by boundary, SCP, and RCP statement-matching phases.
 CREATE
 OR REPLACE MACRO match_policy_statements(
             source_table,
@@ -144,10 +145,10 @@ OR REPLACE MACRO match_policy_statements(
             )
         );
 
--- Purpose: Test Action/NotAction before a principal-specific request context exists.
--- Inputs: One candidate/statement key plus normalized action pattern relations.
--- Output grain: One boolean scalar.
--- Consumers: Direct S3 and non-S3 resource-policy principal expansion.
+-- This query tests Action/NotAction before a principal-specific request context exists.
+-- It accepts one candidate/statement key plus normalized action pattern relations.
+-- Each output row represents one boolean scalar.
+-- These rows are used later by direct S3 and non-S3 resource-policy principal expansion.
 CREATE
 OR REPLACE MACRO policy_action_selectors_match(
             statement_id,
@@ -182,10 +183,10 @@ OR REPLACE MACRO policy_action_selectors_match(
             )
         );
 
--- Purpose: Normalize condition JSON into independently evaluable atoms.
--- Inputs: A normalized statement relation containing condition JSON.
--- Output grain: One row per statement/operator/context-key combination.
--- Consumers: policy_condition_atoms in 40_condition_evaluation.sql.
+-- This query normalizes condition JSON into independently evaluable atoms.
+-- It accepts a normalized statement relation containing condition JSON.
+-- Each output row represents one statement/operator/context-key combination.
+-- These rows are used later by policy_condition_atoms in 40_condition_evaluation.sql.
 CREATE
 OR REPLACE  MACRO extract_condition_atoms(source_table) AS TABLE (
             WITH condition_operators AS (
@@ -218,11 +219,11 @@ OR REPLACE  MACRO extract_condition_atoms(source_table) AS TABLE (
         );
 
 
--- Purpose: Identify IAM service-linked role ARNs.
--- Inputs: A principal ARN.
--- Output grain: One boolean scalar.
--- Authorization: AWS Organizations control policies do not restrict service-linked roles.
--- Consumers: SCP and RCP candidate evaluation.
+-- This query identifies IAM service-linked role ARNs.
+-- It accepts a principal ARN.
+-- Each output row represents one boolean scalar.
+-- When evaluating access, AWS Organizations control policies do not restrict service-linked roles.
+-- These rows are used later by SCP and RCP candidate evaluation.
 CREATE
 OR REPLACE  MACRO is_service_linked_role(principal_arn) AS (
     starts_with(
@@ -231,11 +232,11 @@ OR REPLACE  MACRO is_service_linked_role(principal_arn) AS (
     )
 );
 
--- Purpose: Apply the AWS-account forms supported by resource-policy Principal.
--- Inputs: A collected IAM principal and one normalized AWS principal selector.
--- Output grain: One boolean scalar.
--- Authorization: Supports exact ARNs, account IDs, account-root delegation, and "*".
--- Consumers: Direct resource-policy request generation and statement evaluation.
+-- This query applies the AWS-account forms supported by resource-policy Principal.
+-- It accepts a collected IAM principal and one normalized AWS principal selector.
+-- Each output row represents one boolean scalar.
+-- Supported selector forms include exact ARNs, account IDs, account-root delegation, and "*".
+-- These rows are used later by direct resource-policy request generation and statement evaluation.
 CREATE
 OR REPLACE MACRO matches_aws_principal_selector(
             principal_arn,
