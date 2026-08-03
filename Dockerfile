@@ -18,7 +18,7 @@ ENV UV_PYTHON_DOWNLOADS=0
 WORKDIR /app
 COPY . /app
 RUN --mount=type=cache,target=/root/.cache/uv \
-    uv sync --frozen
+    uv sync --dev --frozen
 
 
 FROM gcr.io/distroless/python3:nonroot AS base

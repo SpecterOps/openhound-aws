@@ -5,7 +5,6 @@ description = "OpenGraph collector for AWS using OpenHound"
 readme = "README.md"
 requires-python = ">=3.13"
 dependencies = [
-    "openhound>=0.2.12",
     "boto3>=1.43.12",
     "boto3-stubs~=1.43.12",
 ]
