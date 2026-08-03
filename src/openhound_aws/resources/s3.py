@@ -230,5 +230,4 @@ def all_resources(
         accounts_resource | s3_account_public_access_blocks(auth),
         buckets_resource | s3_resource_policies,
         buckets_resource | resource_identity(resource_type=S3Bucket.resource_type),
-        objects_resource | resource_identity(resource_type=S3Object.resource_type),
     )

@@ -7,6 +7,7 @@ from .auth import (
     AWSMultiProfileCredentials,
     AWSOrganizationProfileCredentials,
     AWSProfileCredentials,
+    BucketPolicyConfiguration,
 )
 from .main import app
 from .resources.account import all_resources as account_resources
@@ -32,7 +33,7 @@ def source(
     connect_timeout: int = 5,
     read_timeout: int = 15,
     max_attempts: int = 3,
-    s3_max_objects_per_bucket: int = 0,
+    bucket_policy: BucketPolicyConfiguration = dlt.config.value,
 ):
     """DLT source, defines AWS collection resources and transformers."""
     auth = AWSAuth(
@@ -44,6 +45,7 @@ def source(
     )
 
     account_resource_group = account_resources(auth)
+    # bucket_policy = bucket_policy(auth)
     accounts_resource, regions_resource = account_resource_group
     organization_resource_group = (
         organization_resources(auth)
@@ -60,7 +62,7 @@ def source(
         *s3_resources(
             accounts_resource,
             auth,
-            s3_max_objects_per_bucket,
+            bucket_policy,
         ),
         *iam_resources(accounts_resource, auth),
         *eks_resources(accounts_resource, auth),
