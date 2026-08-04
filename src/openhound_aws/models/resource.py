@@ -1,5 +1,10 @@
 from collections.abc import Iterator
-from pydantic import BaseModel, ConfigDict, computed_field, Field
+from dataclasses import dataclass
+from datetime import datetime
+
+from openhound.core.asset import BaseAsset, EdgeDef, NodeDef
+from pydantic import BaseModel, ConfigDict, Field, computed_field
+
 from openhound_aws.graph import (
     AWSNode,
     Edge,
@@ -7,12 +12,17 @@ from openhound_aws.graph import (
     account_contains,
     account_node_id,
 )
-from openhound.core.asset import BaseAsset, EdgeDef, NodeDef
 from openhound_aws.kinds import edges as ek
 from openhound_aws.kinds import nodes as nk
 from openhound_aws.main import app
-from dataclasses import dataclass
-from datetime import datetime
+
+
+class AWSResource(BaseModel):
+    arn: str
+    owning_account_id: str
+    resource_type: str
+    service: str
+    region: str | None = "global"
 
 
 @dataclass
@@ -50,7 +60,7 @@ class ResourceProperties(BaseModel):
     ],
 )
 class Resource(BaseAsset):
-    model_config = ConfigDict(extra="allow", populate_by_name=True)
+    model_config = ConfigDict(populate_by_name=True)
     arn: str = Field(alias="Arn")
     owning_account_id: str = Field(alias="OwningAccountId")
     region: str = Field(alias="Region")
@@ -72,13 +82,11 @@ class Resource(BaseAsset):
         node_properties = ResourceNodeProperties(
             name=self.name,
             displayname=self.name,
-            aws_account_id=self.owning_account_id,
-            aws_region=self.region,
+            account_id=self.owning_account_id,
+            region=self.region,
             arn=self.arn,
             environmentid=account_node_id(self.owning_account_id),
-            created_at=None,
         )
 
         node = AWSNode(kinds=[nk.RESOURCE], properties=node_properties)
-        # node.attach_context(self.owning_account_id)
         return node

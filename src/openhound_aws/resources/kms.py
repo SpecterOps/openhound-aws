@@ -1,0 +1,124 @@
+from botocore.exceptions import ClientError
+from dlt.extract import DltResource
+
+from ..auth import AWSAuth
+from ..main import app
+from ..models import (
+    AWSRegion,
+    KMSKey,
+    ResourcePolicyAsset,
+)
+from .common import resource_identity, safe_defer
+
+
+@app.transformer(name="kms_keys", parallelized=True, columns=KMSKey, primary_key="Arn")
+def kms_keys(region: AWSRegion, auth: AWSAuth):
+    """DLT transformer, fetches KMS keys for a region.
+
+    Yields:
+        (KMSKey): KMS key records enriched with metadata and optional policy data.
+    """
+    ctx = auth[region.account_id]
+    region_name = region.region_name
+    kms_client = ctx.session.client(
+        "kms", region_name=region_name, endpoint_url=ctx.endpoint_url
+    )
+    aliases_by_key_id: dict[str, list[dict]] = {}
+
+    def _rotation_status(key_id: str) -> bool:
+        try:
+            key_rotation_status = kms_client.get_key_rotation_status(KeyId=key_id)
+            return key_rotation_status.get("KeyRotationEnabled")
+        except ClientError:
+            return None
+
+    def _get_grants(key_id: str) -> list[dict]:
+        paginator = kms_client.get_paginator("list_grants")
+        try:
+            kms_grants = []
+            for page in paginator.paginate(KeyId=key_id):
+                for grant in page.get("Grants", []):
+                    kms_grants.append(grant)
+            return kms_grants
+        except ClientError:
+            return []
+
+    def _get_tags(key_id: str) -> list[dict[str, str]]:
+        try:
+            paginator = kms_client.get_paginator("list_resource_tags")
+            kms_tags = []
+            for page in paginator.paginate(KeyId=key_id):
+                for tag in page.get("Tags", []):
+                    kms_tags.append(tag)
+            return kms_tags
+        except ClientError:
+            return []
+
+    def _get_policy(key_id: str) -> dict:
+        try:
+            key_policy = kms_client.get_key_policy(KeyId=key_id, PolicyName="default")
+            return key_policy.get("Policy")
+        except ClientError:
+            return None
+
+    @safe_defer
+    def _get_details(kms_key: dict) -> dict:
+        key_id = kms_key["KeyMetadata"]["KeyId"]
+        return {
+            **kms_key,
+            "Tags": _get_tags(key_id),
+            "Policy": _get_policy(key_id),
+            "Grants": _get_grants(key_id),
+            "KeyRotationStatus": _rotation_status(key_id),
+        }
+
+    try:
+        alias_paginator = kms_client.get_paginator("list_aliases")
+        for alias_page in alias_paginator.paginate():
+            for alias in alias_page.get("Aliases", []):
+                target_key_id = alias.get("TargetKeyId")
+                if target_key_id:
+                    aliases_by_key_id.setdefault(target_key_id, []).append(alias)
+    except ClientError:
+        aliases_by_key_id = {}
+
+    paginator = kms_client.get_paginator("list_keys")
+    for page in paginator.paginate():
+        for key_entry in page.get("Keys", []):
+            key_id = key_entry.get("KeyId")
+            if not key_id:
+                continue
+
+            metadata = kms_client.describe_key(KeyId=key_id)["KeyMetadata"]
+            yield _get_details(
+                {
+                    "AccountId": ctx.account_id,
+                    "Region": region_name,
+                    "Arn": metadata["Arn"],
+                    "KeyMetadata": metadata,
+                    "Aliases": aliases_by_key_id.get(key_id, []),
+                }
+            )
+
+
+@app.transformer(
+    name="kms_resource_policy",
+    table_name="resource_policies",
+    columns=ResourcePolicyAsset,
+)
+def kms_resource_policies(resource: KMSKey):
+    if resource.policy:
+        yield {
+            "resource_arn": resource.arn,
+            "resource_type": resource.resource_type,
+            "policy": resource.policy.model_dump(by_alias=True),
+        }
+
+
+def all_resources(regions_resource: DltResource, auth: AWSAuth):
+    keys_resource = regions_resource | kms_keys(auth)
+    return (
+        keys_resource,
+        keys_resource | kms_resource_policies,
+        keys_resource | resource_identity(resource_type=KMSKey.resource_type),
+    )

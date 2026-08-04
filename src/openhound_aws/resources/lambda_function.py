@@ -1,0 +1,92 @@
+from botocore.exceptions import ClientError
+from dlt.extract import DltResource
+
+from ..auth import AWSAuth
+from ..main import app
+from ..models import AWSRegion, LambdaFunction, ResourcePolicyAsset
+from .common import resource_identity, safe_defer
+
+
+@app.transformer(name="lambda_functions", parallelized=True, columns=LambdaFunction)
+def lambda_functions(region: AWSRegion, auth: AWSAuth):
+    """DLT transformer, fetches Lambda functions for a region.
+
+    Yields:
+        (LambdaFunction): Lambda function records with policy, URL, and tag data.
+    """
+    ctx = auth[region.account_id]
+    region_name = region.region_name
+    lambda_client = ctx.session.client(
+        "lambda", region_name=region_name, endpoint_url=ctx.endpoint_url
+    )
+    paginator = lambda_client.get_paginator("list_functions")
+
+    def _get_function_url(function_arn: str):
+        try:
+            return lambda_client.get_function_url_config(FunctionName=function_arn)
+        except ClientError:
+            return None
+
+    def _get_policy(function_arn: str):
+        try:
+            policy = lambda_client.get_policy(FunctionName=function_arn)
+            return policy.get("Policy")
+        except ClientError:
+            return None
+
+    def _get_tags(function_arn: str):
+        try:
+            response = lambda_client.list_tags(Resource=function_arn)
+            return response.get("Tags", {})
+        except ClientError:
+            return {}
+
+    @safe_defer
+    def _get_details(function: dict):
+        function_arn = function["FunctionArn"]
+        return {
+            **function,
+            "Policy": _get_policy(function_arn),
+            "FunctionUrlConfig": _get_function_url(function_arn),
+            "Tags": _get_tags(function_arn),
+        }
+
+    for page in paginator.paginate():
+        for function in page.get("Functions", []):
+            function = dict(function)
+            function_arn = function.get("FunctionArn")
+            if not function_arn:
+                continue
+
+            yield _get_details(
+                {
+                    "AccountId": ctx.account_id,
+                    "Region": region_name,
+                    "FunctionArn": function_arn,
+                    "Function": function,
+                }
+            )
+
+
+@app.transformer(
+    name="lambda_resource_policy",
+    table_name="resource_policies",
+    columns=ResourcePolicyAsset,
+)
+def lambda_resource_policies(resource: LambdaFunction):
+    if resource.policy:
+        yield {
+            "resource_arn": resource.arn,
+            "resource_type": resource.resource_type,
+            "policy": resource.policy.model_dump(by_alias=True),
+        }
+
+
+def all_resources(regions_resource: DltResource, auth: AWSAuth):
+    functions_resource = regions_resource | lambda_functions(auth)
+    return (
+        functions_resource,
+        functions_resource | lambda_resource_policies,
+        functions_resource
+        | resource_identity(resource_type=LambdaFunction.resource_type),
+    )

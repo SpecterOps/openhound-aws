@@ -1,28 +1,37 @@
 import json
-from collections.abc import Iterator
+from collections.abc import Iterable, Iterator
 from dataclasses import dataclass
-from typing import Any
+from typing import Any, ClassVar
 
+from dlt.common.libs.pydantic import DltConfig
 from openhound.core.asset import BaseAsset, EdgeDef, NodeDef
 from pydantic import BaseModel, ConfigDict, Field
 
 from openhound_aws.graph import (
     AWSNode,
-    ConditionalEdgePath,
     Edge,
     EdgePath,
     NodeProperties,
-    PropertyMatch,
     account_contains,
     account_node_id,
 )
 from openhound_aws.kinds import edges as ek
 from openhound_aws.kinds import nodes as nk
 from openhound_aws.main import app
+from openhound_aws.models.iam import ResourcePolicy
+from openhound_aws.permissions.edges import (
+    finalized_permission_edges,
+    permission_edge,
+    permission_edge_definitions,
+)
+from openhound_aws.permissions.lambda_permissions import (
+    LAMBDA_PERMISSION_ACTIONS,
+    LambdaPermissions,
+)
 
 
 class LambdaFunctionConfiguration(BaseModel):
-    model_config = ConfigDict(extra="allow", populate_by_name=True)
+    model_config = ConfigDict(populate_by_name=True)
 
     function_name: str = Field(alias="FunctionName")
     function_arn: str = Field(alias="FunctionArn")
@@ -58,6 +67,7 @@ class LambdaFunctionProperties(NodeProperties):
         kms_key_arn: KMS key ARN used by the function, when configured.
         layers: Lambda layer metadata.
         resource_policy: Resource-based Lambda policy, when available.
+        tags: Lambda function tags formatted as `key=value` strings.
     """
 
     runtime: str | None = None
@@ -73,8 +83,9 @@ class LambdaFunctionProperties(NodeProperties):
     function_url: str | None = None
     function_url_auth_type: str | None = None
     kms_key_arn: str | None = None
-    layers: list[dict[str, Any]] | None = None
-    resource_policy: dict[str, Any] | str | None = None
+    layers: str | None = None
+    resource_policy: str | None = None
+    tags: list[str] | None = None
 
 
 @app.asset(
@@ -105,19 +116,33 @@ class LambdaFunctionProperties(NodeProperties):
             kind=ek.USES_KEY,
             description="Lambda function uses KMS key",
         ),
+        *permission_edge_definitions(
+            "lambda:function",
+            LAMBDA_PERMISSION_ACTIONS,
+        ),
     ],
 )
 class LambdaFunction(BaseAsset):
-    model_config = ConfigDict(extra="allow", populate_by_name=True)
+    model_config = ConfigDict(populate_by_name=True)
+    dlt_config: ClassVar[DltConfig] = {"return_validated_models": True}
+    service: ClassVar[str] = "lambda"
+    resource_type: ClassVar[str] = "lambda:function"
 
     account_id: str = Field(alias="AccountId")
     region: str = Field(alias="Region")
-    record_function_arn: str | None = Field(alias="FunctionArn", default=None)
+    arn: str | None = Field(alias="FunctionArn", default=None)
     function: LambdaFunctionConfiguration = Field(alias="Function")
-    policy_response: dict[str, Any] | None = Field(alias="Policy", default=None)
+    policy: ResourcePolicy | None = Field(alias="Policy", default=None)
     function_url_config: dict[str, Any] | None = Field(
         alias="FunctionUrlConfig", default=None
     )
+    tags: dict[str, str] | None = Field(alias="Tags", default=None)
+
+    @property
+    def tags_flat(self) -> list[str] | None:
+        if self.tags is None:
+            return None
+        return [f"{key}={value}" for key, value in self.tags.items()]
 
     @property
     def function_arn(self) -> str:
@@ -136,27 +161,14 @@ class LambdaFunction(BaseAsset):
         return None
 
     @property
-    def parsed_resource_policy(self) -> dict[str, Any] | str | None:
-        if not self.policy_response:
-            return None
-        policy = self.policy_response.get("Policy")
-        if isinstance(policy, str):
-            try:
-                return json.loads(policy)
-            except json.JSONDecodeError:
-                return policy
-        return policy
-
-    @property
     def as_node(self) -> AWSNode:
         properties = LambdaFunctionProperties(
             name=self.function.function_name,
             displayname=self.function.function_name,
-            aws_account_id=self.account_id,
-            aws_region=self.region,
+            account_id=self.account_id,
+            region=self.region,
             arn=self.function_arn,
             environmentid=account_node_id(self.account_id),
-            created_at=None,
             runtime=self.function.runtime,
             handler=self.function.handler,
             role_arn=self.function.role_arn,
@@ -170,23 +182,60 @@ class LambdaFunction(BaseAsset):
             function_url=self.function_url,
             function_url_auth_type=self.function_url_auth_type,
             kms_key_arn=self.function.kms_key_arn,
-            layers=self.function.layers,
-            resource_policy=self.parsed_resource_policy,
+            layers=(json.dumps(self.function.layers) if self.function.layers else None),
+            resource_policy=(
+                self.policy.model_dump_json(by_alias=True, exclude_none=True)
+                if self.policy is not None
+                else None
+            ),
+            tags=self.tags_flat,
         )
         return AWSNode(kinds=[nk.LAMBDA_FUNCTION], properties=properties)
 
     @property
-    def edges(self) -> Iterator[Edge]:
+    def _containment_edges(self) -> Iterator[Edge]:
         yield account_contains(self.as_node)
+
+    @property
+    def _runs_as_edges(self) -> Iterator[Edge]:
         if self.function.role_arn:
             yield Edge(
                 kind=ek.RUNS_AS,
                 start=EdgePath(value=self.as_node.id, match_by="id"),
                 end=EdgePath(value=self.function.role_arn, match_by="id"),
             )
+
+    @property
+    def _kms_edges(self) -> Iterator[Edge]:
         if self.function.kms_key_arn:
             yield Edge(
                 kind=ek.USES_KEY,
                 start=EdgePath(value=self.as_node.id, match_by="id"),
                 end=EdgePath(value=self.function.kms_key_arn, match_by="id"),
             )
+
+    @classmethod
+    def identity_final_permission_edges(
+        cls,
+        rows: Iterable[tuple],
+    ) -> Iterator[Edge]:
+        """Project finalized management permissions targeting a Lambda function."""
+        yield from finalized_permission_edges(rows, cls.resource_type)
+
+    @property
+    def _permission_edges(self) -> Iterator[Edge]:
+        permissions = LambdaPermissions(
+            self.function_arn,
+            self.account_id,
+            self.resource_type,
+            self._lookup,
+        )
+        for candidate in permissions.permission_candidates:
+            yield permission_edge(candidate)
+
+    @property
+    def edges(self) -> Iterator[Edge]:
+        yield from self._containment_edges
+        yield from self._runs_as_edges
+        # yield from self._kms_edges
+        yield from self._permission_edges

@@ -1,36 +1,30 @@
 from dataclasses import dataclass, field
 
 from openhound.core.models.entries_dataclass import (
-    ConditionalEdgePath,
     Edge,
     EdgePath,
     EdgeProperties,
-    PropertyMatch,
 )
-from openhound.core.models.entries_dataclass import (
-    Node as BaseNode,
-)
-from openhound.core.models.entries_dataclass import (
-    NodeProperties as BaseProperties,
-)
+from openhound.core.models.entries_dataclass import Node as BaseNode
+from openhound.core.models.entries_dataclass import NodeProperties as BaseProperties
 
 from openhound_aws.kinds import edges as ek
-from openhound_aws.kinds import nodes as nk
+
+
+def account_arn(account_id: str | None) -> str:
+    account_id = account_id or "unknown"
+    return f"arn:aws:iam::{account_id}:root"
 
 
 def account_node_id(account_id: str | None) -> str:
-    account_id = account_id or "unknown"
-    return BaseNode.guid(account_id, nk.ACCOUNT, account_id, "global")
+    return account_arn(account_id)
 
 
 def account_contains(node: "AWSNode") -> Edge:
     return Edge(
         kind=ek.CONTAINS,
-        start=ConditionalEdgePath(
-            kind=nk.ACCOUNT,
-            property_matchers=[
-                PropertyMatch(key="account_id", value=node.properties.aws_account_id)
-            ],
+        start=EdgePath(
+            value=account_node_id(node.properties.account_id), match_by="id"
         ),
         end=EdgePath(value=node.id, match_by="id"),
     )
@@ -38,11 +32,37 @@ def account_contains(node: "AWSNode") -> Edge:
 
 @dataclass
 class NodeProperties(BaseProperties):
+    """Properties shared by AWS nodes.
+
+    Attributes:
+        arn: The unique AWS Resource Name (ARN)
+        account_id: The AWS account ID of the resource.
+        region: The AWS region of the resource.
+    """
+
     arn: str | None
-    aws_account_id: str | None
-    aws_region: str | None
+    account_id: str | None
+    region: str | None
     environmentid: str
-    created_at: str | None
+
+
+@dataclass
+class PermissionEdgeProperties(EdgeProperties):
+    """Properties describing conditions on an effective permission.
+
+    Attributes:
+        conditions: JSON-encoded unresolved condition evidence.
+        has_conditions: Whether unresolved condition evidence is present.
+        services: Services the target role already trusts.
+        services_via_trust_rewrite: Services reachable after rewriting role trust.
+        has_trust_rewrite_path: Whether at least one service requires rewritten trust.
+    """
+
+    conditions: str = ""
+    has_conditions: bool = False
+    services: str = ""
+    services_via_trust_rewrite: str = ""
+    has_trust_rewrite_path: bool = False
 
 
 @dataclass
@@ -56,9 +76,13 @@ class AWSNode(BaseNode):
 
     def __post_init__(self):
         name = self.properties.name
-        self.id = self.properties.arn if self.properties.arn else self.guid(
-            name,
-            self.kinds[0],
-            account_id=self.properties.aws_account_id,
-            scope=self.properties.aws_region,
+        self.id = (
+            self.properties.arn
+            if self.properties.arn
+            else self.guid(
+                name,
+                self.kinds[0],
+                account_id=self.properties.account_id,
+                scope=self.properties.region,
+            )
         )

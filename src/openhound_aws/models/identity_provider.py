@@ -1,6 +1,5 @@
 from collections.abc import Iterator
 from datetime import datetime
-from typing import Optional
 
 from openhound.core.asset import BaseAsset, EdgeDef, NodeDef
 from pydantic import ConfigDict, Field
@@ -20,8 +19,17 @@ from dataclasses import dataclass
 
 @dataclass
 class ExtendedProperties(NodeProperties):
+    """Properties for a generic IAM identity provider node.
+
+    Attributes:
+        provider_type: IAM identity provider type.
+        create_date: Timestamp when the provider was created.
+        url: Identity provider URL.
+    """
+
     provider_type: str
-    url: Optional[str] = None
+    create_date: str
+    url: str | None = None
 
 
 @app.asset(
@@ -43,13 +51,13 @@ class ExtendedProperties(NodeProperties):
     ],
 )
 class IdentityProvider(BaseAsset):
-    model_config = ConfigDict(extra="allow", populate_by_name=True)
+    model_config = ConfigDict(populate_by_name=True)
 
     provider_arn: str = Field(alias="ProviderArn")
     provider_type: str = Field(alias="ProviderType")
     create_date: datetime = Field(alias="CreateDate")
-    account_id: Optional[str] = Field(alias="AccountId", default=None)
-    url: Optional[str] = Field(alias="Url", default=None)
+    account_id: str | None = Field(alias="AccountId", default=None)
+    url: str | None = Field(alias="Url", default=None)
 
     @property
     def as_node(self) -> AWSNode:
@@ -57,13 +65,13 @@ class IdentityProvider(BaseAsset):
         properties = ExtendedProperties(
             name=self.provider_arn,
             displayname=display_name,
-            aws_account_id=self.account_id,
+            account_id=self.account_id,
             provider_type=self.provider_type,
-            aws_region="global",
+            create_date=self.create_date.isoformat(),
+            region="global",
             arn=self.provider_arn,
             url=self.url,
             environmentid=account_node_id(self.account_id),
-            created_at=self.create_date,
         )
         node = AWSNode(kinds=[nk.IDENTITY_PROVIDER], properties=properties)
         return node
@@ -79,11 +87,10 @@ class IdentityProvider(BaseAsset):
     #     properties = IdentityProviderProperties(
     #         name=model.provider_arn,
     #         displayname=display_name,
-    #         aws_account_id=model.account_id,
+    #         account_id=model.account_id,
     #         provider_type=model.provider_type,
     #         arn=model.provider_arn,
     #         url=model.url,
-    #         created_at=model.create_date,
     #     )
     #     node = cls(kinds=[nk.IDENTITY_PROVIDER], properties=properties)
     #     node.attach_context(model.account_id)

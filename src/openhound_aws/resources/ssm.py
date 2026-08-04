@@ -1,0 +1,83 @@
+from botocore.exceptions import ClientError
+from dlt.extract import DltResource
+
+from ..auth import AWSAuth
+from ..main import app
+from ..models import AWSRegion, SSMManagedInstance, SSMParameter
+from .common import resource_identity, safe_defer
+
+
+@app.transformer(name="ssm_parameters", parallelized=True, columns=SSMParameter)
+def ssm_parameters(region: AWSRegion, auth: AWSAuth):
+    """DLT transformer, fetches SSM Parameter Store metadata for a region.
+
+    Yields:
+        (SSMParameter): SSM parameter metadata and tag records.
+    """
+    ctx = auth[region.account_id]
+    region_name = region.region_name
+    ssm = ctx.session.client(
+        "ssm", region_name=region_name, endpoint_url=ctx.endpoint_url
+    )
+    paginator = ssm.get_paginator("describe_parameters")
+
+    def _get_tags(parameter_name: str):
+        try:
+            response = ssm.list_tags_for_resource(
+                ResourceType="Parameter",
+                ResourceId=parameter_name,
+            )
+            return response.get("TagList", [])
+        except ClientError:
+            return []
+
+    @safe_defer
+    def _get_details(parameter: dict):
+        parameter_name = parameter["Parameter"]["Name"]
+        return {**parameter, "Tags": _get_tags(parameter_name)}
+
+    for page in paginator.paginate():
+        for parameter in page.get("Parameters", []):
+            if not parameter.get("Name"):
+                continue
+            yield _get_details(
+                {
+                    "AccountId": ctx.account_id,
+                    "Region": region_name,
+                    "Parameter": parameter,
+                }
+            )
+
+
+@app.transformer(
+    name="ssm_managed_instances", parallelized=True, columns=SSMManagedInstance
+)
+def ssm_managed_instances(region: AWSRegion, auth: AWSAuth):
+    """DLT transformer, fetches SSM managed instance metadata for a region.
+
+    Yields:
+        (SSMManagedInstance): SSM managed instance support records.
+    """
+    ctx = auth[region.account_id]
+    region_name = region.region_name
+    ssm = ctx.session.client(
+        "ssm", region_name=region_name, endpoint_url=ctx.endpoint_url
+    )
+    paginator = ssm.get_paginator("describe_instance_information")
+    for page in paginator.paginate():
+        for instance in page.get("InstanceInformationList", []):
+            yield {
+                "AccountId": ctx.account_id,
+                "Region": region_name,
+                "InstanceInformation": instance,
+            }
+
+
+def all_resources(regions_resource: DltResource, auth: AWSAuth):
+    parameters_resource = regions_resource | ssm_parameters(auth)
+    return (
+        parameters_resource,
+        regions_resource | ssm_managed_instances(auth),
+        parameters_resource
+        | resource_identity(resource_type=SSMParameter.resource_type),
+    )

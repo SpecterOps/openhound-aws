@@ -1,3 +1,4 @@
+import json
 from collections.abc import Iterator
 from dataclasses import dataclass
 from datetime import datetime
@@ -17,10 +18,11 @@ from openhound_aws.graph import (
 from openhound_aws.kinds import edges as ek
 from openhound_aws.kinds import nodes as nk
 from openhound_aws.main import app
+from openhound_aws.models.iam import ResourcePolicy
 
 
 class KMSKeyMetadata(BaseModel):
-    model_config = ConfigDict(extra="allow", populate_by_name=True)
+    model_config = ConfigDict(populate_by_name=True)
 
     key_id: str = Field(alias="KeyId")
     arn: str = Field(alias="Arn")
@@ -35,12 +37,18 @@ class KMSKeyMetadata(BaseModel):
     multi_region: bool | None = Field(alias="MultiRegion", default=None)
 
 
+class KMSTag(BaseModel):
+    tag_key: str | None = Field(alias="TagKey")
+    tag_value: str | None = Field(alias="TagValue")
+
+
 @dataclass
 class KMSKeyProperties(NodeProperties):
     """Properties for the KMS key node.
 
     Attributes:
         key_id: Native KMS key identifier.
+        creation_date: Timestamp when the key was created.
         key_state: Current KMS key state.
         key_manager: KMS key manager, such as CUSTOMER or AWS.
         key_spec: KMS key spec.
@@ -50,9 +58,14 @@ class KMSKeyProperties(NodeProperties):
         enabled: Whether the key is enabled.
         multi_region: Whether the key is multi-region.
         aliases: Aliases associated with the key.
+        key_policy: JSON-encoded KMS key policy.
+        grants: JSON-encoded KMS grants associated with the key.
+        tags: KMS tags formatted as `key=value` strings.
+        key_rotation_enabled: Whether automatic key rotation is enabled.
     """
 
     key_id: str
+    creation_date: str | None = None
     key_state: str | None = None
     key_manager: str | None = None
     key_spec: str | None = None
@@ -61,7 +74,11 @@ class KMSKeyProperties(NodeProperties):
     description: str | None = None
     enabled: bool | None = None
     multi_region: bool | None = None
-    aliases: list[dict[str, Any]] | None = None
+    aliases: str | None = None
+    key_policy: str | None = None
+    grants: str | None = None
+    tags: list[str] | None = None
+    key_rotation_enabled: bool | None = None
 
 
 @app.asset(
@@ -79,19 +96,25 @@ class KMSKeyProperties(NodeProperties):
             end=nk.KMS_KEY,
             kind=ek.CONTAINS,
             description="AWS account contains KMS key",
-        )
+        ),
     ],
 )
 class KMSKey(BaseAsset):
-    model_config = ConfigDict(extra="allow", populate_by_name=True)
+    model_config = ConfigDict(populate_by_name=True)
     dlt_config: ClassVar[DltConfig] = {"return_validated_models": True}
-
+    service: ClassVar[str] = "kms"
+    resource_type: ClassVar[str] = "kms:key"
 
     account_id: str = Field(alias="AccountId")
     region: str = Field(alias="Region")
     record_arn: str | None = Field(alias="Arn", default=None)
     key_metadata: KMSKeyMetadata = Field(alias="KeyMetadata")
     aliases: list[dict[str, Any]] | None = Field(alias="Aliases", default=None)
+    policy: ResourcePolicy | None = Field(alias="Policy", default=None)
+
+    grants: list[dict] = Field(alias="Grants", default_factory=list)
+    tags: list[KMSTag] = Field(alias="Tags", default_factory=list)
+    key_rotation_status: bool | None = Field(alias="KeyRotationStatus", default=None)
 
     @property
     def arn(self) -> str:
@@ -106,15 +129,22 @@ class KMSKey(BaseAsset):
         return self.key_metadata.key_id
 
     @property
+    def tags_flat(self) -> list[str] | None:
+        if not self.tags:
+            return None
+
+        return [f"{tag.tag_key}={tag.tag_value}" for tag in self.tags]
+
+    @property
     def as_node(self) -> AWSNode:
         properties = KMSKeyProperties(
             name=self.display_name,
             displayname=self.display_name,
-            aws_account_id=self.account_id,
-            aws_region=self.region,
+            account_id=self.account_id,
+            region=self.region,
             arn=self.arn,
             environmentid=account_node_id(self.account_id),
-            created_at=(
+            creation_date=(
                 self.key_metadata.creation_date.isoformat()
                 if self.key_metadata.creation_date
                 else None
@@ -128,57 +158,20 @@ class KMSKey(BaseAsset):
             description=self.key_metadata.description,
             enabled=self.key_metadata.enabled,
             multi_region=self.key_metadata.multi_region,
-            aliases=self.aliases,
+            aliases=(json.dumps(self.aliases) if self.aliases else None),
+            key_policy=self.policy.model_dump_json(by_alias=True, exclude_none=True)
+            if self.policy
+            else None,
+            grants=(json.dumps(self.grants) if self.grants else None),
+            tags=self.tags_flat,
+            key_rotation_enabled=self.key_rotation_status,
         )
         return AWSNode(kinds=[nk.KMS_KEY], properties=properties)
 
     @property
-    def edges(self) -> Iterator[Edge]:
+    def _containment_edges(self) -> Iterator[Edge]:
         yield account_contains(self.as_node)
 
-
-class KMSSupportAsset(BaseAsset):
-    model_config = ConfigDict(extra="allow", populate_by_name=True)
-
-    account_id: str = Field(alias="AccountId")
-    region: str = Field(alias="Region")
-    key_arn: str = Field(alias="KeyArn")
-    key_id: str = Field(alias="KeyId")
-
-    @property
-    def as_node(self) -> None:
-        return None
-
     @property
     def edges(self) -> Iterator[Edge]:
-        yield from ()
-
-
-@app.asset(
-    description="AWS KMS key policy support asset, collected for future KMS lookup and edge preprocessing.",
-)
-class KMSKeyPolicy(KMSSupportAsset):
-    key_policy: dict[str, Any] | None = Field(alias="KeyPolicy", default=None)
-
-
-@app.asset(
-    description="AWS KMS key grant support asset, collected for future KMS lookup and edge preprocessing.",
-)
-class KMSKeyGrant(KMSSupportAsset):
-    grant: dict[str, Any] = Field(alias="Grant")
-
-
-@app.asset(
-    description="AWS KMS key tag support asset, collected for future KMS lookup and edge preprocessing.",
-)
-class KMSKeyTag(KMSSupportAsset):
-    tag: dict[str, Any] = Field(alias="Tag")
-
-
-@app.asset(
-    description="AWS KMS key rotation status support asset, collected for future KMS lookup and edge preprocessing.",
-)
-class KMSKeyRotationStatus(KMSSupportAsset):
-    key_rotation_status: dict[str, Any] | None = Field(
-        alias="KeyRotationStatus", default=None
-    )
+        yield from self._containment_edges

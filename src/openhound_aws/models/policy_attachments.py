@@ -6,22 +6,13 @@ from openhound.core.asset import BaseAsset, EdgeDef
 from pydantic import BaseModel, ConfigDict, Field
 
 from openhound_aws.graph import (
-    ConditionalEdgePath,
     Edge,
     EdgePath,
     EdgeProperties,
-    PropertyMatch,
 )
 from openhound_aws.kinds import edges as ek
 from openhound_aws.kinds import nodes as nk
 from openhound_aws.main import app
-
-ENTITY_NODE_TYPES = {
-    "User": nk.USER,
-    "Group": nk.GROUP,
-    "Role": nk.ROLE,
-}
-
 
 @dataclass
 class ExtendedAttachmentProperties(EdgeProperties):
@@ -39,25 +30,43 @@ class PolicyAttachmentEdges(BaseModel):
         EdgeDef(
             start=nk.USER,
             end=nk.POLICY,
-            kind=ek.ATTACHES_POLICY,
-            description="User attaches policy",
+            kind=ek.HAS_POLICY,
+            description="User has policy",
         ),
         EdgeDef(
             start=nk.GROUP,
             end=nk.POLICY,
-            kind=ek.ATTACHES_POLICY,
-            description="Group attaches policy",
+            kind=ek.HAS_POLICY,
+            description="Group has policy",
         ),
         EdgeDef(
             start=nk.ROLE,
             end=nk.POLICY,
-            kind=ek.ATTACHES_POLICY,
-            description="Role attaches policy",
+            kind=ek.HAS_POLICY,
+            description="Role has policy",
+        ),
+        EdgeDef(
+            start=nk.POLICY,
+            end=nk.USER,
+            kind=ek.ATTACHED_TO,
+            description="Policy is attached to user",
+        ),
+        EdgeDef(
+            start=nk.POLICY,
+            end=nk.GROUP,
+            kind=ek.ATTACHED_TO,
+            description="Policy is attached to group",
+        ),
+        EdgeDef(
+            start=nk.POLICY,
+            end=nk.ROLE,
+            kind=ek.ATTACHED_TO,
+            description="Policy is attached to role",
         ),
     ],
 )
 class PolicyAttachment(BaseAsset):
-    model_config = ConfigDict(extra="allow", populate_by_name=True)
+    model_config = ConfigDict(populate_by_name=True)
     policy_arn: str = Field(alias="PolicyArn")
     entity_type: Literal["User", "Group", "Role"] = Field(alias="EntityType")
     entity_name: str = Field(alias="EntityName")
@@ -69,24 +78,41 @@ class PolicyAttachment(BaseAsset):
 
     @property
     def _principal_arn(self) -> str | None:
+        if self.entity_arn:
+            return self.entity_arn
+
         lookup_arn = {
             "User": self._lookup.user,
             "Group": self._lookup.group,
             "Role": self._lookup.role,
         }
-        return self.entity_arn or lookup_arn[self.entity_type](self.entity_name)
+        return lookup_arn[self.entity_type](self.entity_name)
 
     @property
     def as_node(self) -> None:
         return None
 
     @property
-    def edges(self) -> Iterator[Edge]:
-        principal_arn = self._principal_arn
-        if principal_arn is None:
-            return
+    def _has_policy_edge(self):
+        if principal_arn := self._principal_arn:
+            yield Edge(
+                kind=ek.HAS_POLICY,
+                start=EdgePath(value=principal_arn, match_by="id"),
+                end=EdgePath(value=self.policy_arn, match_by="id"),
+                properties=ExtendedAttachmentProperties(entity_type=self.entity_type),
+            )
 
-        start = EdgePath(value=principal_arn, match_by="id")
-        end = EdgePath(value=self.policy_arn, match_by="id")
-        properties = ExtendedAttachmentProperties(entity_type=self.entity_type)
-        yield Edge(kind=ek.ATTACHES_POLICY, start=start, end=end, properties=properties)
+    @property
+    def _attached_to_edge(self):
+        if principal_arn := self._principal_arn:
+            yield Edge(
+                kind=ek.ATTACHED_TO,
+                start=EdgePath(value=self.policy_arn, match_by="id"),
+                end=EdgePath(value=principal_arn, match_by="id"),
+                properties=ExtendedAttachmentProperties(entity_type=self.entity_type),
+            )
+
+    @property
+    def edges(self) -> Iterator[Edge]:
+        yield from self._attached_to_edge
+        yield from self._has_policy_edge

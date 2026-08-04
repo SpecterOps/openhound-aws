@@ -1,14 +1,17 @@
-from collections.abc import Iterator
+import json
+from collections.abc import Iterable, Iterator
 from dataclasses import dataclass
 from datetime import datetime
-from typing import Any
+from typing import Any, ClassVar
 
+from dlt.common.libs.pydantic import DltConfig
 from openhound.core.asset import BaseAsset, EdgeDef, NodeDef
 from pydantic import BaseModel, ConfigDict, Field
 
 from openhound_aws.graph import (
     AWSNode,
     Edge,
+    EdgePath,
     NodeProperties,
     account_contains,
     account_node_id,
@@ -16,10 +19,31 @@ from openhound_aws.graph import (
 from openhound_aws.kinds import edges as ek
 from openhound_aws.kinds import nodes as nk
 from openhound_aws.main import app
+from openhound_aws.permissions.ec2_permissions import (
+    EC2_INSTANCE_PERMISSION_ACTIONS,
+    EC2_PERMISSION_ACTIONS,
+    EC2_VOLUME_SWAP_ACTIONS,
+    EC2InstancePermissions,
+)
+from openhound_aws.permissions.edges import (
+    finalized_permission_edges,
+    permission_edge,
+    permission_edge_definitions,
+)
+
+
+class EC2InstanceTags(BaseModel):
+    key: str | None = Field(alias="Key")
+    value: str | None = Field(alias="Value")
+
+
+class EC2InstanceProfile(BaseModel):
+    arn: str | None = Field(alias="Arn", default=None)
+    id: str | None = Field(alias="Id", default=None)
 
 
 class EC2InstanceData(BaseModel):
-    model_config = ConfigDict(extra="allow", populate_by_name=True)
+    model_config = ConfigDict(populate_by_name=True)
 
     instance_id: str = Field(alias="InstanceId")
     instance_type: str | None = Field(alias="InstanceType", default=None)
@@ -29,11 +53,12 @@ class EC2InstanceData(BaseModel):
     vpc_id: str | None = Field(alias="VpcId", default=None)
     subnet_id: str | None = Field(alias="SubnetId", default=None)
     image_id: str | None = Field(alias="ImageId", default=None)
+    root_device_name: str | None = Field(alias="RootDeviceName", default=None)
     state: dict[str, Any] | None = Field(alias="State", default=None)
-    iam_instance_profile: dict[str, Any] | None = Field(
+    iam_instance_profile: EC2InstanceProfile | None = Field(
         alias="IamInstanceProfile", default=None
     )
-    tags: list[dict[str, Any]] | None = Field(alias="Tags", default=None)
+    tags: list[EC2InstanceTags] | None = Field(alias="Tags", default=None)
     security_groups: list[dict[str, Any]] | None = Field(
         alias="SecurityGroups", default=None
     )
@@ -48,6 +73,7 @@ class EC2InstanceProperties(NodeProperties):
 
     Attributes:
         instance_id: Native EC2 instance identifier.
+        launch_time: Timestamp when the instance was launched.
         instance_type: EC2 instance type.
         state: Current EC2 instance state name.
         vpc_id: VPC identifier containing the instance.
@@ -62,6 +88,7 @@ class EC2InstanceProperties(NodeProperties):
     """
 
     instance_id: str
+    launch_time: str | None = None
     instance_type: str | None = None
     state: str | None = None
     vpc_id: str | None = None
@@ -70,9 +97,9 @@ class EC2InstanceProperties(NodeProperties):
     private_ip: str | None = None
     public_ip: str | None = None
     iam_instance_profile_arn: str | None = None
-    tags: list[dict[str, Any]] | None = None
-    security_groups: list[dict[str, Any]] | None = None
-    block_device_mappings: list[dict[str, Any]] | None = None
+    tags: list[str] | None = None
+    security_groups: str | None = None
+    block_device_mappings: str | None = None
 
 
 @app.asset(
@@ -90,11 +117,24 @@ class EC2InstanceProperties(NodeProperties):
             end=nk.EC2_INSTANCE,
             kind=ek.CONTAINS,
             description="AWS account contains EC2 instance",
-        )
+        ),
+        EdgeDef(
+            start=nk.EC2_INSTANCE,
+            end=nk.ROLE,
+            kind=ek.RUNS_AS,
+            description="EC2 instance executes as IAM instance profile role",
+        ),
+        *permission_edge_definitions(
+            "ec2:instance",
+            EC2_PERMISSION_ACTIONS,
+        ),
     ],
 )
 class EC2Instance(BaseAsset):
-    model_config = ConfigDict(extra="allow", populate_by_name=True)
+    model_config = ConfigDict(populate_by_name=True)
+    dlt_config: ClassVar[DltConfig] = {"return_validated_models": True}
+    service: ClassVar[str] = "ec2"
+    resource_type: ClassVar[str] = "ec2:instance"
 
     account_id: str = Field(alias="AccountId")
     region: str = Field(alias="Region")
@@ -102,10 +142,17 @@ class EC2Instance(BaseAsset):
     instance: EC2InstanceData = Field(alias="Instance")
 
     @property
+    def tags_flat(self) -> list[str] | None:
+        if not self.instance.tags:
+            return None
+
+        return [f"{tag.key}={tag.value}" for tag in self.instance.tags]
+
+    @property
     def display_name(self) -> str:
         for tag in self.instance.tags or []:
-            if tag.get("Key") == "Name" and tag.get("Value"):
-                return tag["Value"]
+            if tag.key == "Name" and tag.value:
+                return tag.value
         return self.instance.instance_id
 
     @property
@@ -117,19 +164,31 @@ class EC2Instance(BaseAsset):
     @property
     def iam_instance_profile_arn(self) -> str | None:
         if self.instance.iam_instance_profile:
-            return self.instance.iam_instance_profile.get("Arn")
+            return self.instance.iam_instance_profile.arn
         return None
+
+    @property
+    def has_ebs_root_volume(self) -> bool:
+        root_device_name = self.instance.root_device_name
+        if root_device_name is None:
+            return False
+        for mapping in self.instance.block_device_mappings or []:
+            if mapping.get("DeviceName") != root_device_name:
+                continue
+            ebs = mapping.get("Ebs")
+            return isinstance(ebs, dict) and bool(ebs.get("VolumeId"))
+        return False
 
     @property
     def as_node(self) -> AWSNode:
         properties = EC2InstanceProperties(
             name=self.display_name,
             displayname=self.display_name,
-            aws_account_id=self.account_id,
-            aws_region=self.region,
+            account_id=self.account_id,
+            region=self.region,
             arn=self.arn,
             environmentid=account_node_id(self.account_id),
-            created_at=(
+            launch_time=(
                 self.instance.launch_time.isoformat()
                 if self.instance.launch_time
                 else None
@@ -143,12 +202,67 @@ class EC2Instance(BaseAsset):
             private_ip=self.instance.private_ip_address,
             public_ip=self.instance.public_ip_address,
             iam_instance_profile_arn=self.iam_instance_profile_arn,
-            tags=self.instance.tags,
-            security_groups=self.instance.security_groups,
-            block_device_mappings=self.instance.block_device_mappings,
+            tags=self.tags_flat,
+            security_groups=(
+                json.dumps(self.instance.security_groups)
+                if self.instance.security_groups
+                else None
+            ),
         )
         return AWSNode(kinds=[nk.EC2_INSTANCE], properties=properties)
 
     @property
-    def edges(self) -> Iterator[Edge]:
+    def _containment_edges(self) -> Iterator[Edge]:
         yield account_contains(self.as_node)
+
+    @property
+    def _runs_as_edges(self) -> Iterator[Edge]:
+        if self.iam_instance_profile_arn:
+            role_arn = self._lookup.instance_profile_role(
+                self.account_id, self.iam_instance_profile_arn
+            )
+            if role_arn:
+                yield Edge(
+                    kind=ek.RUNS_AS,
+                    start=EdgePath(value=self.as_node.id, match_by="id"),
+                    end=EdgePath(value=role_arn, match_by="id"),
+                )
+
+    @classmethod
+    def identity_final_permission_edges(
+        cls,
+        rows: Iterable[tuple],
+    ) -> Iterator[Edge]:
+        """Project ordinary EC2 permissions while deferring stateful actions."""
+
+        def ordinary_rows() -> Iterator[tuple]:
+            for row in rows:
+                action = row[2]
+                if action in EC2_VOLUME_SWAP_ACTIONS:
+                    continue
+                if action not in EC2_INSTANCE_PERMISSION_ACTIONS:
+                    raise ValueError(
+                        f"Unsupported identity-final EC2 action '{action}'"
+                    )
+                yield row
+
+        yield from finalized_permission_edges(ordinary_rows(), cls.resource_type)
+
+    @property
+    def _permission_edges(self) -> Iterator[Edge]:
+        permissions = EC2InstancePermissions(
+            self.arn,
+            self.account_id,
+            self.region,
+            self.instance.instance_id,
+            self.has_ebs_root_volume,
+            self._lookup,
+        )
+        for candidate in permissions.permission_candidates:
+            yield permission_edge(candidate)
+
+    @property
+    def edges(self) -> Iterator[Edge]:
+        yield from self._containment_edges
+        yield from self._runs_as_edges
+        yield from self._permission_edges

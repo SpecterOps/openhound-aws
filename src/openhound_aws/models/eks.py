@@ -1,18 +1,19 @@
 from collections.abc import Iterator
 from dataclasses import dataclass
 from datetime import datetime
-from typing import ClassVar, Optional
+from typing import ClassVar
 
+from dlt.common.libs.pydantic import DltConfig
 from openhound.core.asset import BaseAsset, EdgeDef, NodeDef
-from pydantic import BaseModel, ConfigDict, Field
+from openhound.core.models.entries_dataclass import ConditionalEdgePath, PropertyMatch
+from pydantic import BaseModel, ConfigDict, Field, RootModel
 
 from openhound_aws.graph import (
     AWSNode,
-    ConditionalEdgePath,
     Edge,
     EdgePath,
     NodeProperties,
-    PropertyMatch,
+    PermissionEdgeProperties,
     account_contains,
     account_node_id,
 )
@@ -32,6 +33,22 @@ AWS_EKS_ACCESS_POLICY_GROUPS = {
 }
 
 
+class EKSClusterOIDCIdentity(BaseModel):
+    model_config = ConfigDict(populate_by_name=True)
+
+    issuer: str | None = Field(alias="issuer", default=None)
+
+
+class EKSClusterIdentity(BaseModel):
+    model_config = ConfigDict(populate_by_name=True)
+
+    oidc: EKSClusterOIDCIdentity | None = Field(alias="oidc", default=None)
+
+
+class EKSTags(RootModel[dict[str, str]]):
+    pass
+
+
 @dataclass
 class EKSClusterProperties(NodeProperties):
     """Properties for the EKS cluster node.
@@ -41,12 +58,18 @@ class EKSClusterProperties(NodeProperties):
         status: Current EKS cluster status.
         endpoint: Kubernetes API server endpoint.
         role_arn: IAM role ARN used by the EKS control plane.
+        platform_version: EKS platform version running on the cluster.
+        oidc_issuer: OIDC issuer URL configured for IAM roles for service accounts.
+        tags: AWS tags formatted as `key=value` strings.
     """
 
     version: str | None = None
     status: str | None = None
     endpoint: str | None = None
     role_arn: str | None = None
+    platform_version: str | None = None
+    oidc_issuer: str | None = None
+    tags: list[str] | None = None
 
 
 @app.asset(
@@ -71,40 +94,68 @@ class EKSClusterProperties(NodeProperties):
             kind=ek.K8S_MANAGED_BY,
             description="Kubernetes cluster is managed by AWS EKS cluster",
         ),
+        EdgeDef(
+            start=nk.EKS_CLUSTER,
+            end=nk.ROLE,
+            kind=ek.CAN_ASSUME_ROLE_VIA_IRSA,
+            description="EKS cluster workloads can assume an IAM role through IRSA",
+        ),
     ],
 )
 class EKSCluster(BaseAsset):
     model_config = ConfigDict(extra="allow", populate_by_name=True)
+    dlt_config: ClassVar[DltConfig] = {"return_validated_models": True}
+    service: ClassVar[str] = "eks"
+    resource_type: ClassVar[str] = "eks:cluster"
 
     name: str = Field(alias="name")
     arn: str = Field(alias="arn")
-    status: Optional[str] = Field(alias="status", default=None)
-    version: Optional[str] = Field(alias="version", default=None)
-    created_at: Optional[datetime] = Field(alias="createdAt", default=None)
-    endpoint: Optional[str] = Field(alias="endpoint", default=None)
-    role_arn: Optional[str] = Field(alias="roleArn", default=None)
-    account_id: Optional[str] = Field(alias="accountId", default=None)
-    region: Optional[str] = Field(alias="region", default=None)
+    status: str | None = Field(alias="status", default=None)
+    version: str | None = Field(alias="version", default=None)
+    created_at: datetime | None = Field(alias="createdAt", default=None)
+    endpoint: str | None = Field(alias="endpoint", default=None)
+    role_arn: str | None = Field(alias="roleArn", default=None)
+    platform_version: str | None = Field(alias="platformVersion", default=None)
+    identity: EKSClusterIdentity | None = Field(alias="identity", default=None)
+    tags: EKSTags | None = Field(alias="tags", default=None)
+    account_id: str | None = Field(alias="accountId", default=None)
+    region: str | None = Field(alias="region", default=None)
+
+    @property
+    def tags_flat(self) -> list[str] | None:
+        if not self.tags:
+            return None
+        return [f"{key}={value}" for key, value in self.tags.root.items()]
 
     @property
     def as_node(self) -> AWSNode:
         properties = EKSClusterProperties(
             name=self.name,
             displayname=self.name,
-            aws_account_id=self.account_id,
-            aws_region=self.region,
+            account_id=self.account_id,
+            region=self.region,
             arn=self.arn,
             version=self.version,
             status=self.status,
             endpoint=self.endpoint,
             role_arn=self.role_arn,
+            platform_version=self.platform_version,
+            oidc_issuer=(
+                self.identity.oidc.issuer
+                if self.identity is not None and self.identity.oidc is not None
+                else None
+            ),
+            tags=self.tags_flat,
             environmentid=account_node_id(self.account_id),
-            created_at=self.created_at.isoformat() if self.created_at else None,
         )
         return AWSNode(kinds=[nk.EKS_CLUSTER], properties=properties)
 
     @property
-    def _managed_by(self) -> Iterator[Edge]:
+    def _containment_edges(self) -> Iterator[Edge]:
+        yield account_contains(self.as_node)
+
+    @property
+    def _managed_by_edges(self) -> Iterator[Edge]:
         start = ConditionalEdgePath(
             kind=nk.K8S_CLUSTER,
             property_matchers=[PropertyMatch(key="name", value=self.name.upper())],
@@ -113,9 +164,173 @@ class EKSCluster(BaseAsset):
         yield Edge(start=start, end=end, kind=ek.K8S_MANAGED_BY)
 
     @property
+    def _irsa_role_edges(self) -> Iterator[Edge]:
+        start = EdgePath(value=self.as_node.id, match_by="id")
+        for role_arn, conditions in self._lookup.eks_irsa_roles(self.arn):
+            yield Edge(
+                kind=ek.CAN_ASSUME_ROLE_VIA_IRSA,
+                start=start,
+                end=EdgePath(value=role_arn, match_by="id"),
+                properties=PermissionEdgeProperties(
+                    traversable=True,
+                    conditions=conditions,
+                    has_conditions=bool(conditions),
+                ),
+            )
+
+    @property
     def edges(self) -> Iterator[Edge]:
+        yield from self._containment_edges
+        # yield from self._managed_by_edges
+        yield from self._irsa_role_edges
+
+
+class EKSNodeGroupScalingConfig(BaseModel):
+    model_config = ConfigDict(populate_by_name=True)
+
+    min_size: int | None = Field(alias="minSize", default=None)
+    max_size: int | None = Field(alias="maxSize", default=None)
+    desired_size: int | None = Field(alias="desiredSize", default=None)
+
+
+@dataclass
+class EKSNodeGroupProperties(NodeProperties):
+    """Properties for the EKS managed node group node.
+
+    Attributes:
+        cluster_name: Name of the EKS cluster that owns the node group.
+        cluster_arn: ARN of the EKS cluster that owns the node group.
+        node_role: IAM role ARN used by nodes in the node group.
+        status: Current EKS node group status.
+        ami_type: AMI type used by the node group.
+        capacity_type: Node group capacity type.
+        instance_types: EC2 instance types used by the node group.
+        min_size: Minimum configured node count.
+        max_size: Maximum configured node count.
+        desired_size: Desired configured node count.
+        tags: AWS tags attached to the node group.
+    """
+
+    cluster_name: str | None = None
+    cluster_arn: str | None = None
+    node_role: str | None = None
+    status: str | None = None
+    ami_type: str | None = None
+    capacity_type: str | None = None
+    instance_types: list[str] | None = None
+    min_size: int | None = None
+    max_size: int | None = None
+    desired_size: int | None = None
+    tags: list[str] | None = None
+
+
+@app.asset(
+    description="AWS EKS managed node group asset, returns a node representing an EKS node group.",
+    node=NodeDef(
+        kind=nk.EKS_NODE_GROUP,
+        properties=EKSNodeGroupProperties,
+        description="AWS EKS managed node group node",
+        icon="server",
+        color="#38BDF8",
+    ),
+    edges=[
+        EdgeDef(
+            start=nk.ACCOUNT,
+            end=nk.EKS_NODE_GROUP,
+            kind=ek.CONTAINS,
+            description="AWS account contains EKS node group",
+        ),
+        EdgeDef(
+            start=nk.EKS_CLUSTER,
+            end=nk.EKS_NODE_GROUP,
+            kind=ek.CLUSTER_HAS_NODE_GROUP,
+            description="EKS cluster contains managed node group",
+        ),
+        EdgeDef(
+            start=nk.EKS_NODE_GROUP,
+            end=nk.ROLE,
+            kind=ek.NODE_GROUP_HAS_ROLE,
+            description="EKS managed node group uses IAM node role",
+        ),
+    ],
+)
+class EKSNodeGroup(BaseAsset):
+    model_config = ConfigDict(extra="allow", populate_by_name=True)
+
+    nodegroup_name: str = Field(alias="nodegroupName")
+    nodegroup_arn: str = Field(alias="nodegroupArn")
+    cluster_name: str | None = Field(alias="clusterName", default=None)
+    cluster_arn: str | None = Field(alias="clusterArn", default=None)
+    node_role: str | None = Field(alias="nodeRole", default=None)
+    status: str | None = Field(alias="status", default=None)
+    ami_type: str | None = Field(alias="amiType", default=None)
+    capacity_type: str | None = Field(alias="capacityType", default=None)
+    instance_types: list[str] | None = Field(alias="instanceTypes", default=None)
+    scaling_config: EKSNodeGroupScalingConfig | None = Field(
+        alias="scalingConfig", default=None
+    )
+    tags: EKSTags | None = Field(alias="tags", default=None)
+    account_id: str | None = Field(alias="accountId", default=None)
+    region: str | None = Field(alias="region", default=None)
+
+    @property
+    def tags_flat(self) -> list[str] | None:
+        if not self.tags:
+            return None
+        return [f"{key}={value}" for key, value in self.tags.root.items()]
+
+    @property
+    def as_node(self) -> AWSNode:
+        properties = EKSNodeGroupProperties(
+            name=self.nodegroup_name,
+            displayname=self.nodegroup_name,
+            account_id=self.account_id,
+            region=self.region,
+            arn=self.nodegroup_arn,
+            environmentid=account_node_id(self.account_id),
+            cluster_name=self.cluster_name,
+            cluster_arn=self.cluster_arn,
+            node_role=self.node_role,
+            status=self.status,
+            ami_type=self.ami_type,
+            capacity_type=self.capacity_type,
+            instance_types=self.instance_types,
+            min_size=self.scaling_config.min_size if self.scaling_config else None,
+            max_size=self.scaling_config.max_size if self.scaling_config else None,
+            desired_size=(
+                self.scaling_config.desired_size if self.scaling_config else None
+            ),
+            tags=self.tags_flat,
+        )
+        return AWSNode(kinds=[nk.EKS_NODE_GROUP], properties=properties)
+
+    @property
+    def _containment_edges(self) -> Iterator[Edge]:
         yield account_contains(self.as_node)
-        yield from self._managed_by
+
+    @property
+    def _cluster_edges(self) -> Iterator[Edge]:
+        if self.cluster_arn:
+            yield Edge(
+                kind=ek.CLUSTER_HAS_NODE_GROUP,
+                start=EdgePath(value=self.cluster_arn, match_by="id"),
+                end=EdgePath(value=self.as_node.id, match_by="id"),
+            )
+
+    @property
+    def _role_edges(self) -> Iterator[Edge]:
+        if self.node_role:
+            yield Edge(
+                kind=ek.NODE_GROUP_HAS_ROLE,
+                start=EdgePath(value=self.as_node.id, match_by="id"),
+                end=EdgePath(value=self.node_role, match_by="id"),
+            )
+
+    @property
+    def edges(self) -> Iterator[Edge]:
+        yield from self._containment_edges
+        yield from self._cluster_edges
+        yield from self._role_edges
 
 
 class AccessScope(BaseModel):
@@ -163,19 +378,6 @@ class EKSAccessEntry(BaseAsset):
     region: str
     username: str
 
-    _ENTITY_NODE_TYPES: ClassVar[dict[str, str]] = {
-        "user": nk.USER,
-        "role": nk.ROLE,
-        "group": nk.GROUP,
-    }
-
-    @property
-    def entity_type(self):
-        parts = self.principal_arn.split(":", 5)
-        resource = parts[5]
-        prefix = resource.split("/", 1)[0]
-        return prefix
-
     @property
     def principal_path(self) -> EdgePath:
         return EdgePath(value=self.principal_arn, match_by="id")
@@ -185,7 +387,7 @@ class EKSAccessEntry(BaseAsset):
         return None
 
     @property
-    def access_policies(self) -> Iterator[Edge]:
+    def _access_policy_edges(self) -> Iterator[Edge]:
         for policy in self.policies:
             eks_groups = AWS_EKS_ACCESS_POLICY_GROUPS.get(
                 policy.policy_arn.split("/")[-1], ["system:authenticated"]
@@ -202,4 +404,5 @@ class EKSAccessEntry(BaseAsset):
 
     @property
     def edges(self) -> Iterator[Edge]:
-        yield from self.access_policies
+        # yield from self._access_policy_edges
+        yield from ()

@@ -6,6 +6,7 @@ readme = "README.md"
 requires-python = ">=3.13"
 dependencies = [
     "boto3>=1.43.12",
+    "boto3-stubs~=1.43.12",
 ]
 authors = [
     { name = "jdreijer@specterops.io", email = "jdreijer@specterops.io" }
@@ -26,12 +27,13 @@ local_scheme = "no-local-version"
 
 [dependency-groups]
 dev = [
-    "openhound>=0.2.7",
+    "openhound>=0.2.12",
     "pre-commit>=4.6.0",
     "pytest>=9.0.3",
     "ruff>=0.15.5",
     "mypy>=1.19.1",
     "zensical>=0.0.40",
+    "httpx2>=2.7.0",
 ]
 
 [project.entry-points."openhound.sources"]

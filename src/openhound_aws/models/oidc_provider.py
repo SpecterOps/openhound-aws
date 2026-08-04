@@ -1,9 +1,11 @@
-from collections.abc import Iterator
+from collections.abc import Iterable, Iterator
 from dataclasses import dataclass
 from datetime import datetime
+from typing import ClassVar
 
+from dlt.common.libs.pydantic import DltConfig
 from openhound.core.asset import BaseAsset, EdgeDef, NodeDef
-from pydantic import ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field
 
 from openhound_aws.graph import (
     AWSNode,
@@ -15,6 +17,20 @@ from openhound_aws.graph import (
 from openhound_aws.kinds import edges as ek
 from openhound_aws.kinds import nodes as nk
 from openhound_aws.main import app
+from openhound_aws.permissions.catalog import actions_for_resource_type
+from openhound_aws.permissions.edges import (
+    finalized_permission_edges,
+    permission_edge_definitions,
+)
+
+OIDC_PROVIDER_PERMISSION_ACTIONS = actions_for_resource_type("iam:oidc-provider") - {
+    "iam:CreateOpenIDConnectProvider"
+}
+
+
+class OIDCProviderTags(BaseModel):
+    key: str | None = Field(alias="Key")
+    value: str | None = Field(alias="Value")
 
 
 @dataclass
@@ -22,18 +38,18 @@ class OIDCProviderProperties(NodeProperties):
     """Properties for the AWS OIDC provider node.
 
     Attributes:
+        create_date: Timestamp when the provider was created.
         url: The OIDC issuer URL or host path configured on the provider.
         client_id_list: Client IDs configured on the provider.
         thumbprint_list: Certificate thumbprints configured on the provider.
-        collected: Whether the provider was observed through IAM collection.
         tags: Optional IAM tags attached to the provider.
     """
 
+    create_date: str | None = None
     url: str | None = None
     client_id_list: list[str] | None = None
     thumbprint_list: list[str] | None = None
-    collected: bool = True
-    tags: list[dict[str, str]] | None = None
+    tags: list[str] | None = None
 
 
 @app.asset(
@@ -51,11 +67,18 @@ class OIDCProviderProperties(NodeProperties):
             end=nk.OIDC_PROVIDER,
             kind=ek.CONTAINS,
             description="AWS account contains IAM OIDC identity provider",
-        )
+        ),
+        *permission_edge_definitions(
+            "iam:oidc-provider",
+            OIDC_PROVIDER_PERMISSION_ACTIONS,
+        ),
     ],
 )
 class OIDCProvider(BaseAsset):
-    model_config = ConfigDict(extra="allow", populate_by_name=True)
+    model_config = ConfigDict(populate_by_name=True)
+    dlt_config: ClassVar[DltConfig] = {"return_validated_models": True}
+    service: ClassVar[str] = "iam"
+    resource_type: ClassVar[str] = "iam:oidc-provider"
 
     arn: str = Field(alias="Arn")
     account_id: str | None = Field(alias="AccountId", default=None)
@@ -63,8 +86,14 @@ class OIDCProvider(BaseAsset):
     client_id_list: list[str] | None = Field(alias="ClientIDList", default=None)
     thumbprint_list: list[str] | None = Field(alias="ThumbprintList", default=None)
     create_date: datetime | None = Field(alias="CreateDate", default=None)
-    tags: list[dict[str, str]] | None = Field(alias="Tags", default=None)
+    tags: list[OIDCProviderTags] | None = Field(alias="Tags", default=None)
     uuid: str | None = Field(alias="SAMLProviderUUID", default=None)
+
+    @property
+    def tags_flat(self) -> list[str] | None:
+        if not self.tags:
+            return None
+        return [f"{tag.key}={tag.value}" for tag in self.tags]
 
     @property
     def provider_url(self) -> str | None:
@@ -80,19 +109,30 @@ class OIDCProvider(BaseAsset):
         properties = OIDCProviderProperties(
             name=provider_url or self.arn,
             displayname=provider_url or self.arn.rsplit("/", 1)[-1],
-            aws_account_id=self.account_id,
-            aws_region="global",
+            account_id=self.account_id,
+            region="global",
             arn=self.arn,
+            create_date=self.create_date.isoformat() if self.create_date else None,
             url=provider_url,
             client_id_list=self.client_id_list,
             thumbprint_list=self.thumbprint_list,
-            collected=True,
-            tags=self.tags,
+            tags=self.tags_flat,
             environmentid=account_node_id(self.account_id),
-            created_at=self.create_date.isoformat() if self.create_date else None,
         )
         return AWSNode(kinds=[nk.OIDC_PROVIDER], properties=properties)
 
     @property
-    def edges(self) -> Iterator[Edge]:
+    def _containment_edges(self) -> Iterator[Edge]:
         yield account_contains(self.as_node)
+
+    @classmethod
+    def identity_final_permission_edges(
+        cls,
+        rows: Iterable[tuple],
+    ) -> Iterator[Edge]:
+        """Project finalized permissions targeting an IAM OIDC provider."""
+        yield from finalized_permission_edges(rows, cls.resource_type)
+
+    @property
+    def edges(self) -> Iterator[Edge]:
+        yield from self._containment_edges

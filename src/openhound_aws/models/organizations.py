@@ -3,21 +3,23 @@ from dataclasses import dataclass
 from typing import Any, ClassVar
 
 from dlt.common.libs.pydantic import DltConfig
-from openhound.core.asset import BaseAsset, NodeDef
+from openhound.core.asset import BaseAsset, EdgeDef, NodeDef
 from pydantic import BaseModel, ConfigDict, Field
 
 from openhound_aws.graph import (
     AWSNode,
     Edge,
+    EdgePath,
     NodeProperties,
     account_node_id,
 )
+from openhound_aws.kinds import edges as ek
 from openhound_aws.kinds import nodes as nk
 from openhound_aws.main import app
 
 
 class OrganizationData(BaseModel):
-    model_config = ConfigDict(extra="allow", populate_by_name=True)
+    model_config = ConfigDict(populate_by_name=True)
     organization_id: str = Field(alias="Id")
     arn: str = Field(alias="Arn")
     feature_set: str | None = Field(alias="FeatureSet", default=None)
@@ -25,19 +27,31 @@ class OrganizationData(BaseModel):
     management_account_id: str | None = Field(alias="ManagementAccountId", default=None)
 
 
+class OrganizationRelationship(BaseModel):
+    """Immediate parent-child relationship in an AWS organization."""
+
+    model_config = ConfigDict(populate_by_name=True)
+
+    organization_id: str = Field(alias="OrganizationId")
+    parent_id: str = Field(alias="ParentId")
+    parent_type: str = Field(alias="ParentType")
+    child_id: str = Field(alias="ChildId")
+    child_type: str = Field(alias="ChildType")
+
+
 @dataclass
 class OrganizationProperties(NodeProperties):
     """Properties for the AWS Organizations organization node.
 
     Attributes:
-        organization_id: Native Organizations ID.
+        org_id: Native Organizations ID.
         feature_set: Enabled Organizations feature set.
-        management_account_id: Management account ID.
+        master_account_id: Management account ID.
     """
 
-    organization_id: str
+    org_id: str
     feature_set: str | None = None
-    management_account_id: str | None = None
+    master_account_id: str | None = None
 
 
 @app.asset(
@@ -49,9 +63,17 @@ class OrganizationProperties(NodeProperties):
         icon="sitemap",
         color="#F59E0B",
     ),
+    edges=[
+        EdgeDef(
+            start=nk.ORGANIZATION,
+            end=nk.ACCOUNT,
+            kind=ek.CONTAINS,
+            description="AWS organization contains collected AWS account",
+        )
+    ],
 )
 class Organization(BaseAsset):
-    model_config = ConfigDict(extra="allow", populate_by_name=True)
+    model_config = ConfigDict(populate_by_name=True)
     dlt_config: ClassVar[DltConfig] = {"return_validated_models": True}
 
     account_id: str = Field(alias="AccountId")
@@ -67,17 +89,21 @@ class Organization(BaseAsset):
         properties = OrganizationProperties(
             name=self.organization.organization_id,
             displayname=self.organization.organization_id,
-            aws_account_id=self.account_id,
-            aws_region="global",
+            account_id=self.account_id,
+            region="global",
             arn=self.organization.arn,
             environmentid=account_node_id(self.account_id),
-            created_at=None,
-            organization_id=self.organization.organization_id,
+            org_id=self.organization.organization_id,
             feature_set=self.organization.feature_set,
-            management_account_id=management_account_id,
+            master_account_id=management_account_id,
         )
         return AWSNode(kinds=[nk.ORGANIZATION], properties=properties)
 
     @property
     def edges(self) -> Iterator[Edge]:
-        yield from ()
+
+        yield Edge(
+            kind=ek.CONTAINS,
+            start=EdgePath(value=self.as_node.id, match_by="id"),
+            end=EdgePath(value=account_node_id(self.account_id), match_by="id"),
+        )

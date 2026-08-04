@@ -1,14 +1,14 @@
 set dotenv-load := true
 
-collect +args='aws /tmp/output/raw/':
+collect +args='aws /tmp/output/raw/ --progress=log':
     @echo "Collecting data"
     uv run src/main.py collect {{args}}
 
-preprocess +args='aws /tmp/output/raw/aws':
+preprocess +args='aws /tmp/output/raw/aws --progress=log':
     @echo "Preprocessing data"
     uv run openhound preprocess {{args}}
 
-convert +args='aws /tmp/output/raw/aws /tmp/output/graph/aws':
+convert +args='aws /tmp/output/raw/aws /tmp/output/graph/aws --progress=log':
     @echo "Converting data"
     uv run openhound convert {{args}}
 

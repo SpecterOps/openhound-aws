@@ -1,12 +1,207 @@
-CONTAINS = "AWS_Contains"
-ALLOWS_ASSUME = "AWS_AllowsAssume"
-ATTACHES_POLICY = "AWS_AttachesPolicy"
-CAN_ACTION = "AWS_CanAction"
-MEMBER_OF = "AWS_MemberOf"
-RUNS_AS = "AWS_RunsAs"
+# Edges that are not present in AWSHound
 USES_KEY = "AWS_UsesKey"
+
+# Generic / IAM metadata
 BELONGS_TO = "AWS_BelongsTo"
+CONTAINS = "AWS_Contains"
+MEMBER_OF = "AWS_MemberOf"
+HAS_POLICY = "AWS_HasPolicy"
+HAS_MEMBER = "AWS_HasMember"
 HAS_SCP = "AWS_HasSCP"
+HAS_RCP = "AWS_HasRCP"
+ATTACHED_TO = "AWS_AttachedTo"
+TRUSTS = "AWS_Trusts"
+TRUSTED_BY = "AWS_TrustedBy"
+TRUSTS_SAML_PROVIDER = "AWS_TrustsSAMLProvider"
+TRUSTS_OIDC_PROVIDER = "AWS_TrustsOIDCProvider"
+RUNS_AS = "AWS_RunsAs"
+HAS_EXTERNAL_ROLE_TRUST = "AWS_HasExternalRoleTrust"
+
+# IAM policy and boundaries
+CAN_SET_DEFAULT_POLICY_VERSION = "AWS_CanSetDefaultPolicyVersion"
+CAN_CREATE_POLICY_VERSION = "AWS_CanCreatePolicyVersion"
+CAN_ATTACH_USER_POLICY = "AWS_CanAttachUserPolicy"
+CAN_ATTACH_GROUP_POLICY = "AWS_CanAttachGroupPolicy"
+CAN_ATTACH_ROLE_POLICY = "AWS_CanAttachRolePolicy"
+CAN_DETACH_USER_POLICY = "AWS_CanDetachUserPolicy"
+CAN_DETACH_GROUP_POLICY = "AWS_CanDetachGroupPolicy"
+CAN_DETACH_ROLE_POLICY = "AWS_CanDetachRolePolicy"
+CAN_PUT_USER_POLICY = "AWS_CanPutUserPolicy"
+CAN_PUT_GROUP_POLICY = "AWS_CanPutGroupPolicy"
+CAN_PUT_ROLE_POLICY = "AWS_CanPutRolePolicy"
+CAN_DELETE_USER_POLICY = "AWS_CanDeleteUserPolicy"
+CAN_DELETE_GROUP_POLICY = "AWS_CanDeleteGroupPolicy"
+CAN_DELETE_ROLE_POLICY = "AWS_CanDeleteRolePolicy"
+CAN_PUT_USER_PERMISSIONS_BOUNDARY = "AWS_CanPutUserPermissionsBoundary"
+CAN_PUT_ROLE_PERMISSIONS_BOUNDARY = "AWS_CanPutRolePermissionsBoundary"
+CAN_DELETE_USER_PERMISSIONS_BOUNDARY = "AWS_CanDeleteUserPermissionsBoundary"
+CAN_DELETE_ROLE_PERMISSIONS_BOUNDARY = "AWS_CanDeleteRolePermissionsBoundary"
+CAN_ATTACH_ROLE_POLICY_WILDCARD = "AWS_CanAttachRolePolicyWildcard"
+CAN_PUT_ROLE_POLICY_WILDCARD = "AWS_CanPutRolePolicyWildcard"
+
+# Composite privilege escalation
+CAN_UPDATE_SELF_POLICY = "AWS_CanUpdateSelfPolicy"
+CAN_UPDATE_OTHER_POLICY = "AWS_CanUpdateOtherPolicy"
+CAN_UPDATE_ASSUME_ROLE_POLICY_AND_ASSUME = "AWS_CanUpdateAssumeRolePolicyAndAssume"
+CAN_CREATE_AND_ASSUME_ADMIN_ROLE = "AWS_CanCreateAndAssumeAdminRole"
+CAN_CREATE_AND_PASS_ADMIN_ROLE = "AWS_CanCreateAndPassAdminRole"
+CAN_CREATE_AND_ACCESS_ADMIN_USER = "AWS_CanCreateAndAccessAdminUser"
+
+# IAM identities & credentials
+CAN_ADD_USER_TO_GROUP = "AWS_CanAddUserToGroup"
+CAN_REMOVE_USER_FROM_GROUP = "AWS_CanRemoveUserFromGroup"
+CAN_CREATE_GROUP = "AWS_CanCreateGroup"
+CAN_DELETE_GROUP = "AWS_CanDeleteGroup"
+CAN_CREATE_USER = "AWS_CanCreateUser"
+CAN_DELETE_USER = "AWS_CanDeleteUser"
+CAN_CREATE_ACCESS_KEY = "AWS_CanCreateAccessKey"
+CAN_DELETE_ACCESS_KEY = "AWS_CanDeleteAccessKey"
+CAN_UPDATE_ACCESS_KEY = "AWS_CanUpdateAccessKey"
+CAN_CREATE_LOGIN_PROFILE = "AWS_CanCreateLoginProfile"
+CAN_UPDATE_LOGIN_PROFILE = "AWS_CanUpdateLoginProfile"
+CAN_DELETE_LOGIN_PROFILE = "AWS_CanDeleteLoginProfile"
+CAN_CREATE_SERVICE_SPECIFIC_CREDENTIAL = "AWS_CanCreateServiceSpecificCredential"
+CAN_RESET_SERVICE_SPECIFIC_CREDENTIAL = "AWS_CanResetServiceSpecificCredential"
+CAN_DELETE_SERVICE_SPECIFIC_CREDENTIAL = "AWS_CanDeleteServiceSpecificCredential"
+CAN_UPLOAD_SSH_PUBLIC_KEY = "AWS_CanUploadSSHPublicKey"
+CAN_DELETE_SSH_PUBLIC_KEY = "AWS_CanDeleteSSHPublicKey"
+CAN_UPDATE_SSH_PUBLIC_KEY = "AWS_CanUpdateSSHPublicKey"
+CAN_DEACTIVATE_MFA_DEVICE = "AWS_CanDeactivateMFADevice"
+CAN_DELETE_VIRTUAL_MFA_DEVICE = "AWS_CanDeleteVirtualMFADevice"
+CAN_RESYNC_MFA_DEVICE = "AWS_CanResyncMFADevice"
+CAN_ENABLE_MFA_DEVICE = "AWS_CanEnableMFADevice"
+CAN_CREATE_VIRTUAL_MFA_DEVICE = "AWS_CanCreateVirtualMFADevice"
+
+# IAM roles, federation & STS
+CAN_UPDATE_ASSUME_ROLE_POLICY = "AWS_CanUpdateAssumeRolePolicy"
+CAN_CREATE_ROLE = "AWS_CanCreateRole"
+CAN_DELETE_ROLE = "AWS_CanDeleteRole"
+CAN_ASSUME_ROLE = "AWS_CanAssumeRole"
+CAN_CREATE_OIDC_PROVIDER_AND_ASSUME_ROLE = "AWS_CanCreateOIDCProviderAndAssumeRole"
+CAN_CREATE_SAML_PROVIDER_AND_ASSUME_ROLE = "AWS_CanCreateSAMLProviderAndAssumeRole"
+CAN_ASSUME_ROLE_WITH_SAML = "AWS_CanAssumeRoleWithSAML"
+CAN_ASSUME_ROLE_WITH_WEB_IDENTITY = "AWS_CanAssumeRoleWithWebIdentity"
+CAN_GET_FEDERATION_TOKEN = "AWS_CanGetFederationToken"
+CAN_GET_SESSION_TOKEN = "AWS_CanGetSessionToken"
+CAN_UPDATE_SAML_PROVIDER = "AWS_CanUpdateSAMLProvider"
+CAN_CREATE_SAML_PROVIDER = "AWS_CanCreateSAMLProvider"
+CAN_DELETE_SAML_PROVIDER = "AWS_CanDeleteSAMLProvider"
+CAN_UPDATE_OIDC_PROVIDER_THUMBPRINT = "AWS_CanUpdateOIDCProviderThumbprint"
+CAN_ADD_CLIENT_ID_TO_OIDC_PROVIDER = "AWS_CanAddClientIDToOIDCProvider"
+CAN_REMOVE_CLIENT_ID_FROM_OIDC_PROVIDER = "AWS_CanRemoveClientIDFromOIDCProvider"
+CAN_CREATE_OIDC_PROVIDER = "AWS_CanCreateOIDCProvider"
+CAN_DELETE_OIDC_PROVIDER = "AWS_CanDeleteOIDCProvider"
+CAN_PASS_ROLE_TO_SERVICE = "AWS_CanPassRoleToService"
+
+# S3
+## Raw permission edges
+CAN_DELETE_BUCKET = "AWS_CanDeleteBucket"
+CAN_DELETE_BUCKET_POLICY = "AWS_CanDeleteBucketPolicy"
+CAN_DELETE_OBJECT = "AWS_CanDeleteObject"
+CAN_GET_BUCKET_ACL = "AWS_CanGetBucketACL"
+CAN_GET_BUCKET_POLICY = "AWS_CanGetBucketPolicy"
+CAN_GET_OBJECT = "AWS_CanGetObject"
+CAN_GET_OBJECT_ACL = "AWS_CanGetObjectACL"
+CAN_LIST_ALL_MY_BUCKETS = "AWS_CanListAllMyBuckets"
+CAN_LIST_BUCKET = "AWS_CanListBucket"
+CAN_PUT_ACCOUNT_PUBLIC_ACCESS_BLOCK = "AWS_CanPutAccountPublicAccessBlock"
+CAN_PUT_BUCKET_ACL = "AWS_CanPutBucketACL"
+CAN_PUT_BUCKET_OWNERSHIP_CONTROLS = "AWS_CanPutBucketOwnershipControls"
+CAN_PUT_BUCKET_POLICY = "AWS_CanPutBucketPolicy"
+CAN_PUT_BUCKET_PUBLIC_ACCESS_BLOCK = "AWS_CanPutBucketPublicAccessBlock"
+CAN_PUT_OBJECT = "AWS_CanPutObject"
+CAN_PUT_OBJECT_ACL = "AWS_CanPutObjectACL"
+## Composite/meta edges
+S3_OBJECT_READ = "AWS_S3ObjectRead"
+S3_OBJECT_WRITE = "AWS_S3ObjectWrite"
+S3_OBJECT_ALL = "AWS_S3ObjectAll"
+S3_BUCKET_READ = "AWS_S3BucketRead"
+S3_BUCKET_WRITE = "AWS_S3BucketWrite"
+S3_BUCKET_ALL = "AWS_S3BucketAll"
+
+# KMS
+## Raw permission edges
+CAN_LIST_KMS_KEYS = "AWS_CanListKMSKeys"
+CAN_CREATE_KMS_GRANT = "AWS_CanCreateKMSGrant"
+CAN_DECRYPT_KMS_KEY = "AWS_CanDecryptKMSKey"
+CAN_DISABLE_KMS_KEY = "AWS_CanDisableKMSKey"
+CAN_ENCRYPT_KMS_KEY = "AWS_CanEncryptKMSKey"
+CAN_GENERATE_KMS_DATA_KEY = "AWS_CanGenerateKMSDataKey"
+CAN_MODIFY_KMS_KEY_POLICY = "AWS_CanModifyKMSKeyPolicy"
+CAN_SCHEDULE_KMS_KEY_DELETION = "AWS_CanScheduleKMSKeyDeletion"
+CAN_SELF_GRANT_KMS_OPS = "AWS_CanSelfGrantKMSOps"
+## Composite/meta edges
+KMS_KEY_READ = "AWS_KMSKeyRead"
+KMS_KEY_ALL = "AWS_KMSKeyAll"
+
+# SSM
+CAN_CREATE_SSM_ASSOCIATION = "AWS_CanCreateSSMAssociation"
+CAN_CREATE_SSM_DOCUMENT = "AWS_CanCreateSSMDocument"
+CAN_START_SSM_AUTOMATION_EXECUTION = "AWS_CanStartSSMAutomationExecution"
+CAN_GET_PARAMETER = "AWS_CanGetParameter"
+CAN_PUT_PARAMETER = "AWS_CanPutParameter"
+CAN_DELETE_PARAMETER = "AWS_CanDeleteParameter"
+SSM_CAN_SEND_COMMAND = "AWS_SSMCanSendCommand"
+SSM_CAN_START_SESSION = "AWS_SSMCanStartSession"
+
+# Lambda
+## Raw permission edges
+CAN_ADD_LAMBDA_PERMISSION = "AWS_CanAddLambdaPermission"
+CAN_CREATE_LAMBDA_EVENT_SOURCE = "AWS_CanCreateLambdaEventSource"
+CAN_DELETE_LAMBDA_FUNCTION = "AWS_CanDeleteLambdaFunction"
+CAN_INVOKE_LAMBDA_FUNCTION = "AWS_CanInvokeLambdaFunction"
+CAN_REMOVE_LAMBDA_PERMISSION = "AWS_CanRemoveLambdaPermission"
+CAN_UPDATE_LAMBDA_CODE = "AWS_CanUpdateLambdaCode"
+CAN_UPDATE_LAMBDA_CONFIGURATION = "AWS_CanUpdateLambdaConfiguration"
+CAN_UPDATE_LAMBDA_URL_CONFIG = "AWS_CanUpdateLambdaURLConfig"
+CAN_CREATE_LAMBDA_FUNCTION = "AWS_CanCreateLambdaFunction"
+## Compisite/meta edges
+LAMBDA_FUNCTION_ALL = "AWS_LambdaFunctionAll"
+LAMBDA_FUNCTION_WRITE = "AWS_LambdaFunctionWrite"
+
+# EC2
+
+CAN_MODIFY_EC2_INSTANCE_ATTRIBUTE = "AWS_CanModifyEC2InstanceAttribute"
+CAN_ASSOCIATE_IAM_INSTANCE_PROFILE = "AWS_CanAssociateIAMInstanceProfile"
+CAN_REPLACE_IAM_INSTANCE_PROFILE_ASSOCIATION = (
+    "AWS_CanReplaceIAMInstanceProfileAssociation"
+)
+
+## Raw volume permission edges
+CAN_ATTACH_VOLUME = "AWS_CanAttachVolume"
+CAN_DETACH_VOLUME = "AWS_CanDetachVolume"
+CAN_START_INSTANCE = "AWS_CanStartInstance"
+CAN_STOP_INSTANCE = "AWS_CanStopInstance"
+
+CAN_GET_PASSWORD_DATA = "AWS_CanGetPasswordData"
+EC2_CAN_VOLUME_SWAP = "AWS_EC2CanVolumeSwap"
+CAN_DISASSOCIATE_IAM_INSTANCE_PROFILE = "AWS_CanDisassociateIAMInstanceProfile"
+CAN_TERMINATE_INSTANCES = "AWS_CanTerminateInstances"
+CAN_CREATE_SNAPSHOT = "AWS_CanCreateSnapshot"
+CAN_CREATE_IMAGE = "AWS_CanCreateImage"
+CAN_RUN_INSTANCES = "AWS_CanRunInstances"
+CAN_REQUEST_SPOT_INSTANCES = "AWS_CanRequestSpotInstances"
+
+# CloudFormation
+CAN_CREATE_CLOUD_FORMATION_CHANGE_SET = "AWS_CanCreateCloudFormationChangeSet"
+CAN_EXECUTE_EXISTING_CLOUD_FORMATION_CHANGE_SET = (
+    "AWS_CanExecuteExistingCloudFormationChangeSet"
+)
+CAN_CREATE_CLOUD_FORMATION_STACK = "AWS_CanCreateCloudFormationStack"
+CAN_CREATE_CLOUD_FORMATION_STACK_SET = "AWS_CanCreateCloudFormationStackSet"
+CAN_UPDATE_CLOUD_FORMATION_STACK_SET = "AWS_CanUpdateCloudFormationStackSet"
+CAN_UPDATE_CLOUD_FORMATION_STACK = "AWS_CanUpdateCloudFormationStack"
+CAN_EXECUTE_CLOUD_FORMATION_CHANGE_SET = "AWS_CanExecuteCloudFormationChangeSet"
+
+# EKS
+CLUSTER_HAS_NODE_GROUP = "AWS_ClusterHasNodeGroup"
+NODE_GROUP_HAS_ROLE = "AWS_NodeGroupHasRole"
+CAN_ASSUME_ROLE_VIA_IRSA = "AWS_CanAssumeRoleViaIRSA"
+CAN_ASSUME_ROLE_VIA_POD_IDENTITY = "AWS_CanAssumeRoleViaPodIdentity"
+CAN_CREATE_AND_ASSOCIATE_EKS_ACCESS_ENTRY = "AWS_CanCreateAndAssociateEKSAccessEntry"
+CAN_CREATE_EKS_NODEGROUP = "AWS_CanCreateEKSNodegroup"
+CAN_CREATE_EKS_POD_IDENTITY_ASSOCIATION = "AWS_CanCreateEKSPodIdentityAssociation"
+
 
 K8S_MANAGED_BY = "K8s_ManagedBy"
 K8S_MEMBER_OF = "K8s_MemberOf"
