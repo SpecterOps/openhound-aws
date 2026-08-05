@@ -1,14 +1,36 @@
 from dataclasses import dataclass, field
 
 from openhound.core.models.entries_dataclass import (
-    Edge,
+    ConditionalEdgePath,
     EdgePath,
-    EdgeProperties,
 )
 from openhound.core.models.entries_dataclass import Node as BaseNode
 from openhound.core.models.entries_dataclass import NodeProperties as BaseProperties
 
 from openhound_aws.kinds import edges as ek
+
+
+@dataclass
+class EdgeProperties:
+    """Properties shared by AWS edges.
+
+    Attributes:
+        composed: Whether the edge combines multiple permissions.
+        is_traversable: Whether BloodHound may traverse the edge in a path.
+    """
+
+    composed: bool = field(default=False, kw_only=True)
+    is_traversable: bool = field(default=False, kw_only=True)
+
+
+@dataclass
+class Edge:
+    """OpenGraph edge using the AWS edge-property schema."""
+
+    kind: str
+    start: EdgePath | ConditionalEdgePath
+    end: EdgePath | ConditionalEdgePath
+    properties: EdgeProperties = field(default_factory=EdgeProperties)
 
 
 def account_arn(account_id: str | None) -> str:
@@ -51,6 +73,8 @@ class PermissionEdgeProperties(EdgeProperties):
     """Properties describing conditions on an effective permission.
 
     Attributes:
+        composed: Whether the edge combines multiple permissions.
+        is_traversable: Whether BloodHound may traverse the edge in a path.
         conditions: JSON-encoded unresolved condition evidence.
         has_conditions: Whether unresolved condition evidence is present.
         services: Services the target role already trusts.

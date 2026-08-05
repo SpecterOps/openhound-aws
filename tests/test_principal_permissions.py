@@ -541,7 +541,7 @@ def test_pass_role_requires_service_action_and_role_trust() -> None:
 
     assert [edge.kind for edge in edges] == [ek.CAN_PASS_ROLE_TO_SERVICE]
     assert edges[0].end.value == ROLE_ARN
-    assert edges[0].properties.traversable is True
+    assert edges[0].properties.is_traversable is True
     assert edges[0].properties.services == "lambda"
     assert edges[0].properties.services_via_trust_rewrite == ""
 

@@ -29,7 +29,7 @@ def permission_edge(candidate: PermissionEdgeCandidate) -> Edge:
         end=EdgePath(value=candidate.resource_arn, match_by="id"),
         properties=PermissionEdgeProperties(
             composed=candidate.composed,
-            traversable=candidate.traversable,
+            is_traversable=candidate.traversable,
             conditions=candidate.condition_evidence.to_json(),
             has_conditions=bool(candidate.condition_evidence),
             services=candidate.services,

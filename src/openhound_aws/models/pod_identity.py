@@ -76,7 +76,7 @@ class EKSPodIdentity(BaseAsset):
             kind=ek.CAN_ASSUME_ROLE_VIA_POD_IDENTITY,
             start=EdgePath(value=self.cluster_arn, match_by="id"),
             end=self._role_path,
-            properties=EdgeProperties(traversable=True),
+            properties=EdgeProperties(is_traversable=True),
         )
 
     @property

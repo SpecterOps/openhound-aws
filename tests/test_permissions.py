@@ -1,5 +1,5 @@
 import json
-from dataclasses import replace
+from dataclasses import asdict, replace
 
 from openhound_aws.kinds import edges as ek
 from openhound_aws.kinds import nodes as nk
@@ -751,8 +751,12 @@ def test_permission_candidate_projects_to_exact_arn_edge() -> None:
     assert edge.start.match_by == "id"
     assert edge.end.value == BUCKET_ARN
     assert edge.end.match_by == "id"
+    assert edge.properties.is_traversable is False
     assert edge.properties.has_conditions is True
     assert edge.properties.conditions == candidate.condition_evidence.to_json()
+    serialized_properties = asdict(edge)["properties"]
+    assert serialized_properties["is_traversable"] is False
+    assert "traversable" not in serialized_properties
 
 
 def test_permission_edge_definitions_cover_user_and_role_principals() -> None:

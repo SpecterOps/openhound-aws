@@ -627,7 +627,7 @@ def test_cloudformation_change_set_requires_both_actions() -> None:
     assert composite.start.value == PRINCIPAL_ARN
     assert composite.end.value == stack.arn
     assert composite.properties.composed is True
-    assert composite.properties.traversable is True
+    assert composite.properties.is_traversable is True
 
 
 def _ec2_instance(*, ebs_root: bool = True) -> EC2Instance:
@@ -677,7 +677,7 @@ def test_ec2_ssm_edges_require_managed_instance_inventory() -> None:
         ek.SSM_CAN_SEND_COMMAND,
         ek.SSM_CAN_START_SESSION,
     }
-    assert all(edge.properties.traversable is True for edge in ssm_edges)
+    assert all(edge.properties.is_traversable is True for edge in ssm_edges)
 
 
 def test_ec2_resource_path_does_not_repeat_ordinary_permission_edge() -> None:

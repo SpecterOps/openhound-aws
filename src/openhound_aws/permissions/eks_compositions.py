@@ -72,7 +72,7 @@ def eks_permission_edge(candidate: EKSAuthorizationCandidate) -> Edge:
         end=EdgePath(value=permission.resource_arn, match_by="id"),
         properties=EKSAuthorizationEdgeProperties(
             composed=permission.composed,
-            traversable=permission.traversable,
+            is_traversable=permission.traversable,
             conditions=permission.condition_evidence.to_json(),
             has_conditions=bool(permission.condition_evidence),
             authorization_targets=candidate.authorization_targets,

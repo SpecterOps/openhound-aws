@@ -172,7 +172,7 @@ class EKSCluster(BaseAsset):
                 start=start,
                 end=EdgePath(value=role_arn, match_by="id"),
                 properties=PermissionEdgeProperties(
-                    traversable=True,
+                    is_traversable=True,
                     conditions=conditions,
                     has_conditions=bool(conditions),
                 ),
