@@ -31,9 +31,7 @@ from openhound_aws.permissions.s3_permissions import (
     S3Permissions,
 )
 
-S3_COLLECTED_OBJECT_REPLAY_EDGE_KINDS = frozenset(
-    {ek.CAN_GET_OBJECT, ek.CAN_DELETE_OBJECT}
-)
+S3_COLLECTED_OBJECT_REPLAY_EDGE_KINDS = S3_OBJECT_PERMISSION_EDGE_KINDS
 
 
 class S3BucketData(BaseModel):
