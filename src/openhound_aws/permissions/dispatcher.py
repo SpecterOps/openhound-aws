@@ -368,7 +368,25 @@ def account_kms_permission_edges(
     ):
         return
 
-    key_managers = dict(lookup.iter_kms_key_managers_for_account(resource_account_id))
+    key_context_lookup = getattr(
+        lookup,
+        "iter_kms_key_contexts_for_account",
+        None,
+    )
+    if callable(key_context_lookup):
+        key_contexts = {
+            resource_arn: (key_manager, key_state)
+            for resource_arn, key_manager, key_state in key_context_lookup(
+                resource_account_id
+            )
+        }
+    else:
+        key_contexts = {
+            resource_arn: (key_manager, None)
+            for resource_arn, key_manager in lookup.iter_kms_key_managers_for_account(
+                resource_account_id
+            )
+        }
     statements_by_key: dict[str, list[tuple]] = defaultdict(list)
     for row in lookup.iter_kms_resource_policy_statements_for_account(
         resource_account_id
@@ -408,16 +426,18 @@ def account_kms_permission_edges(
             else:
                 permission_rows.append(row)
 
+        key_manager, key_state = key_contexts.get(resource_arn, (None, None))
         permissions = KMSPermissions(
             resource_arn,
             resource_account_id,
             "kms:key",
-            key_managers.get(resource_arn),
+            key_manager,
             [],
             lookup,
             permission_rows=permission_rows,
             direct_permission_rows=direct_permission_rows,
             statement_rows=statements_by_key.get(resource_arn, ()),
+            key_state=key_state,
         )
         for candidate in permissions.permission_candidates:
             yield permission_edge(candidate)
