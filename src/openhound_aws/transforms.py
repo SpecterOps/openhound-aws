@@ -6,6 +6,9 @@ from openhound_aws.permissions.catalog import (
     PERMISSION_DEFINITIONS,
     action_target_rule_rows,
 )
+from openhound_aws.permissions.principal_evaluation import (
+    PRINCIPAL_EVALUATION_ACTIONS,
+)
 
 SQL_TRANSFORMS_PATH = Path(__file__).parent / "sql"
 
@@ -70,6 +73,9 @@ def create_permission_catalogs(
             evaluation_parent_resource_type VARCHAR,
             evaluation_resource_suffix VARCHAR
         );
+        CREATE OR REPLACE TABLE {schema}.principal_evaluation_actions (
+            action VARCHAR
+        );
         """
     )
     con.executemany(
@@ -93,6 +99,10 @@ def create_permission_catalogs(
     con.executemany(
         f"INSERT INTO {schema}.action_target_rules VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
         action_target_rule_rows(),
+    )
+    con.executemany(
+        f"INSERT INTO {schema}.principal_evaluation_actions VALUES (?)",
+        tuple((action,) for action in sorted(PRINCIPAL_EVALUATION_ACTIONS)),
     )
 
 
