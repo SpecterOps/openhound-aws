@@ -40,6 +40,15 @@ CREATE TABLE IF NOT EXISTS __SCHEMA__.resource_control_policies (
     targets JSON
 );
 
+-- Permissions-boundary collection is also optional. DLT does not create a raw
+-- table when none of the collected users or roles has a boundary, so provide
+-- the empty relation expected by policy evaluation and conversion lookups.
+-- Each row represents one managed-policy boundary attached to a principal.
+CREATE TABLE IF NOT EXISTS __SCHEMA__.permission_boundaries (
+    principal_arn VARCHAR,
+    boundary_policy_arn VARCHAR
+);
+
 -- This query assembles every identity policy effective for an IAM user or role.
 -- It uses Inline policies, managed policies/attachments, users, and groups.
 -- Each output row represents one policy document per effective principal/policy source.

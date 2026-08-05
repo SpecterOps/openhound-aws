@@ -432,13 +432,14 @@ def test_principal_constraint_inputs_are_materialized_for_plain_lookup() -> None
     )
 
 
-def test_standalone_account_does_not_require_organization_tables() -> None:
+def test_standalone_account_does_not_require_optional_constraint_tables() -> None:
     con = _setup_connection()
     con.execute(
         """DROP TABLE aws.organization_relationships;
         DROP TABLE aws.organizations;
         DROP TABLE aws.service_control_policies;
         DROP TABLE aws.resource_control_policies;
+        DROP TABLE aws.permission_boundaries;
         """
     )
     con.execute(
@@ -465,6 +466,9 @@ def test_standalone_account_does_not_require_organization_tables() -> None:
     transforms(con)
 
     assert _permissions_for(con, USER_ARN, BUCKET_ARN) == ["s3:ListBucket"]
+    assert con.execute(
+        "SELECT count(*) FROM aws.permission_boundaries"
+    ).fetchone() == (0,)
     for table in (
         "organization_entity_accounts",
         "organization_policy_attachments",
