@@ -1,3 +1,4 @@
+import json
 from collections.abc import Iterable, Iterator
 from dataclasses import dataclass
 from datetime import datetime
@@ -12,6 +13,7 @@ from openhound_aws.graph import (
     Edge,
     EdgePath,
     NodeProperties,
+    PermissionEdgeProperties,
     account_contains,
     account_node_id,
 )
@@ -278,6 +280,17 @@ class Role(BaseAsset):
             if not statement.is_allow:
                 continue
 
+            trust_policy_conditions = (
+                json.dumps(statement.condition, separators=(",", ":"), sort_keys=True)
+                if statement.condition
+                else ""
+            )
+            assumption_properties = PermissionEdgeProperties(
+                is_traversable=True,
+                trust_policy_conditions=trust_policy_conditions,
+                has_trust_policy_conditions=bool(trust_policy_conditions),
+            )
+
             for provider_arn in statement.federated_principals:
                 provider_parts = provider_arn.split(":")
                 if len(provider_parts) < 6 or provider_parts[0] != "arn":
@@ -300,6 +313,7 @@ class Role(BaseAsset):
                         kind=ek.CAN_ASSUME_ROLE_WITH_SAML,
                         start=saml_provider_path,
                         end=role_path,
+                        properties=assumption_properties,
                     )
                 if ":oidc-provider/" in provider_arn and statement.allows_action(
                     "sts:AssumeRoleWithWebIdentity"
@@ -314,6 +328,7 @@ class Role(BaseAsset):
                         kind=ek.CAN_ASSUME_ROLE_WITH_WEB_IDENTITY,
                         start=oidc_provider_path,
                         end=role_path,
+                        properties=assumption_properties,
                     )
 
     @classmethod

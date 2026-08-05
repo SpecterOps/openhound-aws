@@ -296,6 +296,30 @@ class ConditionEvidence(BaseModel):
             result = type(self)(any_of=result.any_of + other.any_of)
         return result
 
+    def partition_evaluation_type(self, evaluation_type: str) -> tuple[Self, Self]:
+        """Split graph evidence into matching and remaining policy scopes."""
+
+        def filtered(*, matching: bool) -> Self:
+            paths = tuple(
+                path.model_copy(
+                    update={
+                        "all_of": tuple(
+                            scope
+                            for scope in path.all_of
+                            if (scope.evaluation_type == evaluation_type) is matching
+                        )
+                    }
+                )
+                for path in self.any_of
+                if any(
+                    (scope.evaluation_type == evaluation_type) is matching
+                    for scope in path.all_of
+                )
+            )
+            return type(self)(any_of=paths) if paths else type(self).empty()
+
+        return filtered(matching=True), filtered(matching=False)
+
     def allows(
         self,
         context: EvaluationContext,

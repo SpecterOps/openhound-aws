@@ -23,6 +23,10 @@ from openhound_aws.permissions.types import (
 def permission_edge(candidate: PermissionEdgeCandidate) -> Edge:
     """Project an authorized candidate into an OpenGraph edge."""
 
+    trust_conditions, conditions = (
+        candidate.condition_evidence.partition_evaluation_type("role_trust")
+    )
+
     return Edge(
         kind=candidate.kind,
         start=EdgePath(value=candidate.principal_arn, match_by="id"),
@@ -30,8 +34,10 @@ def permission_edge(candidate: PermissionEdgeCandidate) -> Edge:
         properties=PermissionEdgeProperties(
             composed=candidate.composed,
             is_traversable=candidate.traversable,
-            conditions=candidate.condition_evidence.to_json(),
-            has_conditions=bool(candidate.condition_evidence),
+            conditions=conditions.to_json(),
+            has_conditions=bool(conditions),
+            trust_policy_conditions=trust_conditions.to_json(),
+            has_trust_policy_conditions=bool(trust_conditions),
             services=candidate.services,
             services_via_trust_rewrite=candidate.services_via_trust_rewrite,
             has_trust_rewrite_path=candidate.has_trust_rewrite_path,

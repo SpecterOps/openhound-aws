@@ -470,11 +470,17 @@ def test_role_emits_trust_edges_for_saml_and_oidc_federated_principals() -> None
                     "Effect": "Allow",
                     "Principal": {"Federated": SAML_ARN},
                     "Action": "sts:AssumeRoleWithSAML",
+                    "Condition": {"StringEquals": {"SAML:aud": "example"}},
                 },
                 {
                     "Effect": "Allow",
                     "Principal": {"Federated": [OIDC_ARN]},
                     "Action": ["sts:AssumeRoleWithWebIdentity"],
+                    "Condition": {
+                        "StringEquals": {
+                            "oidc.example.com:sub": "system:serviceaccount"
+                        }
+                    },
                 },
             ]
         }
@@ -490,6 +496,18 @@ def test_role_emits_trust_edges_for_saml_and_oidc_federated_principals() -> None
     ]
     assert [edges[0].end.value, edges[2].end.value] == [SAML_ARN, OIDC_ARN]
     assert [edges[1].start.value, edges[3].start.value] == [SAML_ARN, OIDC_ARN]
+    assert edges[1].properties.is_traversable is True
+    assert edges[3].properties.is_traversable is True
+    assert json.loads(edges[1].properties.trust_policy_conditions) == {
+        "StringEquals": {"SAML:aud": "example"}
+    }
+    assert json.loads(edges[3].properties.trust_policy_conditions) == {
+        "StringEquals": {"oidc.example.com:sub": "system:serviceaccount"}
+    }
+    assert edges[1].properties.has_trust_policy_conditions is True
+    assert edges[3].properties.has_trust_policy_conditions is True
+    assert edges[1].properties.has_conditions is False
+    assert edges[3].properties.has_conditions is False
 
 
 def test_role_trust_edges_skip_non_allow_wrong_action_and_cross_account() -> None:
@@ -842,8 +860,10 @@ def test_role_preserves_unresolved_trust_condition_evidence() -> None:
     edges = _safe_edges(role)
 
     assert [edge.kind for edge in edges] == [ek.CAN_ASSUME_ROLE]
-    assert edges[0].properties.has_conditions is True
-    evidence = ConditionEvidence.from_json(edges[0].properties.conditions)
+    assert edges[0].properties.has_conditions is False
+    assert edges[0].properties.conditions == ""
+    assert edges[0].properties.has_trust_policy_conditions is True
+    evidence = ConditionEvidence.from_json(edges[0].properties.trust_policy_conditions)
     scope = evidence.any_of[0].all_of[0]
     assert scope.evaluation_type == "role_trust"
     assert scope.alternatives[0].resolution == "unknown"

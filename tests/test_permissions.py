@@ -754,9 +754,47 @@ def test_permission_candidate_projects_to_exact_arn_edge() -> None:
     assert edge.properties.is_traversable is False
     assert edge.properties.has_conditions is True
     assert edge.properties.conditions == candidate.condition_evidence.to_json()
+    assert edge.properties.has_trust_policy_conditions is False
+    assert edge.properties.trust_policy_conditions == ""
     serialized_properties = asdict(edge)["properties"]
     assert serialized_properties["is_traversable"] is False
     assert "traversable" not in serialized_properties
+
+
+def test_permission_candidate_separates_policy_and_trust_conditions() -> None:
+    identity_evidence = ConditionEvidence.from_scope(
+        evaluation_type="identity",
+        evaluation_scope=PRINCIPAL_ARN,
+        statement_id="identity-condition",
+        condition={"StringEquals": {"aws:username": "alice"}},
+    )
+    trust_evidence = ConditionEvidence.from_scope(
+        evaluation_type="role_trust",
+        evaluation_scope="arn:aws:iam::123456789012:role/example",
+        statement_id="trust-condition",
+        condition={"StringEquals": {"sts:ExternalId": "example"}},
+    )
+    candidate = replace(
+        _candidate(ek.CAN_ASSUME_ROLE),
+        condition_evidence=identity_evidence.require(trust_evidence),
+    )
+
+    edge = permission_edge(candidate)
+
+    conditions = ConditionEvidence.from_json(edge.properties.conditions)
+    trust_conditions = ConditionEvidence.from_json(
+        edge.properties.trust_policy_conditions
+    )
+    assert edge.properties.has_conditions is True
+    assert edge.properties.has_trust_policy_conditions is True
+    assert {
+        scope.evaluation_type for path in conditions.any_of for scope in path.all_of
+    } == {"identity"}
+    assert {
+        scope.evaluation_type
+        for path in trust_conditions.any_of
+        for scope in path.all_of
+    } == {"role_trust"}
 
 
 def test_permission_edge_definitions_cover_user_and_role_principals() -> None:
