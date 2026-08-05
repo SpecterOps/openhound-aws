@@ -3,7 +3,10 @@ import json
 from openhound_aws.graph import account_node_id
 from openhound_aws.kinds import edges as ek
 from openhound_aws.models.account import Account
-from openhound_aws.models.cloudformation import CloudFormationStack
+from openhound_aws.models.cloudformation import (
+    CloudFormationStack,
+    CloudFormationStackSet,
+)
 from openhound_aws.models.ec2_instance import EC2Instance
 from openhound_aws.models.eks import EKSCluster, EKSNodeGroup
 from openhound_aws.models.gaad import AADPolicy, AADRole, AADUser
@@ -219,14 +222,17 @@ def test_iam_nodes_emit_flattened_and_serialized_properties() -> None:
     )
 
     policy_properties = policy.as_node.properties
+    assert user.as_node.properties.name == f"{ACCOUNT_ID}:alice"
+    assert user.as_node.properties.displayname == "alice"
     assert user.as_node.properties.account_id == ACCOUNT_ID
     assert user.as_node.properties.region == "global"
     assert user.as_node.properties.user_name == "alice"
-    assert user.as_node.properties.create_date == "2024-01-01T00:00:00+00:00"
+    assert role_properties.name == f"{ACCOUNT_ID}:app"
+    assert role_properties.displayname == "app"
     assert role_properties.role_name == "app"
-    assert role_properties.create_date == "2024-01-01T00:00:00+00:00"
+    assert policy_properties.name == f"{ACCOUNT_ID}:ReadOnly"
+    assert policy_properties.displayname == "ReadOnly"
     assert policy_properties.policy_name == "ReadOnly"
-    assert policy_properties.create_date == "2024-01-01T00:00:00+00:00"
     assert policy_properties.policy_id == "ANPAREADONLY"
     assert policy_properties.path == "/"
     assert policy_properties.default_version_id == "v1"
@@ -357,6 +363,8 @@ def test_iam_group_and_organization_emit_compatible_names() -> None:
         }
     )
 
+    assert group.as_node.properties.name == f"{ACCOUNT_ID}:admins"
+    assert group.as_node.properties.displayname == "admins"
     assert group.as_node.properties.group_name == "admins"
     assert group.as_node.properties.create_date == "2024-01-01T00:00:00+00:00"
     assert organization.as_node.properties.org_id == "o-example"
@@ -416,6 +424,10 @@ def test_policy_and_s3_nodes_emit_json_documents() -> None:
     ]
     assert bucket.as_node.properties.tags == ["env=prod"]
     assert bucket.as_node.properties.creation_date == "2024-01-01T00:00:00+00:00"
+    assert bucket.as_node.properties.name == f"{ACCOUNT_ID}:example"
+    assert bucket.as_node.properties.displayname == "example"
+    assert obj.as_node.properties.name == f"{ACCOUNT_ID}:example/document.txt"
+    assert obj.as_node.properties.displayname == "document.txt"
     assert obj.as_node.properties.bucket_arn == "arn:aws:s3:::example"
     assert obj.as_node.properties.last_modified == "2024-02-01T00:00:00+00:00"
 
@@ -432,6 +444,19 @@ def test_compute_nodes_emit_primitive_properties() -> None:
                     {"Key": "team", "Value": "security"},
                     {"Key": "env", "Value": "prod"},
                 ],
+            },
+        }
+    )
+    stack_set = CloudFormationStackSet.model_validate(
+        {
+            "AccountId": ACCOUNT_ID,
+            "Region": "eu-west-1",
+            "StackSet": {
+                "StackSetName": "application",
+                "StackSetARN": (
+                    f"arn:aws:cloudformation:eu-west-1:{ACCOUNT_ID}:"
+                    "stackset/application:12345678"
+                ),
             },
         }
     )
@@ -471,7 +496,13 @@ def test_compute_nodes_emit_primitive_properties() -> None:
     )
 
     assert set(stack.tags_flat or []) == {"env=prod", "team=security"}
+    assert stack.as_node.properties.name == f"{ACCOUNT_ID}:app"
+    assert stack.as_node.properties.displayname == "app"
     assert stack.as_node.properties.tags == stack.tags_flat
+    assert stack_set.as_node.properties.name == f"{ACCOUNT_ID}:application"
+    assert stack_set.as_node.properties.displayname == "application"
+    assert instance.as_node.properties.name == f"{ACCOUNT_ID}:i-123"
+    assert instance.as_node.properties.displayname == "i-123"
     assert instance.as_node.properties.public_ip == "203.0.113.10"
     assert instance.as_node.properties.launch_time == "2024-01-01T00:00:00+00:00"
     assert instance.as_node.properties.tags == ["env=prod"]
@@ -479,10 +510,14 @@ def test_compute_nodes_emit_primitive_properties() -> None:
         {"GroupId": "sg-123", "GroupName": "app"}
     ]
     assert cluster.as_node.properties.platform_version == "eks.12"
+    assert cluster.as_node.properties.name == f"{ACCOUNT_ID}:prod"
+    assert cluster.as_node.properties.displayname == "prod"
     assert cluster.as_node.properties.oidc_issuer == "https://issuer.example"
     assert set(cluster.tags_flat or []) == {"env=prod", "team=security"}
     assert cluster.as_node.properties.tags == cluster.tags_flat
     assert set(node_group.tags_flat or []) == {"env=prod", "team=security"}
+    assert node_group.as_node.properties.name == f"{ACCOUNT_ID}:workers"
+    assert node_group.as_node.properties.displayname == "workers"
     assert node_group.as_node.properties.tags == node_group.tags_flat
 
 
@@ -534,6 +569,8 @@ def test_kms_and_lambda_nodes_emit_json_properties() -> None:
         }
     )
 
+    assert key.as_node.properties.name == f"{ACCOUNT_ID}:alias/app"
+    assert key.as_node.properties.displayname == "alias/app"
     assert key.as_node.properties.multi_region is True
     assert key.as_node.properties.creation_date == "2024-01-01T00:00:00+00:00"
     assert json.loads(key.as_node.properties.aliases or "[]") == [
@@ -543,6 +580,8 @@ def test_kms_and_lambda_nodes_emit_json_properties() -> None:
         statement
     ]
     assert key.as_node.properties.tags == ["env=prod"]
+    assert function.as_node.properties.name == f"{ACCOUNT_ID}:app"
+    assert function.as_node.properties.displayname == "app"
     assert json.loads(function.as_node.properties.layers or "[]") == [
         {"Arn": "arn:aws:lambda:eu-west-1:aws:layer:example:1"}
     ]
@@ -576,6 +615,8 @@ def test_ssm_parameter_node_emits_flattened_tags() -> None:
         }
     )
 
+    assert parameter.as_node.properties.name == f"{ACCOUNT_ID}:/app/config"
+    assert parameter.as_node.properties.displayname == "/app/config"
     assert parameter.as_node.properties.tags == [
         "env=prod",
         "team=security",
@@ -600,5 +641,9 @@ def test_identity_provider_nodes_emit_flattened_tags() -> None:
         }
     )
 
+    assert saml_provider.as_node.properties.name == f"{ACCOUNT_ID}:example"
+    assert saml_provider.as_node.properties.displayname == "example"
     assert saml_provider.as_node.properties.tags == ["env=prod"]
+    assert oidc_provider.as_node.properties.name == f"{ACCOUNT_ID}:issuer.example"
+    assert oidc_provider.as_node.properties.displayname == "issuer.example"
     assert oidc_provider.as_node.properties.tags == ["team=security"]

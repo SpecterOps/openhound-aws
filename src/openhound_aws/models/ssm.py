@@ -131,7 +131,7 @@ class SSMParameter(BaseAsset):
     @property
     def as_node(self) -> AWSNode:
         properties = SSMParameterProperties(
-            name=self.parameter.name,
+            name=f"{self.account_id}:{self.parameter.name}",
             displayname=self.parameter.name,
             account_id=self.account_id,
             region=self.region,

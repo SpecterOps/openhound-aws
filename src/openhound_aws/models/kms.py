@@ -138,7 +138,7 @@ class KMSKey(BaseAsset):
     @property
     def as_node(self) -> AWSNode:
         properties = KMSKeyProperties(
-            name=self.display_name,
+            name=f"{self.account_id}:{self.display_name}",
             displayname=self.display_name,
             account_id=self.account_id,
             region=self.region,

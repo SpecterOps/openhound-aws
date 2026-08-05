@@ -87,7 +87,7 @@ class S3Object(BaseAsset):
     @property
     def as_node(self) -> AWSNode:
         properties = S3ObjectProperties(
-            name=self.object.key,
+            name=f"{self.account_id}:{self.bucket_name}/{self.object.key}",
             displayname=self.object.key,
             account_id=self.account_id,
             region=self.region,

@@ -118,7 +118,7 @@ class Policy(BaseAsset):
     @property
     def as_node(self) -> AWSNode:
         properties = PolicyProperties(
-            name=self.policy_name,
+            name=f"{self.account_id}:{self.policy_name}",
             displayname=self.policy_name,
             account_id=self.account_id,
             region="global",

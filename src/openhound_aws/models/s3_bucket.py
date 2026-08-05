@@ -131,7 +131,7 @@ class S3Bucket(BaseAsset):
     @property
     def as_node(self) -> AWSNode:
         properties = S3BucketProperties(
-            name=self.bucket.name,
+            name=f"{self.account_id}:{self.bucket.name}",
             displayname=self.bucket.name,
             account_id=self.account_id,
             region=self.region,

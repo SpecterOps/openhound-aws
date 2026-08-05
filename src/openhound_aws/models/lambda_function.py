@@ -163,7 +163,7 @@ class LambdaFunction(BaseAsset):
     @property
     def as_node(self) -> AWSNode:
         properties = LambdaFunctionProperties(
-            name=self.function.function_name,
+            name=f"{self.account_id}:{self.function.function_name}",
             displayname=self.function.function_name,
             account_id=self.account_id,
             region=self.region,

@@ -130,7 +130,7 @@ class EKSCluster(BaseAsset):
     @property
     def as_node(self) -> AWSNode:
         properties = EKSClusterProperties(
-            name=self.name,
+            name=f"{self.account_id}:{self.name}",
             displayname=self.name,
             account_id=self.account_id,
             region=self.region,
@@ -282,7 +282,7 @@ class EKSNodeGroup(BaseAsset):
     @property
     def as_node(self) -> AWSNode:
         properties = EKSNodeGroupProperties(
-            name=self.nodegroup_name,
+            name=f"{self.account_id}:{self.nodegroup_name}",
             displayname=self.nodegroup_name,
             account_id=self.account_id,
             region=self.region,

@@ -97,7 +97,7 @@ class SAMLProvider(BaseAsset):
     @property
     def as_node(self) -> AWSNode:
         properties = SAMLProviderProperties(
-            name=self.provider_name,
+            name=f"{self.account_id}:{self.provider_name}",
             displayname=self.provider_name,
             account_id=self.account_id,
             provider_name=self.provider_name,

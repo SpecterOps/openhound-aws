@@ -1,7 +1,6 @@
 import json
 from collections.abc import Iterable, Iterator
 from dataclasses import dataclass
-from datetime import datetime
 from typing import ClassVar
 
 from dlt.common.libs.pydantic import DltConfig
@@ -20,7 +19,6 @@ from openhound_aws.graph import (
 from openhound_aws.kinds import edges as ek
 from openhound_aws.kinds import nodes as nk
 from openhound_aws.main import app
-from openhound_aws.models import Policy
 from openhound_aws.models.iam import (
     AssumeRolePolicyDocument,
     InstanceProfileReference,
@@ -184,7 +182,7 @@ class Role(BaseAsset):
     @property
     def as_node(self) -> AWSNode:
         properties = RoleProperties(
-            name=self.role_name,
+            name=f"{self.account_id}:{self.role_name}",
             displayname=self.role_name,
             account_id=self.account_id,
             role_name=self.role_name,

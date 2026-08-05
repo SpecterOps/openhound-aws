@@ -113,7 +113,7 @@ class User(BaseAsset):
     @property
     def as_node(self) -> AWSNode:
         properties = UserProperties(
-            name=self.user_name,
+            name=f"{self.account_id}:{self.user_name}",
             displayname=self.user_name,
             account_id=self.account_id,
             region="global",

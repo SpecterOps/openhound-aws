@@ -87,7 +87,7 @@ class Group(BaseAsset):
     @property
     def as_node(self) -> AWSNode:
         properties = GroupProperties(
-            name=self.group_name,
+            name=f"{self.account_id}:{self.group_name}",
             displayname=self.group_name,
             account_id=self.account_id,
             region="global",

@@ -167,7 +167,7 @@ class CloudFormationStack(BaseAsset):
     @property
     def as_node(self) -> AWSNode:
         properties = CloudFormationStackProperties(
-            name=self.stack.stack_name,
+            name=f"{self.account_id}:{self.stack.stack_name}",
             displayname=self.stack.stack_name,
             account_id=self.account_id,
             region=self.region,

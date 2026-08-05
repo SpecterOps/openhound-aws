@@ -107,7 +107,7 @@ class OIDCProvider(BaseAsset):
     def as_node(self) -> AWSNode:
         provider_url = self.provider_url
         properties = OIDCProviderProperties(
-            name=provider_url or self.arn,
+            name=f"{self.account_id}:{provider_url or self.arn}",
             displayname=provider_url or self.arn.rsplit("/", 1)[-1],
             account_id=self.account_id,
             region="global",
