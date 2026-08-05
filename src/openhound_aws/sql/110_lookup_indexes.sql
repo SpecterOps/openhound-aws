@@ -30,6 +30,9 @@ CREATE INDEX principal_constraint_inputs_principal_arn_idx
 CREATE INDEX principal_condition_context_principal_arn_idx
     ON __SCHEMA__.principal_condition_context (principal_arn);
 
+CREATE INDEX resource_condition_context_resource_arn_idx
+    ON __SCHEMA__.resource_condition_context (resource_arn);
+
 CREATE INDEX policy_statements_principal_arn_idx
     ON __SCHEMA__.policy_statements (principal_arn);
 
