@@ -191,6 +191,24 @@ class EvaluationContext(BaseModel):
             )
         return self.model_copy(update={"resource_tags": resource_tags})
 
+    def with_resource(
+        self,
+        lookup: "AWSLookup",
+        resource_arn: str,
+    ) -> Self:
+        """Add known tags for any collected resource condition context."""
+        resource_tag_lookup = getattr(lookup, "resource_condition_tags", None)
+        if not callable(resource_tag_lookup):
+            return self.with_resource_principal(lookup, resource_arn)
+        values = resource_tag_lookup(resource_arn)
+        return self.model_copy(
+            update={
+                "resource_tags": self._parse_tags(values)
+                if values is not None
+                else None
+            }
+        )
+
     def values_for(self, key: str) -> list[str] | None:
         normalized_key = key.casefold()
         if normalized_key.startswith("aws:principaltag/"):
@@ -205,7 +223,7 @@ class EvaluationContext(BaseModel):
                 ),
                 [],
             )
-        if normalized_key.startswith("aws:resourcetag/"):
+        if normalized_key.startswith(("aws:resourcetag/", "ec2:resourcetag/")):
             if self.resource_tags is None:
                 return None
             tag_key = normalized_key.partition("/")[2]
@@ -217,6 +235,10 @@ class EvaluationContext(BaseModel):
                 ),
                 [],
             )
+        if normalized_key == "ec2:managedresourceoperator":
+            if self.resource_tags is None:
+                return None
+            return []
         field_name = next(
             (
                 field
