@@ -55,6 +55,11 @@ LAMBDA_PERMISSION_DEFINITIONS = (
         frozenset({"lambda:function"}),
     ),
     PermissionDefinition(
+        "lambda:CreateFunctionUrlConfig",
+        ek.CAN_UPDATE_LAMBDA_URL_CONFIG,
+        frozenset({"lambda:function"}),
+    ),
+    PermissionDefinition(
         "lambda:UpdateFunctionUrlConfig",
         ek.CAN_UPDATE_LAMBDA_URL_CONFIG,
         frozenset({"lambda:function"}),
