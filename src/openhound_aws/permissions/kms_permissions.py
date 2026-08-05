@@ -35,6 +35,9 @@ KMS_GRANT_OPERATION_ACTIONS = {
     "Encrypt": "kms:Encrypt",
     "GenerateDataKey": "kms:GenerateDataKey",
 }
+KMS_UNUSABLE_KEY_STATES = frozenset(
+    {"PendingDeletion", "PendingReplicaDeletion"}
+)
 
 
 class KMSPermissions(ResourcePolicyPermissions):
@@ -53,6 +56,7 @@ class KMSPermissions(ResourcePolicyPermissions):
         statement_rows: Iterable[
             tuple | ResourcePolicyStatementRow
         ] | None = None,
+        key_state: str | None = None,
     ) -> None:
         """Bind key-policy and grant evaluation to one KMS key."""
         super().__init__(
@@ -63,6 +67,7 @@ class KMSPermissions(ResourcePolicyPermissions):
             statement_rows=statement_rows,
         )
         self.key_manager = key_manager
+        self.key_state = key_state
         self.grants = grants
         self._provided_permission_rows = (
             tuple(permission_rows) if permission_rows is not None else None
@@ -88,9 +93,9 @@ class KMSPermissions(ResourcePolicyPermissions):
         """Return whether this key type supports the mapped KMS action."""
         if action not in KMS_PERMISSION_ACTIONS:
             return False
-        return not (
-            self.key_manager == "AWS" and action in KMS_CUSTOMER_MANAGED_ACTIONS
-        )
+        if self.key_manager == "AWS":
+            return False
+        return self.key_state not in KMS_UNUSABLE_KEY_STATES
 
     def _evaluate_identity_permission(
         self,
