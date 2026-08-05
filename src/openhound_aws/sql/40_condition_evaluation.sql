@@ -153,7 +153,13 @@ SELECT
         WHEN starts_with(
             lower(atoms.context_key),
             'aws:resourcetag/'
-        ) THEN 'resource'
+        )
+          OR starts_with(
+              lower(atoms.context_key),
+              'ec2:resourcetag/'
+          )
+          OR lower(atoms.context_key) = 'ec2:managedresourceoperator'
+            THEN 'resource'
         ELSE 'unsupported'
     END AS context_family
 FROM atoms;
@@ -189,7 +195,7 @@ LEFT JOIN __SCHEMA__.organizations organizations
 -- This query builds the statically known IAM principal condition context.
 -- It uses Users, roles, and account organization context.
 -- Each output row represents one IAM user or role.
--- When evaluating access, user tags are known; role session tags are not assumed statically authoritative.
+-- When evaluating access, persistent tags collected on users and roles are known.
 -- These rows are used later by SQL and Python condition evaluation plus principal inventories.
 CREATE
 OR REPLACE TABLE __SCHEMA__.principal_condition_context AS
@@ -215,7 +221,7 @@ WITH principals AS (
                json_extract(to_json(roles), '$.tags'),
                json('[]')
            ),
-           FALSE
+           TRUE
     FROM __SCHEMA__.roles
 )
 SELECT principals.principal_arn,
@@ -231,6 +237,27 @@ SELECT principals.principal_arn,
 FROM principals
 LEFT JOIN __SCHEMA__.account_organization_context organizations
   ON organizations.account_id = principals.account_id;
+
+-- This query records tag context for collected resources whose conditions can
+-- be decided during preprocessing or conversion. IAM principal resources reuse
+-- the context above; EC2 instance tags come from DescribeInstances. A collected
+-- resource with no tags is deliberately represented as known and empty.
+CREATE
+OR REPLACE TABLE __SCHEMA__.resource_condition_context AS
+SELECT
+    principals.principal_arn AS resource_arn,
+    principals.tags,
+    principals.principal_tags_known AS resource_tags_known
+FROM __SCHEMA__.principal_condition_context principals
+UNION ALL
+SELECT
+    instances.arn AS resource_arn,
+    coalesce(
+        json_extract(instances.instance, '$.Tags'),
+        json('[]')
+    ) AS tags,
+    TRUE AS resource_tags_known
+FROM __SCHEMA__.ec2_instances instances;
 
 -- This query packs the statically known request context used by policy variables
 -- and conditions.
@@ -313,8 +340,8 @@ OR REPLACE TEMP MACRO policy_request_context(
                 resource_tags := coalesce(
                     (
                         SELECT tags
-                        FROM __SCHEMA__.principal_condition_context
-                        WHERE principal_arn = request_resource_arn
+                        FROM __SCHEMA__.resource_condition_context
+                        WHERE resource_arn = request_resource_arn
                         LIMIT 1
                     ),
                     (
@@ -333,8 +360,8 @@ OR REPLACE TEMP MACRO policy_request_context(
                 resource_tags_known := (
                     EXISTS (
                         SELECT 1
-                        FROM __SCHEMA__.principal_condition_context
-                        WHERE principal_arn = request_resource_arn
+                        FROM __SCHEMA__.resource_condition_context
+                        WHERE resource_arn = request_resource_arn
                     )
                     OR EXISTS (
                         SELECT 1
@@ -417,7 +444,10 @@ OR REPLACE TEMP MACRO resolve_condition_key(
                                     )
                                 )
                              )
-                            WHEN starts_with(normalized_key, 'aws:resourcetag/')
+                            WHEN (
+                                starts_with(normalized_key, 'aws:resourcetag/')
+                                OR starts_with(normalized_key, 'ec2:resourcetag/')
+                            )
                              AND coalesce(
                                 struct_extract(condition_context, 'resource_tags_known'),
                                 FALSE
@@ -463,7 +493,11 @@ OR REPLACE TEMP MACRO resolve_condition_key(
                                     struct_extract(condition_context, 'principal_tags_known'),
                                     FALSE
                                 )
-                            WHEN starts_with(normalized_key, 'aws:resourcetag/')
+                            WHEN (
+                                starts_with(normalized_key, 'aws:resourcetag/')
+                                OR starts_with(normalized_key, 'ec2:resourcetag/')
+                                OR normalized_key = 'ec2:managedresourceoperator'
+                            )
                                 THEN coalesce(
                                     struct_extract(condition_context, 'resource_tags_known'),
                                     FALSE
@@ -748,7 +782,10 @@ OR REPLACE TEMP MACRO evaluate_policy_statement_conditions(
                             resource_organization.org_path,
                         resource_tags := resource_context.tags,
                         resource_tags_known :=
-                            resource_context.principal_arn IS NOT NULL
+                            coalesce(
+                                resource_context.resource_tags_known,
+                                FALSE
+                            )
                     ) AS condition_context
                 FROM statements
                 JOIN policy_condition_atoms atoms
@@ -775,12 +812,12 @@ OR REPLACE TEMP MACRO evaluate_policy_statement_conditions(
                  AND atoms.context_family = 'principal'
                  AND principal_context.principal_arn
                      = statements.principal_arn
-                LEFT JOIN __SCHEMA__.principal_condition_context
+                LEFT JOIN __SCHEMA__.resource_condition_context
                     resource_context
                   ON NOT atoms.uses_policy_variables
                  AND atoms.operator_supported
                  AND atoms.context_family = 'resource'
-                 AND resource_context.principal_arn
+                 AND resource_context.resource_arn
                      = statements.resource_arn
                 WHERE statements.condition IS NOT NULL
             ), atom_results AS (
