@@ -41,6 +41,10 @@ EXPECTED_LOOKUP_INDEXES = {
         "principal_constraint_inputs_principal_arn_idx",
     ),
     (
+        "resource_condition_context",
+        "resource_condition_context_resource_arn_idx",
+    ),
+    (
         "principal_evaluation_permissions",
         "principal_evaluation_permissions_principal_arn_idx",
     ),
@@ -84,6 +88,7 @@ def _setup_index_tables(con: duckdb.DuckDBPyConnection) -> None:
             resource_arn VARCHAR
         );
         CREATE TABLE aws.principal_condition_context (principal_arn VARCHAR);
+        CREATE TABLE aws.resource_condition_context (resource_arn VARCHAR);
         CREATE TABLE aws.principal_constraint_inputs (principal_arn VARCHAR);
         CREATE TABLE aws.policy_statements (principal_arn VARCHAR);
         CREATE TABLE aws.permission_boundary_statements (principal_arn VARCHAR);

@@ -15,6 +15,7 @@ from openhound_aws.permissions.s3_permissions import (
     S3_ACL_PERMISSION_ACTIONS,
     S3_BUCKET_PERMISSION_ACTIONS,
     S3_OBJECT_PERMISSION_ACTIONS,
+    S3_OBJECT_PERMISSION_EDGE_KINDS,
     S3Permissions,
 )
 from openhound_aws.permissions.evidence import (
@@ -840,6 +841,45 @@ def test_bucket_batch_preserves_exact_object_policy_scope() -> None:
 
     assert [edge.kind for edge in edges] == [ek.CAN_GET_OBJECT]
     assert edges[0].end.value == OBJECT_ARN
+
+
+def test_bucket_namespace_permissions_replay_every_action_to_collected_objects() -> None:
+    permissions = tuple(
+        permission
+        for action in sorted(S3_OBJECT_PERMISSION_ACTIONS)
+        for permission in (
+            _permission(
+                action,
+                BUCKET_ARN,
+                "s3:bucket",
+                resource_has_policy=False,
+            ),
+            _permission(
+                action,
+                OBJECT_ARN,
+                "s3:object",
+                resource_has_policy=False,
+            ),
+        )
+    )
+    bucket = _bucket()
+    bucket._lookup = S3PermissionLookup(
+        permissions=permissions,
+        object_arns=(OBJECT_ARN,),
+    )
+
+    object_edges = [
+        edge for edge in _permission_edges(bucket) if edge.end.value == OBJECT_ARN
+    ]
+
+    assert S3_OBJECT_PERMISSION_EDGE_KINDS <= {
+        edge.kind for edge in object_edges
+    }
+    assert {
+        ek.S3_OBJECT_ALL,
+        ek.S3_OBJECT_READ,
+        ek.S3_OBJECT_WRITE,
+    } <= {edge.kind for edge in object_edges}
 
 
 def test_bucket_batch_prepares_exact_policy_route_for_matching_object() -> None:

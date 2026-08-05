@@ -36,6 +36,7 @@ OIDC_ARN = (
 )
 OTHER_ACCOUNT_SAML_ARN = f"arn:aws:iam::{OTHER_ACCOUNT_ID}:saml-provider/ExternalSSO"
 OTHER_ACCOUNT_ROOT_ARN = f"arn:aws:iam::{OTHER_ACCOUNT_ID}:root"
+OTHER_ACCOUNT_USER_ARN = f"arn:aws:iam::{OTHER_ACCOUNT_ID}:user/bob"
 
 
 class EmptyPermissionLookup:
@@ -306,11 +307,8 @@ def test_inline_policy_emits_standard_attachment_edges() -> None:
 
     edges = [edge for edge in policy.edges if edge.kind != ek.CONTAINS]
 
-    assert [edge.kind for edge in edges] == [ek.HAS_POLICY, ek.ATTACHED_TO]
-    assert edges[0].start.value == ROLE_ARN
-    assert edges[0].end.value == policy.as_node.id
-    assert edges[1].start.value == policy.as_node.id
-    assert edges[1].end.value == ROLE_ARN
+    assert policy.as_node is None
+    assert edges == []
 
 
 def test_managed_policy_does_not_emit_assumption_declaration_edges() -> None:
@@ -439,6 +437,30 @@ def test_role_emits_external_account_trust_when_account_is_collected() -> None:
     assert [edge.kind for edge in edges] == [ek.TRUSTS, ek.TRUSTED_BY]
     assert edges[0].end.value == OTHER_ACCOUNT_ROOT_ARN
     assert edges[1].start.value == OTHER_ACCOUNT_ROOT_ARN
+
+
+def test_role_emits_cross_account_trust_to_collected_explicit_principal() -> None:
+    role = _role(
+        {
+            "Statement": {
+                "Effect": "Allow",
+                "Principal": {"AWS": OTHER_ACCOUNT_USER_ARN},
+                "Action": "sts:AssumeRole",
+            }
+        }
+    )
+
+    class CollectedPrincipalLookup(EmptyPermissionLookup):
+        def iam_principal_exists(self, principal_arn: str) -> tuple[bool]:
+            return (principal_arn == OTHER_ACCOUNT_USER_ARN,)
+
+    role._lookup = CollectedPrincipalLookup()
+
+    edges = list(role._aws_principal_trust_edges)
+
+    assert [edge.kind for edge in edges] == [ek.TRUSTS, ek.TRUSTED_BY]
+    assert edges[0].end.value == OTHER_ACCOUNT_USER_ARN
+    assert edges[1].start.value == OTHER_ACCOUNT_USER_ARN
 
 
 def test_role_aws_principal_trust_edges_skip_non_allow_and_wrong_action() -> None:
@@ -784,6 +806,70 @@ def test_role_rejects_mismatching_static_tag_trust_condition() -> None:
     )
 
     assert _safe_edges(role) == []
+
+
+def test_role_principal_tag_condition_uses_known_persistent_role_tags() -> None:
+    principal_role = f"arn:aws:iam::{ACCOUNT_ID}:role/student"
+    permission = ProvisionalPermission(
+        principal_arn=principal_role,
+        principal_account_id=ACCOUNT_ID,
+        action="sts:AssumeRole",
+        resource_arn=ROLE_ARN,
+        resource_account_id=ACCOUNT_ID,
+        resource_type="iam:role",
+        resource_has_policy=True,
+    )
+    statement = _role_trust_row(
+        {
+            "Effect": "Allow",
+            "Principal": {"AWS": principal_role},
+            "Action": "sts:AssumeRole",
+            "Condition": {
+                "StringEquals": {
+                    "aws:PrincipalTag/Student": "student01",
+                }
+            },
+        }
+    )
+
+    class PersistentRoleTagLookup(RolePermissionLookup):
+        def __init__(self, tags: str) -> None:
+            super().__init__((permission,), (statement,))
+            self.tags = tags
+
+        def principal_condition_values(self, principal_arn: str) -> tuple:
+            if principal_arn == principal_role:
+                return (
+                    ACCOUNT_ID,
+                    "AssumedRole",
+                    None,
+                    "AROASTUDENT",
+                    self.tags,
+                    True,
+                )
+            return super().principal_condition_values(principal_arn)
+
+    tagged = RolePermissions(
+        ROLE_ARN,
+        ACCOUNT_ID,
+        "iam:role",
+        PersistentRoleTagLookup(
+            '[{"Key":"Student","Value":"student01"}]'
+        ),
+        (permission,),
+    )
+    untagged = RolePermissions(
+        ROLE_ARN,
+        ACCOUNT_ID,
+        "iam:role",
+        PersistentRoleTagLookup("[]"),
+        (permission,),
+    )
+
+    assert [candidate.kind for candidate in tagged.permission_candidates] == [
+        ek.CAN_ASSUME_ROLE
+    ]
+    assert list(untagged.permission_candidates) == []
 
 
 def test_role_trust_uses_known_target_resource_tags() -> None:

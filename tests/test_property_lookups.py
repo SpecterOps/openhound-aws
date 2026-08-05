@@ -1229,7 +1229,8 @@ def test_kms_key_lookup_resolves_arn_id_and_alias() -> None:
             '123456789012',
             'us-east-1',
             '{"Arn":"arn:aws:kms:us-east-1:123456789012:key/key-id",'
-                '"KeyId":"key-id","KeyManager":"CUSTOMER"}',
+                '"KeyId":"key-id","KeyManager":"CUSTOMER",'
+                '"KeyState":"Enabled"}',
             '[{"AliasName":"alias/application",'
                 '"AliasArn":"arn:aws:kms:us-east-1:123456789012:'
                 'alias/application"}]'
@@ -1248,6 +1249,9 @@ def test_kms_key_lookup_resolves_arn_id_and_alias() -> None:
     assert list(
         lookup.iter_kms_key_managers_for_account("123456789012")
     ) == [expected]
+    assert list(
+        lookup.iter_kms_key_contexts_for_account("123456789012")
+    ) == [(expected[0], expected[1], "Enabled")]
 
 
 def test_account_exists_is_bounded_to_collected_accounts() -> None:

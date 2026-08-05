@@ -10,6 +10,7 @@ from openhound_aws.permissions.base import Permissions
 from openhound_aws.permissions.dispatcher import (
     account_eks_permission_edges,
     account_final_permission_edges,
+    account_principal_permission_edges,
 )
 from openhound_aws.permissions.evidence import ConditionEvidence
 from openhound_aws.permissions.s3_permissions import (
@@ -47,6 +48,7 @@ OTHER_OBJECT_ARN = "arn:aws:s3:::other-bucket/secret.txt"
 OTHER_BUCKET_ARN = "arn:aws:s3:::other-bucket"
 PARAMETER_ARN = f"arn:aws:ssm:us-east-1:{ACCOUNT_ID}:parameter/foo"
 LAMBDA_ARN = f"arn:aws:lambda:us-east-1:{ACCOUNT_ID}:function:example"
+EC2_ARN = f"arn:aws:ec2:us-east-1:{ACCOUNT_ID}:instance/i-example"
 TRUSTED_ROLE_ARN = f"arn:aws:iam::{ACCOUNT_ID}:role/trusted"
 UNTRUSTED_ROLE_ARN = f"arn:aws:iam::{ACCOUNT_ID}:role/untrusted"
 CROSS_ACCOUNT_ROLE_ARN = f"arn:aws:iam::{OTHER_ACCOUNT_ID}:role/cross-account"
@@ -242,6 +244,16 @@ def _setup_connection() -> duckdb.DuckDBPyConnection:
     )
     con.execute(
         """
+        CREATE TABLE aws.ec2_instances (
+            arn VARCHAR,
+            account_id VARCHAR,
+            region VARCHAR,
+            instance JSON
+        )
+        """
+    )
+    con.execute(
+        """
         CREATE TABLE aws.kms_keys (
             account_id VARCHAR,
             region VARCHAR,
@@ -386,6 +398,194 @@ def test_principal_condition_context_is_available_to_conversion_lookup() -> None
         "o-example",
         "o-example/r-example/",
     )
+
+
+def test_role_persistent_tags_are_known_principal_context() -> None:
+    con = _setup_connection()
+    tagged_role = f"arn:aws:iam::{ACCOUNT_ID}:role/tagged"
+    untagged_role = f"arn:aws:iam::{ACCOUNT_ID}:role/untagged"
+    con.execute("ALTER TABLE aws.roles ADD COLUMN tags JSON")
+    con.execute(
+        """
+        INSERT INTO aws.roles VALUES
+            (?, ?, now(), 'tagged', 'AROATAGGED', json('{"Statement":[]}'),
+             'r-tagged', 'l1', json('[]'), json(?)),
+            (?, ?, now(), 'untagged', 'AROAUNTAGGED', json('{"Statement":[]}'),
+             'r-untagged', 'l1', json('[]'), json('[]'))
+        """,
+        [
+            tagged_role,
+            ACCOUNT_ID,
+            _json([{"Key": "Student", "Value": "student01"}]),
+            untagged_role,
+            ACCOUNT_ID,
+        ],
+    )
+
+    transforms(con)
+    lookup = AWSLookup(con)
+
+    assert lookup.principal_condition_values(tagged_role)[4:6] == (
+        '[{"Key":"Student","Value":"student01"}]',
+        True,
+    )
+    assert lookup.principal_condition_values(untagged_role)[4:6] == ("[]", True)
+
+
+@pytest.mark.parametrize(
+    ("condition_key", "condition_value"),
+    [
+        ("ec2:ResourceTag/eks:eks-cluster-name", "fixture-cluster"),
+        ("ec2:ManagedResourceOperator", "eks.amazonaws.com"),
+    ],
+)
+def test_ec2_collected_context_rejects_absent_eks_conditions(
+    condition_key: str,
+    condition_value: str,
+) -> None:
+    con = _setup_connection()
+    con.execute(
+        """
+        INSERT INTO aws.resources_with_identities VALUES
+            (?, ?, 'us-east-1', 'ec2:instance', 'ec2')
+        """,
+        [EC2_ARN, ACCOUNT_ID],
+    )
+    con.execute(
+        """
+        INSERT INTO aws.ec2_instances VALUES
+            (?, ?, 'us-east-1', json(?))
+        """,
+        [
+            EC2_ARN,
+            ACCOUNT_ID,
+            _json({"InstanceId": "i-example", "Tags": []}),
+        ],
+    )
+    con.execute(
+        """
+        INSERT INTO aws.inline_policies VALUES
+            ('User', 'alice', 'AIDAALICE', ?, 'EKSServiceRole', json(?), ?)
+        """,
+        [
+            USER_ARN,
+            _json(
+                {
+                    "Version": "2012-10-17",
+                    "Statement": {
+                        "Effect": "Allow",
+                        "Action": "ec2:TerminateInstances",
+                        "Resource": EC2_ARN,
+                        "Condition": {
+                            "StringEquals": {condition_key: condition_value}
+                        },
+                    },
+                }
+            ),
+            ACCOUNT_ID,
+        ],
+    )
+
+    transforms(con)
+
+    assert _permissions_for(con, USER_ARN, EC2_ARN) == []
+
+
+def test_principal_composites_receive_shared_primitive_prerequisites() -> None:
+    con = _setup_connection()
+    target_role = f"arn:aws:iam::{ACCOUNT_ID}:role/composite-target"
+    target_user = f"arn:aws:iam::{ACCOUNT_ID}:user/composite-target"
+    trust_policy = {
+        "Version": "2012-10-17",
+        "Statement": {
+            "Effect": "Allow",
+            "Principal": {
+                "Service": [
+                    "cloudformation.amazonaws.com",
+                    "lambda.amazonaws.com",
+                ]
+            },
+            "Action": "sts:AssumeRole",
+        },
+    }
+    operator_policy = {
+        "Version": "2012-10-17",
+        "Statement": [
+            {"Effect": "Allow", "Action": "iam:*", "Resource": "*"},
+            {"Effect": "Allow", "Action": "sts:AssumeRole", "Resource": "*"},
+            {
+                "Effect": "Allow",
+                "Action": [
+                    "cloudformation:CreateStack",
+                    "lambda:CreateFunction",
+                ],
+                "Resource": "*",
+            },
+        ],
+    }
+    con.execute(
+        """
+        INSERT INTO aws.roles VALUES
+            (?, ?, now(), 'composite-target', 'AROACOMPOSITE', json(?),
+             'r-composite', 'l1', json('[]'))
+        """,
+        [target_role, ACCOUNT_ID, _json(trust_policy)],
+    )
+    con.execute(
+        """
+        INSERT INTO aws.users VALUES
+            (?, ?, now(), 'composite-target', 'AIDACOMPOSITE', json('[]'),
+             'u-composite', 'l1')
+        """,
+        [target_user, ACCOUNT_ID],
+    )
+    con.execute(
+        """
+        INSERT INTO aws.resources_with_identities VALUES
+            (?, ?, 'global', 'iam:role', 'iam'),
+            (?, ?, 'global', 'iam:user', 'iam'),
+            (?, ?, 'global', 'iam:user', 'iam')
+        """,
+        [target_role, ACCOUNT_ID, target_user, ACCOUNT_ID, USER_ARN, ACCOUNT_ID],
+    )
+    con.execute(
+        """
+        INSERT INTO aws.inline_policies VALUES
+            ('User', 'alice', 'AIDAALICE', ?, 'CompositeActions', json(?), ?)
+        """,
+        [
+            USER_ARN,
+            _json(operator_policy),
+            ACCOUNT_ID,
+        ],
+    )
+
+    transforms(con)
+    edges = list(account_principal_permission_edges(ACCOUNT_ID, AWSLookup(con)))
+    kinds = {edge.kind for edge in edges if edge.start.value == USER_ARN}
+
+    assert {
+        ek.CAN_ATTACH_ROLE_POLICY_WILDCARD,
+        ek.CAN_PUT_ROLE_POLICY_WILDCARD,
+        ek.CAN_UPDATE_SELF_POLICY,
+        ek.CAN_UPDATE_OTHER_POLICY,
+        ek.CAN_CREATE_AND_ACCESS_ADMIN_USER,
+        ek.CAN_CREATE_AND_ASSUME_ADMIN_ROLE,
+        ek.CAN_CREATE_AND_PASS_ADMIN_ROLE,
+        ek.CAN_UPDATE_ASSUME_ROLE_POLICY_AND_ASSUME,
+        ek.CAN_CREATE_OIDC_PROVIDER_AND_ASSUME_ROLE,
+        ek.CAN_CREATE_SAML_PROVIDER_AND_ASSUME_ROLE,
+        ek.CAN_PASS_ROLE_TO_SERVICE,
+    } <= kinds
+    pass_role_edge = next(
+        edge
+        for edge in edges
+        if edge.start.value == USER_ARN
+        and edge.end.value == target_role
+        and edge.kind == ek.CAN_PASS_ROLE_TO_SERVICE
+    )
+    assert pass_role_edge.properties.is_traversable is True
+    assert pass_role_edge.properties.services == "cloudformation, lambda"
 
 
 def test_principal_constraint_inputs_are_materialized_for_plain_lookup() -> None:

@@ -105,6 +105,7 @@ def _key(
     *,
     grants: list[dict] | None = None,
     key_manager: str = "CUSTOMER",
+    key_state: str = "Enabled",
 ) -> KMSKey:
     return KMSKey.model_validate(
         {
@@ -115,6 +116,7 @@ def _key(
                 "KeyId": "example",
                 "Arn": KEY_ARN,
                 "KeyManager": key_manager,
+                "KeyState": key_state,
             },
             "Grants": grants or [],
         }
@@ -199,6 +201,7 @@ def _permission_edges(key: KMSKey) -> list:
         key.key_metadata.key_manager,
         key.grants,
         key._lookup,
+        key_state=key.key_metadata.key_state,
     )
     return [
         permission_edge(candidate)
@@ -555,7 +558,7 @@ def test_organization_deny_blocks_kms_grant() -> None:
     assert _permission_edges(key) == []
 
 
-def test_aws_managed_key_omits_customer_managed_administration() -> None:
+def test_aws_managed_key_omits_direct_capabilities() -> None:
     key = _key(key_manager="AWS")
     key._lookup = KMSPermissionLookup(
         permissions=tuple(
@@ -579,7 +582,27 @@ def test_aws_managed_key_omits_customer_managed_administration() -> None:
         ),
     )
 
-    assert [edge.kind for edge in _permission_edges(key)] == [ek.CAN_DECRYPT_KMS_KEY]
+    assert _permission_edges(key) == []
+
+
+@pytest.mark.parametrize("key_state", ["PendingDeletion", "PendingReplicaDeletion"])
+def test_pending_deletion_key_omits_usable_capabilities(key_state: str) -> None:
+    key = _key(key_state=key_state)
+    key._lookup = KMSPermissionLookup(
+        permissions=(_permission("kms:Decrypt"),),
+        statements=(
+            _policy_row(
+                {
+                    "Effect": "Allow",
+                    "Principal": {"AWS": f"arn:aws:iam::{ACCOUNT_ID}:root"},
+                    "Action": "kms:*",
+                    "Resource": "*",
+                }
+            ),
+        ),
+    )
+
+    assert _permission_edges(key) == []
 
 
 def test_overlapping_kms_sources_emit_one_unconditional_edge() -> None:
