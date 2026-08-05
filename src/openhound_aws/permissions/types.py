@@ -37,6 +37,7 @@ class ProvisionalPermission:
     condition_evidence: ConditionEvidence = field(
         default_factory=empty_condition_evidence
     )
+    allow_sources: tuple[str, ...] = ()
 
     @classmethod
     def from_lookup_row(cls, row: Self | tuple[Any, ...]) -> Self:
@@ -68,6 +69,7 @@ class EvaluatedPermission:
     condition_evidence: ConditionEvidence = field(
         default_factory=empty_condition_evidence
     )
+    allow_sources: tuple[str, ...] = ()
     composed: bool = False
     traversable: bool = False
 
@@ -84,6 +86,7 @@ class EvaluatedPermission:
             resource_account_id=permission.resource_account_id,
             resource_type=permission.resource_type,
             condition_evidence=permission.condition_evidence,
+            allow_sources=permission.allow_sources,
         )
 
     @classmethod
@@ -262,6 +265,7 @@ class AuthorizationDecision:
     condition_evidence: ConditionEvidence = field(
         default_factory=empty_condition_evidence
     )
+    allow_sources: tuple[str, ...] = ()
 
 
 class BoundaryMode(StrEnum):
@@ -280,6 +284,7 @@ class PermissionEdgeCandidate:
     condition_evidence: ConditionEvidence = field(
         default_factory=empty_condition_evidence
     )
+    allow_sources: tuple[str, ...] = ()
     composed: bool = False
     traversable: bool = False
 

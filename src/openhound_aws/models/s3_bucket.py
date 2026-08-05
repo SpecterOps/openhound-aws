@@ -31,6 +31,10 @@ from openhound_aws.permissions.s3_permissions import (
     S3Permissions,
 )
 
+S3_COLLECTED_OBJECT_REPLAY_EDGE_KINDS = frozenset(
+    {ek.CAN_GET_OBJECT, ek.CAN_DELETE_OBJECT}
+)
+
 
 class S3BucketData(BaseModel):
     model_config = ConfigDict(populate_by_name=True)
@@ -184,13 +188,16 @@ class S3Bucket(BaseAsset):
                 candidate.resource_type == self.resource_type
                 and candidate.kind in S3_OBJECT_PERMISSION_EDGE_KINDS
                 and not candidate.condition_evidence
+                and candidate.kind not in S3_COLLECTED_OBJECT_REPLAY_EDGE_KINDS
             ):
                 covered_namespace_capabilities.add(
                     (candidate.principal_arn, candidate.kind)
                 )
             yield permission_edge(candidate)
+
+        object_arns = self._lookup.s3_object_arns(self.arn)
         for candidate in permissions.object_permission_candidates(
-            self._lookup.s3_object_arns(self.arn),
+            object_arns,
             covered_namespace_capabilities=covered_namespace_capabilities,
         ):
             yield permission_edge(candidate)

@@ -79,6 +79,7 @@ class PermissionEdgeProperties(EdgeProperties):
         has_conditions: Whether unresolved condition evidence is present.
         trust_policy_conditions: JSON-encoded unresolved role trust evidence.
         has_trust_policy_conditions: Whether role trust evidence is present.
+        allow_sources: Policy statements that grant the permission.
         services: Services the target role already trusts.
         services_via_trust_rewrite: Services reachable after rewriting role trust.
         has_trust_rewrite_path: Whether at least one service requires rewritten trust.
@@ -88,6 +89,7 @@ class PermissionEdgeProperties(EdgeProperties):
     has_conditions: bool = False
     trust_policy_conditions: str = ""
     has_trust_policy_conditions: bool = False
+    allow_sources: str = ""
     services: str = ""
     services_via_trust_rewrite: str = ""
     has_trust_rewrite_path: bool = False

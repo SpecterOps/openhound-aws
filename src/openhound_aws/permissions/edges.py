@@ -38,6 +38,7 @@ def permission_edge(candidate: PermissionEdgeCandidate) -> Edge:
             has_conditions=bool(conditions),
             trust_policy_conditions=trust_conditions.to_json(),
             has_trust_policy_conditions=bool(trust_conditions),
+            allow_sources=", ".join(candidate.allow_sources),
             services=candidate.services,
             services_via_trust_rewrite=candidate.services_via_trust_rewrite,
             has_trust_rewrite_path=candidate.has_trust_rewrite_path,
@@ -50,6 +51,7 @@ def finalized_permission_edges(
     resource_type: str,
 ) -> Iterator[Edge]:
     """Project finalized lookup rows for one target model without reevaluation."""
+
     def supported_permissions() -> Iterator[EvaluatedPermission]:
         for row in rows:
             permission = EvaluatedPermission.from_identity_final_lookup_row(row)
@@ -58,10 +60,10 @@ def finalized_permission_edges(
                     f"Permission for '{permission.resource_type}' was dispatched to "
                     f"'{resource_type}'"
                 )
-            if (
-                resource_type in {"iam:role", "iam:user"}
-                and is_synthetic_iam_principal_target(permission.resource_arn)
-            ):
+            if resource_type in {
+                "iam:role",
+                "iam:user",
+            } and is_synthetic_iam_principal_target(permission.resource_arn):
                 continue
             if is_unsupported_service_linked_role_action(
                 permission.action,

@@ -31,6 +31,9 @@ OTHER_ACCOUNT_ID = "210987654321"
 
 
 class PropertyLookup:
+    def collection_environment_account(self) -> str:
+        return ACCOUNT_ID
+
     def account_organization(
         self, account_id: str
     ) -> tuple[str | None, str | None, str | None]:
@@ -197,6 +200,14 @@ def test_iam_nodes_emit_flattened_and_serialized_properties() -> None:
             },
         }
     )
+    aws_policy = policy.model_copy(
+        update={
+            "account_id": "aws",
+            "arn": "arn:aws:iam::aws:policy/ReadOnly",
+            "is_aws_managed": True,
+        }
+    )
+    aws_policy._lookup = PropertyLookup()
 
     assert set(user.tags_flat or []) == {"env=prod", "team=security"}
     assert user.as_node.properties.tags == user.tags_flat
@@ -238,6 +249,7 @@ def test_iam_nodes_emit_flattened_and_serialized_properties() -> None:
     assert policy_properties.default_version_id == "v1"
     assert policy_properties.is_attachable is True
     assert policy_properties.update_date == "2024-02-01T00:00:00+00:00"
+    assert aws_policy.as_node.properties.name == "aws:ReadOnly"
     assert (
         json.loads(policy_properties.policy_document or "{}")["Statement"]["Action"]
         == "s3:GetObject"

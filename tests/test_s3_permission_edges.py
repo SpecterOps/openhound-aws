@@ -632,6 +632,77 @@ def test_bucket_batches_exact_object_permissions_for_its_inventory() -> None:
     assert lookup.resource_policy_requests == [BUCKET_ARN]
 
 
+def test_exact_object_edge_includes_granting_identity_policy_source() -> None:
+    policy_name = "goawshound-integration-read-fixture"
+
+    class AllowSourceLookup(S3PermissionLookup):
+        def principal_constraint_statements(
+            self,
+            principal_arn: str,
+        ) -> tuple[ConstraintPolicyStatementRow, ...]:
+            return (
+                ConstraintPolicyStatementRow(
+                    statement_id=f"managed:{principal_arn}:{policy_name}:0",
+                    evaluation_type="identity",
+                    evaluation_scope="identity",
+                    policy_identifier=(
+                        f"arn:aws:iam::{ACCOUNT_ID}:policy/{policy_name}"
+                    ),
+                    statement_json=json.dumps(
+                        {
+                            "Effect": "Allow",
+                            "Action": "s3:GetObject",
+                            "Resource": f"{BUCKET_ARN}/*",
+                        }
+                    ),
+                    condition=None,
+                    policy_version="2012-10-17",
+                ),
+                ConstraintPolicyStatementRow(
+                    statement_id=f"managed:{principal_arn}:conditional-policy:1",
+                    evaluation_type="identity",
+                    evaluation_scope="identity",
+                    policy_identifier=(
+                        f"arn:aws:iam::{ACCOUNT_ID}:policy/conditional-policy"
+                    ),
+                    statement_json=json.dumps(
+                        {
+                            "Effect": "Allow",
+                            "Action": "s3:GetObject",
+                            "Resource": f"{BUCKET_ARN}/*",
+                            "Condition": {
+                                "StringEquals": {"aws:username": "alice"}
+                            },
+                        }
+                    ),
+                    condition=json.dumps(
+                        {"StringEquals": {"aws:username": "alice"}}
+                    ),
+                    policy_version="2012-10-17",
+                ),
+            )
+
+    bucket = _bucket(has_bucket_policy=False)
+    bucket._lookup = AllowSourceLookup(
+        permissions=(
+            _permission(
+                "s3:GetObject",
+                f"{BUCKET_ARN}/*",
+                "s3:object",
+                resource_has_policy=False,
+            ),
+        ),
+        object_arns=(OBJECT_ARN,),
+    )
+
+    edges = _permission_edges(bucket)
+
+    assert len(edges) == 1
+    assert edges[0].kind == ek.CAN_GET_OBJECT
+    assert edges[0].end.value == OBJECT_ARN
+    assert edges[0].properties.allow_sources == f"{policy_name}/0"
+
+
 def test_bucket_projects_exact_object_permissions_one_principal_at_a_time() -> None:
     second_object_arn = f"{BUCKET_ARN}/nested/second.txt"
 
@@ -990,7 +1061,17 @@ def test_bucket_policy_batch_matches_scalar_object_evaluation() -> None:
     )
 
 
-def test_bucket_batch_does_not_duplicate_unconditional_namespace_capability() -> None:
+@pytest.mark.parametrize(
+    ("action", "edge_kind"),
+    [
+        ("s3:GetObject", ek.CAN_GET_OBJECT),
+        ("s3:DeleteObject", ek.CAN_DELETE_OBJECT),
+    ],
+)
+def test_bucket_batch_fans_unconditional_namespace_capability_to_objects(
+    action: str,
+    edge_kind: str,
+) -> None:
     second_object_arn = f"{BUCKET_ARN}/public.txt"
     bucket = _bucket()
     bucket._lookup = S3PermissionLookup(
@@ -999,7 +1080,7 @@ def test_bucket_batch_does_not_duplicate_unconditional_namespace_capability() ->
                 {
                     "Effect": "Allow",
                     "Principal": {"AWS": USER_ARN},
-                    "Action": "s3:GetObject",
+                    "Action": action,
                     "Resource": f"{BUCKET_ARN}/*",
                 }
             ),
@@ -1009,8 +1090,59 @@ def test_bucket_batch_does_not_duplicate_unconditional_namespace_capability() ->
 
     edges = _permission_edges(bucket)
 
-    assert [edge.kind for edge in edges] == [ek.CAN_GET_OBJECT]
-    assert edges[0].end.value == BUCKET_ARN
+    assert [edge.kind for edge in edges] == [edge_kind, edge_kind, edge_kind]
+    assert {edge.end.value for edge in edges} == {
+        BUCKET_ARN,
+        OBJECT_ARN,
+        second_object_arn,
+    }
+    assert all(edge.properties.has_conditions is False for edge in edges)
+
+
+@pytest.mark.parametrize(
+    ("action", "edge_kind"),
+    [
+        ("s3:GetObject", ek.CAN_GET_OBJECT),
+        ("s3:DeleteObject", ek.CAN_DELETE_OBJECT),
+    ],
+)
+def test_bucket_batch_applies_object_specific_deny_during_namespace_replay(
+    action: str,
+    edge_kind: str,
+) -> None:
+    second_object_arn = f"{BUCKET_ARN}/public.txt"
+    bucket = _bucket()
+    bucket._lookup = S3PermissionLookup(
+        statements=(
+            _policy_row(
+                {
+                    "Effect": "Allow",
+                    "Principal": {"AWS": USER_ARN},
+                    "Action": action,
+                    "Resource": f"{BUCKET_ARN}/*",
+                },
+                0,
+            ),
+            _policy_row(
+                {
+                    "Effect": "Deny",
+                    "Principal": {"AWS": USER_ARN},
+                    "Action": action,
+                    "Resource": OBJECT_ARN,
+                },
+                1,
+            ),
+        ),
+        object_arns=(OBJECT_ARN, second_object_arn),
+    )
+
+    edges = _permission_edges(bucket)
+
+    assert [edge.kind for edge in edges] == [edge_kind, edge_kind]
+    assert {edge.end.value for edge in edges} == {
+        BUCKET_ARN,
+        second_object_arn,
+    }
 
 
 def test_bucket_batch_retains_conditioned_namespace_object_replay() -> None:

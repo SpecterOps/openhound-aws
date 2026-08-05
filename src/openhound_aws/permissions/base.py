@@ -56,6 +56,7 @@ class PermissionProjector:
             resource_type=permission.resource_type,
             kind=kind,
             condition_evidence=permission.condition_evidence,
+            allow_sources=permission.allow_sources,
             composed=permission.composed,
             traversable=permission.traversable,
         )
@@ -97,6 +98,13 @@ class PermissionProjector:
                 condition_evidence=require_condition_evidence(
                     candidate.condition_evidence for candidate in constituents
                 ),
+                allow_sources=tuple(
+                    dict.fromkeys(
+                        source
+                        for candidate in constituents
+                        for source in candidate.allow_sources
+                    )
+                ),
                 composed=True,
                 traversable=definition.traversable,
             )
@@ -131,6 +139,9 @@ class PermissionProjector:
                 existing,
                 condition_evidence=existing.condition_evidence.alternative(
                     candidate.condition_evidence
+                ),
+                allow_sources=tuple(
+                    dict.fromkeys((*existing.allow_sources, *candidate.allow_sources))
                 ),
                 composed=existing.composed and candidate.composed,
                 traversable=existing.traversable or candidate.traversable,
@@ -544,6 +555,9 @@ class ResourcePolicyPermissions(Permissions):
         # Unknown Denies remain prerequisites; unknown Allows are alternative grant paths.
         required_evidence: list[ConditionEvidence] = []
         allow_alternatives: list[ConditionEvidence] = []
+        unconditional_allow_sources: list[str] = []
+        clean_allow_sources: list[str] = []
+        conditional_allow_sources: list[str] = []
 
         # Callers can limit evaluation to preselected statements for wildcard expansion.
         rows = self.statements if statements is None else statements
@@ -620,7 +634,16 @@ class ResourcePolicyPermissions(Permissions):
                 continue
             if condition_result == ConditionResult.TRUE:
                 has_unconditional_allow = True
+                if require_allow:
+                    source = self._resource_policy_allow_source(row)
+                    if statement.conditions:
+                        clean_allow_sources.append(source)
+                    else:
+                        unconditional_allow_sources.append(source)
             elif condition_result == ConditionResult.UNKNOWN and require_allow:
+                conditional_allow_sources.append(
+                    self._resource_policy_allow_source(row)
+                )
                 allow_alternatives.append(
                     self._condition_evidence(
                         row,
@@ -650,7 +673,23 @@ class ResourcePolicyPermissions(Permissions):
         return AuthorizationDecision(
             allowed=has_unconditional_allow or bool(allow_alternatives),
             condition_evidence=evidence,
+            allow_sources=tuple(
+                dict.fromkeys(
+                    unconditional_allow_sources
+                    or clean_allow_sources
+                    or conditional_allow_sources
+                )
+            ),
         )
+
+    @staticmethod
+    def _resource_policy_allow_source(row: ResourcePolicyStatementRow) -> str:
+        """Format a resource-policy statement like AWSHound's source labels."""
+        statement_index = row.statement_id.rsplit(":", 1)[-1]
+        policy_name = (
+            "bucket-policy" if row.resource_type == "s3:bucket" else "resource-policy"
+        )
+        return f"{policy_name}/{statement_index}"
 
     @staticmethod
     def _condition_evidence(
@@ -729,6 +768,7 @@ class ResourcePolicyPermissions(Permissions):
             condition_evidence=policy_decision.condition_evidence.require(
                 constraint_decision.condition_evidence
             ),
+            allow_sources=policy_decision.allow_sources,
         )
 
     def exact_principals(

@@ -52,6 +52,13 @@ class PreparedPrincipalConstraints:
     rcp: tuple[PreparedConstraintScope, ...]
 
 
+def policy_statement_source(row: ConstraintPolicyStatementRow) -> str:
+    """Format an IAM policy statement like AWSHound's allow-source labels."""
+    policy_name = row.policy_identifier.rstrip("/").rsplit("/", 1)[-1]
+    statement_index = row.statement_id.rsplit(":", 1)[-1]
+    return f"{policy_name}/{statement_index}"
+
+
 def prepare_constraint_statements(
     rows: Iterable[ConstraintPolicyStatementRow],
 ) -> tuple[PreparedConstraintStatement, ...]:
@@ -74,9 +81,7 @@ def _statements_for_action(
     action: str,
 ) -> tuple[PreparedConstraintStatement, ...]:
     return tuple(
-        prepared
-        for prepared in statements
-        if prepared.statement.matches_action(action)
+        prepared for prepared in statements if prepared.statement.matches_action(action)
     )
 
 
@@ -169,6 +174,9 @@ def _evaluate_prepared_scope(
     has_unconditional_allow = not require_allow
     required_evidence: list[ConditionEvidence] = []
     allow_alternatives: list[ConditionEvidence] = []
+    unconditional_allow_sources: list[str] = []
+    clean_allow_sources: list[str] = []
+    conditional_allow_sources: list[str] = []
 
     for prepared in rows:
         row = prepared.row
@@ -222,9 +230,16 @@ def _evaluate_prepared_scope(
         if condition_result == ConditionResult.TRUE:
             has_allow = True
             has_unconditional_allow = True
+            if require_allow:
+                source = policy_statement_source(row)
+                if statement.conditions:
+                    clean_allow_sources.append(source)
+                else:
+                    unconditional_allow_sources.append(source)
         elif condition_result == ConditionResult.UNKNOWN:
             has_allow = True
             if require_allow:
+                conditional_allow_sources.append(policy_statement_source(row))
                 allow_alternatives.append(
                     _condition_evidence(
                         row,
@@ -254,6 +269,13 @@ def _evaluate_prepared_scope(
     return AuthorizationDecision(
         allowed=has_allow,
         condition_evidence=evidence,
+        allow_sources=tuple(
+            dict.fromkeys(
+                unconditional_allow_sources
+                or clean_allow_sources
+                or conditional_allow_sources
+            )
+        ),
     )
 
 
@@ -293,9 +315,7 @@ def _evaluate_principal_constraints(
     evidence: list[ConditionEvidence] = []
 
     if prepared is None:
-        principal_rows = lookup.principal_constraint_statements(
-            request.principal_arn
-        )
+        principal_rows = lookup.principal_constraint_statements(request.principal_arn)
         identity_decision = _evaluate_scope(
             (row for row in principal_rows if row.evaluation_type == "identity"),
             request,
@@ -388,6 +408,7 @@ def _evaluate_principal_constraints(
     return AuthorizationDecision(
         allowed=True,
         condition_evidence=require_condition_evidence(evidence),
+        allow_sources=identity_decision.allow_sources,
     )
 
 

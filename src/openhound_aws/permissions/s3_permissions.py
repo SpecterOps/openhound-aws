@@ -112,6 +112,7 @@ class S3PermissionTarget:
         principal_arn: str,
         principal_account_id: str,
         condition_evidence: ConditionEvidence | None = None,
+        allow_sources: tuple[str, ...] = (),
     ) -> EvaluatedPermission:
         """Project an accepted S3 request to its collected bucket or object ARN."""
         return EvaluatedPermission(
@@ -122,6 +123,7 @@ class S3PermissionTarget:
             resource_account_id=self.account_id,
             resource_type=self.resource_type,
             condition_evidence=condition_evidence or ConditionEvidence(),
+            allow_sources=allow_sources,
         )
 
 
@@ -334,6 +336,7 @@ class S3Permissions(ResourcePolicyPermissions):
                 permission.principal_arn,
                 permission.principal_account_id,
                 permission.condition_evidence,
+                permission.allow_sources,
             )
 
         if (
@@ -361,6 +364,7 @@ class S3Permissions(ResourcePolicyPermissions):
             permission.condition_evidence.require(
                 decision.condition_evidence,
             ),
+            tuple(dict.fromkeys((*permission.allow_sources, *decision.allow_sources))),
         )
 
     def independent_source_permission(
@@ -392,6 +396,7 @@ class S3Permissions(ResourcePolicyPermissions):
             principal_arn,
             principal_account_id,
             decision.condition_evidence,
+            decision.allow_sources,
         )
 
     @staticmethod
@@ -846,6 +851,7 @@ class S3Permissions(ResourcePolicyPermissions):
                         resource_type="s3:object",
                         resource_has_policy=resource_has_policy,
                         condition_evidence=decision.condition_evidence,
+                        allow_sources=decision.allow_sources,
                     ),
                     target,
                     context=context,
