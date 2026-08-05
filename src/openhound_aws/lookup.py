@@ -112,6 +112,17 @@ class AWSLookup(LookupManager):
             [principal_arn],
         )
 
+    @lru_cache(maxsize=None)
+    def resource_condition_tags(self, resource_arn: str) -> str | None:
+        """Return known tags for a collected condition-evaluation resource."""
+        return self._find_single_object(
+            f"""SELECT tags::VARCHAR
+            FROM {self.schema}.resource_condition_context
+            WHERE resource_arn = ?
+              AND resource_tags_known;""",
+            [resource_arn],
+        )
+
     @lru_cache
     def iam_principals(self) -> list[tuple[str, str, str]]:
         """Return the finite IAM principal inventory used for policy expansion."""
@@ -123,6 +134,18 @@ class AWSLookup(LookupManager):
             FROM {self.schema}.principal_condition_context
             ORDER BY principal_arn;
             """
+        )
+
+    @lru_cache(maxsize=None)
+    def iam_principal_exists(self, principal_arn: str) -> tuple[bool] | None:
+        """Return whether an explicit IAM principal endpoint was collected."""
+        return self._find_single_row(
+            f"""SELECT EXISTS (
+                SELECT 1
+                FROM {self.schema}.principal_condition_context
+                WHERE principal_arn = ?
+            );""",
+            [principal_arn],
         )
 
     @lru_cache
@@ -924,6 +947,23 @@ class AWSLookup(LookupManager):
             f"""SELECT
                 json_extract_string(key_metadata, '$.Arn') AS resource_arn,
                 json_extract_string(key_metadata, '$.KeyManager') AS key_manager
+            FROM {self.schema}.kms_keys
+            WHERE account_id = ?
+              AND json_extract_string(key_metadata, '$.Arn') IS NOT NULL
+            ORDER BY resource_arn""",
+            [account_id],
+        )
+
+    def iter_kms_key_contexts_for_account(
+            self,
+            account_id: str,
+    ) -> Iterator[tuple[str, str | None, str | None]]:
+        """Return the manager and lifecycle state for each collected KMS key."""
+        yield from self._find_all_objects(
+            f"""SELECT
+                json_extract_string(key_metadata, '$.Arn') AS resource_arn,
+                json_extract_string(key_metadata, '$.KeyManager') AS key_manager,
+                json_extract_string(key_metadata, '$.KeyState') AS key_state
             FROM {self.schema}.kms_keys
             WHERE account_id = ?
               AND json_extract_string(key_metadata, '$.Arn') IS NOT NULL

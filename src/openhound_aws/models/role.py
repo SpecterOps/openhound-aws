@@ -267,7 +267,29 @@ class Role(BaseAsset):
                         if isinstance(account_row, tuple)
                         else bool(account_row)
                     )
-                if principal_account_id == self.account_id or is_collected_account_root:
+                is_collected_principal = False
+                if (
+                    principal_account_id != self.account_id
+                    and not is_collected_account_root
+                    and (principal.startswith("arn:aws:iam::"))
+                ):
+                    principal_exists = getattr(
+                        self._lookup,
+                        "iam_principal_exists",
+                        None,
+                    )
+                    if callable(principal_exists):
+                        principal_row = principal_exists(principal)
+                        is_collected_principal = (
+                            principal_row[0]
+                            if isinstance(principal_row, tuple)
+                            else bool(principal_row)
+                        )
+                if (
+                    principal_account_id == self.account_id
+                    or is_collected_account_root
+                    or is_collected_principal
+                ):
                     yield Edge(kind=ek.TRUSTS, start=role_path, end=principal_path)
                     yield Edge(kind=ek.TRUSTED_BY, start=principal_path, end=role_path)
 
