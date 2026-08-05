@@ -250,11 +250,10 @@ class Permissions(PermissionProjector):
                     self.lookup,
                     permission.resource_account_id,
                 )
-                if permission.resource_type in {"iam:role", "iam:user"}:
-                    context = context.with_resource_principal(
-                        self.lookup,
-                        permission.resource_arn,
-                    )
+                context = context.with_resource(
+                    self.lookup,
+                    permission.resource_arn,
+                )
                 resolved_evidence = permission.condition_evidence.resolve(
                     context,
                     permission.resource_arn,
