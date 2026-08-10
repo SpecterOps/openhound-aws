@@ -557,6 +557,7 @@ class ResourcePolicyPermissions(Permissions):
         unconditional_allow_sources: list[str] = []
         clean_allow_sources: list[str] = []
         conditional_allow_sources: list[str] = []
+        resolved_trust_allow_evidence: list[ConditionEvidence] = []
 
         # Callers can limit evaluation to preselected statements for wildcard expansion.
         rows = self.statements if statements is None else statements
@@ -637,6 +638,15 @@ class ResourcePolicyPermissions(Permissions):
                     source = self._resource_policy_allow_source(row)
                     if statement.conditions:
                         clean_allow_sources.append(source)
+                        if row.policy_eval_type == "role_trust":
+                            resolved_trust_allow_evidence.append(
+                                self._condition_evidence(
+                                    row,
+                                    "Allow",
+                                    resolution="true",
+                                    defaulted=False,
+                                )
+                            )
                     else:
                         unconditional_allow_sources.append(source)
             elif condition_result == ConditionResult.UNKNOWN and require_allow:
@@ -669,6 +679,13 @@ class ResourcePolicyPermissions(Permissions):
                 alternative_condition_evidence(allow_alternatives)
             )
 
+        # A resolved role-trust condition is still useful relationship evidence.
+        # Keep it only when no unconditional trust statement grants the same request.
+        if not unconditional_allow_sources and resolved_trust_allow_evidence:
+            evidence = evidence.require(
+                alternative_condition_evidence(resolved_trust_allow_evidence)
+            )
+
         return AuthorizationDecision(
             allowed=has_unconditional_allow or bool(allow_alternatives),
             condition_evidence=evidence,
@@ -697,8 +714,10 @@ class ResourcePolicyPermissions(Permissions):
         *,
         statement: Statement | None = None,
         evaluation_resource_arn: str | None = None,
+        resolution: str = "unknown",
+        defaulted: bool = True,
     ) -> ConditionEvidence:
-        """Convert an unresolved statement condition into scoped edge evidence."""
+        """Convert a statement condition into scoped edge evidence."""
 
         # Preserve valid condition JSON as structured data and malformed input as raw text.
         try:
@@ -720,6 +739,8 @@ class ResourcePolicyPermissions(Permissions):
             evaluation_resource_arn=evaluation_resource_arn,
             policy_version=row.policy_version,
             effect=effect,
+            resolution=resolution,
+            defaulted=defaulted,
         )
 
     def evaluate_direct_grant(

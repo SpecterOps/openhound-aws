@@ -28,25 +28,48 @@ jobs:
         id: login-ecr
         uses: aws-actions/amazon-ecr-login@v2
 
-      - name: Build and push
-        env:
-          REGISTRY: ${{ steps.login-ecr.outputs.registry }}
-          REPOSITORY: ${{ vars.ECR_REPOSITORY }}
-          IMAGE_TAG: ${{ github.sha }}
-          BRANCH_TAG: ${{ github.ref_name }}
-        run: |
-          # Tag and push based on the sha hash
-          docker build -t $REGISTRY/$REPOSITORY:$IMAGE_TAG --target enterprise .
-          docker push $REGISTRY/$REPOSITORY:$IMAGE_TAG
+      - name: Set up QEMU
+        uses: docker/setup-qemu-action@v4
 
-          # Tag and push based on the branch name
-          docker tag $REGISTRY/$REPOSITORY:$IMAGE_TAG $REGISTRY/$REPOSITORY:$BRANCH_TAG
-          docker push $REGISTRY/$REPOSITORY:$BRANCH_TAG
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v4
 
-          # Also tag latest
-          # If main branch, also tag as latest
-          if [ "$BRANCH_TAG" = "main" ]; then
-            docker tag $REGISTRY/$REPOSITORY:$IMAGE_TAG $REGISTRY/$REPOSITORY:latest
-            docker push $REGISTRY/$REPOSITORY:latest
-          fi
-          
+      #      - name: Build and push
+      #        env:
+      #          REGISTRY: ${{ steps.login-ecr.outputs.registry }}
+      #          REPOSITORY: ${{ vars.ECR_REPOSITORY }}
+      #          IMAGE_TAG: ${{ github.sha }}
+      #          BRANCH_TAG: ${{ github.ref_name }}
+      #        run: |
+      #          # Tag and push based on the sha hash
+      #          docker build -t $REGISTRY/$REPOSITORY:$IMAGE_TAG --target enterprise .
+      #          docker push $REGISTRY/$REPOSITORY:$IMAGE_TAG
+      #
+      #          # Tag and push based on the branch name
+      #          docker tag $REGISTRY/$REPOSITORY:$IMAGE_TAG $REGISTRY/$REPOSITORY:$BRANCH_TAG
+      #          docker push $REGISTRY/$REPOSITORY:$BRANCH_TAG
+      #
+      #          # Also tag latest
+      #          # If main branch, also tag as latest
+      #          if [ "$BRANCH_TAG" = "main" ]; then
+      #            docker tag $REGISTRY/$REPOSITORY:$IMAGE_TAG $REGISTRY/$REPOSITORY:latest
+      #            docker push $REGISTRY/$REPOSITORY:latest
+      #          fi
+      #
+
+      - name: Build and push multi-arch image
+        id: push
+        uses: docker/build-push-action@v7
+        with:
+          context: .
+          file: ./Dockerfile
+          target: enterprise
+          platforms: linux/amd64,linux/arm64
+          push: true
+          sbom: true
+          tags: |
+            ${{ steps.login-ecr.outputs.registry }}/${{ vars.ECR_REPOSITORY }}:${{ github.sha }}
+            ${{ steps.login-ecr.outputs.registry }}/${{ vars.ECR_REPOSITORY }}:${{ github.ref_name }}
+            ${{ github.ref_name == 'main' && format('{0}/{1}:latest', steps.login-ecr.outputs.registry, vars.ECR_REPOSITORY) || '' }}
+          build-args: |
+            OPENHOUND_VERSION=0.99.9

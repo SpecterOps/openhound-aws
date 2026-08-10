@@ -853,9 +853,7 @@ def test_role_principal_tag_condition_uses_known_persistent_role_tags() -> None:
         ROLE_ARN,
         ACCOUNT_ID,
         "iam:role",
-        PersistentRoleTagLookup(
-            '[{"Key":"Student","Value":"student01"}]'
-        ),
+        PersistentRoleTagLookup('[{"Key":"Student","Value":"student01"}]'),
         (permission,),
     )
     untagged = RolePermissions(
@@ -866,9 +864,21 @@ def test_role_principal_tag_condition_uses_known_persistent_role_tags() -> None:
         (permission,),
     )
 
-    assert [candidate.kind for candidate in tagged.permission_candidates] == [
-        ek.CAN_ASSUME_ROLE
+    tagged_edges = [
+        permission_edge(candidate) for candidate in tagged.permission_candidates
     ]
+
+    assert [edge.kind for edge in tagged_edges] == [ek.CAN_ASSUME_ROLE]
+    assert tagged_edges[0].properties.has_trust_policy_conditions is True
+    evidence = ConditionEvidence.from_json(
+        tagged_edges[0].properties.trust_policy_conditions
+    )
+    alternative = evidence.any_of[0].all_of[0].alternatives[0]
+    assert alternative.condition == {
+        "StringEquals": {"aws:PrincipalTag/Student": "student01"}
+    }
+    assert alternative.resolution == "true"
+    assert alternative.defaulted is False
     assert list(untagged.permission_candidates) == []
 
 
