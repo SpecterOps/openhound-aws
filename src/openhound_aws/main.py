@@ -1,3 +1,4 @@
+from importlib import import_module
 from typing import Tuple
 
 from dlt.extract.source import DltSource
@@ -7,6 +8,7 @@ from openhound.core.convert import ConvertContext
 from openhound.core.preproc import PreProcContext
 
 from openhound_aws.lookup import AWSLookup
+from openhound_aws.preproc_compat import materialize_empty_resource_schemas
 from openhound_aws.transforms import transforms
 
 app = OpenHound("aws", source_kind="AWS", help="OpenGraph collector for AWS")
@@ -32,7 +34,14 @@ def preproc(ctx: PreProcContext):
         ctx (PreProcContext): Returns DLT pipeline context.
     """
 
-    resources = {
+    # We'll patch the preprocessor to deal with empty rows
+    # i.e. resources with no results
+    import_module("openhound_aws.source")
+
+    # Override the preprocessor with our own implementation, which creates
+    materialize_empty_resource_schemas(ctx.pipeline, app.dlt_resources)
+
+    return {
         "accounts": "accounts",
         "users": "users",
         "groups": "groups",
@@ -53,17 +62,15 @@ def preproc(ctx: PreProcContext):
         "inline_policies": "inline_policies",
         "policy_attachments": "policy_attachments",
         "permission_boundaries": "permission_boundaries",
-        "user_group_memberships": "user_group_memberships",
         "organizations": "organizations",
         "organization_relationships": "organization_relationships",
         "service_control_policies": "service_control_policies",
         "resource_control_policies": "resource_control_policies",
     }
-    return resources
 
 
 @app.convert(lookup=AWSLookup)
-def convert(ctx: ConvertContext) -> Tuple[DltSource, dict]:
+def convert(ctx: ConvertContext):
     """Register a Typer CLI command that converts AWS resources into OpenGraph nodes and edges.
 
     Args:
