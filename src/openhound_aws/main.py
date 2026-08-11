@@ -1,7 +1,5 @@
 from importlib import import_module
-from typing import Tuple
 
-from dlt.extract.source import DltSource
 from openhound.core.app import OpenHound
 from openhound.core.collect import CollectContext
 from openhound.core.convert import ConvertContext
@@ -39,6 +37,7 @@ def preproc(ctx: PreProcContext):
     import_module("openhound_aws.source")
 
     # Override the preprocessor with our own implementation, which creates
+    # tables even if resources were not collected
     materialize_empty_resource_schemas(ctx.pipeline, app.dlt_resources)
 
     return {
