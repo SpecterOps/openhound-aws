@@ -72,6 +72,7 @@ class EKSPodIdentity(BaseAsset):
     def _kube_to_aws(self):
         if self.cluster_arn is None:
             return None
+
         return Edge(
             kind=ek.CAN_ASSUME_ROLE_VIA_POD_IDENTITY,
             start=EdgePath(value=self.cluster_arn, match_by="id"),
@@ -81,6 +82,6 @@ class EKSPodIdentity(BaseAsset):
 
     @property
     def edges(self) -> Iterator[Edge]:
-        yield self._aws_to_kube
+        # yield self._aws_to_kube
         if edge := self._kube_to_aws:
             yield edge
