@@ -1,6 +1,9 @@
+import logging
 from typing import Union
+from unittest.mock import Mock, call
 
 import pytest
+from botocore.exceptions import ClientError
 from dlt.common.configuration.resolve import initialize_credentials
 
 import openhound_aws.auth as auth_module
@@ -251,6 +254,45 @@ def test_multi_profile_contexts_seed_existing_account_fanout(
     ]
 
 
+def test_multi_profile_accounts_skip_profile_that_cannot_authenticate(
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    sessions = SessionFactory(
+        {
+            "denied": "111111111111",
+            "development": "222222222222",
+        }
+    )
+    denied = ClientError(
+        {
+            "Error": {
+                "Code": "AccessDenied",
+                "Message": "not authorized to perform: sts:AssumeRole",
+            }
+        },
+        "AssumeRole",
+    )
+    original_build_context = AWSAuth._build_context
+
+    def build_context(auth: AWSAuth, session: FakeSession):
+        if session.profile_name == "denied":
+            raise denied
+        return original_build_context(auth, session)
+
+    monkeypatch.setattr(auth_module.boto3.session, "Session", sessions)
+    monkeypatch.setattr(AWSAuth, "_build_context", build_context)
+    auth = AWSAuth(
+        AWSMultiProfileCredentials(profile_names=["denied", "development"])
+    )
+
+    with caplog.at_level(logging.WARNING, logger="openhound_aws.auth"):
+        account_rows = list(accounts.__wrapped__(auth))
+
+    assert account_rows == [{"AccountId": "222222222222"}]
+    assert "Skipping AWS profile 'denied': failed to authenticate" in caplog.text
+
+
 def test_organization_auth_still_assumes_child_account_role(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -279,6 +321,34 @@ def test_organization_auth_still_assumes_child_account_role(
         assert config.connect_timeout == 15
         assert config.read_timeout == 15
         assert config.retries["max_attempts"] == 3
+
+
+def test_organization_accounts_skip_members_without_context() -> None:
+    denied_account_id = "222222222222"
+    accessible_account_id = "333333333333"
+    organizations = Mock()
+    organizations.get_paginator.return_value.paginate.return_value = [
+        {
+            "Accounts": [
+                {"Id": denied_account_id, "Status": "ACTIVE"},
+                {"Id": accessible_account_id, "Status": "ACTIVE"},
+            ]
+        }
+    ]
+    auth = Mock()
+    auth.organization_credentials.include_management_account = False
+    auth.management_ctx.account_id = "111111111111"
+    auth.management_ctx.endpoint_url = None
+    auth.management_ctx.session.client.return_value = organizations
+    auth.context_for_account.side_effect = [None, Mock()]
+
+    assert list(accounts.__wrapped__(auth)) == [
+        {"AccountId": accessible_account_id, "Arn": None}
+    ]
+    assert auth.context_for_account.call_args_list == [
+        call(denied_account_id),
+        call(accessible_account_id),
+    ]
 
 
 def test_multi_profile_source_omits_organization_resources(

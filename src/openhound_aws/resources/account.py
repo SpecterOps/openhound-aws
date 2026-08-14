@@ -31,8 +31,11 @@ def accounts(auth: AWSAuth):
         for account in page.get("Accounts", []):
             account_id = account.get("Id")
             status = account.get("Status") or account.get("State")
-            if status == "ACTIVE" and not account_id == auth.management_ctx.account_id:
-                yield {"AccountId": account_id, "Arn": account.get("Arn")}
+            if status != "ACTIVE" or account_id == auth.management_ctx.account_id:
+                continue
+            if auth.context_for_account(account_id) is None:
+                continue
+            yield {"AccountId": account_id, "Arn": account.get("Arn")}
 
 
 @app.transformer(name="regions", parallelized=True, columns=AWSRegion)

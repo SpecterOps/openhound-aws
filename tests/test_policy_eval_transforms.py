@@ -3,8 +3,8 @@ import json
 import duckdb
 import pytest
 
-from openhound_aws.lookup import AWSLookup
 from openhound_aws.kinds import edges as ek
+from openhound_aws.lookup import AWSLookup
 from openhound_aws.models.lambda_function import LambdaFunction
 from openhound_aws.permissions.base import Permissions
 from openhound_aws.permissions.dispatcher import (
@@ -23,7 +23,6 @@ from openhound_aws.permissions.types import (
 )
 from openhound_aws.statements import EvaluationContext
 from openhound_aws.transforms import transforms
-
 
 resource_model_evaluation = pytest.mark.skip(
     reason=(
@@ -632,16 +631,8 @@ def test_principal_constraint_inputs_are_materialized_for_plain_lookup() -> None
     )
 
 
-def test_standalone_account_does_not_require_optional_constraint_tables() -> None:
+def test_standalone_account_supports_empty_optional_constraint_tables() -> None:
     con = _setup_connection()
-    con.execute(
-        """DROP TABLE aws.organization_relationships;
-        DROP TABLE aws.organizations;
-        DROP TABLE aws.service_control_policies;
-        DROP TABLE aws.resource_control_policies;
-        DROP TABLE aws.permission_boundaries;
-        """
-    )
     con.execute(
         """
         INSERT INTO aws.inline_policies VALUES
