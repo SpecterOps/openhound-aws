@@ -136,6 +136,14 @@ class AWSAuth:
                 yield self._context_for_profile(profile_name)
 
             except (BotoCoreError, ClientError) as error:
+                if isinstance(self.credentials, AWSMultiProfileCredentials):
+                    logger.warning(
+                        "Skipping AWS profile %r: failed to authenticate: %s",
+                        profile_name,
+                        error,
+                    )
+                    continue
+
                 raise RuntimeError(
                     f"Failed to authenticate AWS profile {profile_name!r}: {error}"
                 ) from error
