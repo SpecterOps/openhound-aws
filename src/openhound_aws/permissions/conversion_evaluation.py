@@ -88,6 +88,7 @@ class AccountIdentityPermissionRows:
     ec2: tuple[tuple, ...]
     ssm: tuple[tuple, ...]
     s3: tuple[S3PermissionCandidateRow, ...]
+    all: tuple[tuple, ...] = ()
 
 
 class _DeferredSyntheticSelectorContext(EvaluationContext):

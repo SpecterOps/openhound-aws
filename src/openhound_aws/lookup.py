@@ -5,12 +5,16 @@ import duckdb
 from duckdb import DuckDBPyConnection
 from openhound.core.lookup import LookupManager, logger
 
+from openhound_aws.permissions.catalog import PERMISSION_DEFINITIONS
 from openhound_aws.permissions.conversion_evaluation import (
     AccountIdentityPermissionRows,
     ConversionIdentityEvaluator,
 )
 from openhound_aws.permissions.definitions import PermissionEvaluationOwner
 from openhound_aws.permissions.evidence import ConditionEvidence
+from openhound_aws.permissions.native_evaluation import (
+    evaluate_native_account_batches,
+)
 from openhound_aws.permissions.principal_evaluation import (
     PRINCIPAL_EVALUATION_ACTIONS,
 )
@@ -24,6 +28,11 @@ from openhound_aws.permissions.types import (
     S3ConversionPartition,
 )
 
+_EVALUATION_OWNER_BY_ACTION = {
+    definition.action: definition.evaluation_owner
+    for definition in PERMISSION_DEFINITIONS
+}
+
 
 class AWSLookup(LookupManager):
     def __init__(self, client: DuckDBPyConnection, schema: str = "aws"):
@@ -32,6 +41,7 @@ class AWSLookup(LookupManager):
         self.client = client
         self._principal_constraint_inputs: dict[str, PrincipalConstraintInput] = {}
         self._principal_constraint_inputs_available: bool | None = None
+        self._native_conversion_batches_available: bool | None = None
         self._conversion_identity_routes_available: bool | None = None
         self._identity_route_outcomes_available: bool | None = None
         self._conversion_identity_evaluator: ConversionIdentityEvaluator | None = None
@@ -648,6 +658,54 @@ class AWSLookup(LookupManager):
                         self._identity_broad_principal_actions = ()
         return self._conversion_identity_routes_available
 
+    def _has_native_conversion_batches(self) -> bool:
+        """Return whether preprocessing produced conversion-time native batches."""
+        if self._native_conversion_batches_available is None:
+            row = self._find_single_row(
+                """SELECT EXISTS (
+                    SELECT 1
+                    FROM information_schema.tables
+                    WHERE table_schema = ?
+                      AND table_name = 'native_conversion_batches'
+                )""",
+                [self.schema],
+            )
+            self._native_conversion_batches_available = bool(row and row[0])
+        return self._native_conversion_batches_available
+
+    def iter_native_conversion_batches_for_account(
+            self,
+            account_id: str,
+            *,
+            batch_size: int = 16,
+    ) -> Iterator[tuple]:
+        """Stream bounded native inputs through one simple, join-free scan."""
+        if batch_size < 1:
+            raise ValueError("batch_size must be greater than zero")
+        cursor = self.client.cursor()
+        try:
+            cursor.execute(
+                f"""SELECT
+                    account_id,
+                    partition_id,
+                    principal_programs,
+                    organization_programs,
+                    resource_programs,
+                    requests
+                FROM {self.schema}.native_conversion_batches
+                WHERE account_id = ?
+                ORDER BY partition_id""",
+                [account_id],
+            )
+            while rows := cursor.fetchmany(batch_size):
+                yield from rows
+        except duckdb.CatalogException as err:
+            logger.error("DuckDB lookup failed, missing table: %s", err)
+        except duckdb.Error as err:
+            logger.error("DuckDB lookup query failed: %s", err)
+        finally:
+            cursor.close()
+
     def _identity_evaluator(self) -> ConversionIdentityEvaluator:
         """Return the conversion-scoped identity evaluator."""
         if self._conversion_identity_evaluator is None:
@@ -1153,18 +1211,27 @@ class AWSLookup(LookupManager):
         finally:
             cursor.close()
 
+    @lru_cache(maxsize=2)
     def account_identity_permission_rows(
             self,
             account_id: str,
     ) -> AccountIdentityPermissionRows | None:
         """Return one shared identity evaluation for all account dispatchers."""
+        if self._has_native_conversion_batches():
+            return evaluate_native_account_batches(
+                account_id,
+                self.iter_native_conversion_batches_for_account(account_id),
+            )
         if not self._has_conversion_identity_routes():
             return None
         return self._identity_evaluator().account_permission_rows(account_id)
 
     def account_permission_dispatch_available(self) -> bool:
         """Return whether Account assets own permission edge generation."""
-        return self._has_conversion_identity_routes()
+        return (
+            self._has_native_conversion_batches()
+            or self._has_conversion_identity_routes()
+        )
 
     def iter_final_direct_grant_permissions_for_account(
             self,
@@ -1351,6 +1418,16 @@ class AWSLookup(LookupManager):
             self, principal_arn: str
     ) -> list[tuple]:
         """Return every normalized permission owned by one principal."""
+        if self._has_native_conversion_batches():
+            arn_parts = principal_arn.split(":", 5)
+            account_id = arn_parts[4] if len(arn_parts) == 6 else ""
+            if not account_id:
+                return []
+            return [
+                row
+                for row in self.account_identity_permission_rows(account_id).all
+                if row[0] == principal_arn
+            ]
         if self._has_conversion_identity_routes():
             return self._identity_evaluator().permissions(principal_arn=principal_arn)
         if self._has_compact_permission_lookup():
@@ -1363,6 +1440,12 @@ class AWSLookup(LookupManager):
             principal_arn: str,
     ) -> list[tuple]:
         """Return one principal's fixed action subset for principal evaluation."""
+        if self._has_native_conversion_batches():
+            return [
+                row
+                for row in self.principal_permissions(principal_arn)
+                if row[2] in PRINCIPAL_EVALUATION_ACTIONS
+            ]
         if self._has_conversion_identity_routes():
             return self._identity_evaluator().permissions(
                 principal_arn=principal_arn,
@@ -1383,6 +1466,11 @@ class AWSLookup(LookupManager):
         """Stream one account's principal-evaluation rows grouped by principal."""
         if batch_size < 1:
             raise ValueError("batch_size must be greater than zero")
+        if self._has_native_conversion_batches():
+            yield from self.account_identity_permission_rows(
+                principal_account_id
+            ).principal
+            return
         if self._has_conversion_identity_routes():
             yield from self._identity_evaluator().iter_permissions(
                 principal_account_id=principal_account_id,
@@ -1429,6 +1517,11 @@ class AWSLookup(LookupManager):
         """Stream one account's EKS composition rows grouped by principal."""
         if batch_size < 1:
             raise ValueError("batch_size must be greater than zero")
+        if self._has_native_conversion_batches():
+            yield from self.account_identity_permission_rows(
+                principal_account_id
+            ).eks
+            return
         if self._has_conversion_identity_routes():
             yield from self._identity_evaluator().iter_permissions(
                 principal_account_id=principal_account_id,
@@ -1481,6 +1574,16 @@ class AWSLookup(LookupManager):
             self, resource_arn: str
     ) -> list[tuple]:
         """Return every normalized permission targeting one graph resource."""
+        if self._has_native_conversion_batches():
+            arn_parts = resource_arn.split(":", 5)
+            account_id = arn_parts[4] if len(arn_parts) == 6 else ""
+            if account_id:
+                return [
+                    row
+                    for row in self.account_identity_permission_rows(account_id).all
+                    if row[3] == resource_arn
+                ]
+            return []
         if self._has_conversion_identity_routes():
             return self._identity_evaluator().permissions(output_arn=resource_arn)
         if self._has_compact_permission_lookup():
@@ -1513,35 +1616,16 @@ class AWSLookup(LookupManager):
                 resource_arn,
                 additional_actions,
             )
-        additional_filter = ""
-        parameters: list[object] = [
-            resource_arn,
-            PermissionEvaluationOwner.RESOURCE_MODEL.value,
+        return [
+            row
+            for row in self._permission_rows(
+                "resource_arn = ?",
+                [resource_arn],
+            )
+            if _EVALUATION_OWNER_BY_ACTION.get(row[2])
+            == PermissionEvaluationOwner.RESOURCE_MODEL
+            or row[2] in additional_actions
         ]
-        if additional_actions:
-            additional_filter = "OR permissions.action IN ?"
-            parameters.append(list(additional_actions))
-
-        return self._find_all_objects(
-            f"""SELECT
-                permissions.principal_arn,
-                permissions.principal_account_id,
-                permissions.action,
-                permissions.resource_arn,
-                permissions.resource_account_id,
-                permissions.resource_type,
-                permissions.resource_has_policy,
-                permissions.conditions
-            FROM {self.schema}.principal_permission_edges permissions
-            JOIN {self.schema}.action_evaluation_routes routes
-              ON routes.action = permissions.action
-            WHERE permissions.resource_arn = ?
-              AND (
-                  routes.evaluation_owner = ?
-                  {additional_filter}
-              )""",
-            parameters,
-        )
 
     def iter_role_resource_model_permissions_for_account(
             self,
@@ -2047,6 +2131,12 @@ class AWSLookup(LookupManager):
             self, account_id: str
     ) -> list[tuple]:
         """Return account-targeted permissions for one resource account."""
+        if self._has_native_conversion_batches():
+            return [
+                row
+                for row in self.account_identity_permission_rows(account_id).all
+                if row[4] == account_id and row[5] == "aws:account"
+            ]
         if self._has_conversion_identity_routes():
             return self._identity_evaluator().permissions(
                 output_arn=f"arn:aws:iam::{account_id}:root",

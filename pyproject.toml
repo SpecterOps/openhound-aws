@@ -8,6 +8,7 @@ dependencies = [
     "boto3==1.43.68",
     "boto3-stubs==1.43.68",
     "httpx2==2.10.0",
+    "ijson==3.5.1",
     "mkdocstrings-python==2.0.5",
     "mypy==2.3.0",
     "openhound==0.2.13",
@@ -23,17 +24,13 @@ authors = [
 ]
 
 [build-system]
-requires = ['hatchling', 'hatch-vcs']
-build-backend = 'hatchling.build'
+requires = ["maturin>=1.10,<2"]
+build-backend = "maturin"
 
-[tool.hatch.version]
-source = "vcs"
-
-[tool.hatch.version.raw-options]
-local_scheme = "no-local-version"
-
-[tool.hatch.build.targets.wheel.force-include]
-"extension.yaml" = "openhound_aws/extension.yaml"
+[tool.maturin]
+module-name = "openhound_aws.native_policy_evaluator"
+python-source = "src"
+include = ["extension.yaml"]
 
 [dependency-groups]
 dev = [

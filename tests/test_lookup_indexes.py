@@ -9,10 +9,6 @@ from scripts.generate_preproc_phase_notebooks import _notebook_sections
 
 EXPECTED_LOOKUP_INDEXES = {
     (
-        "identity_resource_route_bundles",
-        "identity_resource_route_bundles_output_arn_idx",
-    ),
-    (
         "effective_organization_policy_accounts",
         "effective_organization_policy_accounts_target_account_id_idx",
     ),
@@ -52,8 +48,16 @@ EXPECTED_LOOKUP_INDEXES = {
         "principal_evaluation_permissions_principal_arn_idx",
     ),
     (
-        "permission_resource_bundles",
-        "permission_resource_bundles_resource_arn_idx",
+        "principal_permission_edges",
+        "principal_permission_edges_resource_arn_idx",
+    ),
+    (
+        "principal_permission_edges",
+        "principal_permission_edges_principal_arn_idx",
+    ),
+    (
+        "principal_permission_edges",
+        "principal_permission_edges_principal_account_id_idx",
     ),
     (
         "s3_bucket_authorization_context",
@@ -79,6 +83,7 @@ def _setup_index_tables(con: duckdb.DuckDBPyConnection) -> None:
         CREATE SCHEMA aws;
         CREATE TABLE aws.principal_permission_edges (
             principal_arn VARCHAR,
+            principal_account_id VARCHAR,
             resource_arn VARCHAR
         );
         CREATE TABLE aws.identity_resource_route_bundles (output_arn VARCHAR);
@@ -114,10 +119,10 @@ def _setup_index_tables(con: duckdb.DuckDBPyConnection) -> None:
 
 def test_lookup_indexes_run_after_lookup_tables() -> None:
     assert SQL_TRANSFORMS_FILES[-5:] == (
+        "99_conversion_resource_contexts.sql",
         "105_service_permission_candidates.sql",
         "106_s3_object_permission_requests.sql",
         "106_conversion_s3_partitions.sql",
-        "107_drop_legacy_permission_lookup.sql",
         "110_lookup_indexes.sql",
     )
 
@@ -180,6 +185,12 @@ def test_s3_object_inventory_materialization_handles_optional_input(
 ) -> None:
     con = duckdb.connect()
     con.execute("CREATE SCHEMA aws")
+    con.execute(
+        """CREATE TABLE aws.resources_with_identities (
+            arn VARCHAR,
+            resource_type VARCHAR
+        )"""
+    )
     if with_objects:
         con.execute(
             """CREATE TABLE aws.s3_objects (

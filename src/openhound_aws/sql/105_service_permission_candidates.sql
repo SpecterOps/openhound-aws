@@ -8,43 +8,42 @@
 DROP TABLE IF EXISTS __SCHEMA__.principal_final_permission_groups_unordered;
 DROP TABLE IF EXISTS __SCHEMA__.principal_final_permission_groups;
 
--- This query reconstructs only S3 permissions from compact facts and retains
+-- This query selects S3 permissions from the materialized permission table and retains
 -- the flags and target forms reused by every phase-105 consumer.
 CREATE
 OR REPLACE TEMP TABLE s3_identity_permission_base AS
 SELECT
-    principals.principal_arn,
-    principals.principal_account_id,
-    actions.action,
-    resources.resource_arn,
-    resources.resource_account_id,
-    resources.resource_type,
-    (facts.flags & 1) = 1 AS resource_has_policy,
-    facts.conditions,
+    permissions.principal_arn,
+    permissions.principal_account_id,
+    permissions.action,
+    permissions.resource_arn,
+    permissions.resource_account_id,
+    permissions.resource_type,
+    permissions.resource_has_policy,
+    permissions.conditions,
     CASE
-        WHEN actions.action IN (
+        WHEN permissions.action IN (
              's3:DeleteObject',
              's3:GetObject',
              's3:GetObjectAcl',
              's3:PutObject',
              's3:PutObjectAcl'
          )
-            THEN resources.resource_arn || '/*'
-        ELSE resources.resource_arn
+            THEN permissions.resource_arn || '/*'
+        ELSE permissions.resource_arn
     END AS evaluation_arn,
-    resources.resource_arn AS policy_resource_arn,
-    contains(facts.conditions, '$' || chr(123))
+    permissions.resource_arn AS policy_resource_arn,
+    contains(permissions.conditions, '$' || chr(123))
         AS contains_policy_variables,
     contains(
-        lower(coalesce(facts.conditions, '')),
+        lower(coalesce(permissions.conditions, '')),
         'aws:resourcetag/'
     ) AS requires_resource_context,
-    actions.evaluation_owner = 'resource_model' AS uses_resource_model
-FROM __SCHEMA__.permission_lookup_facts facts
-JOIN __SCHEMA__.permission_lookup_principals principals USING (principal_id)
-JOIN __SCHEMA__.permission_lookup_actions actions USING (action_id)
-JOIN __SCHEMA__.permission_lookup_resources resources USING (resource_id)
-WHERE resources.resource_type = 's3:bucket';
+    permissions.conditions != '' AS requires_condition_evaluation,
+    routes.evaluation_owner = 'resource_model' AS uses_resource_model
+FROM __SCHEMA__.principal_permission_edges permissions
+JOIN __SCHEMA__.action_evaluation_routes routes USING (action)
+WHERE permissions.resource_type = 's3:bucket';
 
 -- This query classifies S3 graph targets that still require resource-owned evaluation.
 -- It uses S3 identity permission base and effective public ACL candidates.
@@ -119,6 +118,7 @@ JOIN s3_resource_evaluation_requirements requirements
 WHERE permissions.principal_account_id = permissions.resource_account_id
   AND NOT requirements.requires_s3_evaluation
   AND NOT permissions.requires_resource_context
+  AND NOT permissions.requires_condition_evaluation
   AND NOT permissions.contains_policy_variables
 ORDER BY
     permissions.principal_arn,
@@ -152,9 +152,7 @@ SELECT
     FALSE AS evaluation_complete,
     permissions.contains_policy_variables,
     permissions.requires_resource_context,
-    permissions.contains_policy_variables
-        OR permissions.requires_resource_context
-        AS requires_condition_evaluation
+    permissions.requires_condition_evaluation
 FROM s3_identity_permission_base permissions
 JOIN s3_resource_evaluation_requirements requirements
  ON requirements.resource_arn = permissions.resource_arn
@@ -168,6 +166,7 @@ WHERE permissions.uses_resource_model
           AND (
               requirements.requires_s3_evaluation
               OR permissions.requires_resource_context
+              OR permissions.requires_condition_evaluation
               OR permissions.contains_policy_variables
           )
       )

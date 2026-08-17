@@ -320,3 +320,16 @@ SELECT DISTINCT
 FROM query(getvariable('s3_object_inventory_input_query')) objects
 WHERE objects.bucket_arn IS NOT NULL
   AND json_extract_string(objects.object_json, '$.Key') IS NOT NULL;
+
+INSERT INTO __SCHEMA__.s3_object_inventory
+SELECT DISTINCT
+    split_part(resources.arn, '/', 1) AS bucket_arn,
+    resources.arn AS object_arn
+FROM __SCHEMA__.resources_with_identities resources
+WHERE resources.resource_type = 's3:object'
+  AND contains(resources.arn, '/')
+  AND NOT EXISTS (
+      SELECT 1
+      FROM __SCHEMA__.s3_object_inventory inventory
+      WHERE inventory.object_arn = resources.arn
+  );

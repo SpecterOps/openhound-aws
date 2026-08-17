@@ -343,7 +343,33 @@ FROM permission_rows permissions
 LEFT JOIN condition_metadata metadata
     ON metadata.principal_arn = permissions.principal_arn
    AND metadata.action = permissions.action
-   AND metadata.resource_arn = permissions.resource_arn;
+   AND metadata.resource_arn = permissions.resource_arn
+
+UNION ALL
+
+SELECT
+    permissions.principal_arn,
+    permissions.principal_account_id,
+    permissions.action,
+    permissions.resource_arn,
+    permissions.resource_account_id,
+    permissions.resource_type,
+    bool_or(permissions.resource_has_policy) AS resource_has_policy,
+    CASE
+        WHEN bool_or(permissions.conditions = '') THEN ''
+        ELSE min(permissions.conditions)
+    END AS conditions,
+    1 AS normalization_input_rows,
+    0 AS evidence_input_rows,
+    0 AS normalized_evidence_rows
+FROM __SCHEMA__.native_identity_permissions permissions
+GROUP BY
+    permissions.principal_arn,
+    permissions.principal_account_id,
+    permissions.action,
+    permissions.resource_arn,
+    permissions.resource_account_id,
+    permissions.resource_type;
 
 -- __OPENHOUND_TRANSFORM_SECTION__:principal_permission_sort
 -- Keep the large sort separate from the aggregation/evidence query above so

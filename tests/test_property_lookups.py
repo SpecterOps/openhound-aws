@@ -2,7 +2,6 @@ import duckdb
 import pytest
 
 from openhound_aws.lookup import AWSLookup
-from openhound_aws.permissions.definitions import PermissionEvaluationOwner
 from openhound_aws.permissions.ec2_permissions import EC2_VOLUME_SWAP_ACTIONS
 from openhound_aws.statements import EvaluationContext
 
@@ -188,7 +187,7 @@ def test_s3_object_inventory_is_grouped_by_parent_bucket() -> None:
     assert lookup.s3_object_arns("arn:aws:s3:::missing") == ()
 
 
-def test_resource_model_permission_lookup_uses_routes_and_prerequisites(
+def test_resource_model_permission_lookup_uses_simple_resource_query(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     lookup = AWSLookup(duckdb.connect(":memory:"))
@@ -210,15 +209,12 @@ def test_resource_model_permission_lookup_uses_routes_and_prerequisites(
         actions,
     )
 
-    assert "JOIN aws.action_evaluation_routes routes" in captured[0][0]
-    assert "routes.evaluation_owner = ?" in captured[0][0]
-    assert captured[0][0].count("?") == 3
+    assert "FROM aws.principal_permission_edges" in captured[0][0]
+    assert "JOIN" not in captured[0][0]
+    assert captured[0][0].count("?") == 1
     assert captured[0][1][0] == (
         "arn:aws:kms:us-east-1:123456789012:key/example"
     )
-    assert captured[0][1][1] == PermissionEvaluationOwner.RESOURCE_MODEL.value
-    assert isinstance(captured[0][1][2], list)
-    assert set(captured[0][1][2]) == actions
 
 
 def test_account_organization_and_permission_boundary_lookups() -> None:

@@ -1,4 +1,4 @@
-Ag-- This phase evaluates each deduplicated direct resource-policy condition once.
+-- This phase evaluates each deduplicated direct resource-policy condition once.
 -- TRUE means the statement applies, FALSE means it does not, and NULL preserves
 -- an unresolved condition for the conversion-time evaluator.
 
