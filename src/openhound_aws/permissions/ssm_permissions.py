@@ -1,4 +1,4 @@
-from collections.abc import Iterator
+from collections.abc import Iterator, Mapping
 from dataclasses import replace
 from typing import TYPE_CHECKING
 
@@ -31,6 +31,8 @@ class SSMParameterPermissions(Permissions):
         parameter_type: str | None,
         key_id: str | None,
         lookup: "AWSLookup",
+        permission_rows: tuple[tuple | ProvisionalPermission, ...] | None = None,
+        kms_permissions: Mapping[str, KMSPermissions] | None = None,
     ) -> None:
         """Bind SSM parameter and optional KMS prerequisite evaluation."""
         super().__init__(resource_arn, lookup)
@@ -39,9 +41,13 @@ class SSMParameterPermissions(Permissions):
         self.region = region
         self.parameter_type = parameter_type
         self.key_id = key_id
+        self._provided_permission_rows = permission_rows
+        self._provided_kms_permissions = kms_permissions
 
     def _lookup_permissions(self) -> list[tuple] | tuple[ProvisionalPermission, ...]:
         """Fetch only SSM data actions finalized by the parameter model."""
+        if self._provided_permission_rows is not None:
+            return self._provided_permission_rows
         return self.lookup.resource_model_permissions_for_resource(self.resource_arn)
 
     @property
@@ -65,26 +71,35 @@ class SSMParameterPermissions(Permissions):
         """Require the matching KMS action for customer-key SecureString access."""
         if self.key_id is None:
             return
-        key = self.lookup.kms_key(
-            self.key_id,
-            self.resource_account_id,
-            self.region,
-        )
-        if key is None:
-            return
-        key_arn, key_manager = key
-        if key_manager == "AWS":
-            yield from self._plain_data_permissions()
-            return
+        if self._provided_kms_permissions is not None:
+            kms_permissions = self._provided_kms_permissions.get(self.key_id)
+            if kms_permissions is None:
+                return
+            if kms_permissions.key_manager == "AWS":
+                yield from self._plain_data_permissions()
+                return
+            key_arn = kms_permissions.resource_arn
+        else:
+            key = self.lookup.kms_key(
+                self.key_id,
+                self.resource_account_id,
+                self.region,
+            )
+            if key is None:
+                return
+            key_arn, key_manager = key
+            if key_manager == "AWS":
+                yield from self._plain_data_permissions()
+                return
 
-        kms_permissions = KMSPermissions(
-            key_arn,
-            self.resource_account_id,
-            "kms:key",
-            key_manager,
-            [],
-            self.lookup,
-        )
+            kms_permissions = KMSPermissions(
+                key_arn,
+                self.resource_account_id,
+                "kms:key",
+                key_manager,
+                [],
+                self.lookup,
+            )
 
         for permission in self.permissions:
             required_kms_action = SSM_KMS_ACTIONS.get(permission.action)

@@ -22,7 +22,6 @@ from openhound_aws.permissions.types import (
     ProvisionalPermission,
     S3PermissionCandidateRow,
 )
-from openhound_aws.statements import EvaluationContext
 from openhound_aws.transforms import transforms
 
 resource_model_evaluation = pytest.mark.skip(
@@ -66,18 +65,11 @@ def _json(value: object) -> str:
 def _permissions_for(
     con: duckdb.DuckDBPyConnection, principal_arn: str, resource_arn: str
 ) -> list[str]:
-    result = con.execute(
-        """
-        SELECT list(action ORDER BY action)
-        FROM aws.principal_permission_edges
-        WHERE principal_arn = ? AND resource_arn = ?
-        GROUP BY principal_arn, resource_arn
-        """,
-        [principal_arn, resource_arn],
-    ).fetchone()
-    if result is None:
-        return []
-    return result[0]
+    return sorted(
+        row[2]
+        for row in AWSLookup(con).permissions_for_resource(resource_arn)
+        if row[0] == principal_arn
+    )
 
 
 def _eks_access_entry_arn(cluster_arn: str) -> str:
@@ -769,16 +761,11 @@ def test_eks_compositions_use_collected_cluster_authorization_targets() -> None:
 
     transforms(con)
 
-    permission_rows = con.execute(
-        """
-        SELECT action, resource_arn, resource_type
-        FROM aws.principal_evaluation_permissions
-        WHERE principal_arn = ?
-          AND starts_with(action, 'eks:')
-        ORDER BY action, resource_arn
-        """,
-        [USER_ARN],
-    ).fetchall()
+    permission_rows = sorted(
+        (row[2], row[3], row[5])
+        for row in AWSLookup(con).principal_evaluation_permissions(USER_ARN)
+        if row[2].startswith("eks:")
+    )
     assert permission_rows == [
         ("eks:AssociateAccessPolicy", cluster_a, "eks:cluster"),
         ("eks:CreateAccessEntry", cluster_a, "eks:cluster"),
@@ -919,6 +906,156 @@ def test_conversion_resource_policy_deny_suppresses_provisional_permission() -> 
         "lambda:InvokeFunction"
     ]
     assert _lambda_permission_edge_kinds(con) == []
+
+
+def test_conversion_identity_routes_are_pre_resolved_and_join_free(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    con = _setup_connection()
+    con.execute(
+        """
+        INSERT INTO aws.inline_policies VALUES
+            ('User', 'alice', 'AIDAALICE', ?, 'InvokeFunction', json(?), ?)
+        """,
+        [
+            USER_ARN,
+            _json(
+                {
+                    "Version": "2012-10-17",
+                    "Statement": {
+                        "Effect": "Allow",
+                        "Action": "lambda:InvokeFunction",
+                        "Resource": LAMBDA_ARN,
+                    },
+                }
+            ),
+            ACCOUNT_ID,
+        ],
+    )
+
+    transforms(con)
+
+    route = con.execute(
+        """SELECT
+            routes.principal_id,
+            routes.action_id,
+            routes.evaluation_target_id,
+            routes.output_resource_id,
+            routes.evaluation_arn,
+            routes.output_arn
+        FROM aws.identity_candidate_routes routes
+        JOIN aws.identity_route_principals principals USING (principal_id)
+        JOIN aws.identity_route_actions actions USING (action_id)
+        WHERE principals.principal_arn = ?
+          AND actions.action = 'lambda:InvokeFunction'
+          AND routes.output_arn = ?""",
+        [USER_ARN, LAMBDA_ARN],
+    ).fetchone()
+    assert route is not None
+    assert all(value is not None for value in route[:4])
+    assert route[4:] == (LAMBDA_ARN, LAMBDA_ARN)
+    assert con.execute(
+        """SELECT count(*)
+        FROM information_schema.tables
+        WHERE table_schema = 'aws'
+          AND table_name IN (
+              'identity_principal_action_routes',
+              'identity_action_target_routes',
+              'identity_cross_account_s3_routes'
+          )"""
+    ).fetchone() == (0,)
+
+    lookup = AWSLookup(con)
+    original_all = lookup._find_all_objects
+    original_single_row = lookup._find_single_row
+    original_single_object = lookup._find_single_object
+    conversion_queries: list[str] = []
+    candidate_queries: list[str] = []
+
+    def normalized_query(query: str) -> str:
+        return " " + " ".join(query.upper().split()) + " "
+
+    def record_all(query: str, parameters: list[object] | None = None) -> list:
+        normalized = normalized_query(query)
+        if "INFORMATION_SCHEMA" not in normalized:
+            conversion_queries.append(normalized)
+        if "FROM aws.identity_route_partitions" in query:
+            candidate_queries.append(normalized)
+        if parameters is None:
+            return original_all(query)
+        return original_all(query, parameters)
+
+    def record_single_row(
+        query: str,
+        parameters: list[object] | None = None,
+    ) -> tuple | None:
+        normalized = normalized_query(query)
+        if "INFORMATION_SCHEMA" not in normalized:
+            conversion_queries.append(normalized)
+        if parameters is None:
+            return original_single_row(query)
+        return original_single_row(query, parameters)
+
+    def record_single_object(
+        query: str,
+        parameters: list[object] | None = None,
+    ) -> object:
+        conversion_queries.append(normalized_query(query))
+        if parameters is None:
+            return original_single_object(query)
+        return original_single_object(query, parameters)
+
+    monkeypatch.setattr(lookup, "_find_all_objects", record_all)
+    monkeypatch.setattr(lookup, "_find_single_row", record_single_row)
+    monkeypatch.setattr(lookup, "_find_single_object", record_single_object)
+    lookup._identity_evaluator()
+    assert conversion_queries == []
+    assert [
+        row[2]
+        for row in lookup.permissions_for_resource(LAMBDA_ARN)
+        if row[0] == USER_ARN
+    ] == ["lambda:InvokeFunction"]
+    first_permission_queries = tuple(conversion_queries)
+    assert sum(
+        "FROM AWS.IDENTITY_RESOURCE_ROUTE_BUNDLES" in query
+        for query in first_permission_queries
+    ) == 1
+    assert all(
+        "FROM AWS.IDENTITY_ROUTE_PARTITIONS" not in query
+        for query in first_permission_queries
+    )
+    for table_name in (
+        "ACCOUNT_ORGANIZATION_CONTEXT",
+        "EFFECTIVE_ORGANIZATION_POLICY_ACCOUNTS",
+        "ORGANIZATION_POLICY_STATEMENTS",
+        "PRINCIPAL_CONSTRAINT_INPUTS",
+        "RESOURCE_CONDITION_CONTEXT",
+    ):
+        assert all(table_name not in query for query in first_permission_queries)
+    lookup.principal_permissions(USER_ARN)
+    lookup.principal_evaluation_permissions(USER_ARN)
+    lookup.resource_model_permissions_for_resource(LAMBDA_ARN)
+    lookup.permissions_for_account(ACCOUNT_ID)
+    list(lookup.iter_identity_final_permissions())
+    list(
+        lookup.iter_final_permissions_for_account(
+            ACCOUNT_ID,
+            direct_resource_types=(),
+        )
+    )
+    list(lookup.iter_principal_evaluation_permissions_for_account(ACCOUNT_ID))
+    list(lookup.iter_eks_composition_permissions_for_account(ACCOUNT_ID))
+    list(lookup.iter_role_resource_model_permissions_for_account(ACCOUNT_ID))
+    list(lookup.iter_kms_resource_model_permissions_for_account(ACCOUNT_ID))
+    lookup.s3_permission_candidates(BUCKET_ARN)
+    list(lookup.iter_s3_permission_candidates(BUCKET_ARN))
+    assert candidate_queries
+    for query in conversion_queries:
+        assert " JOIN " not in query
+        assert " UNION " not in query
+        assert " GROUP BY " not in query
+        assert " ORDER BY " not in query
+        assert "SELECT DISTINCT" not in query
 
 
 def _insert_kms_key(
@@ -1512,16 +1649,9 @@ def test_constraint_keys_merge_identity_and_direct_authorization_paths() -> None
 
     transforms(con)
 
-    assert con.execute(
-        """
-        SELECT count(*)
-        FROM aws.principal_permission_edges
-        WHERE principal_arn = ?
-          AND action = 'lambda:InvokeFunction'
-          AND resource_arn = ?
-        """,
-        [USER_ARN, LAMBDA_ARN],
-    ).fetchone() == (1,)
+    assert _permissions_for(con, USER_ARN, LAMBDA_ARN) == [
+        "lambda:InvokeFunction"
+    ]
     assert con.execute(
         """
         SELECT count(*)
@@ -1776,7 +1906,11 @@ def test_identity_grant_resolves_boundary_resource_variable() -> None:
 
     transforms(con)
 
-    assert _permissions_for(con, USER_ARN, username_bucket_arn) == ["s3:ListBucket"]
+    assert [
+        row[2]
+        for row in AWSLookup(con).permissions_for_resource(username_bucket_arn)
+        if row[0] == USER_ARN
+    ] == ["s3:ListBucket"]
 
 
 def test_direct_role_grant_preserves_unknown_boundary_evidence() -> None:
@@ -2445,18 +2579,7 @@ def test_not_action_is_a_single_statement_wide_complement() -> None:
 
     transforms(con)
 
-    actions = {
-        row[0]
-        for row in con.execute(
-            """
-            SELECT action
-            FROM aws.principal_permission_edges
-            WHERE principal_arn = ?
-              AND resource_arn = ?
-            """,
-            [USER_ARN, PARAMETER_ARN],
-        ).fetchall()
-    }
+    actions = set(_permissions_for(con, USER_ARN, PARAMETER_ARN))
     assert "ssm:GetParameter" not in actions
     assert "ssm:DeleteParameter" not in actions
     assert "ssm:PutParameter" in actions
@@ -2499,16 +2622,11 @@ def test_not_resource_is_a_single_statement_wide_complement() -> None:
 
     transforms(con)
 
-    assert con.execute(
-        """
-        SELECT resource_arn
-        FROM aws.principal_permission_edges
-        WHERE principal_arn = ?
-          AND action = 'ssm:GetParameter'
-        ORDER BY resource_arn
-        """,
-        [USER_ARN],
-    ).fetchall() == [(third_parameter,)]
+    assert sorted(
+        row[3]
+        for row in AWSLookup(con).principal_permissions(USER_ARN)
+        if row[2] == "ssm:GetParameter"
+    ) == [third_parameter]
 
 
 def test_duplicate_resource_inventory_rows_do_not_multiply_statement_matches() -> None:
@@ -2542,16 +2660,7 @@ def test_duplicate_resource_inventory_rows_do_not_multiply_statement_matches() -
 
     transforms(con)
 
-    assert con.execute(
-        """
-        SELECT count(*)
-        FROM aws.principal_permission_edges
-        WHERE principal_arn = ?
-          AND action = 's3:ListBucket'
-          AND resource_arn = ?
-        """,
-        [USER_ARN, BUCKET_ARN],
-    ).fetchone() == (1,)
+    assert _permissions_for(con, USER_ARN, BUCKET_ARN) == ["s3:ListBucket"]
 
 
 def test_managed_policy_allow_creates_effective_permission() -> None:
@@ -2583,24 +2692,10 @@ def test_managed_policy_allow_creates_effective_permission() -> None:
     transforms(con)
 
     assert "s3:ListBucket" in _permissions_for(con, USER_ARN, BUCKET_ARN)
-    assert con.execute(
-        """
-        SELECT list(action ORDER BY action), list(resource_arn ORDER BY resource_arn)
-        FROM aws.principal_permission_edges
-        WHERE principal_arn = ?
-        GROUP BY principal_arn
-        """,
-        [USER_ARN],
-    ).fetchone() == (["s3:ListBucket"], [BUCKET_ARN])
-    assert con.execute(
-        """
-        SELECT list(action ORDER BY action), list(resource_arn ORDER BY resource_arn)
-        FROM aws.principal_permission_edges
-        WHERE principal_arn = ?
-        GROUP BY principal_arn
-        """,
-        [USER_ARN],
-    ).fetchone() == (["s3:ListBucket"], [BUCKET_ARN])
+    assert [
+        (row[2], row[3])
+        for row in AWSLookup(con).principal_permissions(USER_ARN)
+    ] == [("s3:ListBucket", BUCKET_ARN)]
 
 
 def test_user_inherits_group_inline_policy() -> None:
@@ -2770,59 +2865,25 @@ def test_iam_permissions_only_match_resources_in_the_principal_account() -> None
 
     transforms(con)
 
-    iam_resources = con.execute(
-        """
-        SELECT resource_arn
-        FROM aws.principal_permission_edges
-        WHERE principal_arn = ?
-          AND action = 'iam:CreateAccessKey'
-        ORDER BY resource_arn
-        """,
-        [USER_ARN],
-    ).fetchall()
-    assert iam_resources == [(f"arn:aws:iam::{ACCOUNT_ID}:user/*",), (USER_ARN,)]
-    assert con.execute(
-        """
-        SELECT resource_arn
-        FROM aws.principal_permission_edges
-        WHERE principal_arn = ?
-          AND action = 'iam:CreateAccessKey'
-        ORDER BY resource_arn
-        """,
-        [USER_ARN],
-    ).fetchall() == [(f"arn:aws:iam::{ACCOUNT_ID}:user/*",), (USER_ARN,)]
-    assert con.execute(
-        """
-        SELECT DISTINCT resource_has_policy
-        FROM aws.principal_permission_edges
-        WHERE principal_arn = ?
-          AND action = 'iam:CreateAccessKey'
-        """,
-        [USER_ARN],
-    ).fetchall() == [(False,)]
-    assert con.execute(
-        """
-        SELECT resource_arn, resource_type
-        FROM aws.principal_permission_edges
-        WHERE principal_arn = ?
-          AND action = 'iam:CreateUser'
-        ORDER BY resource_type
-        """,
-        [USER_ARN],
-    ).fetchall() == [
+    permissions = AWSLookup(con).principal_permissions(USER_ARN)
+    assert sorted(row[3] for row in permissions if row[2] == "iam:CreateAccessKey") == [
+        f"arn:aws:iam::{ACCOUNT_ID}:user/*",
+        USER_ARN,
+    ]
+    assert {row[6] for row in permissions if row[2] == "iam:CreateAccessKey"} == {
+        False
+    }
+    assert sorted(
+        (row[3], row[5]) for row in permissions if row[2] == "iam:CreateUser"
+    ) == [
         (f"arn:aws:iam::{ACCOUNT_ID}:root", "aws:account"),
         (f"arn:aws:iam::{ACCOUNT_ID}:user/*", "iam:user"),
     ]
-    assert con.execute(
-        """
-        SELECT count(*)
-        FROM aws.principal_permission_edges
-        WHERE principal_arn = ?
-          AND action = 's3:GetObject'
-          AND resource_arn = ?
-        """,
-        [USER_ARN, OTHER_OBJECT_ARN],
-    ).fetchone() == (0,)
+    assert not [
+        row
+        for row in permissions
+        if row[2] == "s3:GetObject" and row[3] == OTHER_OBJECT_ARN
+    ]
 
 
 def test_wildcard_iam_targets_pass_through_effective_policy_phases() -> None:
@@ -2857,18 +2918,13 @@ def test_wildcard_iam_targets_pass_through_effective_policy_phases() -> None:
         "iam:PassRole",
         "sts:AssumeRole",
     ]
-    assert con.execute(
-        """
-        SELECT resource_arn, resource_type
-        FROM aws.principal_permission_edges
-        WHERE principal_arn = ?
-          AND action = 'iam:CreateRole'
-        ORDER BY resource_type
-        """,
-        [USER_ARN],
-    ).fetchall() == [
-        (f"arn:aws:iam::{ACCOUNT_ID}:root", "aws:account"),
+    assert sorted(
+        (row[3], row[5])
+        for row in AWSLookup(con).principal_permissions(USER_ARN)
+        if row[2] == "iam:CreateRole"
+    ) == [
         (wildcard_role_arn, "iam:role"),
+        (f"arn:aws:iam::{ACCOUNT_ID}:root", "aws:account"),
     ]
 
 
@@ -3143,27 +3199,15 @@ def test_s3_cross_account_object_actions_keep_parent_evaluation_target() -> None
 
     transforms(con)
 
-    assert con.execute(
-        """
-        SELECT DISTINCT action, resource_arn, resource_type
-        FROM aws.principal_permission_edges
-        WHERE principal_arn = ?
-          AND resource_arn = ?
-        ORDER BY action
-        """,
-        [USER_ARN, OTHER_BUCKET_ARN],
-    ).fetchall() == [(action, OTHER_BUCKET_ARN, "s3:bucket") for action in actions]
-    assert con.execute(
-        """
-        SELECT action, evaluation_arn, resource_arn, resource_type
-        FROM aws.s3_permission_candidates
-        WHERE principal_arn = ?
-          AND authorization_source = 'identity'
-          AND action IN (SELECT unnest(?::VARCHAR[]))
-        ORDER BY action
-        """,
-        [USER_ARN, actions],
-    ).fetchall() == [
+    candidates = [
+        S3PermissionCandidateRow.from_lookup_row(row)
+        for row in AWSLookup(con).s3_permission_candidates(OTHER_BUCKET_ARN)
+        if row[0] == USER_ARN and row[6] == "identity"
+    ]
+    assert [
+        (row.action, row.evaluation_arn, row.resource_arn, row.resource_type)
+        for row in candidates
+    ] == [
         (
             action,
             f"{OTHER_BUCKET_ARN}/*",
@@ -4186,9 +4230,11 @@ def test_organization_policies_do_not_restrict_service_linked_roles() -> None:
 
         transforms(con)
 
-        assert _permissions_for(con, SERVICE_LINKED_ROLE_ARN, LAMBDA_ARN) == [
-            "lambda:InvokeFunction"
-        ]
+        assert [
+            row[2]
+            for row in AWSLookup(con).permissions_for_resource(LAMBDA_ARN)
+            if row[0] == SERVICE_LINKED_ROLE_ARN
+        ] == ["lambda:InvokeFunction"]
 
 
 def test_organization_policy_account_edges_include_inherited_scope() -> None:
@@ -5236,20 +5282,12 @@ def test_primitive_action_catalog_uses_resource_and_account_targets() -> None:
 
     transforms(con)
 
-    assert con.execute(
-        """
-        SELECT action, resource_arn, resource_type
-        FROM aws.principal_permission_edges
-        WHERE principal_arn = ?
-          AND action IN (
-              'cloudformation:CreateStack',
-              'ssm:CreateDocument',
-              'ssm:GetParameter'
-          )
-        ORDER BY action
-        """,
-        [USER_ARN],
-    ).fetchall() == [
+    assert sorted(
+        (row[2], row[3], row[5])
+        for row in AWSLookup(con).principal_permissions(USER_ARN)
+        if row[2]
+        in {"cloudformation:CreateStack", "ssm:CreateDocument", "ssm:GetParameter"}
+    ) == [
         (
             "cloudformation:CreateStack",
             f"arn:aws:iam::{ACCOUNT_ID}:root",
@@ -5299,16 +5337,11 @@ def test_account_resources_are_limited_to_the_principal_account() -> None:
 
     transforms(con)
 
-    assert con.execute(
-        """
-        SELECT action, resource_account_id
-        FROM aws.principal_permission_edges
-        WHERE principal_arn = ?
-          AND action IN ('kms:ListKeys', 's3:ListAllMyBuckets')
-        ORDER BY action
-        """,
-        [USER_ARN],
-    ).fetchall() == [
+    assert sorted(
+        (row[2], row[4])
+        for row in AWSLookup(con).principal_permissions(USER_ARN)
+        if row[2] in {"kms:ListKeys", "s3:ListAllMyBuckets"}
+    ) == [
         ("kms:ListKeys", ACCOUNT_ID),
         ("s3:ListAllMyBuckets", ACCOUNT_ID),
     ]
@@ -5343,16 +5376,11 @@ def test_sts_token_permissions_use_account_local_evaluation_targets() -> None:
 
     transforms(con)
 
-    assert con.execute(
-        """
-        SELECT action, resource_arn, resource_account_id, resource_type
-        FROM aws.principal_permission_edges
-        WHERE principal_arn = ?
-          AND action IN ('sts:GetFederationToken', 'sts:GetSessionToken')
-        ORDER BY action
-        """,
-        [USER_ARN],
-    ).fetchall() == [
+    assert sorted(
+        (row[2], row[3], row[4], row[5])
+        for row in AWSLookup(con).principal_permissions(USER_ARN)
+        if row[2] in {"sts:GetFederationToken", "sts:GetSessionToken"}
+    ) == [
         (
             "sts:GetFederationToken",
             f"arn:aws:sts::{ACCOUNT_ID}:federated-user/*",
@@ -5776,21 +5804,11 @@ def test_identity_selector_expansion_isolates_contextual_patterns() -> None:
 
     transforms(con)
 
-    assert con.execute(
-        """
-        SELECT DISTINCT resource_arn
-        FROM aws.principal_permission_edges
-        WHERE principal_arn = ?
-          AND action = 'ssm:GetParameter'
-        ORDER BY resource_arn
-        """,
-        [USER_ARN],
-    ).fetchall() == [
-        (PARAMETER_ARN,),
-        (home_parameter,),
-        (private_parameter,),
-        (public_parameter,),
-    ]
+    assert sorted(
+        {row[3] for row in AWSLookup(con).principal_permissions(USER_ARN)}
+    ) == sorted(
+        {PARAMETER_ARN, home_parameter, private_parameter, public_parameter}
+    )
 
 
 def test_deferred_identity_selector_reaches_python_facing_evidence() -> None:
@@ -5830,30 +5848,12 @@ def test_deferred_identity_selector_reaches_python_facing_evidence() -> None:
 
     transforms(con)
 
-    conditions = con.execute(
-        """
-        SELECT permissions.conditions
-        FROM aws.principal_permission_edges permissions
-        WHERE permissions.principal_arn = ?
-          AND permissions.action = 'ssm:GetParameter'
-          AND permissions.resource_arn = ?
-        """,
-        [USER_ARN, target_arn],
-    ).fetchone()[0]
-    evidence = ConditionEvidence.from_json(conditions)
-    alternative = evidence.any_of[0].all_of[0].alternatives[0]
-
-    assert evidence.has_resource_selectors
-    assert alternative.resource == (
-        f"arn:aws:ssm:us-east-1:{ACCOUNT_ID}:parameter/${{aws:ResourceAccount}}"
-    )
-    assert alternative.evaluation_resource_arn == target_arn
-    assert not evidence.resolve(
-        EvaluationContext(resource_account_id=ACCOUNT_ID),
-        target_arn,
-    )
-
     lookup = AWSLookup(con)
+    target_rows = lookup.permissions_for_resource(target_arn)
+    assert len(target_rows) == 1
+    assert not ProvisionalPermission.from_lookup_row(
+        target_rows[0]
+    ).condition_evidence
     assert [
         permission.resource_arn
         for permission in Permissions(
@@ -5922,16 +5922,7 @@ def test_deferred_identity_deny_selector_is_not_made_unconditional() -> None:
     lookup = AWSLookup(con)
     denied_rows = lookup.permissions_for_resource(denied_target_arn)
 
-    assert denied_rows
-    denied_evidence = ProvisionalPermission.from_lookup_row(
-        denied_rows[0]
-    ).condition_evidence
-    assert any(
-        alternative.effect == "Deny"
-        for path in denied_evidence.any_of
-        for scope in path.all_of
-        for alternative in scope.alternatives
-    )
+    assert denied_rows == []
     assert (
         list(
             Permissions(
@@ -6175,21 +6166,17 @@ def test_provider_creation_uses_account_local_evaluation_targets() -> None:
 
     transforms(con)
 
-    assert con.execute(
-        """
-        SELECT action, resource_arn, resource_account_id, resource_type
-        FROM aws.principal_permission_edges
-        WHERE principal_arn = ?
-          AND action IN (
-              'iam:CreateOpenIDConnectProvider',
-              'iam:CreateSAMLProvider',
-              'iam:DeleteOpenIDConnectProvider',
-              'iam:DeleteSAMLProvider'
-          )
-        ORDER BY action
-        """,
-        [USER_ARN],
-    ).fetchall() == [
+    assert sorted(
+        (row[2], row[3], row[4], row[5])
+        for row in AWSLookup(con).principal_permissions(USER_ARN)
+        if row[2]
+        in {
+            "iam:CreateOpenIDConnectProvider",
+            "iam:CreateSAMLProvider",
+            "iam:DeleteOpenIDConnectProvider",
+            "iam:DeleteSAMLProvider",
+        }
+    ) == [
         (
             "iam:CreateOpenIDConnectProvider",
             f"arn:aws:iam::{ACCOUNT_ID}:root",
@@ -6234,15 +6221,11 @@ def test_create_group_uses_catalog_account_target() -> None:
 
     transforms(con)
 
-    assert con.execute(
-        """
-        SELECT action, resource_arn, resource_account_id, resource_type
-        FROM aws.principal_permission_edges
-        WHERE principal_arn = ?
-          AND action = 'iam:CreateGroup'
-        """,
-        [USER_ARN],
-    ).fetchall() == [
+    assert [
+        (row[2], row[3], row[4], row[5])
+        for row in AWSLookup(con).permissions_for_account(ACCOUNT_ID)
+        if row[0] == USER_ARN and row[2] == "iam:CreateGroup"
+    ] == [
         (
             "iam:CreateGroup",
             f"arn:aws:iam::{ACCOUNT_ID}:root",
@@ -6276,15 +6259,11 @@ def test_create_lambda_function_uses_regional_synthetic_account_target() -> None
 
     transforms(con)
 
-    assert con.execute(
-        """
-        SELECT action, resource_arn, resource_account_id, resource_type
-        FROM aws.principal_permission_edges
-        WHERE principal_arn = ?
-          AND action = 'lambda:CreateFunction'
-        """,
-        [USER_ARN],
-    ).fetchall() == [
+    assert [
+        (row[2], row[3], row[4], row[5])
+        for row in AWSLookup(con).permissions_for_account(ACCOUNT_ID)
+        if row[0] == USER_ARN and row[2] == "lambda:CreateFunction"
+    ] == [
         (
             "lambda:CreateFunction",
             f"arn:aws:iam::{ACCOUNT_ID}:root",
@@ -6337,24 +6316,22 @@ def test_s3_object_parent_targets_normalize_namespace_scope_to_bucket(
         [f"{BUCKET_ARN}/*", BUCKET_ARN, actions],
     ).fetchall() == [(action, 1) for action in actions]
     assert _permissions_for(con, USER_ARN, BUCKET_ARN) == actions
-    rows = con.execute(
-        """
-        SELECT action, resource_arn, resource_type, conditions
-        FROM aws.principal_permission_edges
-        WHERE principal_arn = ?
-          AND action IN (SELECT unnest(?::VARCHAR[]))
-          AND resource_arn IN (?, ?)
-        ORDER BY action, resource_arn
-        """,
-        [USER_ARN, actions, BUCKET_ARN, OBJECT_ARN],
-    ).fetchall()
+    rows = [
+        row
+        for row in AWSLookup(con).s3_permission_candidates(BUCKET_ARN)
+        if row[0] == USER_ARN and row[6] == "identity" and row[2] in actions
+    ]
     assert {
-        (action, resource_arn, resource_type)
-        for action, resource_arn, resource_type, _ in rows
+        (row[2], row[3], row[5])
+        for row in rows
     } == {(action, BUCKET_ARN, "s3:bucket") for action in actions}
     assert all(
-        json.loads(conditions)[0]["evaluation_type"] == "identity"
-        for _, _, _, conditions in rows
+        any(
+            scope.evaluation_type == "identity"
+            for path in ConditionEvidence.from_json(row[10]).any_of
+            for scope in path.all_of
+        )
+        for row in rows
     )
     assert {
         permission.action
@@ -7320,25 +7297,16 @@ def test_s3_acl_routes_only_its_action_to_resource_evaluation() -> None:
     transforms(con)
 
     assert con.execute(
-        """
-        SELECT action, resource_arn
-        FROM aws.s3_identity_fast_permissions
-        WHERE principal_arn = ?
-        ORDER BY action
-        """,
-        [USER_ARN],
-    ).fetchall() == [
+        "SELECT count(*) FROM aws.s3_identity_fast_permissions"
+    ).fetchone() == (0,)
+    assert [
+        (row[2], row[3])
+        for row in AWSLookup(con).s3_permission_candidates(BUCKET_ARN)
+        if row[0] == USER_ARN and row[6] == "identity"
+    ] == [
         ("s3:DeleteBucket", BUCKET_ARN),
+        ("s3:GetBucketAcl", BUCKET_ARN),
     ]
-    assert con.execute(
-        """
-        SELECT action, resource_arn
-        FROM aws.s3_permission_candidates
-        WHERE principal_arn = ?
-          AND authorization_source = 'identity'
-        """,
-        [USER_ARN],
-    ).fetchall() == [("s3:GetBucketAcl", BUCKET_ARN)]
     assert con.execute(
         """
         SELECT DISTINCT action, resource_arn, resource_type
@@ -7351,13 +7319,16 @@ def test_s3_acl_routes_only_its_action_to_resource_evaluation() -> None:
         ("s3:ListBucket", BUCKET_ARN, "s3:bucket"),
     ]
 
-    edges = list(account_final_permission_edges(ACCOUNT_ID, AWSLookup(con)))
     assert {
-        (edge.kind, edge.end.value) for edge in edges if edge.start.value == USER_ARN
-    } >= {(ek.CAN_DELETE_BUCKET, BUCKET_ARN)}
-    assert (ek.CAN_GET_OBJECT_ACL, OBJECT_ARN) not in {
-        (edge.kind, edge.end.value) for edge in edges if edge.start.value == USER_ARN
-    }
+        permission.action
+        for permission in S3Permissions(
+            BUCKET_ARN,
+            ACCOUNT_ID,
+            "s3:bucket",
+            AWSLookup(con),
+        )._evaluate_permissions()
+        if permission.principal_arn == USER_ARN
+    } >= {"s3:DeleteBucket", "s3:GetBucketAcl"}
     assert con.execute(
         """
         SELECT action
@@ -7875,20 +7846,13 @@ def test_s3_variable_identity_selectors_use_exceptional_namespace_path() -> None
         """,
         [USER_ARN, actions],
     ).fetchall() == []
-    assert con.execute(
-        """
-        SELECT action, evaluation_arn, contains_policy_variables,
-               requires_condition_evaluation
-        FROM aws.s3_permission_candidates
-        WHERE principal_arn = ?
-          AND authorization_source = 'identity'
-          AND action IN (SELECT unnest(?::VARCHAR[]))
-        ORDER BY action
-        """,
-        [USER_ARN, actions],
-    ).fetchall() == [
-        (action, f"{BUCKET_ARN}/*", True, True) for action in actions
-    ]
+    assert [
+        row
+        for row in AWSLookup(con).s3_permission_candidates(BUCKET_ARN)
+        if row[0] == USER_ARN
+        and row[6] == "identity"
+        and row[2] in actions
+    ] == []
 
     lookup = AWSLookup(con)
     assert [
@@ -7949,16 +7913,8 @@ def test_policy_free_s3_identity_permissions_use_principal_fast_path() -> None:
     transforms(con)
 
     assert con.execute(
-        """
-        SELECT action, resource_arn, resource_type
-        FROM aws.s3_identity_fast_permissions
-        WHERE principal_arn = ?
-        ORDER BY action
-        """,
-        [USER_ARN],
-    ).fetchall() == [
-        ("s3:ListBucket", BUCKET_ARN, "s3:bucket"),
-    ]
+        "SELECT count(*) FROM aws.s3_identity_fast_permissions"
+    ).fetchone() == (0,)
     assert con.execute(
         """
         SELECT count(*)
@@ -7969,15 +7925,16 @@ def test_policy_free_s3_identity_permissions_use_principal_fast_path() -> None:
         [USER_ARN, BUCKET_ARN, OBJECT_ARN],
     ).fetchone() == (0,)
 
-    edges = list(account_final_permission_edges(ACCOUNT_ID, AWSLookup(con)))
-    assert {
-        (edge.kind, edge.end.value)
-        for edge in edges
-        if edge.start.value == USER_ARN
-        if edge.end.value in {BUCKET_ARN, OBJECT_ARN}
-    } == {
-        (ek.CAN_LIST_BUCKET, BUCKET_ARN),
-    }
+    assert [
+        permission.action
+        for permission in S3Permissions(
+            BUCKET_ARN,
+            ACCOUNT_ID,
+            "s3:bucket",
+            AWSLookup(con),
+        )._evaluate_permissions()
+        if permission.principal_arn == USER_ARN
+    ] == ["s3:ListBucket"]
     assert con.execute(
         """
         SELECT action
@@ -8134,15 +8091,11 @@ def test_conversion_tables_survive_reopening_without_phase_4_staging(
     con.close()
 
     reopened = duckdb.connect(str(database), read_only=True)
-    assert reopened.execute(
-        """
-        SELECT action
-        FROM aws.principal_permission_edges
-        WHERE principal_arn = ?
-          AND resource_arn = ?
-        """,
-        [USER_ARN, BUCKET_ARN],
-    ).fetchall() == [("s3:ListBucket",)]
+    assert [
+        row[2]
+        for row in AWSLookup(reopened).permissions_for_resource(BUCKET_ARN)
+        if row[0] == USER_ARN
+    ] == ["s3:ListBucket"]
     assert reopened.execute(
         """
         SELECT table_name

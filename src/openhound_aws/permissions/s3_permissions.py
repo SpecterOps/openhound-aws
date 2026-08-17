@@ -147,10 +147,43 @@ class S3Permissions(ResourcePolicyPermissions):
         lookup: "AWSLookup",
         *,
         policy_is_public: bool | None = None,
+        candidate_rows: Iterable[S3PermissionCandidateRow | tuple] | None = None,
+        statement_rows: Iterable[ResourcePolicyStatementRow | tuple] | None = None,
+        authorization_context: S3AuthorizationContext | None = None,
+        object_request_rows: Iterable[
+            S3ObjectPermissionRequestRow | tuple
+        ] | None = None,
+        iam_principals: Iterable[tuple[str, str, str]] | None = None,
     ) -> None:
         """Bind S3 policy and ACL evaluation to one bucket or object."""
-        super().__init__(resource_arn, resource_account_id, resource_type, lookup)
+        super().__init__(
+            resource_arn,
+            resource_account_id,
+            resource_type,
+            lookup,
+            statement_rows=statement_rows,
+        )
         self.policy_is_public = policy_is_public
+        self._provided_candidate_rows = (
+            tuple(
+                S3PermissionCandidateRow.from_lookup_row(row)
+                for row in candidate_rows
+            )
+            if candidate_rows is not None
+            else None
+        )
+        self._provided_authorization_context = authorization_context
+        self._provided_object_request_rows = (
+            tuple(
+                S3ObjectPermissionRequestRow.from_lookup_row(row)
+                for row in object_request_rows
+            )
+            if object_request_rows is not None
+            else None
+        )
+        self._provided_iam_principals = (
+            tuple(iam_principals) if iam_principals is not None else None
+        )
         self._target_statement_rows: dict[
             tuple[str, str],
             tuple[ResourcePolicyStatementRow, ...],
@@ -168,6 +201,9 @@ class S3Permissions(ResourcePolicyPermissions):
     @property
     def candidate_rows(self) -> Iterator[S3PermissionCandidateRow]:
         """Stream request-grain S3 authorization sources expanded by DuckDB."""
+        if self._provided_candidate_rows is not None:
+            yield from self._provided_candidate_rows
+            return
         iterator = getattr(self.lookup, "iter_s3_permission_candidates", None)
         rows = (
             iterator(self.resource_arn)
@@ -190,6 +226,8 @@ class S3Permissions(ResourcePolicyPermissions):
     @cached_property
     def auth_context(self) -> S3AuthorizationContext:
         """Return effective ownership and public-access controls for the bucket."""
+        if self._provided_authorization_context is not None:
+            return self._provided_authorization_context
         values = self.lookup.s3_bucket_authorization_context(
             self._bucket_arn,
             self.resource_account_id,
@@ -304,10 +342,12 @@ class S3Permissions(ResourcePolicyPermissions):
             statement = self._parsed_statement(row)
             if statement is None:
                 continue
-            if statement.is_deny:
-                selected.append(row)
-            elif statement.is_allow and (
-                "*" in statement.aws_principals or statement.not_principal is not None
+            if statement.is_deny or (
+                statement.is_allow
+                and (
+                    "*" in statement.aws_principals
+                    or statement.not_principal is not None
+                )
             ):
                 selected.append(row)
         result = tuple(selected)
@@ -780,9 +820,13 @@ class S3Permissions(ResourcePolicyPermissions):
         request_rows = tuple(
             sorted(
                 dict.fromkeys(
-                    S3ObjectPermissionRequestRow.from_lookup_row(raw_row)
-                    for raw_row in self.lookup.s3_object_permission_requests(
-                        self._bucket_arn
+                    self._provided_object_request_rows
+                    if self._provided_object_request_rows is not None
+                    else (
+                        S3ObjectPermissionRequestRow.from_lookup_row(raw_row)
+                        for raw_row in self.lookup.s3_object_permission_requests(
+                            self._bucket_arn
+                        )
                     )
                 ),
                 key=lambda row: (row.principal_arn, row.action),
@@ -883,11 +927,16 @@ class S3Permissions(ResourcePolicyPermissions):
                 for principal_arn in route.exact_principals
             }
         }
+        principal_inventory = (
+            self._provided_iam_principals
+            if self._provided_iam_principals is not None
+            else self.lookup.iam_principals()
+        )
         wildcard_principals = (
             tuple(
                 (principal_arn, principal_account_id)
                 for principal_arn, principal_account_id, _ in dict.fromkeys(
-                    self.lookup.iam_principals()
+                    principal_inventory
                 )
                 if principal_account_id == self.resource_account_id
             )

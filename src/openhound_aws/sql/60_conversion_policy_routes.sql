@@ -2,12 +2,119 @@
 -- transforms.py combines these relations in bounded target batches into the
 -- persistent identity_candidate_routes table, then drops the staging tables.
 
-CREATE OR REPLACE TABLE __SCHEMA__.identity_principal_action_routes AS
+CREATE OR REPLACE TEMP TABLE identity_statement_selector_programs AS
+WITH statement_patterns AS (
+    SELECT statement_id, resource_pattern AS pattern
+    FROM resource_patterns
+    WHERE policy_eval_type = 'identity'
+      AND effect = 'Allow'
+
+    UNION ALL
+
+    SELECT statement_id, not_resource_pattern AS pattern
+    FROM not_resource_patterns
+    WHERE policy_eval_type = 'identity'
+      AND effect = 'Allow'
+), normalized AS (
+    SELECT
+        statements.statement_id,
+        statements.has_resource_variables,
+        statements.has_resource,
+        statements.has_not_resource,
+        coalesce(
+            list(
+                DISTINCT patterns.pattern
+                ORDER BY patterns.pattern
+            ) FILTER (WHERE patterns.pattern IS NOT NULL),
+            []::VARCHAR[]
+        ) AS selector_patterns
+    FROM __SCHEMA__.policy_statements statements
+    LEFT JOIN statement_patterns patterns USING (statement_id)
+    WHERE statements.policy_eval_type = 'identity'
+      AND statements.effect = 'Allow'
+    GROUP BY
+        statements.statement_id,
+        statements.has_resource_variables,
+        statements.has_resource,
+        statements.has_not_resource
+), programs AS (
+    SELECT
+        statement_id,
+        CASE
+            WHEN has_resource_variables THEN 'dynamic'
+            WHEN has_resource AND NOT has_not_resource
+                 AND list_contains(selector_patterns, '*') THEN 'all'
+            WHEN has_resource AND NOT has_not_resource
+                 AND len(selector_patterns) > 0 THEN 'include'
+            WHEN has_not_resource AND NOT has_resource
+                 AND list_contains(selector_patterns, '*') THEN 'none'
+            WHEN has_not_resource AND NOT has_resource THEN 'exclude'
+            ELSE 'none'
+        END AS selector_mode,
+        CASE
+            WHEN has_resource_variables
+              OR list_contains(selector_patterns, '*')
+              OR NOT (has_resource != has_not_resource)
+                THEN []::VARCHAR[]
+            ELSE selector_patterns
+        END AS selector_patterns
+    FROM normalized
+)
+SELECT
+    statement_id,
+    selector_mode,
+    selector_patterns,
+    to_json(struct_pack(
+        selector_mode := selector_mode,
+        selector_patterns := selector_patterns
+    ))::VARCHAR AS selector_key
+FROM programs;
+
+CREATE OR REPLACE TABLE __SCHEMA__.identity_resource_selector_programs AS
+SELECT
+    (row_number() OVER (ORDER BY selector_key) - 1)::UINTEGER AS selector_id,
+    selector_key,
+    first(selector_mode) AS selector_mode,
+    first(selector_patterns) AS selector_patterns,
+    min(statement_id) AS representative_statement_id
+FROM identity_statement_selector_programs
+GROUP BY selector_key
+ORDER BY selector_id;
+
+CREATE OR REPLACE TABLE __SCHEMA__.identity_statement_selectors AS
+SELECT
+    statements.statement_id,
+    programs.selector_id
+FROM identity_statement_selector_programs statements
+JOIN __SCHEMA__.identity_resource_selector_programs programs USING (selector_key)
+ORDER BY statements.statement_id;
+
+CREATE OR REPLACE TABLE __SCHEMA__.identity_selector_target_maps (
+    selector_id UINTEGER,
+    target_shard_id UINTEGER,
+    target_ids UINTEGER[]
+);
+
+CREATE OR REPLACE TABLE __SCHEMA__.identity_selector_target_map_metadata (
+    is_complete BOOLEAN,
+    target_shard_size UINTEGER,
+    target_count UINTEGER
+);
+
+DROP TABLE identity_statement_selector_programs;
+
+CREATE OR REPLACE TABLE __SCHEMA__.identity_statement_action_routes AS
 SELECT DISTINCT
+    statements.statement_id,
+    selectors.selector_id,
+    selector_programs.selector_mode,
     statements.principal_arn,
     split_part(statements.principal_arn, ':', 5) AS principal_account_id,
     actions.action
 FROM __SCHEMA__.policy_statements statements
+JOIN __SCHEMA__.identity_statement_selectors selectors USING (statement_id)
+JOIN __SCHEMA__.identity_resource_selector_programs selector_programs
+  USING (selector_id)
 CROSS JOIN (
     SELECT DISTINCT action
     FROM __SCHEMA__.action_resource_types
@@ -22,6 +129,14 @@ WHERE statements.policy_eval_type = 'identity'
       'action_patterns',
       'not_action_patterns'
   )
+ORDER BY principal_account_id, principal_arn, action, statement_id;
+
+CREATE OR REPLACE TABLE __SCHEMA__.identity_principal_action_routes AS
+SELECT DISTINCT
+    principal_arn,
+    principal_account_id,
+    action
+FROM __SCHEMA__.identity_statement_action_routes
 ORDER BY principal_account_id, principal_arn, action;
 
 CREATE OR REPLACE TEMP TABLE conversion_action_target_routes AS

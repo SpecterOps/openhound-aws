@@ -315,6 +315,10 @@ class ResourcePolicyPermissions(Permissions):
         resource_type: str,
         lookup: "AWSLookup",
         statement_rows: Iterable[tuple | ResourcePolicyStatementRow] | None = None,
+        permission_rows: Iterable[tuple | ProvisionalPermission] | None = None,
+        direct_permission_rows: Iterable[
+            tuple | DirectGrantPermissionRow
+        ] | None = None,
     ) -> None:
         """Initialize the evaluator with the target resource and lookup context."""
         super().__init__(resource_arn, lookup)
@@ -331,22 +335,37 @@ class ResourcePolicyPermissions(Permissions):
             if statement_rows is not None
             else None
         )
+        self._provided_permission_rows = (
+            tuple(
+                ProvisionalPermission.from_lookup_row(row)
+                for row in permission_rows
+            )
+            if permission_rows is not None
+            else None
+        )
+        self._provided_direct_permission_rows = (
+            tuple(direct_permission_rows)
+            if direct_permission_rows is not None
+            else None
+        )
 
     def _lookup_permissions(self) -> list[tuple] | tuple[ProvisionalPermission, ...]:
         """Fetch only permissions that require finalization by this resource."""
+        if self._provided_permission_rows is not None:
+            return self._provided_permission_rows
         return self.lookup.resource_model_permissions_for_resource(self.resource_arn)
 
     @property
     def sql_direct_grants_available(self) -> bool:
         """Return whether lookup exposes materialized direct-grant decisions."""
-        return callable(
+        return self._provided_direct_permission_rows is not None or callable(
             getattr(self.lookup, "iter_direct_grant_permissions_for_resource", None)
         )
 
     @property
     def account_direct_grants_available(self) -> bool:
         """Return whether direct grants use account-origin conversion transport."""
-        return any(
+        return self._provided_direct_permission_rows is not None or any(
             callable(getattr(self.lookup, method_name, None))
             for method_name in (
                 "iter_final_permissions_for_account",
@@ -362,15 +381,19 @@ class ResourcePolicyPermissions(Permissions):
         python_evaluation_only: bool = False,
     ) -> Iterator[EvaluatedPermission]:
         """Yield SQL-final direct grants owned by this resource evaluator."""
-        lookup = getattr(
-            self.lookup,
-            "iter_direct_grant_permissions_for_resource",
-            None,
-        )
-        if not callable(lookup):
-            return
+        if self._provided_direct_permission_rows is not None:
+            rows = self._provided_direct_permission_rows
+        else:
+            lookup = getattr(
+                self.lookup,
+                "iter_direct_grant_permissions_for_resource",
+                None,
+            )
+            if not callable(lookup):
+                return
+            rows = lookup(self.resource_arn)
 
-        for raw_row in lookup(self.resource_arn):
+        for raw_row in rows:
             row = DirectGrantPermissionRow.from_lookup_row(raw_row)
             if python_evaluation_only and not row.contains_policy_variables:
                 continue

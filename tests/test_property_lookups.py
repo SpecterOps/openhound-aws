@@ -2,9 +2,17 @@ import duckdb
 import pytest
 
 from openhound_aws.lookup import AWSLookup
-from openhound_aws.permissions.ec2_permissions import EC2_VOLUME_SWAP_ACTIONS
 from openhound_aws.permissions.definitions import PermissionEvaluationOwner
+from openhound_aws.permissions.ec2_permissions import EC2_VOLUME_SWAP_ACTIONS
 from openhound_aws.statements import EvaluationContext
+
+
+def test_lookup_initialization_does_not_query_permission_data() -> None:
+    class NoQueryConnection:
+        def execute(self, *_args, **_kwargs):
+            raise AssertionError("AWSLookup initialization must not execute SQL")
+
+    AWSLookup(NoQueryConnection())  # type: ignore[arg-type]
 
 
 def test_permission_lookup_cache_policy() -> None:

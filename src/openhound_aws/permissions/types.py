@@ -177,6 +177,53 @@ class S3ObjectPermissionRequestRow:
 
 
 @dataclass(frozen=True, slots=True)
+class S3ConversionPartition:
+    """One bounded bucket partition loaded by account during conversion."""
+
+    account_id: str
+    bucket_arn: str
+    partition_id: int
+    object_ownership: str | None
+    ignore_public_acls: bool
+    restrict_public_buckets: bool
+    resource_tags: str
+    resource_tags_known: bool
+    policy_is_public: bool | None
+    candidates: tuple[S3PermissionCandidateRow, ...]
+    statements: tuple[ResourcePolicyStatementRow, ...]
+    object_requests: tuple[S3ObjectPermissionRequestRow, ...]
+    object_arns: tuple[str, ...]
+
+    @classmethod
+    def from_lookup_row(cls, row: tuple[Any, ...]) -> Self:
+        """Deserialize nested DuckDB structs without retaining Arrow objects."""
+        return cls(
+            account_id=row[0],
+            bucket_arn=row[1],
+            partition_id=row[2],
+            object_ownership=row[3],
+            ignore_public_acls=row[4],
+            restrict_public_buckets=row[5],
+            resource_tags=row[6],
+            resource_tags_known=row[7],
+            policy_is_public=row[8],
+            candidates=tuple(
+                S3PermissionCandidateRow(**candidate)
+                for candidate in row[9] or ()
+            ),
+            statements=tuple(
+                ResourcePolicyStatementRow(**statement)
+                for statement in row[10] or ()
+            ),
+            object_requests=tuple(
+                S3ObjectPermissionRequestRow(**request)
+                for request in row[11] or ()
+            ),
+            object_arns=tuple(row[12] or ()),
+        )
+
+
+@dataclass(frozen=True, slots=True)
 class DirectGrantPermissionRow:
     """Direct authorization request finalized by the DuckDB policy ceilings."""
 

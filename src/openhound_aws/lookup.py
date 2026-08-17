@@ -6,6 +6,7 @@ from duckdb import DuckDBPyConnection
 from openhound.core.lookup import LookupManager, logger
 
 from openhound_aws.permissions.conversion_evaluation import (
+    AccountIdentityPermissionRows,
     ConversionIdentityEvaluator,
 )
 from openhound_aws.permissions.definitions import PermissionEvaluationOwner
@@ -13,9 +14,14 @@ from openhound_aws.permissions.evidence import ConditionEvidence
 from openhound_aws.permissions.principal_evaluation import (
     PRINCIPAL_EVALUATION_ACTIONS,
 )
+from openhound_aws.permissions.route_bitmaps import (
+    ROUTE_BITMAP_CODEC,
+    ROUTE_BITMAP_VERSION,
+)
 from openhound_aws.permissions.types import (
     ConstraintPolicyStatementRow,
     PrincipalConstraintInput,
+    S3ConversionPartition,
 )
 
 
@@ -27,7 +33,10 @@ class AWSLookup(LookupManager):
         self._principal_constraint_inputs: dict[str, PrincipalConstraintInput] = {}
         self._principal_constraint_inputs_available: bool | None = None
         self._conversion_identity_routes_available: bool | None = None
+        self._identity_route_outcomes_available: bool | None = None
         self._conversion_identity_evaluator: ConversionIdentityEvaluator | None = None
+        self._identity_evaluation_programs: tuple[dict, ...] = ()
+        self._identity_broad_principal_actions: tuple[dict, ...] = ()
         self._compact_permission_lookup_available: bool | None = None
         self._permission_lookup_principals: tuple[tuple, ...] = ()
         self._permission_lookup_actions: tuple[tuple, ...] = ()
@@ -149,6 +158,70 @@ class AWSLookup(LookupManager):
             """
         )
 
+    def iam_principals_for_account(
+            self,
+            account_id: str,
+    ) -> tuple[tuple[str, str, str], ...]:
+        """Return only the IAM inventory reachable by one account's policies."""
+        return tuple(
+            self._find_all_objects(
+                f"""SELECT
+                    principal_arn,
+                    account_id,
+                    principal_type
+                FROM {self.schema}.principal_condition_context
+                WHERE account_id = ?
+                ORDER BY principal_arn""",
+                [account_id],
+            )
+        )
+
+    def preload_s3_principal_constraint_inputs(
+            self,
+            target_account_id: str,
+    ) -> None:
+        """Cache all principal programs used by one account's S3 partitions."""
+        rows = self._find_all_objects(
+            f"""SELECT
+                principal_arn,
+                has_context,
+                account_id,
+                principal_type,
+                username,
+                userid,
+                tags,
+                principal_tags_known,
+                org_id,
+                org_path,
+                has_boundary,
+                statements
+            FROM {self.schema}.conversion_s3_principal_inputs
+            WHERE target_account_id = ?""",
+            [target_account_id],
+        )
+        for row in rows:
+            condition_values = (
+                tuple(row[2:10]) if row[1] else None
+            )
+            statements = tuple(
+                ConstraintPolicyStatementRow(
+                    statement_id=statement["statement_id"],
+                    evaluation_type=statement["evaluation_type"],
+                    evaluation_scope=statement["evaluation_scope"],
+                    policy_identifier=statement["policy_identifier"],
+                    statement_json=statement["statement_json"],
+                    condition=statement["condition"],
+                    policy_version=statement["policy_version"],
+                )
+                for statement in row[11] or ()
+            )
+            self._principal_constraint_inputs[row[0]] = PrincipalConstraintInput(
+                principal_arn=row[0],
+                condition_values=condition_values,
+                has_boundary=row[10],
+                statements=statements,
+            )
+
     @lru_cache(maxsize=None)
     def iam_principal_exists(self, principal_arn: str) -> tuple[bool] | None:
         """Return whether an explicit IAM principal endpoint was collected."""
@@ -244,6 +317,49 @@ class AWSLookup(LookupManager):
                 [bucket_arn],
             )
         )
+
+    def iter_s3_conversion_partitions_for_account(
+            self,
+            account_id: str,
+            *,
+            batch_size: int = 64,
+    ) -> Iterator[S3ConversionPartition]:
+        """Stream pre-grouped S3 inputs through one simple account scan."""
+        if batch_size < 1:
+            raise ValueError("batch_size must be greater than zero")
+
+        cursor = self.client.cursor()
+        try:
+            cursor.execute(
+                f"""SELECT
+                    account_id,
+                    bucket_arn,
+                    partition_id,
+                    object_ownership,
+                    ignore_public_acls,
+                    restrict_public_buckets,
+                    resource_tags,
+                    resource_tags_known,
+                    policy_is_public,
+                    candidates,
+                    statements,
+                    object_requests,
+                    object_arns
+                FROM {self.schema}.conversion_s3_partitions
+                WHERE account_id = ?
+                ORDER BY bucket_arn, partition_id""",
+                [account_id],
+            )
+            while rows := cursor.fetchmany(batch_size):
+                yield from (
+                    S3ConversionPartition.from_lookup_row(row) for row in rows
+                )
+        except duckdb.CatalogException as err:
+            logger.error("DuckDB lookup failed, missing table: %s", err)
+        except duckdb.Error as err:
+            logger.error("DuckDB lookup query failed: %s", err)
+        finally:
+            cursor.close()
 
     @lru_cache
     def external_role_trust_accounts(self, account_id: str) -> list[tuple[str]]:
@@ -480,11 +596,9 @@ class AWSLookup(LookupManager):
         """Return whether conversion-time identity routing is available."""
         if self._conversion_identity_routes_available is None:
             required_tables = [
-                "identity_candidate_routes",
-                "identity_route_actions",
-                "identity_route_principals",
-                "identity_route_resources",
-                "principal_constraint_inputs",
+                "identity_route_partition_metadata",
+                "identity_route_partitions",
+                "identity_resource_route_bundles",
             ]
             row = self._find_single_row(
                 """SELECT count(DISTINCT table_name)
@@ -496,13 +610,69 @@ class AWSLookup(LookupManager):
             self._conversion_identity_routes_available = bool(
                 row and row[0] == len(required_tables)
             )
+            if self._conversion_identity_routes_available:
+                completion = self._find_single_row(
+                    f"""SELECT
+                        is_complete,
+                        route_bitmap_codec,
+                        route_bitmap_version,
+                        programs,
+                        broad_principal_actions
+                    FROM {self.schema}.identity_route_partition_metadata"""
+                )
+                if completion and completion[0] and (
+                    completion[1] != ROUTE_BITMAP_CODEC
+                    or completion[2] != ROUTE_BITMAP_VERSION
+                ):
+                    raise RuntimeError(
+                        "Unsupported identity route bitmap format: "
+                        f"{completion[1]}/{completion[2]}"
+                    )
+                self._conversion_identity_routes_available = bool(
+                    completion
+                    and completion[0]
+                )
+                if self._conversion_identity_routes_available and completion:
+                    self._identity_evaluation_programs = tuple(completion[3] or ())
+                    self._identity_broad_principal_actions = tuple(
+                        completion[4] or ()
+                    )
+                    if self._conversion_identity_evaluator is not None:
+                        self._conversion_identity_evaluator.load_programs(
+                            self._identity_evaluation_programs
+                        )
+                        self._conversion_identity_evaluator.load_broad_principal_actions(
+                            self._identity_broad_principal_actions
+                        )
+                        self._identity_evaluation_programs = ()
+                        self._identity_broad_principal_actions = ()
         return self._conversion_identity_routes_available
 
     def _identity_evaluator(self) -> ConversionIdentityEvaluator:
         """Return the conversion-scoped identity evaluator."""
         if self._conversion_identity_evaluator is None:
             self._conversion_identity_evaluator = ConversionIdentityEvaluator(self)
+            self._identity_evaluation_programs = ()
+            self._identity_broad_principal_actions = ()
         return self._conversion_identity_evaluator
+
+    def _has_identity_route_outcomes(self) -> bool:
+        """Return whether phase 99 completed composite route outcomes."""
+        if self._identity_route_outcomes_available is None:
+            row = self._find_single_row(
+                """SELECT count(*)
+                FROM information_schema.columns
+                WHERE table_schema = ?
+                  AND table_name = 'identity_route_partitions'
+                  AND column_name IN (
+                      'outcome_route_count',
+                      'definite_route_ids',
+                      'fallback_route_ids'
+                  )""",
+                [self.schema],
+            )
+            self._identity_route_outcomes_available = bool(row and row[0] == 3)
+        return self._identity_route_outcomes_available
 
     def _load_permission_lookup_dimensions(self) -> None:
         """Cache compact principal and action dimensions once per conversion."""
@@ -983,6 +1153,197 @@ class AWSLookup(LookupManager):
         finally:
             cursor.close()
 
+    def account_identity_permission_rows(
+            self,
+            account_id: str,
+    ) -> AccountIdentityPermissionRows | None:
+        """Return one shared identity evaluation for all account dispatchers."""
+        if not self._has_conversion_identity_routes():
+            return None
+        return self._identity_evaluator().account_permission_rows(account_id)
+
+    def account_permission_dispatch_available(self) -> bool:
+        """Return whether Account assets own permission edge generation."""
+        return self._has_conversion_identity_routes()
+
+    def iter_final_direct_grant_permissions_for_account(
+            self,
+            principal_account_id: str,
+            *,
+            resource_types: Collection[str],
+            batch_size: int = 2048,
+    ) -> Iterator[tuple]:
+        """Stream SQL-final direct grants added to identity-final account rows."""
+        if batch_size < 1:
+            raise ValueError("batch_size must be greater than zero")
+        selected_resource_types = tuple(resource_types)
+        if not selected_resource_types:
+            return
+
+        cursor = self.client.cursor()
+        try:
+            cursor.execute(
+                f"""SELECT
+                    principal_arn,
+                    principal_account_id,
+                    action,
+                    resource_arn,
+                    resource_account_id,
+                    resource_type,
+                    resource_has_policy,
+                    conditions
+                FROM {self.schema}.direct_grant_permissions
+                WHERE principal_account_id = ?
+                  AND resource_type IN ?
+                  AND NOT contains_policy_variables
+                ORDER BY
+                    principal_arn,
+                    resource_type,
+                    resource_arn,
+                    action""",
+                [principal_account_id, list(selected_resource_types)],
+            )
+            while rows := cursor.fetchmany(batch_size):
+                yield from rows
+        except duckdb.CatalogException as err:
+            logger.error("DuckDB lookup failed, missing table: %s", err)
+        except duckdb.Error as err:
+            logger.error("DuckDB lookup query failed: %s", err)
+        finally:
+            cursor.close()
+
+    def iter_direct_grant_permissions_for_account(
+            self,
+            account_id: str,
+            *,
+            resource_types: Collection[str],
+            batch_size: int = 2048,
+    ) -> Iterator[tuple]:
+        """Stream direct grants once for selected account resource families."""
+        if batch_size < 1:
+            raise ValueError("batch_size must be greater than zero")
+        selected_resource_types = tuple(resource_types)
+        if not selected_resource_types:
+            return
+        cursor = self.client.cursor()
+        try:
+            cursor.execute(
+                f"""SELECT
+                    principal_arn,
+                    principal_account_id,
+                    action,
+                    resource_arn,
+                    resource_account_id,
+                    resource_type,
+                    authorization_source,
+                    boundary_mode,
+                    conditions,
+                    evaluation_arn,
+                    policy_resource_arn,
+                    resource_has_policy,
+                    requires_python_evaluation,
+                    contains_policy_variables
+                FROM {self.schema}.direct_grant_permissions
+                WHERE resource_account_id = ?
+                  AND resource_type IN ?
+                ORDER BY resource_arn, action, principal_arn""",
+                [account_id, list(selected_resource_types)],
+            )
+            while rows := cursor.fetchmany(batch_size):
+                yield from rows
+        except duckdb.CatalogException as err:
+            logger.error("DuckDB lookup failed, missing table: %s", err)
+        except duckdb.Error as err:
+            logger.error("DuckDB lookup query failed: %s", err)
+        finally:
+            cursor.close()
+
+    def iter_resource_policy_statements_for_account(
+            self,
+            account_id: str,
+            *,
+            resource_types: Collection[str],
+            batch_size: int = 2048,
+    ) -> Iterator[tuple]:
+        """Stream normalized resource-policy statements once per account."""
+        if batch_size < 1:
+            raise ValueError("batch_size must be greater than zero")
+        selected_resource_types = tuple(resource_types)
+        if not selected_resource_types:
+            return
+        cursor = self.client.cursor()
+        try:
+            cursor.execute(
+                f"""SELECT
+                    statement_id,
+                    policy_eval_type,
+                    policy_resource_arn,
+                    resource_type,
+                    resource_account_id,
+                    statement_json::VARCHAR,
+                    effect,
+                    principal_json::VARCHAR,
+                    condition::VARCHAR,
+                    has_action,
+                    has_not_action,
+                    has_resource,
+                    has_not_resource,
+                    json_extract_string(
+                        to_json(statements),
+                        '$.policy_version'
+                    ) AS policy_version
+                FROM {self.schema}.resource_policy_statements statements
+                WHERE resource_account_id = ?
+                  AND resource_type IN ?
+                ORDER BY policy_resource_arn, statement_id""",
+                [account_id, list(selected_resource_types)],
+            )
+            while rows := cursor.fetchmany(batch_size):
+                yield from rows
+        except duckdb.CatalogException as err:
+            logger.error("DuckDB lookup failed, missing table: %s", err)
+        except duckdb.Error as err:
+            logger.error("DuckDB lookup query failed: %s", err)
+        finally:
+            cursor.close()
+
+    def iter_resource_permission_contexts_for_account(
+            self,
+            account_id: str,
+            *,
+            resource_types: Collection[str],
+            batch_size: int = 2048,
+    ) -> Iterator[tuple]:
+        """Stream preprocessed model state for account-owned permission edges."""
+        if batch_size < 1:
+            raise ValueError("batch_size must be greater than zero")
+        selected_resource_types = tuple(resource_types)
+        if not selected_resource_types:
+            return
+        cursor = self.client.cursor()
+        try:
+            cursor.execute(
+                f"""SELECT
+                    resource_arn,
+                    resource_type,
+                    region,
+                    resource_context,
+                    state_flag
+                FROM {self.schema}.conversion_resource_contexts
+                WHERE account_id = ?
+                  AND resource_type IN ?
+                ORDER BY resource_type, resource_arn""",
+                [account_id, list(selected_resource_types)],
+            )
+            while rows := cursor.fetchmany(batch_size):
+                yield from rows
+        except duckdb.CatalogException as err:
+            logger.error("DuckDB lookup failed, missing table: %s", err)
+        except duckdb.Error as err:
+            logger.error("DuckDB lookup query failed: %s", err)
+        finally:
+            cursor.close()
+
     # Permission tuples can be large. Callers only need the current asset's
     # results to be reused across its edge generators.
     @lru_cache(maxsize=2)
@@ -1425,6 +1786,43 @@ class AWSLookup(LookupManager):
             f"""SELECT
                 json_extract_string(key_metadata, '$.Arn') AS resource_arn,
                 json_extract_string(key_metadata, '$.KeyManager') AS key_manager,
+                json_extract_string(key_metadata, '$.KeyState') AS key_state
+            FROM {self.schema}.kms_keys
+            WHERE account_id = ?
+              AND json_extract_string(key_metadata, '$.Arn') IS NOT NULL
+            ORDER BY resource_arn""",
+            [account_id],
+        )
+
+    def iter_kms_resolution_contexts_for_account(
+            self,
+            account_id: str,
+    ) -> Iterator[tuple[str, str | None, str | None, str]]:
+        """Return key identifiers and aliases for account-batched composition."""
+        yield from self._find_all_objects(
+            f"""SELECT
+                json_extract_string(key_metadata, '$.Arn') AS resource_arn,
+                json_extract_string(key_metadata, '$.KeyId') AS key_id,
+                json_extract_string(key_metadata, '$.KeyManager') AS key_manager,
+                aliases::VARCHAR
+            FROM {self.schema}.kms_keys
+            WHERE account_id = ?
+              AND json_extract_string(key_metadata, '$.Arn') IS NOT NULL
+            ORDER BY resource_arn""",
+            [account_id],
+        )
+
+    def iter_kms_evaluation_contexts_for_account(
+            self,
+            account_id: str,
+    ) -> Iterator[tuple[str, str | None, str | None, str, str | None]]:
+        """Return every key field shared by edge and prerequisite evaluation."""
+        yield from self._find_all_objects(
+            f"""SELECT
+                json_extract_string(key_metadata, '$.Arn') AS resource_arn,
+                json_extract_string(key_metadata, '$.KeyId') AS key_id,
+                json_extract_string(key_metadata, '$.KeyManager') AS key_manager,
+                aliases::VARCHAR,
                 json_extract_string(key_metadata, '$.KeyState') AS key_state
             FROM {self.schema}.kms_keys
             WHERE account_id = ?

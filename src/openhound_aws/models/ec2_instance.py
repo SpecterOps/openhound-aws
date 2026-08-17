@@ -265,4 +265,10 @@ class EC2Instance(BaseAsset):
     def edges(self) -> Iterator[Edge]:
         yield from self._containment_edges
         yield from self._runs_as_edges
-        yield from self._permission_edges
+        account_dispatch = getattr(
+            self._lookup,
+            "account_permission_dispatch_available",
+            None,
+        )
+        if not callable(account_dispatch) or not account_dispatch():
+            yield from self._permission_edges

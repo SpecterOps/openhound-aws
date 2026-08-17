@@ -6,6 +6,9 @@
 CREATE INDEX IF NOT EXISTS permission_resource_bundles_resource_arn_idx
     ON __SCHEMA__.permission_resource_bundles (resource_arn);
 
+CREATE INDEX IF NOT EXISTS identity_resource_route_bundles_output_arn_idx
+    ON __SCHEMA__.identity_resource_route_bundles (output_arn);
+
 CREATE INDEX IF NOT EXISTS principal_evaluation_permissions_principal_arn_idx
     ON __SCHEMA__.principal_evaluation_permissions (principal_arn);
 

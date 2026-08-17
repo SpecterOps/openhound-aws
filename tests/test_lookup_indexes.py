@@ -9,6 +9,10 @@ from scripts.generate_preproc_phase_notebooks import _notebook_sections
 
 EXPECTED_LOOKUP_INDEXES = {
     (
+        "identity_resource_route_bundles",
+        "identity_resource_route_bundles_output_arn_idx",
+    ),
+    (
         "effective_organization_policy_accounts",
         "effective_organization_policy_accounts_target_account_id_idx",
     ),
@@ -77,6 +81,7 @@ def _setup_index_tables(con: duckdb.DuckDBPyConnection) -> None:
             principal_arn VARCHAR,
             resource_arn VARCHAR
         );
+        CREATE TABLE aws.identity_resource_route_bundles (output_arn VARCHAR);
         CREATE TABLE aws.permission_resource_bundles (resource_arn VARCHAR);
         CREATE TABLE aws.principal_evaluation_permissions (principal_arn VARCHAR);
         CREATE TABLE aws.s3_permission_candidates (resource_arn VARCHAR);
@@ -108,9 +113,10 @@ def _setup_index_tables(con: duckdb.DuckDBPyConnection) -> None:
 
 
 def test_lookup_indexes_run_after_lookup_tables() -> None:
-    assert SQL_TRANSFORMS_FILES[-4:] == (
+    assert SQL_TRANSFORMS_FILES[-5:] == (
         "105_service_permission_candidates.sql",
         "106_s3_object_permission_requests.sql",
+        "106_conversion_s3_partitions.sql",
         "107_drop_legacy_permission_lookup.sql",
         "110_lookup_indexes.sql",
     )

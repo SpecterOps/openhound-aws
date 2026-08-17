@@ -22,6 +22,7 @@ from openhound_aws.permissions.dispatcher import (
     account_final_permission_edges,
     account_kms_permission_edges,
     account_permission_edge_definitions,
+    account_permission_edges,
     account_principal_permission_edges,
     account_role_permission_edges,
 )
@@ -77,9 +78,13 @@ class Account(BaseAsset):
 
     @property
     def as_node(self) -> AWSNode:
-        # org_id, org_path, management_account_id = self._lookup.account_organization(
-        #     self.account_id
-        # )
+        organization_lookup = getattr(self._lookup, "account_organization", None)
+        organization = (
+            organization_lookup(self.account_id)
+            if callable(organization_lookup)
+            else None
+        )
+        org_id, org_path, management_account_id = organization or (None, None, None)
         properties = AccountProperties(
             name=self.account_id,
             displayname=self.account_id,
@@ -87,9 +92,9 @@ class Account(BaseAsset):
             region="global",
             arn=account_arn(self.account_id),
             environmentid=account_node_id(self.account_id),
-            # org_id=org_id,
-            # org_path=org_path,
-            # management_account_id=management_account_id,
+            org_id=org_id,
+            org_path=org_path,
+            management_account_id=management_account_id,
         )
         return AWSNode(kinds=[nk.ACCOUNT], properties=properties)
 
@@ -116,16 +121,13 @@ class Account(BaseAsset):
 
     @property
     def _final_permission_edges(self) -> Iterator[Edge]:
-        """Dispatch this account's principals' SQL-final permissions."""
+        """Dispatch this account's principals' finalized permissions."""
         yield from account_final_permission_edges(self.account_id, self._lookup)
 
     @property
     def _principal_permission_edges(self) -> Iterator[Edge]:
         """Generate principal-scoped composite and STS-self permissions."""
-        yield from account_principal_permission_edges(
-            self.account_id,
-            self._lookup,
-        )
+        yield from account_principal_permission_edges(self.account_id, self._lookup)
 
     @property
     def _eks_permission_edges(self) -> Iterator[Edge]:
@@ -143,10 +145,11 @@ class Account(BaseAsset):
         yield from account_kms_permission_edges(self.account_id, self._lookup)
 
     @property
+    def _account_permission_edges(self) -> Iterator[Edge]:
+        """Generate all permission families through the shared account pass."""
+        yield from account_permission_edges(self.account_id, self._lookup)
+
+    @property
     def edges(self) -> Iterator[Edge]:
         yield from self._external_role_trust_edges
-        yield from self._final_permission_edges
-        yield from self._principal_permission_edges
-        yield from self._eks_permission_edges
-        yield from self._role_permission_edges
-        yield from self._kms_permission_edges
+        yield from self._account_permission_edges
