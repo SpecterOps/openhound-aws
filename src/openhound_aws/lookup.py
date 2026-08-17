@@ -5,7 +5,14 @@ import duckdb
 from duckdb import DuckDBPyConnection
 from openhound.core.lookup import LookupManager, logger
 
+from openhound_aws.permissions.conversion_evaluation import (
+    ConversionIdentityEvaluator,
+)
 from openhound_aws.permissions.definitions import PermissionEvaluationOwner
+from openhound_aws.permissions.evidence import ConditionEvidence
+from openhound_aws.permissions.principal_evaluation import (
+    PRINCIPAL_EVALUATION_ACTIONS,
+)
 from openhound_aws.permissions.types import (
     ConstraintPolicyStatementRow,
     PrincipalConstraintInput,
@@ -18,6 +25,9 @@ class AWSLookup(LookupManager):
         self.schema = schema
         self.client = client
         self._principal_constraint_inputs: dict[str, PrincipalConstraintInput] = {}
+        self._principal_constraint_inputs_available: bool | None = None
+        self._conversion_identity_routes_available: bool | None = None
+        self._conversion_identity_evaluator: ConversionIdentityEvaluator | None = None
         self._compact_permission_lookup_available: bool | None = None
         self._permission_lookup_principals: tuple[tuple, ...] = ()
         self._permission_lookup_actions: tuple[tuple, ...] = ()
@@ -39,7 +49,7 @@ class AWSLookup(LookupManager):
 
     @lru_cache
     def account_organization(
-            self, account_id: str
+        self, account_id: str
     ) -> tuple[str | None, str | None, str | None] | None:
         """Return organization condition context for one collected account."""
         row = self._find_single_row(
@@ -466,6 +476,34 @@ class AWSLookup(LookupManager):
                 )
         return self._compact_permission_lookup_available
 
+    def _has_conversion_identity_routes(self) -> bool:
+        """Return whether conversion-time identity routing is available."""
+        if self._conversion_identity_routes_available is None:
+            required_tables = [
+                "identity_candidate_routes",
+                "identity_route_actions",
+                "identity_route_principals",
+                "identity_route_resources",
+                "principal_constraint_inputs",
+            ]
+            row = self._find_single_row(
+                """SELECT count(DISTINCT table_name)
+                FROM information_schema.tables
+                WHERE table_schema = ?
+                  AND table_name IN ?""",
+                [self.schema, required_tables],
+            )
+            self._conversion_identity_routes_available = bool(
+                row and row[0] == len(required_tables)
+            )
+        return self._conversion_identity_routes_available
+
+    def _identity_evaluator(self) -> ConversionIdentityEvaluator:
+        """Return the conversion-scoped identity evaluator."""
+        if self._conversion_identity_evaluator is None:
+            self._conversion_identity_evaluator = ConversionIdentityEvaluator(self)
+        return self._conversion_identity_evaluator
+
     def _load_permission_lookup_dimensions(self) -> None:
         """Cache compact principal and action dimensions once per conversion."""
         if self._permission_lookup_actions:
@@ -715,6 +753,14 @@ class AWSLookup(LookupManager):
         """Stream same-account identity-final permission facts in dispatch order."""
         if batch_size < 1:
             raise ValueError("batch_size must be greater than zero")
+        if self._has_conversion_identity_routes():
+            yield from self._identity_evaluator().iter_permissions(
+                output_account_id=resource_account_id,
+                principal_arn=principal_arn,
+                evaluation_owner=PermissionEvaluationOwner.IDENTITY_FINAL.value,
+                same_account=True,
+            )
+            return
         if self._has_compact_permission_lookup():
             yield from self._iter_compact_identity_final_permissions(
                 resource_account_id,
@@ -794,6 +840,33 @@ class AWSLookup(LookupManager):
             raise ValueError("batch_size must be greater than zero")
 
         resource_types = tuple(direct_resource_types)
+        if self._has_conversion_identity_routes():
+            rows = self._identity_evaluator().permissions(
+                principal_account_id=principal_account_id,
+                evaluation_owner=PermissionEvaluationOwner.IDENTITY_FINAL.value,
+                same_account=True,
+            )
+            if resource_types:
+                rows.extend(
+                    self._find_all_objects(
+                        f"""SELECT
+                            principal_arn,
+                            principal_account_id,
+                            action,
+                            resource_arn,
+                            resource_account_id,
+                            resource_type,
+                            resource_has_policy,
+                            conditions
+                        FROM {self.schema}.direct_grant_permissions
+                        WHERE principal_account_id = ?
+                          AND resource_type IN ?
+                          AND NOT contains_policy_variables""",
+                        [principal_account_id, list(resource_types)],
+                    )
+                )
+            yield from sorted(rows, key=lambda row: (row[0], row[5], row[3], row[2]))
+            return
         if self._has_compact_permission_lookup():
             identity_permissions = f"""SELECT
                         principals.principal_arn,
@@ -917,6 +990,8 @@ class AWSLookup(LookupManager):
             self, principal_arn: str
     ) -> list[tuple]:
         """Return every normalized permission owned by one principal."""
+        if self._has_conversion_identity_routes():
+            return self._identity_evaluator().permissions(principal_arn=principal_arn)
         if self._has_compact_permission_lookup():
             return self._compact_permission_rows_for_principal(principal_arn)
         return self._permission_rows("principal_arn = ?", [principal_arn])
@@ -927,6 +1002,11 @@ class AWSLookup(LookupManager):
             principal_arn: str,
     ) -> list[tuple]:
         """Return one principal's fixed action subset for principal evaluation."""
+        if self._has_conversion_identity_routes():
+            return self._identity_evaluator().permissions(
+                principal_arn=principal_arn,
+                actions=PRINCIPAL_EVALUATION_ACTIONS,
+            )
         return self._permission_rows(
             "principal_arn = ?",
             [principal_arn],
@@ -942,6 +1022,12 @@ class AWSLookup(LookupManager):
         """Stream one account's principal-evaluation rows grouped by principal."""
         if batch_size < 1:
             raise ValueError("batch_size must be greater than zero")
+        if self._has_conversion_identity_routes():
+            yield from self._identity_evaluator().iter_permissions(
+                principal_account_id=principal_account_id,
+                actions=PRINCIPAL_EVALUATION_ACTIONS,
+            )
+            return
 
         cursor = self.client.cursor()
         try:
@@ -982,6 +1068,17 @@ class AWSLookup(LookupManager):
         """Stream one account's EKS composition rows grouped by principal."""
         if batch_size < 1:
             raise ValueError("batch_size must be greater than zero")
+        if self._has_conversion_identity_routes():
+            yield from self._identity_evaluator().iter_permissions(
+                principal_account_id=principal_account_id,
+                actions=(
+                    "eks:AssociateAccessPolicy",
+                    "eks:CreateAccessEntry",
+                    "eks:CreateNodegroup",
+                    "eks:CreatePodIdentityAssociation",
+                ),
+            )
+            return
 
         cursor = self.client.cursor()
         try:
@@ -1023,6 +1120,8 @@ class AWSLookup(LookupManager):
             self, resource_arn: str
     ) -> list[tuple]:
         """Return every normalized permission targeting one graph resource."""
+        if self._has_conversion_identity_routes():
+            return self._identity_evaluator().permissions(output_arn=resource_arn)
         if self._has_compact_permission_lookup():
             return self._compact_permission_rows_for_resource(resource_arn, None)
         return self._permission_rows("resource_arn = ?", [resource_arn])
@@ -1034,6 +1133,20 @@ class AWSLookup(LookupManager):
             additional_actions: frozenset[str] = frozenset(),
     ) -> list[tuple]:
         """Return resource-owned permissions plus explicit model prerequisites."""
+        if self._has_conversion_identity_routes():
+            evaluator = self._identity_evaluator()
+            routes = list(evaluator.evaluated_routes(
+                output_arn=resource_arn,
+                evaluation_owner=PermissionEvaluationOwner.RESOURCE_MODEL.value,
+            ))
+            if additional_actions:
+                routes.extend(
+                    evaluator.evaluated_routes(
+                        output_arn=resource_arn,
+                        actions=additional_actions,
+                    )
+                )
+            return evaluator.consolidate_routes(routes)
         if self._has_compact_permission_lookup():
             return self._compact_permission_rows_for_resource(
                 resource_arn,
@@ -1078,6 +1191,16 @@ class AWSLookup(LookupManager):
         """Stream resource-owned role permissions grouped by target role."""
         if batch_size < 1:
             raise ValueError("batch_size must be greater than zero")
+        if self._has_conversion_identity_routes():
+            yield from sorted(
+                self._identity_evaluator().permissions(
+                    output_account_id=account_id,
+                    evaluation_owner=PermissionEvaluationOwner.RESOURCE_MODEL.value,
+                    output_resource_type="iam:role",
+                ),
+                key=lambda row: (row[3], row[2], row[0]),
+            )
+            return
         if self._has_compact_permission_lookup():
             yield from self._iter_compact_resource_model_permissions_for_account(
                 account_id,
@@ -1177,6 +1300,16 @@ class AWSLookup(LookupManager):
         """Stream resource-owned KMS permissions grouped by target key."""
         if batch_size < 1:
             raise ValueError("batch_size must be greater than zero")
+        if self._has_conversion_identity_routes():
+            yield from sorted(
+                self._identity_evaluator().permissions(
+                    output_account_id=account_id,
+                    evaluation_owner=PermissionEvaluationOwner.RESOURCE_MODEL.value,
+                    output_resource_type="kms:key",
+                ),
+                key=lambda row: (row[3], row[2], row[0]),
+            )
+            return
         if self._has_compact_permission_lookup():
             yield from self._iter_compact_resource_model_permissions_for_account(
                 account_id,
@@ -1337,7 +1470,13 @@ class AWSLookup(LookupManager):
             resource_arn: str,
     ) -> list[tuple]:
         """Return pre-expanded S3 authorization sources for one graph target."""
-        return self._find_all_objects(
+        conversion_routes = self._has_conversion_identity_routes()
+        authorization_filter = (
+            "AND authorization_source != 'identity'"
+            if conversion_routes
+            else ""
+        )
+        rows = self._find_all_objects(
             f"""SELECT
                 principal_arn,
                 principal_account_id,
@@ -1358,9 +1497,63 @@ class AWSLookup(LookupManager):
                 requires_resource_context,
                 requires_condition_evaluation
             FROM {self.schema}.s3_permission_candidates
-            WHERE resource_arn = ?""",
+            WHERE resource_arn = ?
+              {authorization_filter}""",
             [resource_arn],
         )
+        if not conversion_routes:
+            return rows
+
+        identity_routes: dict[
+            tuple[str, str, str, str, str | None, str, str],
+            tuple[bool, ConditionEvidence],
+        ] = {}
+        for route in self._identity_evaluator().evaluated_routes(
+            output_arn=resource_arn,
+            evaluation_owner=PermissionEvaluationOwner.RESOURCE_MODEL.value,
+            output_resource_type="s3:bucket",
+        ):
+            key = (
+                route.principal_arn,
+                route.principal_account_id,
+                route.action,
+                route.output_arn,
+                route.output_account_id,
+                route.output_resource_type,
+                route.evaluation_arn,
+            )
+            existing = identity_routes.get(key)
+            if existing is None:
+                identity_routes[key] = (
+                    route.resource_has_policy,
+                    route.condition_evidence,
+                )
+            else:
+                identity_routes[key] = (
+                    existing[0] or route.resource_has_policy,
+                    existing[1].alternative(route.condition_evidence),
+                )
+
+        for key, (resource_has_policy, evidence) in identity_routes.items():
+            conditions = evidence.to_json()
+            rows.append(
+                (
+                    *key[:6],
+                    "identity",
+                    None,
+                    None,
+                    None,
+                    conditions,
+                    key[6],
+                    resource_arn.split("/", 1)[0],
+                    resource_has_policy,
+                    False,
+                    "${" in conditions,
+                    "resourcetag/" in conditions.lower(),
+                    bool(evidence),
+                )
+        )
+        return sorted(rows, key=lambda row: (row[2], row[0], row[6]))
 
     def iter_s3_permission_candidates(
             self,
@@ -1371,6 +1564,9 @@ class AWSLookup(LookupManager):
         """Stream compact S3 requests without materializing a second typed copy."""
         if batch_size < 1:
             raise ValueError("batch_size must be greater than zero")
+        if self._has_conversion_identity_routes():
+            yield from self.s3_permission_candidates(resource_arn)
+            return
 
         cursor = self.client.cursor()
         try:
@@ -1453,6 +1649,10 @@ class AWSLookup(LookupManager):
             self, account_id: str
     ) -> list[tuple]:
         """Return account-targeted permissions for one resource account."""
+        if self._has_conversion_identity_routes():
+            return self._identity_evaluator().permissions(
+                output_arn=f"arn:aws:iam::{account_id}:root",
+            )
         if self._has_compact_permission_lookup():
             return self._compact_permission_rows_for_resource(
                 f"arn:aws:iam::{account_id}:root",
@@ -1527,38 +1727,47 @@ class AWSLookup(LookupManager):
             self, principal_arn: str
     ) -> tuple[ConstraintPolicyStatementRow, ...]:
         """Return identity and boundary statements for concrete reevaluation."""
+        if self._principal_constraint_inputs_available is None:
+            row = self._find_single_row(
+                """SELECT count(*) = 1
+                FROM information_schema.tables
+                WHERE table_schema = ?
+                  AND table_name = 'principal_constraint_inputs'""",
+                [self.schema],
+            )
+            self._principal_constraint_inputs_available = bool(row and row[0])
+        if self._principal_constraint_inputs_available:
+            return self.principal_constraint_inputs((principal_arn,))[0].statements
+
+        rows: list[ConstraintPolicyStatementRow] = []
+        for table_name in ("policy_statements", "permission_boundary_statements"):
+            rows.extend(
+                ConstraintPolicyStatementRow(*row)
+                for row in self._find_all_objects(
+                    f"""SELECT
+                        statement_id,
+                        policy_eval_type,
+                        policy_identifier AS evaluation_scope,
+                        policy_identifier,
+                        statement_json::VARCHAR,
+                        condition::VARCHAR,
+                        json_extract_string(
+                            to_json(statements),
+                            '$.policy_version'
+                        ) AS policy_version
+                    FROM {self.schema}.{table_name} statements
+                    WHERE principal_arn = ?""",
+                    [principal_arn],
+                )
+            )
         return tuple(
-            ConstraintPolicyStatementRow(*row)
-            for row in self._find_all_objects(
-                f"""SELECT
-                    statement_id,
-                    policy_eval_type,
-                    policy_identifier AS evaluation_scope,
-                    policy_identifier,
-                    statement_json::VARCHAR,
-                    condition::VARCHAR,
-                    json_extract_string(
-                        to_json(statements),
-                        '$.policy_version'
-                    ) AS policy_version
-                FROM {self.schema}.policy_statements statements
-                WHERE principal_arn = ?
-                UNION ALL
-                SELECT
-                    statement_id,
-                    policy_eval_type,
-                    policy_identifier AS evaluation_scope,
-                    policy_identifier,
-                    statement_json::VARCHAR,
-                    condition::VARCHAR,
-                    json_extract_string(
-                        to_json(statements),
-                        '$.policy_version'
-                    ) AS policy_version
-                FROM {self.schema}.permission_boundary_statements statements
-                WHERE principal_arn = ?
-                ORDER BY policy_eval_type, evaluation_scope, statement_id""",
-                [principal_arn, principal_arn],
+            sorted(
+                rows,
+                key=lambda statement: (
+                    statement.evaluation_type,
+                    statement.evaluation_scope,
+                    statement.statement_id,
+                ),
             )
         )
 
@@ -1595,12 +1804,7 @@ class AWSLookup(LookupManager):
                     condition,
                     policy_version
                 FROM {self.schema}.principal_constraint_inputs
-                WHERE principal_arn IN ?
-                ORDER BY
-                    principal_arn,
-                    policy_eval_type,
-                    evaluation_scope,
-                    statement_id""",
+                WHERE principal_arn IN ?""",
                 [list(missing)],
             )
             statements_by_principal: dict[
@@ -1640,7 +1844,16 @@ class AWSLookup(LookupManager):
                             principal_arn
                         ),
                         has_boundary=principal_arn in boundary_principals,
-                        statements=tuple(statements_by_principal[principal_arn]),
+                        statements=tuple(
+                            sorted(
+                                statements_by_principal[principal_arn],
+                                key=lambda statement: (
+                                    statement.evaluation_type,
+                                    statement.evaluation_scope,
+                                    statement.statement_id,
+                                ),
+                            )
+                        ),
                     )
                 )
 
@@ -1685,14 +1898,15 @@ class AWSLookup(LookupManager):
     ) -> tuple[str, ...]:
         """Return every required organization attachment scope for an account."""
         return tuple(
-            row[0]
-            for row in self._find_all_objects(
-                f"""SELECT DISTINCT
-                    attachment_target_id
+            dict.fromkeys(
+                row[0]
+                for row in self._find_all_objects(
+                    f"""SELECT attachment_target_id
                 FROM {self.schema}.effective_organization_policy_accounts
                 WHERE policy_eval_type = ?
                   AND target_account_id = ?
                   AND policy_document IS NOT NULL""",
-                [policy_eval_type, account_id],
+                    [policy_eval_type, account_id],
+                )
             )
         )

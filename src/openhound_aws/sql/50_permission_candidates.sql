@@ -1,4 +1,8 @@
 -- __OPENHOUND_TRANSFORM_SECTION__:selector_patterns
+-- Legacy full-materialization phase retained for benchmark comparison only.
+-- The active pipeline uses 50_policy_selector_patterns.sql and evaluates
+-- identity-policy routes during conversion.
+
 -- This phase turns normalized identity-policy statements into concrete
 -- principal/action/resource candidates. Action and NotAction selectors expand
 -- only over actions for which OpenHound can emit or evaluate an edge. Resource

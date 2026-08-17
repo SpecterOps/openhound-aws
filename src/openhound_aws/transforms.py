@@ -21,10 +21,10 @@ SQL_TRANSFORMS_FILES = (
     "40_condition_evaluation.sql",
     "47_s3_cross_account_identity_targets.sql",
     "49_permission_dimensions.sql",
-    "50_permission_candidates.sql",
+    "50_policy_selector_patterns.sql",
     "55_s3_direct_grant_candidates.sql",
     "56_direct_grant_requests.sql",
-    "60_identity_evaluation.sql",
+    "60_conversion_policy_routes.sql",
     "65_direct_resource_policy_matching.sql",
     "65_direct_resource_policy_condition_contexts.sql",
     "65_direct_resource_policy_condition_evaluation.sql",
@@ -152,6 +152,55 @@ WHERE permissions.has_identity_path;
         query[:statement_start]
         + permission_grain_statement
         + query[evidence_start:]
+    )
+
+
+def _create_direct_grant_identity_placeholders(
+    con: duckdb.DuckDBPyConnection,
+) -> None:
+    """Provide empty identity inputs while SQL finalizes direct grants."""
+    con.execute(
+        """
+        CREATE OR REPLACE TEMP TABLE identity_effective_candidates (
+            principal_arn VARCHAR,
+            principal_account_id VARCHAR,
+            action VARCHAR,
+            resource_arn VARCHAR,
+            resource_account_id VARCHAR,
+            resource_type VARCHAR,
+            principal_id UINTEGER,
+            action_id USMALLINT,
+            target_id UINTEGER
+        );
+        CREATE OR REPLACE TEMP TABLE identity_known_true_deny_keys (
+            principal_arn VARCHAR,
+            action VARCHAR,
+            resource_arn VARCHAR
+        );
+        CREATE OR REPLACE TEMP TABLE identity_statement_resolutions (
+            principal_arn VARCHAR,
+            principal_account_id VARCHAR,
+            action VARCHAR,
+            resource_arn VARCHAR,
+            resource_account_id VARCHAR,
+            resource_type VARCHAR,
+            evaluation_type VARCHAR,
+            evaluation_scope VARCHAR,
+            statement_id VARCHAR,
+            policy_identifier VARCHAR,
+            effect VARCHAR,
+            condition JSON,
+            resource_selector_result BOOLEAN,
+            condition_result BOOLEAN
+        );
+        CREATE OR REPLACE TEMP TABLE identity_known_true_allow_keys (
+            principal_arn VARCHAR,
+            action VARCHAR,
+            resource_arn VARCHAR,
+            evaluation_type VARCHAR,
+            evaluation_scope VARCHAR
+        );
+        """
     )
 
 
@@ -284,6 +333,237 @@ def populate_permission_resource_bundles(
     )
 
 
+def materialize_identity_candidate_routes(
+    con: duckdb.DuckDBPyConnection,
+    schema: str,
+    *,
+    batch_targets: int = 500,
+) -> None:
+    """Persist resolved identity routes in bounded target batches."""
+    if batch_targets < 1:
+        raise ValueError("batch_targets must be greater than zero")
+
+    con.execute(
+        f"""
+        CREATE OR REPLACE TABLE {schema}.identity_route_principals AS
+        SELECT
+            dimensions.principal_id,
+            dimensions.principal_arn,
+            dimensions.principal_account_id
+        FROM permission_principal_dimensions dimensions
+        SEMI JOIN {schema}.identity_principal_action_routes routes
+          ON routes.principal_arn = dimensions.principal_arn
+         AND routes.principal_account_id
+             IS NOT DISTINCT FROM dimensions.principal_account_id
+        ORDER BY dimensions.principal_id;
+
+        CREATE OR REPLACE TABLE {schema}.identity_route_actions AS
+        SELECT dimensions.action_id, dimensions.action
+        FROM permission_action_dimensions dimensions
+        SEMI JOIN {schema}.identity_principal_action_routes routes
+          ON routes.action = dimensions.action
+        ORDER BY dimensions.action_id;
+
+        CREATE OR REPLACE TABLE {schema}.identity_route_resources AS
+        SELECT
+            (row_number() OVER (
+                ORDER BY resource_arn, resource_account_id, resource_type
+            ) - 1)::UINTEGER AS resource_id,
+            resource_arn,
+            resource_account_id,
+            resource_type
+        FROM (
+            SELECT
+                targets.output_arn AS resource_arn,
+                targets.output_account_id AS resource_account_id,
+                targets.output_resource_type AS resource_type
+            FROM {schema}.identity_action_target_routes targets
+            SEMI JOIN {schema}.identity_route_actions actions
+              ON actions.action = targets.action
+            WHERE targets.target_mode IS DISTINCT FROM 'account'
+              AND targets.output_arn IS NOT NULL
+
+            UNION
+
+            SELECT
+                'arn:aws:iam::' || principals.principal_account_id || ':root',
+                principals.principal_account_id,
+                'aws:account'::VARCHAR
+            FROM {schema}.identity_route_principals principals
+        ) resources
+        ORDER BY resource_id;
+
+        CREATE OR REPLACE TABLE {schema}.identity_candidate_routes (
+            principal_id UINTEGER,
+            action_id USMALLINT,
+            evaluation_target_id UINTEGER,
+            output_resource_id UINTEGER,
+            evaluation_owner VARCHAR,
+            evaluation_arn VARCHAR,
+            evaluation_account_id VARCHAR,
+            evaluation_resource_type VARCHAR,
+            output_arn VARCHAR,
+            output_account_id VARCHAR,
+            output_resource_type VARCHAR,
+            resource_has_policy BOOLEAN,
+            same_account BOOLEAN
+        );
+        """
+    )
+
+    target_count_row = con.execute(
+        "SELECT coalesce(max(target_id) + 1, 0) FROM permission_target_dimensions"
+    ).fetchone()
+    target_count = target_count_row[0] if target_count_row else 0
+    for target_start in range(0, target_count, batch_targets):
+        target_end = min(target_count, target_start + batch_targets)
+        con.execute(
+            f"""
+            INSERT INTO {schema}.identity_candidate_routes
+            WITH regular_routes AS (
+                SELECT
+                    principals.principal_id,
+                    principals.principal_account_id,
+                    actions.action_id,
+                    evaluation_targets.target_id AS evaluation_target_id,
+                    targets.evaluation_owner,
+                    targets.evaluation_arn,
+                    targets.evaluation_account_id,
+                    targets.evaluation_resource_type,
+                    CASE
+                        WHEN targets.target_mode = 'account'
+                            THEN 'arn:aws:iam::'
+                                || principals.principal_account_id
+                                || ':root'
+                        ELSE targets.output_arn
+                    END AS output_arn,
+                    CASE
+                        WHEN targets.target_mode = 'account'
+                            THEN principals.principal_account_id
+                        ELSE targets.output_account_id
+                    END AS output_account_id,
+                    targets.output_resource_type,
+                    targets.resource_has_policy
+                FROM {schema}.identity_principal_action_routes principal_routes
+                JOIN {schema}.identity_route_principals principals
+                  ON principals.principal_arn = principal_routes.principal_arn
+                 AND principals.principal_account_id
+                     IS NOT DISTINCT FROM principal_routes.principal_account_id
+                JOIN {schema}.identity_route_actions actions
+                  ON actions.action = principal_routes.action
+                JOIN {schema}.identity_action_target_routes targets
+                  ON targets.action = actions.action
+                JOIN permission_target_dimensions evaluation_targets
+                  ON evaluation_targets.arn = targets.evaluation_arn
+                 AND evaluation_targets.owning_account_id
+                     IS NOT DISTINCT FROM targets.evaluation_account_id
+                 AND evaluation_targets.resource_type
+                     = targets.evaluation_resource_type
+                WHERE evaluation_targets.target_id >= ?
+                  AND evaluation_targets.target_id < ?
+                  AND (
+                        split_part(targets.action, ':', 1) != 'iam'
+                        OR principals.principal_account_id
+                            = targets.evaluation_account_id
+                      )
+                  AND (
+                        NOT targets.account_local
+                        OR principals.principal_account_id
+                            = targets.evaluation_account_id
+                      )
+                  AND (
+                        targets.evaluation_resource_type != 'aws:account'
+                        OR principals.principal_account_id
+                            = targets.evaluation_account_id
+                      )
+                  AND (
+                        targets.target_mode IS DISTINCT FROM 'account'
+                        OR principals.principal_account_id
+                            = targets.evaluation_account_id
+                      )
+                  AND (
+                        split_part(targets.action, ':', 1) != 's3'
+                        OR principals.principal_account_id
+                            = targets.evaluation_account_id
+                      )
+            ), cross_account_s3_routes AS (
+                SELECT
+                    principals.principal_id,
+                    principals.principal_account_id,
+                    actions.action_id,
+                    evaluation_targets.target_id AS evaluation_target_id,
+                    targets.evaluation_owner,
+                    targets.evaluation_arn,
+                    targets.evaluation_account_id,
+                    targets.evaluation_resource_type,
+                    targets.output_arn,
+                    targets.output_account_id,
+                    targets.output_resource_type,
+                    targets.resource_has_policy
+                FROM {schema}.identity_cross_account_s3_routes cross_account
+                JOIN {schema}.identity_route_principals principals
+                  ON principals.principal_arn = cross_account.principal_arn
+                 AND principals.principal_account_id
+                     IS NOT DISTINCT FROM cross_account.principal_account_id
+                JOIN {schema}.identity_route_actions actions
+                  ON actions.action = cross_account.action
+                JOIN {schema}.identity_action_target_routes targets
+                  ON targets.action = cross_account.action
+                 AND targets.evaluation_arn = cross_account.evaluation_arn
+                JOIN permission_target_dimensions evaluation_targets
+                  ON evaluation_targets.arn = targets.evaluation_arn
+                 AND evaluation_targets.owning_account_id
+                     IS NOT DISTINCT FROM targets.evaluation_account_id
+                 AND evaluation_targets.resource_type
+                     = targets.evaluation_resource_type
+                WHERE evaluation_targets.target_id >= ?
+                  AND evaluation_targets.target_id < ?
+            ), routes AS (
+                SELECT * FROM regular_routes
+                UNION ALL
+                SELECT * FROM cross_account_s3_routes
+            )
+            SELECT DISTINCT
+                routes.principal_id,
+                routes.action_id,
+                routes.evaluation_target_id,
+                output_resources.resource_id AS output_resource_id,
+                routes.evaluation_owner,
+                routes.evaluation_arn,
+                routes.evaluation_account_id,
+                routes.evaluation_resource_type,
+                routes.output_arn,
+                routes.output_account_id,
+                routes.output_resource_type,
+                routes.resource_has_policy,
+                routes.output_account_id IS NULL
+                    OR routes.principal_account_id = routes.output_account_id
+                    AS same_account
+            FROM routes
+            JOIN {schema}.identity_route_resources output_resources
+              ON output_resources.resource_arn = routes.output_arn
+             AND output_resources.resource_account_id
+                 IS NOT DISTINCT FROM routes.output_account_id
+             AND output_resources.resource_type = routes.output_resource_type
+            WHERE routes.output_arn IS NOT NULL
+            ORDER BY
+                routes.output_arn,
+                routes.principal_id,
+                routes.action_id,
+                routes.evaluation_target_id
+            """,
+            [target_start, target_end, target_start, target_end],
+        )
+
+    con.execute(
+        f"""
+        DROP TABLE {schema}.identity_cross_account_s3_routes;
+        DROP TABLE {schema}.identity_action_target_routes;
+        DROP TABLE {schema}.identity_principal_action_routes;
+        """
+    )
+
+
 def _drop_legacy_permission_lookup_view(
     con: duckdb.DuckDBPyConnection,
     schema: str,
@@ -320,6 +600,8 @@ def transforms(
         )
         if filename == "99_lookup_tables.sql":
             _drop_legacy_permission_lookup_view(con, schema)
+        elif filename == "60_conversion_policy_routes.sql":
+            _create_direct_grant_identity_placeholders(con)
         elif filename == "80_scp_evaluation.sql":
             has_scp_requirements = con.execute(
                 """
@@ -363,5 +645,7 @@ def transforms(
                 schema=schema,
             )
         con.execute(query)
-        if filename == "100_permission_lookup_storage.sql":
+        if filename == "60_conversion_policy_routes.sql":
+            materialize_identity_candidate_routes(con, schema)
+        elif filename == "100_permission_lookup_storage.sql":
             populate_permission_resource_bundles(con, schema)
