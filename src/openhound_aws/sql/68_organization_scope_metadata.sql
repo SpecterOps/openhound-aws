@@ -14,7 +14,7 @@
 -- known baseline. Conditional and variable-bearing Allows still require normal
 -- statement evaluation.
 CREATE
-OR REPLACE TABLE organization_policy_scope_metadata AS
+OR REPLACE TEMP TABLE organization_policy_scope_metadata AS
 WITH required_scopes AS (
     SELECT DISTINCT
         policies.policy_eval_type,
@@ -88,7 +88,7 @@ LEFT JOIN statement_summaries summaries
 -- This query provides account-grain counts used by both SCP and RCP decisions.
 -- Each output row represents one evaluation-type/target-account row.
 CREATE
-OR REPLACE TABLE organization_policy_scope_requirements AS
+OR REPLACE TEMP TABLE organization_policy_scope_requirements AS
 SELECT
     scopes.policy_eval_type,
     scopes.target_account_id,
@@ -113,7 +113,7 @@ GROUP BY
 -- Denies remain fully evaluated. Scopes without a baseline retain every
 -- statement so union-within-scope semantics are unchanged.
 CREATE
-OR REPLACE TABLE organization_policy_evaluation_statements AS
+OR REPLACE TEMP TABLE organization_policy_evaluation_statements AS
 SELECT
     statements.statement_id,
     statements.organization_id,
@@ -144,3 +144,5 @@ WHERE EXISTS (
           OR statements.effect = 'Deny'
       )
 );
+
+DROP TABLE organization_policy_scope_metadata;

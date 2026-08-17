@@ -75,7 +75,7 @@ WHERE statements.effect = 'Allow';
 -- Each output row represents one action-matched Allow statement/target.
 -- These rows are used later by Exact and broad principal expansion.
 CREATE
-OR REPLACE TABLE direct_resource_policy_action_target_matches AS
+OR REPLACE TEMP TABLE direct_resource_policy_action_target_matches AS
 SELECT
     candidates.action,
     candidates.evaluation_arn,
@@ -103,6 +103,9 @@ WHERE policy_action_selectors_match(
     '__SCHEMA__.resource_policy_action_patterns',
     '__SCHEMA__.resource_policy_not_action_patterns'
 );
+
+DROP VIEW direct_resource_policy_candidate_statements;
+DROP VIEW direct_resource_policy_targets;
 
 -- This query expands exact IAM user and role principals named by direct policies.
 -- It uses matched Allow statements, normalized principals, and principal context.
@@ -266,7 +269,7 @@ FROM broad_requests;
 -- Each output row represents one source Allow/request-grain resource-policy authorization source.
 -- These rows are used later by direct_grant_requests.
 CREATE
-OR REPLACE TABLE direct_resource_policy_requests AS
+OR REPLACE TEMP TABLE direct_resource_policy_requests AS
 WITH resolutions AS (
     SELECT
         candidates.principal_arn,
@@ -313,6 +316,9 @@ SELECT
 FROM resolutions
 WHERE resource_selector_result IS NOT FALSE;
 
+DROP TABLE direct_resource_policy_action_target_matches;
+DROP TABLE direct_resource_policy_principal_candidates;
+
 -- This query expands collected KMS grants into independent authorization requests.
 -- It uses KMS key grants and the collected principal inventory.
 -- Each output row represents one request per principal/key/modeled grant operation.
@@ -320,7 +326,7 @@ WHERE resource_selector_result IS NOT FALSE;
 -- and generic ceilings are evaluated in the next phase.
 -- These rows are used later by direct_grant_requests.
 CREATE
-OR REPLACE TABLE kms_grant_requests AS
+OR REPLACE TEMP TABLE kms_grant_requests AS
 WITH grant_actions(operation, action) AS (
     VALUES
         ('CreateGrant', 'kms:CreateGrant'),
@@ -378,7 +384,7 @@ JOIN grant_actions actions
 -- When evaluating access, no generic ceiling decision occurs in this relation.
 -- These rows are used later by direct resource-policy, identity-Deny, boundary, SCP, and RCP evaluation.
 CREATE
-OR REPLACE TABLE direct_grant_requests AS
+OR REPLACE TEMP TABLE direct_grant_requests AS
 WITH requests AS (
     SELECT
         principal_arn,
@@ -517,13 +523,15 @@ SELECT
     requires_python_evaluation
 FROM unique_requests;
 
+DROP TABLE kms_grant_requests;
+
 -- This query retains the resource-policy Allows that produced each deduplicated request.
 -- It uses Statement-grain direct candidates and direct_grant_requests.
 -- Each output row represents one direct request/source Allow statement.
 -- When evaluating access, these statements already passed action, resource, and principal
 -- matching in phases 55/56; phase 65 only needs to resolve their conditions.
 CREATE
-OR REPLACE TABLE direct_resource_policy_request_sources AS
+OR REPLACE TEMP TABLE direct_resource_policy_request_sources AS
 WITH sources AS (
     SELECT
         principal_arn,
@@ -579,3 +587,6 @@ JOIN sources
  AND sources.policy_resource_arn = requests.policy_resource_arn
  AND sources.resource_has_policy = requests.resource_has_policy
 WHERE requests.require_policy_allow;
+
+DROP TABLE direct_resource_policy_requests;
+DROP TABLE s3_direct_policy_candidates;

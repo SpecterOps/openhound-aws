@@ -46,7 +46,7 @@ WHERE NOT is_service_linked_role(candidates.principal_arn);
 -- Each output row represents one matched candidate/SCP-statement pair.
 -- These rows are used later by scp_policy_statement_matches.
 CREATE
-OR REPLACE TABLE scp_statement_matches AS
+OR REPLACE TEMP TABLE scp_statement_matches AS
 SELECT
     matches.principal_arn,
     matches.principal_account_id,
@@ -104,7 +104,7 @@ FROM scp_statement_matches matches;
 -- Each output row represents one resolved SCP statement match.
 -- These rows are used later by SCP decisions and final unresolved condition evidence.
 CREATE
-OR REPLACE TABLE scp_statement_resolutions AS
+OR REPLACE TEMP TABLE scp_statement_resolutions AS
 SELECT
     resolutions.principal_arn,
     resolutions.principal_account_id,
@@ -124,6 +124,10 @@ FROM evaluate_policy_statement_conditions(
         'scp_policy_statement_matches'
      ) resolutions;
 
+DROP VIEW scp_policy_statement_matches;
+DROP VIEW scp_candidate_statements;
+DROP TABLE scp_statement_matches;
+
 -- This query applies SCP scope union/intersection semantics to each candidate.
 -- It uses boundary-effective candidates, compact scope requirements, and SCP
 -- resolutions.
@@ -133,7 +137,7 @@ FROM evaluate_policy_statement_conditions(
 -- scope blocks the candidate.
 -- These rows are used later by RCP evaluation.
 CREATE
-OR REPLACE TABLE scp_effective_candidates AS
+OR REPLACE TEMP TABLE scp_effective_candidates AS
 WITH candidate_decisions AS (
     SELECT
         resolutions.principal_arn,
@@ -177,3 +181,5 @@ WHERE is_service_linked_role(candidates.principal_arn)
            = coalesce(requirements.nonbaseline_scope_count, 0)
        AND NOT coalesce(decisions.has_deny, FALSE)
    );
+
+DROP TABLE boundary_effective_candidates;

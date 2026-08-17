@@ -12,7 +12,7 @@
 -- value currently exposed by the shared condition evaluator. The policy-owning
 -- resource remains the evaluation resource, preserving IAM resource context.
 CREATE
-OR REPLACE TABLE direct_resource_policy_condition_keys AS
+OR REPLACE TEMP TABLE direct_resource_policy_condition_keys AS
 SELECT DISTINCT
     principal_arn,
     principal_account_id,
@@ -27,7 +27,7 @@ WHERE condition IS NOT NULL;
 -- It uses Deduplicated condition keys and normalized resource-policy statements.
 -- Each output row represents one statement/principal/policy-resource condition context.
 CREATE
-OR REPLACE TABLE direct_resource_policy_condition_contexts AS
+OR REPLACE TEMP TABLE direct_resource_policy_condition_contexts AS
 SELECT
     keys.principal_arn,
     keys.principal_account_id,
@@ -44,5 +44,7 @@ SELECT
     TRUE AS resource_selector_result
 FROM direct_resource_policy_condition_keys keys
 JOIN __SCHEMA__.resource_policy_statements statements
-  ON statements.policy_eval_type = keys.evaluation_type
+ ON statements.policy_eval_type = keys.evaluation_type
  AND statements.statement_id = keys.statement_id;
+
+DROP TABLE direct_resource_policy_condition_keys;

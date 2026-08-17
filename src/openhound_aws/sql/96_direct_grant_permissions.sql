@@ -9,7 +9,7 @@
 -- When evaluating access, boundary behavior remains path-specific; organization
 -- control-policy decisions are shared by every authorization path for the key.
 CREATE
-OR REPLACE TABLE direct_ceiling_effective_requests AS
+OR REPLACE TEMP TABLE direct_ceiling_effective_requests AS
 SELECT
     requests.request_id,
     requests.principal_arn,
@@ -56,7 +56,7 @@ WHERE EXISTS (
 -- When evaluating access, unknown Denies are separate required scopes; unknown Allows
 -- are alternatives only when no known-true Allow satisfies the same scope.
 CREATE
-OR REPLACE TABLE direct_grant_condition_evidence AS
+OR REPLACE TEMP TABLE direct_grant_condition_evidence AS
 WITH evidence AS (
     SELECT
         resolutions.request_id,
@@ -294,7 +294,7 @@ GROUP BY request_id;
 -- Each output row represents one request-grain direct permission with serialized evidence.
 -- These rows are used later by service-specific model evaluators and S3 candidate compaction.
 CREATE
-OR REPLACE TABLE __SCHEMA__.direct_grant_permissions_unordered AS
+OR REPLACE TEMP TABLE direct_grant_permissions_unordered AS
 SELECT
     requests.principal_arn,
     requests.principal_account_id,
@@ -336,11 +336,21 @@ SELECT
     permissions.resource_has_policy,
     permissions.requires_python_evaluation,
     permissions.contains_policy_variables
-FROM __SCHEMA__.direct_grant_permissions_unordered permissions
+FROM direct_grant_permissions_unordered permissions
 ORDER BY
     permissions.resource_arn,
     permissions.action,
     permissions.principal_arn,
     permissions.authorization_source;
 
-DROP TABLE __SCHEMA__.direct_grant_permissions_unordered;
+DROP TABLE direct_grant_permissions_unordered;
+DROP TABLE identity_statement_resolutions;
+DROP TABLE direct_identity_deny_resolutions;
+DROP TABLE direct_identity_effective_requests;
+DROP TABLE direct_resource_policy_resolutions;
+DROP TABLE boundary_statement_resolutions;
+DROP TABLE scp_statement_resolutions;
+DROP TABLE rcp_statement_resolutions;
+DROP TABLE rcp_effective_candidates;
+DROP TABLE direct_ceiling_effective_requests;
+DROP TABLE direct_grant_condition_evidence;

@@ -4,32 +4,38 @@
 -- evaluated once per key while still preserving the different boundary rules
 -- for identity paths, require-Allow direct paths, and deny-only direct paths.
 
--- This query builds the distinct authorization keys requiring generic ceilings.
--- It uses identity-effective candidates and resource-validated direct grants.
--- Each output row represents one principal/action/evaluation-resource key with path flags.
--- When evaluating access, existing identity keys and matching direct keys collapse to
--- one row, so boundary, SCP, and RCP selectors and conditions run only once.
+-- Identity candidates already carry their compact permission IDs from phase
+-- 60. Only the much smaller direct-grant side needs translation here. Keeping
+-- the identity strings in place avoids a full dimension reconstruction while
+-- the authorization-key joins and anti-joins use compact integers.
 CREATE
-OR REPLACE TABLE constraint_candidate_keys AS
-WITH direct_candidate_keys AS (
+OR REPLACE TEMP TABLE constraint_candidate_keys AS
+WITH direct_candidate_key_ids AS (
     SELECT
-        requests.principal_arn,
-        requests.principal_account_id,
-        requests.action,
-        requests.evaluation_arn AS resource_arn,
-        requests.resource_account_id,
+        principals.principal_id,
+        actions.action_id,
+        targets.target_id,
         min(requests.resource_type) AS resource_type,
         bool_or(requests.boundary_mode = 'require_allow')
             AS has_direct_require_allow_path,
         bool_or(requests.boundary_mode = 'deny_only')
             AS has_direct_deny_only_path
     FROM direct_identity_effective_requests requests
+    JOIN permission_principal_dimensions principals
+      ON principals.principal_arn = requests.principal_arn
+     AND principals.principal_account_id
+         IS NOT DISTINCT FROM requests.principal_account_id
+    JOIN permission_action_dimensions actions
+      ON actions.action = requests.action
+    JOIN permission_target_dimensions targets
+      ON targets.arn = requests.evaluation_arn
+     AND targets.owning_account_id
+         IS NOT DISTINCT FROM requests.resource_account_id
+     AND targets.resource_type = requests.resource_type
     GROUP BY
-        requests.principal_arn,
-        requests.principal_account_id,
-        requests.action,
-        requests.evaluation_arn,
-        requests.resource_account_id
+        principals.principal_id,
+        actions.action_id,
+        targets.target_id
 ), identity_keys AS (
     SELECT
         candidates.principal_arn,
@@ -42,57 +48,71 @@ WITH direct_candidate_keys AS (
         coalesce(direct.has_direct_require_allow_path, FALSE)
             AS has_direct_require_allow_path,
         coalesce(direct.has_direct_deny_only_path, FALSE)
-            AS has_direct_deny_only_path
+            AS has_direct_deny_only_path,
+        candidates.principal_id,
+        candidates.action_id,
+        candidates.target_id
     FROM identity_effective_candidates candidates
-    LEFT JOIN direct_candidate_keys direct
-      ON direct.principal_arn = candidates.principal_arn
-     AND direct.principal_account_id
-         IS NOT DISTINCT FROM candidates.principal_account_id
-     AND direct.action = candidates.action
-     AND direct.resource_arn = candidates.resource_arn
-     AND direct.resource_account_id
-         IS NOT DISTINCT FROM candidates.resource_account_id
+    LEFT JOIN direct_candidate_key_ids direct
+      ON direct.principal_id = candidates.principal_id
+     AND direct.action_id = candidates.action_id
+     AND direct.target_id = candidates.target_id
 ), direct_only_keys AS (
     SELECT
-        direct.principal_arn,
-        direct.principal_account_id,
-        direct.action,
-        direct.resource_arn,
-        direct.resource_account_id,
+        principals.principal_arn,
+        principals.principal_account_id,
+        actions.action,
+        targets.arn AS resource_arn,
+        targets.owning_account_id AS resource_account_id,
         direct.resource_type,
         FALSE AS has_identity_path,
         direct.has_direct_require_allow_path,
-        direct.has_direct_deny_only_path
-    FROM direct_candidate_keys direct
+        direct.has_direct_deny_only_path,
+        direct.principal_id,
+        direct.action_id,
+        direct.target_id
+    FROM direct_candidate_key_ids direct
     ANTI JOIN identity_effective_candidates candidates
-      ON candidates.principal_arn = direct.principal_arn
-     AND candidates.principal_account_id
-         IS NOT DISTINCT FROM direct.principal_account_id
-     AND candidates.action = direct.action
-     AND candidates.resource_arn = direct.resource_arn
-     AND candidates.resource_account_id
-         IS NOT DISTINCT FROM direct.resource_account_id
+      ON candidates.principal_id = direct.principal_id
+     AND candidates.action_id = direct.action_id
+     AND candidates.target_id = direct.target_id
+    JOIN permission_principal_dimensions principals
+      ON principals.principal_id = direct.principal_id
+    JOIN permission_action_dimensions actions
+      ON actions.action_id = direct.action_id
+    JOIN permission_target_dimensions targets
+      ON targets.target_id = direct.target_id
 )
 SELECT
-    identity_keys.principal_arn,
-    identity_keys.principal_account_id,
-    identity_keys.action,
-    identity_keys.resource_arn,
-    identity_keys.resource_account_id,
-    identity_keys.resource_type,
-    identity_keys.has_identity_path,
-    identity_keys.has_direct_require_allow_path,
-    identity_keys.has_direct_deny_only_path
+    principal_arn,
+    principal_account_id,
+    action,
+    resource_arn,
+    resource_account_id,
+    resource_type,
+    has_identity_path,
+    has_direct_require_allow_path,
+    has_direct_deny_only_path,
+    principal_id,
+    action_id,
+    target_id
 FROM identity_keys
+
 UNION ALL
+
 SELECT
-    direct_only_keys.principal_arn,
-    direct_only_keys.principal_account_id,
-    direct_only_keys.action,
-    direct_only_keys.resource_arn,
-    direct_only_keys.resource_account_id,
-    direct_only_keys.resource_type,
-    direct_only_keys.has_identity_path,
-    direct_only_keys.has_direct_require_allow_path,
-    direct_only_keys.has_direct_deny_only_path
+    principal_arn,
+    principal_account_id,
+    action,
+    resource_arn,
+    resource_account_id,
+    resource_type,
+    has_identity_path,
+    has_direct_require_allow_path,
+    has_direct_deny_only_path,
+    principal_id,
+    action_id,
+    target_id
 FROM direct_only_keys;
+
+DROP TABLE identity_effective_candidates;

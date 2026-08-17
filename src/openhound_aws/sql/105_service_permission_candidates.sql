@@ -8,45 +8,43 @@
 DROP TABLE IF EXISTS __SCHEMA__.principal_final_permission_groups_unordered;
 DROP TABLE IF EXISTS __SCHEMA__.principal_final_permission_groups;
 
--- This query reads the large principal-permission table once and retains only S3
--- rows with the flags and target forms reused by every phase-105 consumer.
+-- This query reconstructs only S3 permissions from compact facts and retains
+-- the flags and target forms reused by every phase-105 consumer.
 CREATE
 OR REPLACE TEMP TABLE s3_identity_permission_base AS
 SELECT
-    permissions.principal_arn,
-    permissions.principal_account_id,
-    permissions.action,
-    permissions.resource_arn,
-    permissions.resource_account_id,
-    permissions.resource_type,
-    permissions.resource_has_policy,
-    permissions.conditions,
+    principals.principal_arn,
+    principals.principal_account_id,
+    actions.action,
+    resources.resource_arn,
+    resources.resource_account_id,
+    resources.resource_type,
+    (facts.flags & 1) = 1 AS resource_has_policy,
+    facts.conditions,
     CASE
-        WHEN permissions.action IN (
+        WHEN actions.action IN (
              's3:DeleteObject',
              's3:GetObject',
              's3:GetObjectAcl',
              's3:PutObject',
              's3:PutObjectAcl'
          )
-            THEN permissions.resource_arn || '/*'
-        ELSE permissions.resource_arn
+            THEN resources.resource_arn || '/*'
+        ELSE resources.resource_arn
     END AS evaluation_arn,
-    permissions.resource_arn AS policy_resource_arn,
-    contains(permissions.conditions, '$' || chr(123))
+    resources.resource_arn AS policy_resource_arn,
+    contains(facts.conditions, '$' || chr(123))
         AS contains_policy_variables,
     contains(
-        lower(coalesce(permissions.conditions, '')),
+        lower(coalesce(facts.conditions, '')),
         'aws:resourcetag/'
     ) AS requires_resource_context,
-    EXISTS (
-        SELECT 1
-        FROM __SCHEMA__.action_evaluation_routes routes
-        WHERE routes.action = permissions.action
-          AND routes.evaluation_owner = 'resource_model'
-    ) AS uses_resource_model
-FROM __SCHEMA__.principal_permission_edges permissions
-WHERE permissions.resource_type = 's3:bucket';
+    actions.evaluation_owner = 'resource_model' AS uses_resource_model
+FROM __SCHEMA__.permission_lookup_facts facts
+JOIN __SCHEMA__.permission_lookup_principals principals USING (principal_id)
+JOIN __SCHEMA__.permission_lookup_actions actions USING (action_id)
+JOIN __SCHEMA__.permission_lookup_resources resources USING (resource_id)
+WHERE resources.resource_type = 's3:bucket';
 
 -- This query classifies S3 graph targets that still require resource-owned evaluation.
 -- It uses S3 identity permission base and effective public ACL candidates.
@@ -56,7 +54,7 @@ WHERE permissions.resource_type = 's3:bucket';
 -- resource-owned; unrelated identity actions remain on the SQL-final path.
 -- These rows are used later by S3 identity fast-path and exceptional candidate materialization.
 CREATE
-OR REPLACE TABLE __SCHEMA__.s3_resource_evaluation_requirements AS
+OR REPLACE TEMP TABLE s3_resource_evaluation_requirements AS
 WITH identity_targets AS (
     SELECT
         permissions.resource_arn,
@@ -113,7 +111,7 @@ SELECT
     permissions.resource_has_policy,
     permissions.conditions
 FROM s3_identity_permission_base permissions
-JOIN __SCHEMA__.s3_resource_evaluation_requirements requirements
+JOIN s3_resource_evaluation_requirements requirements
  ON requirements.resource_arn = permissions.resource_arn
  AND requirements.resource_account_id = permissions.resource_account_id
  AND requirements.resource_type = permissions.resource_type
@@ -135,7 +133,7 @@ ORDER BY
 -- ceilings; identity rows still require S3-specific resource-policy controls.
 -- These rows are used later by AWSLookup.s3_permission_candidates and S3Permissions.
 CREATE
-OR REPLACE TABLE __SCHEMA__.s3_permission_candidates_unordered AS
+OR REPLACE TEMP TABLE s3_permission_candidates_unordered AS
 SELECT
     permissions.principal_arn,
     permissions.principal_account_id,
@@ -158,7 +156,7 @@ SELECT
         OR permissions.requires_resource_context
         AS requires_condition_evaluation
 FROM s3_identity_permission_base permissions
-JOIN __SCHEMA__.s3_resource_evaluation_requirements requirements
+JOIN s3_resource_evaluation_requirements requirements
  ON requirements.resource_arn = permissions.resource_arn
  AND requirements.resource_account_id = permissions.resource_account_id
  AND requirements.resource_type = permissions.resource_type
@@ -236,12 +234,14 @@ SELECT
     candidates.contains_policy_variables,
     candidates.requires_resource_context,
     candidates.requires_condition_evaluation
-FROM __SCHEMA__.s3_permission_candidates_unordered candidates
+FROM s3_permission_candidates_unordered candidates
 ORDER BY
     candidates.resource_arn,
     candidates.action,
     candidates.principal_arn,
     candidates.authorization_source;
 
-DROP TABLE __SCHEMA__.s3_permission_candidates_unordered;
+DROP TABLE s3_permission_candidates_unordered;
 DROP TABLE s3_identity_permission_base;
+DROP TABLE s3_resource_evaluation_requirements;
+DROP TABLE s3_acl_candidates;

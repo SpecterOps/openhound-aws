@@ -119,7 +119,7 @@ LEFT JOIN constraint_statements statements
 -- evaluation may still be deferred to the target model.
 -- These rows are used later by Generic resource evaluators and principal-wide composite evaluators.
 CREATE
-OR REPLACE TABLE __SCHEMA__.principal_permission_edges_unordered AS
+OR REPLACE TEMP TABLE principal_permission_edges_unordered AS
 WITH normalized_permission_rows AS (
     SELECT
         permissions.principal_arn,
@@ -144,7 +144,7 @@ WITH normalized_permission_rows AS (
             ELSE permissions.resource_type
         END AS resource_type,
         permissions.resource_has_policy
-    FROM __SCHEMA__.final_permission_triples permissions
+    FROM final_permission_triples permissions
     LEFT JOIN __SCHEMA__.action_target_rules target_rules
         ON target_rules.action = permissions.action
     LEFT JOIN evaluation_policy_resources evaluation_targets
@@ -162,7 +162,7 @@ WITH normalized_permission_rows AS (
         permissions.resource_account_id,
         permissions.resource_type,
         permissions.resource_has_policy
-    FROM __SCHEMA__.final_permission_triples permissions
+    FROM final_permission_triples permissions
     JOIN evaluation_policy_resources targets
       ON targets.arn = permissions.resource_arn
      AND targets.preserve_action = permissions.action
@@ -209,7 +209,7 @@ normalized_evidence_rows AS (
         evidence.evaluation_resource_arn,
         evidence.resolution,
         evidence.defaulted
-    FROM __SCHEMA__.final_permission_condition_evidence evidence
+    FROM final_permission_condition_evidence evidence
     LEFT JOIN __SCHEMA__.action_target_rules target_rules
         ON target_rules.action = evidence.action
     LEFT JOIN evaluation_policy_resources evaluation_targets
@@ -233,7 +233,7 @@ normalized_evidence_rows AS (
         evidence.evaluation_resource_arn,
         evidence.resolution,
         evidence.defaulted
-    FROM __SCHEMA__.final_permission_condition_evidence evidence
+    FROM final_permission_condition_evidence evidence
     WHERE EXISTS (
         SELECT 1
         FROM evaluation_policy_resources targets
@@ -359,13 +359,15 @@ SELECT
     permissions.resource_type,
     permissions.resource_has_policy,
     permissions.conditions
-FROM __SCHEMA__.principal_permission_edges_unordered permissions
+FROM principal_permission_edges_unordered permissions
 ORDER BY
     permissions.resource_arn,
     permissions.action,
     permissions.principal_arn;
 
-DROP TABLE __SCHEMA__.principal_permission_edges_unordered;
+DROP TABLE principal_permission_edges_unordered;
+DROP TABLE final_permission_triples;
+DROP TABLE final_permission_condition_evidence;
 
 -- This query retains only permissions used by principal-owned evaluators.
 -- It uses principal_permission_edges and the explicit set of actions consumed

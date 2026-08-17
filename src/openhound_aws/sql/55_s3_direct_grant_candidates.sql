@@ -168,7 +168,7 @@ FROM wildcard_candidates;
 -- When evaluating access, variable selectors use principal and bucket-tag context.
 -- These rows are used later by direct-grant SQL evaluation.
 CREATE
-OR REPLACE TABLE s3_direct_policy_candidates AS
+OR REPLACE TEMP TABLE s3_direct_policy_candidates AS
 WITH resolutions AS (
     SELECT
         candidates.principal_arn,
@@ -215,6 +215,8 @@ SELECT
 FROM resolutions
 WHERE resource_selector_result IS NOT FALSE;
 
+DROP TABLE s3_policy_principal_candidates;
+
 -- This query expands public S3 ACL grants over collected principals and modeled actions.
 -- It uses bucket ACLs, S3 authorization context, resource policies, and principal context.
 -- Each output row represents one principal/action/bucket ACL authorization request.
@@ -222,7 +224,7 @@ WHERE resource_selector_result IS NOT FALSE;
 -- in the next SQL phase, while S3 public-access controls remain in Python.
 -- These rows are used later by direct-grant SQL evaluation.
 CREATE
-OR REPLACE TABLE s3_acl_candidates AS
+OR REPLACE TEMP TABLE s3_acl_candidates AS
 WITH acl_actions(permission, action, resource_type) AS (
     VALUES
         ('READ', 's3:ListBucket', 's3:bucket'),

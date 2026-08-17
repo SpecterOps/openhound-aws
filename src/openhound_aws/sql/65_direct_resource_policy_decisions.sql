@@ -8,7 +8,7 @@
 -- When evaluating access, known Deny wins; policy-backed sources require a possible
 -- Allow, while ACL and KMS grant sources use the policy only as a Deny filter.
 CREATE
-OR REPLACE TABLE direct_policy_effective_requests AS
+OR REPLACE TEMP TABLE direct_policy_effective_requests AS
 WITH decisions AS (
     SELECT
         request_id,
@@ -54,3 +54,5 @@ WHERE NOT coalesce(decisions.has_deny, FALSE)
       NOT requests.require_policy_allow
       OR coalesce(decisions.has_allow, FALSE)
   );
+
+DROP TABLE direct_grant_requests;

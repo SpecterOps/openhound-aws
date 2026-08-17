@@ -6,7 +6,7 @@
 -- It uses Deduplicated condition contexts and shared condition macros/context.
 -- Each output row represents one resolved statement/principal/policy-resource context.
 CREATE
-OR REPLACE TABLE direct_resource_policy_condition_resolutions AS
+OR REPLACE TEMP TABLE direct_resource_policy_condition_resolutions AS
 SELECT
     principal_arn,
     principal_account_id,
@@ -18,3 +18,5 @@ SELECT
 FROM evaluate_policy_statement_conditions(
     'direct_resource_policy_condition_contexts'
 );
+
+DROP TABLE direct_resource_policy_condition_contexts;

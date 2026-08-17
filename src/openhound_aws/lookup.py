@@ -18,6 +18,9 @@ class AWSLookup(LookupManager):
         self.schema = schema
         self.client = client
         self._principal_constraint_inputs: dict[str, PrincipalConstraintInput] = {}
+        self._compact_permission_lookup_available: bool | None = None
+        self._permission_lookup_principals: tuple[tuple, ...] = ()
+        self._permission_lookup_actions: tuple[tuple, ...] = ()
 
     def _find_single_row(self, *args) -> tuple | None:
         """Execute a lookup and return one row while logging DuckDB failures."""
@@ -432,6 +435,276 @@ class AWSLookup(LookupManager):
             parameters,
         )
 
+    def _has_compact_permission_lookup(self) -> bool:
+        """Return whether every compact permission lookup table is available."""
+        if self._compact_permission_lookup_available is None:
+            required_tables = [
+                "permission_lookup_actions",
+                "permission_lookup_facts",
+                "permission_lookup_metadata",
+                "permission_lookup_principals",
+                "permission_lookup_resources",
+                "permission_resource_bundles",
+            ]
+            row = self._find_single_row(
+                """SELECT count(DISTINCT table_name)
+                FROM information_schema.tables
+                WHERE table_schema = ?
+                  AND table_name IN ?""",
+                [self.schema, required_tables],
+            )
+            self._compact_permission_lookup_available = bool(
+                row and row[0] == len(required_tables)
+            )
+            if self._compact_permission_lookup_available:
+                completion = self._find_single_row(
+                    f"""SELECT coalesce(bool_or(is_complete), FALSE)
+                    FROM {self.schema}.permission_lookup_metadata"""
+                )
+                self._compact_permission_lookup_available = bool(
+                    completion and completion[0]
+                )
+        return self._compact_permission_lookup_available
+
+    def _load_permission_lookup_dimensions(self) -> None:
+        """Cache compact principal and action dimensions once per conversion."""
+        if self._permission_lookup_actions:
+            return
+        self._permission_lookup_principals = tuple(
+            self._find_all_objects(
+                f"""SELECT principal_arn, principal_account_id
+                FROM {self.schema}.permission_lookup_principals
+                ORDER BY principal_id"""
+            )
+        )
+        self._permission_lookup_actions = tuple(
+            self._find_all_objects(
+                f"""SELECT action, evaluation_owner
+                FROM {self.schema}.permission_lookup_actions
+                ORDER BY action_id"""
+            )
+        )
+
+    def _compact_permission_row(
+            self,
+            principal_id: int,
+            action_id: int,
+            resource_arn: str,
+            resource_account_id: str | None,
+            resource_type: str | None,
+            flags: int,
+            conditions: str | None,
+    ) -> tuple:
+        """Reconstruct the existing public permission tuple from compact IDs."""
+        principal = self._permission_lookup_principals[principal_id]
+        action = self._permission_lookup_actions[action_id]
+        return (
+            principal[0],
+            principal[1],
+            action[0],
+            resource_arn,
+            resource_account_id,
+            resource_type,
+            bool(flags & 1),
+            conditions,
+        )
+
+    def _compact_permission_rows_for_resource(
+            self,
+            resource_arn: str,
+            additional_actions: frozenset[str] | None,
+    ) -> list[tuple]:
+        """Read and reconstruct one indexed compact resource bundle."""
+        self._load_permission_lookup_dimensions()
+        bundle = self._find_single_row(
+            f"""SELECT
+                resource_arn,
+                resource_account_id,
+                resource_type,
+                facts
+            FROM {self.schema}.permission_resource_bundles
+            WHERE resource_arn = ?""",
+            [resource_arn],
+        )
+        if bundle is None:
+            return []
+
+        target_arn, target_account_id, target_type, facts = bundle
+        rows = []
+        for fact in facts:
+            action = self._permission_lookup_actions[fact["action_id"]]
+            if additional_actions is not None and not (
+                action[1] == PermissionEvaluationOwner.RESOURCE_MODEL.value
+                or action[0] in additional_actions
+            ):
+                continue
+            rows.append(
+                self._compact_permission_row(
+                    fact["principal_id"],
+                    fact["action_id"],
+                    target_arn,
+                    target_account_id,
+                    target_type,
+                    fact["flags"],
+                    fact["conditions"],
+                )
+            )
+        return rows
+
+    def _compact_permission_rows_for_principal(
+            self,
+            principal_arn: str,
+    ) -> list[tuple]:
+        """Read compact facts for one principal and reconstruct public rows."""
+        self._load_permission_lookup_dimensions()
+        principal_ids = [
+            principal_id
+            for principal_id, principal in enumerate(
+                self._permission_lookup_principals
+            )
+            if principal[0] == principal_arn
+        ]
+        if not principal_ids:
+            return []
+        fact_rows = self._find_all_objects(
+            f"""SELECT
+                facts.principal_id,
+                facts.action_id,
+                resources.resource_arn,
+                resources.resource_account_id,
+                resources.resource_type,
+                facts.flags,
+                facts.conditions
+            FROM {self.schema}.permission_lookup_facts facts
+            JOIN {self.schema}.permission_lookup_resources resources
+              USING (resource_id)
+            WHERE facts.principal_id IN ?
+            ORDER BY
+                facts.resource_id,
+                facts.action_id,
+                facts.principal_id""",
+            [principal_ids],
+        )
+        return [self._compact_permission_row(*row) for row in fact_rows]
+
+    def _iter_compact_identity_final_permissions(
+            self,
+            resource_account_id: str | None,
+            principal_arn: str | None,
+            batch_size: int,
+    ) -> Iterator[tuple]:
+        """Stream compact same-account identity-final permission facts."""
+        self._load_permission_lookup_dimensions()
+        account_filter = ""
+        parameters: list[object] = [
+            PermissionEvaluationOwner.IDENTITY_FINAL.value
+        ]
+        if resource_account_id is not None:
+            account_filter = """AND coalesce(
+                resources.resource_account_id,
+                principals.principal_account_id
+            ) = ?"""
+            parameters.append(resource_account_id)
+
+        principal_filter = ""
+        if principal_arn is not None:
+            principal_filter = "AND principals.principal_arn = ?"
+            parameters.append(principal_arn)
+
+        cursor = self.client.cursor()
+        try:
+            cursor.execute(
+                f"""SELECT
+                    facts.principal_id,
+                    facts.action_id,
+                    resources.resource_arn,
+                    resources.resource_account_id,
+                    resources.resource_type,
+                    facts.flags,
+                    facts.conditions
+                FROM {self.schema}.permission_lookup_facts facts
+                JOIN {self.schema}.permission_lookup_principals principals
+                  USING (principal_id)
+                JOIN {self.schema}.permission_lookup_actions actions
+                  USING (action_id)
+                JOIN {self.schema}.permission_lookup_resources resources
+                  USING (resource_id)
+                WHERE actions.evaluation_owner = ?
+                  AND (
+                      resources.resource_account_id IS NULL
+                      OR principals.principal_account_id
+                          = resources.resource_account_id
+                  )
+                  {account_filter}
+                  {principal_filter}
+                ORDER BY
+                    coalesce(
+                        resources.resource_account_id,
+                        principals.principal_account_id
+                    ),
+                    resources.resource_type,
+                    resources.resource_arn,
+                    principals.principal_arn,
+                    actions.action""",
+                parameters,
+            )
+            while fact_rows := cursor.fetchmany(batch_size):
+                for fact_row in fact_rows:
+                    yield self._compact_permission_row(*fact_row)
+        except duckdb.CatalogException as err:
+            logger.error("DuckDB lookup failed, missing table: %s", err)
+        except duckdb.Error as err:
+            logger.error("DuckDB lookup query failed: %s", err)
+        finally:
+            cursor.close()
+
+    def _iter_compact_resource_model_permissions_for_account(
+            self,
+            account_id: str,
+            resource_type: str,
+            batch_size: int,
+    ) -> Iterator[tuple]:
+        """Stream one resource type from compact resource-ordered facts."""
+        self._load_permission_lookup_dimensions()
+        cursor = self.client.cursor()
+        try:
+            cursor.execute(
+                f"""SELECT
+                    facts.principal_id,
+                    facts.action_id,
+                    resources.resource_arn,
+                    resources.resource_account_id,
+                    resources.resource_type,
+                    facts.flags,
+                    facts.conditions
+                FROM {self.schema}.permission_lookup_facts facts
+                JOIN {self.schema}.permission_lookup_resources resources
+                  USING (resource_id)
+                JOIN {self.schema}.permission_lookup_actions actions
+                  USING (action_id)
+                WHERE resources.resource_account_id = ?
+                  AND resources.resource_type = ?
+                  AND actions.evaluation_owner = ?
+                ORDER BY
+                    facts.resource_id,
+                    facts.action_id,
+                    facts.principal_id""",
+                [
+                    account_id,
+                    resource_type,
+                    PermissionEvaluationOwner.RESOURCE_MODEL.value,
+                ],
+            )
+            while fact_rows := cursor.fetchmany(batch_size):
+                for fact_row in fact_rows:
+                    yield self._compact_permission_row(*fact_row)
+        except duckdb.CatalogException as err:
+            logger.error("DuckDB lookup failed, missing table: %s", err)
+        except duckdb.Error as err:
+            logger.error("DuckDB lookup query failed: %s", err)
+        finally:
+            cursor.close()
+
     def iter_identity_final_permissions(
             self,
             resource_account_id: str | None = None,
@@ -442,6 +715,13 @@ class AWSLookup(LookupManager):
         """Stream same-account identity-final permission facts in dispatch order."""
         if batch_size < 1:
             raise ValueError("batch_size must be greater than zero")
+        if self._has_compact_permission_lookup():
+            yield from self._iter_compact_identity_final_permissions(
+                resource_account_id,
+                principal_arn,
+                batch_size,
+            )
+            return
 
         account_filter = ""
         parameters: list[object] = [
@@ -514,6 +794,50 @@ class AWSLookup(LookupManager):
             raise ValueError("batch_size must be greater than zero")
 
         resource_types = tuple(direct_resource_types)
+        if self._has_compact_permission_lookup():
+            identity_permissions = f"""SELECT
+                        principals.principal_arn,
+                        principals.principal_account_id,
+                        actions.action,
+                        resources.resource_arn,
+                        resources.resource_account_id,
+                        resources.resource_type,
+                        (facts.flags & 1) = 1 AS resource_has_policy,
+                        facts.conditions
+                    FROM {self.schema}.permission_lookup_facts facts
+                    JOIN {self.schema}.permission_lookup_principals principals
+                      USING (principal_id)
+                    JOIN {self.schema}.permission_lookup_actions actions
+                      USING (action_id)
+                    JOIN {self.schema}.permission_lookup_resources resources
+                      USING (resource_id)
+                    WHERE actions.evaluation_owner = ?
+                      AND principals.principal_account_id = ?
+                      AND (
+                          resources.resource_account_id IS NULL
+                          OR principals.principal_account_id
+                              = resources.resource_account_id
+                      )"""
+        else:
+            identity_permissions = f"""SELECT
+                        permissions.principal_arn,
+                        permissions.principal_account_id,
+                        permissions.action,
+                        permissions.resource_arn,
+                        permissions.resource_account_id,
+                        permissions.resource_type,
+                        permissions.resource_has_policy,
+                        permissions.conditions
+                    FROM {self.schema}.principal_permission_edges permissions
+                    JOIN {self.schema}.action_evaluation_routes routes
+                      ON routes.action = permissions.action
+                    WHERE routes.evaluation_owner = ?
+                      AND permissions.principal_account_id = ?
+                      AND (
+                          permissions.resource_account_id IS NULL
+                          OR permissions.principal_account_id
+                              = permissions.resource_account_id
+                      )"""
         additional_permissions = f"""
 
                 UNION ALL
@@ -567,25 +891,7 @@ class AWSLookup(LookupManager):
                     permissions.resource_has_policy,
                     permissions.conditions
                 FROM (
-                    SELECT
-                        permissions.principal_arn,
-                        permissions.principal_account_id,
-                        permissions.action,
-                        permissions.resource_arn,
-                        permissions.resource_account_id,
-                        permissions.resource_type,
-                        permissions.resource_has_policy,
-                        permissions.conditions
-                    FROM {self.schema}.principal_permission_edges permissions
-                    JOIN {self.schema}.action_evaluation_routes routes
-                      ON routes.action = permissions.action
-                    WHERE routes.evaluation_owner = ?
-                      AND permissions.principal_account_id = ?
-                      AND (
-                          permissions.resource_account_id IS NULL
-                          OR permissions.principal_account_id
-                              = permissions.resource_account_id
-                      )
+                    {identity_permissions}
                     {additional_permissions}
                 ) permissions
                 ORDER BY
@@ -611,6 +917,8 @@ class AWSLookup(LookupManager):
             self, principal_arn: str
     ) -> list[tuple]:
         """Return every normalized permission owned by one principal."""
+        if self._has_compact_permission_lookup():
+            return self._compact_permission_rows_for_principal(principal_arn)
         return self._permission_rows("principal_arn = ?", [principal_arn])
 
     @lru_cache(maxsize=2)
@@ -715,6 +1023,8 @@ class AWSLookup(LookupManager):
             self, resource_arn: str
     ) -> list[tuple]:
         """Return every normalized permission targeting one graph resource."""
+        if self._has_compact_permission_lookup():
+            return self._compact_permission_rows_for_resource(resource_arn, None)
         return self._permission_rows("resource_arn = ?", [resource_arn])
 
     @lru_cache(maxsize=2)
@@ -724,6 +1034,11 @@ class AWSLookup(LookupManager):
             additional_actions: frozenset[str] = frozenset(),
     ) -> list[tuple]:
         """Return resource-owned permissions plus explicit model prerequisites."""
+        if self._has_compact_permission_lookup():
+            return self._compact_permission_rows_for_resource(
+                resource_arn,
+                additional_actions,
+            )
         additional_filter = ""
         parameters: list[object] = [
             resource_arn,
@@ -763,6 +1078,13 @@ class AWSLookup(LookupManager):
         """Stream resource-owned role permissions grouped by target role."""
         if batch_size < 1:
             raise ValueError("batch_size must be greater than zero")
+        if self._has_compact_permission_lookup():
+            yield from self._iter_compact_resource_model_permissions_for_account(
+                account_id,
+                "iam:role",
+                batch_size,
+            )
+            return
 
         cursor = self.client.cursor()
         try:
@@ -855,6 +1177,13 @@ class AWSLookup(LookupManager):
         """Stream resource-owned KMS permissions grouped by target key."""
         if batch_size < 1:
             raise ValueError("batch_size must be greater than zero")
+        if self._has_compact_permission_lookup():
+            yield from self._iter_compact_resource_model_permissions_for_account(
+                account_id,
+                "kms:key",
+                batch_size,
+            )
+            return
 
         cursor = self.client.cursor()
         try:
@@ -1124,6 +1453,11 @@ class AWSLookup(LookupManager):
             self, account_id: str
     ) -> list[tuple]:
         """Return account-targeted permissions for one resource account."""
+        if self._has_compact_permission_lookup():
+            return self._compact_permission_rows_for_resource(
+                f"arn:aws:iam::{account_id}:root",
+                None,
+            )
         return self._permission_rows(
             "resource_account_id = ? AND resource_type = 'aws:account'",
             [account_id],

@@ -41,7 +41,7 @@ JOIN __SCHEMA__.permission_boundary_statements statements
 -- Each output row represents one matched candidate/boundary-statement pair.
 -- These rows are used later by boundary_policy_statement_matches.
 CREATE
-OR REPLACE TABLE boundary_statement_matches AS
+OR REPLACE TEMP TABLE boundary_statement_matches AS
 SELECT
     matches.principal_arn,
     matches.principal_account_id,
@@ -87,7 +87,7 @@ FROM boundary_statement_matches;
 -- Each output row represents one resolved boundary statement match.
 -- These rows are used later by boundary decisions and final unresolved condition evidence.
 CREATE
-OR REPLACE TABLE boundary_statement_resolutions AS
+OR REPLACE TEMP TABLE boundary_statement_resolutions AS
 SELECT
     resolutions.principal_arn,
     resolutions.principal_account_id,
@@ -107,12 +107,17 @@ FROM evaluate_policy_statement_conditions(
         'boundary_policy_statement_matches'
      ) resolutions;
 
--- This query materializes reusable boundary decisions for every authorization key.
--- It uses shared authorization keys, known boundary documents, and resolutions.
--- Each output row represents one principal/action/resource boundary decision.
--- These rows are used later by identity/direct path filtering and SCP candidate selection.
+DROP VIEW boundary_policy_statement_matches;
+DROP VIEW boundary_candidate_statements;
+DROP TABLE boundary_statement_matches;
+
+-- This query retains keys for which at least one identity or direct path survives.
+-- When evaluating access, identity and require-Allow direct paths need a possible
+-- boundary Allow; deny-only direct paths need only avoid a known-true Deny.
+-- Boundary decisions are joined directly into the surviving candidates so the
+-- full candidate set is not materialized once as decisions and again as output.
 CREATE
-OR REPLACE TABLE boundary_constraint_decisions AS
+OR REPLACE TEMP TABLE boundary_effective_candidates AS
 WITH known_boundary_principals AS (
     SELECT DISTINCT principal_arn
     FROM __SCHEMA__.permission_boundary_policies
@@ -132,28 +137,7 @@ WITH known_boundary_principals AS (
         ) AS has_deny
     FROM boundary_statement_resolutions
     GROUP BY principal_arn, action, resource_arn
-)
-SELECT
-    candidates.principal_arn,
-    candidates.action,
-    candidates.resource_arn,
-    boundaries.principal_arn IS NOT NULL AS has_boundary,
-    coalesce(decisions.has_allow, FALSE) AS has_allow,
-    coalesce(decisions.has_deny, FALSE) AS has_deny
-FROM constraint_candidate_keys candidates
-LEFT JOIN known_boundary_principals boundaries
-  ON boundaries.principal_arn = candidates.principal_arn
-LEFT JOIN decisions
-  ON decisions.principal_arn = candidates.principal_arn
- AND decisions.action = candidates.action
- AND decisions.resource_arn = candidates.resource_arn;
-
--- This query retains keys for which at least one identity or direct path survives.
--- When evaluating access, identity and require-Allow direct paths need a possible
--- boundary Allow; deny-only direct paths need only avoid a known-true Deny.
-CREATE
-OR REPLACE TABLE boundary_effective_candidates AS
-WITH effective_paths AS (
+), effective_paths AS (
     SELECT
         candidates.principal_arn,
         candidates.principal_account_id,
@@ -164,32 +148,37 @@ WITH effective_paths AS (
         (
             candidates.has_identity_path
             AND (
-                NOT decisions.has_boundary
+                boundaries.principal_arn IS NULL
                 OR (
-                    decisions.has_allow
-                    AND NOT decisions.has_deny
+                    coalesce(decisions.has_allow, FALSE)
+                    AND NOT coalesce(decisions.has_deny, FALSE)
                 )
             )
         ) AS has_identity_path,
         (
             candidates.has_direct_require_allow_path
             AND (
-                NOT decisions.has_boundary
+                boundaries.principal_arn IS NULL
                 OR (
-                    decisions.has_allow
-                    AND NOT decisions.has_deny
+                    coalesce(decisions.has_allow, FALSE)
+                    AND NOT coalesce(decisions.has_deny, FALSE)
                 )
             )
         ) AS has_direct_require_allow_path,
         (
             candidates.has_direct_deny_only_path
             AND (
-                NOT decisions.has_boundary
-                OR NOT decisions.has_deny
+                boundaries.principal_arn IS NULL
+                OR NOT coalesce(decisions.has_deny, FALSE)
             )
-        ) AS has_direct_deny_only_path
+        ) AS has_direct_deny_only_path,
+        candidates.principal_id,
+        candidates.action_id,
+        candidates.target_id
     FROM constraint_candidate_keys candidates
-    JOIN boundary_constraint_decisions decisions
+    LEFT JOIN known_boundary_principals boundaries
+      ON boundaries.principal_arn = candidates.principal_arn
+    LEFT JOIN decisions
       ON decisions.principal_arn = candidates.principal_arn
      AND decisions.action = candidates.action
      AND decisions.resource_arn = candidates.resource_arn
@@ -203,8 +192,13 @@ SELECT
     paths.resource_type,
     paths.has_identity_path,
     paths.has_direct_require_allow_path,
-    paths.has_direct_deny_only_path
+    paths.has_direct_deny_only_path,
+    paths.principal_id,
+    paths.action_id,
+    paths.target_id
 FROM effective_paths paths
 WHERE paths.has_identity_path
    OR paths.has_direct_require_allow_path
    OR paths.has_direct_deny_only_path;
+
+DROP TABLE constraint_candidate_keys;

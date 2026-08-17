@@ -7,7 +7,7 @@
 -- When evaluating access, unconditioned statements are known true; conditioned results
 -- are reused by every matching action, concrete target, and authorization source.
 CREATE
-OR REPLACE TABLE direct_resource_policy_resolutions AS
+OR REPLACE TEMP TABLE direct_resource_policy_resolutions AS
 SELECT
     matches.request_id,
     matches.principal_arn,
@@ -55,3 +55,6 @@ JOIN direct_resource_policy_condition_resolutions resolutions
  AND resolutions.evaluation_type = matches.evaluation_type
  AND resolutions.statement_id = matches.statement_id
 WHERE matches.condition IS NOT NULL;
+
+DROP TABLE direct_resource_policy_matches;
+DROP TABLE direct_resource_policy_condition_resolutions;

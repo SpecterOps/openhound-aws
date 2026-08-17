@@ -10,7 +10,7 @@
 -- Each output row represents one policy resource/action/evaluation-resource target.
 -- These rows are used later by direct_resource_policy_deny_candidate_pairs.
 CREATE
-OR REPLACE TABLE direct_resource_policy_deny_request_targets AS
+OR REPLACE TEMP TABLE direct_resource_policy_deny_request_targets AS
 SELECT DISTINCT
     policy_resource_arn,
     action,
@@ -24,7 +24,7 @@ FROM direct_grant_requests;
 -- and NotPrincipal can constrain IAM requests; positive service-only and
 -- federated-only selectors cannot select a collected IAM request.
 CREATE
-OR REPLACE TABLE direct_resource_policy_deny_statements AS
+OR REPLACE TEMP TABLE direct_resource_policy_deny_statements AS
 SELECT
     statements.statement_id,
     statements.policy_resource_arn,
@@ -95,7 +95,7 @@ JOIN direct_resource_policy_deny_statements statements
 -- Each output row represents one target/action-matching resource-policy Deny.
 -- These rows are used later by direct_resource_policy_deny_matches.
 CREATE
-OR REPLACE TABLE direct_resource_policy_deny_action_target_matches AS
+OR REPLACE TEMP TABLE direct_resource_policy_deny_action_target_matches AS
 SELECT
     policy_resource_arn,
     action,
@@ -119,6 +119,10 @@ WHERE policy_action_selectors_match(
     '__SCHEMA__.resource_policy_action_patterns',
     '__SCHEMA__.resource_policy_not_action_patterns'
 );
+
+DROP VIEW direct_resource_policy_deny_candidate_pairs;
+DROP TABLE direct_resource_policy_deny_request_targets;
+DROP TABLE direct_resource_policy_deny_statements;
 
 -- This query expands matched Denies only to requests selected by their Principal.
 -- It uses Target-grain Deny matches, direct requests, and principal patterns.
@@ -227,6 +231,8 @@ SELECT
     statement_id
 FROM request_statements;
 
+DROP TABLE direct_resource_policy_deny_action_target_matches;
+
 -- This query restores request context after principal selector matching.
 -- It uses principal-matched Denies, direct requests, and statement metadata.
 -- Each output row represents one request/Deny pair before resource matching.
@@ -268,7 +274,7 @@ JOIN __SCHEMA__.resource_policy_statements statements
 -- Each output row represents one request/matching resource-policy Deny.
 -- These rows are used later by direct_resource_policy_matches.
 CREATE
-OR REPLACE TABLE direct_resource_policy_deny_matches AS
+OR REPLACE TEMP TABLE direct_resource_policy_deny_matches AS
 WITH resolutions AS (
     SELECT
         pairs.request_id,
@@ -317,13 +323,16 @@ SELECT
 FROM resolutions
 WHERE resource_selector_result IS NOT FALSE;
 
+DROP VIEW direct_resource_policy_deny_request_pairs;
+DROP TABLE direct_resource_policy_deny_principal_matches;
+
 -- This query combines originating Allows with independently matched Denies.
 -- It uses the phase-55/56 source map and matched resource-policy Denies.
 -- Each output row represents one request/applicable resource-policy statement.
 -- When evaluating access, source Allows already passed selector matching when their
 -- request was created, so only their conditions need evaluation here.
 CREATE
-OR REPLACE TABLE direct_resource_policy_matches AS
+OR REPLACE TEMP TABLE direct_resource_policy_matches AS
 SELECT
     requests.request_id,
     requests.principal_arn,
@@ -367,3 +376,6 @@ SELECT
     matches.has_condition_variables,
     matches.resource_selector_result
 FROM direct_resource_policy_deny_matches matches;
+
+DROP TABLE direct_resource_policy_deny_matches;
+DROP TABLE direct_resource_policy_request_sources;

@@ -1,12 +1,11 @@
 import duckdb
 import pytest
 
-from scripts.generate_preproc_phase_notebooks import _notebook_sections
 from openhound_aws.transforms import (
     SQL_TRANSFORMS_FILES,
     SQL_TRANSFORMS_PATH,
 )
-
+from scripts.generate_preproc_phase_notebooks import _notebook_sections
 
 EXPECTED_LOOKUP_INDEXES = {
     (
@@ -49,8 +48,8 @@ EXPECTED_LOOKUP_INDEXES = {
         "principal_evaluation_permissions_principal_arn_idx",
     ),
     (
-        "principal_permission_edges",
-        "principal_permission_edges_resource_arn_idx",
+        "permission_resource_bundles",
+        "permission_resource_bundles_resource_arn_idx",
     ),
     (
         "s3_bucket_authorization_context",
@@ -78,6 +77,7 @@ def _setup_index_tables(con: duckdb.DuckDBPyConnection) -> None:
             principal_arn VARCHAR,
             resource_arn VARCHAR
         );
+        CREATE TABLE aws.permission_resource_bundles (resource_arn VARCHAR);
         CREATE TABLE aws.principal_evaluation_permissions (principal_arn VARCHAR);
         CREATE TABLE aws.s3_permission_candidates (resource_arn VARCHAR);
         CREATE TABLE aws.s3_object_permission_requests (bucket_arn VARCHAR);
@@ -108,9 +108,10 @@ def _setup_index_tables(con: duckdb.DuckDBPyConnection) -> None:
 
 
 def test_lookup_indexes_run_after_lookup_tables() -> None:
-    assert SQL_TRANSFORMS_FILES[-3:] == (
+    assert SQL_TRANSFORMS_FILES[-4:] == (
         "105_service_permission_candidates.sql",
         "106_s3_object_permission_requests.sql",
+        "107_drop_legacy_permission_lookup.sql",
         "110_lookup_indexes.sql",
     )
 
@@ -132,6 +133,7 @@ def test_permission_candidate_notebook_has_independent_sections() -> None:
         f"{filename}:resource_variable_candidates",
         f"{filename}:not_resource_pattern_routing",
         f"{filename}:not_resource_static_matching",
+        f"{filename}:candidate_bound_identity_denies",
         f"{filename}:statement_projection",
     ]
     assert all(section.endswith(";") for _, section in sections)

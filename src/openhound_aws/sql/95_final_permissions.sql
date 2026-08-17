@@ -12,23 +12,35 @@
 -- policy during conversion.
 -- These rows are used later by principal_permission_edges and service-specific candidate expansion.
 CREATE
-OR REPLACE TABLE __SCHEMA__.final_permission_triples AS
-SELECT permissions.principal_arn,
+OR REPLACE TEMP TABLE final_permission_triples AS
+WITH permission_resources AS (
+    SELECT DISTINCT resource_arn
+    FROM rcp_effective_candidates
+    WHERE has_identity_path
+), resources_with_policies AS (
+    SELECT resources.resource_arn
+    FROM permission_resources resources
+    WHERE EXISTS (
+        SELECT 1
+        FROM __SCHEMA__.resource_policy_statements statements
+        WHERE statements.policy_resource_arn = resources.resource_arn
+           OR starts_with(
+               resources.resource_arn,
+               statements.policy_resource_arn || '/'
+           )
+    )
+)
+SELECT
+       permissions.principal_arn,
        permissions.principal_account_id,
        permissions.action,
        permissions.resource_arn,
        permissions.resource_account_id,
        permissions.resource_type,
-       EXISTS (
-           SELECT 1
-           FROM __SCHEMA__.resource_policy_statements statements
-           WHERE statements.policy_resource_arn = permissions.resource_arn
-              OR starts_with(
-                  permissions.resource_arn,
-                  statements.policy_resource_arn || '/'
-              )
-       ) AS resource_has_policy
+       policies.resource_arn IS NOT NULL AS resource_has_policy
 FROM rcp_effective_candidates permissions
+LEFT JOIN resources_with_policies policies
+  ON policies.resource_arn = permissions.resource_arn
 WHERE permissions.has_identity_path;
 
 -- This query retains unresolved Allow conditions/selectors and target-dependent
@@ -38,7 +50,7 @@ WHERE permissions.has_identity_path;
 -- When evaluating access, evidence is omitted when a known-true Allow already satisfies the same scope.
 -- These rows are used later by condition metadata in principal_permission_edges.
 CREATE
-OR REPLACE TABLE __SCHEMA__.final_permission_condition_evidence AS
+OR REPLACE TEMP TABLE final_permission_condition_evidence AS
 WITH resolutions AS (
     SELECT
         principal_arn,
@@ -128,6 +140,44 @@ WITH resolutions AS (
         policy_version,
         statement_json
     FROM __SCHEMA__.organization_policy_statements
+), known_true_allows AS (
+    SELECT
+        principal_arn,
+        action,
+        resource_arn,
+        evaluation_type,
+        evaluation_scope
+    FROM identity_known_true_allow_keys
+    UNION ALL
+    SELECT
+        principal_arn,
+        action,
+        resource_arn,
+        evaluation_type,
+        evaluation_scope
+    FROM boundary_statement_resolutions
+    WHERE effect = 'Allow'
+      AND condition_result IS TRUE
+    UNION ALL
+    SELECT
+        principal_arn,
+        action,
+        resource_arn,
+        evaluation_type,
+        evaluation_scope
+    FROM scp_statement_resolutions
+    WHERE effect = 'Allow'
+      AND condition_result IS TRUE
+    UNION ALL
+    SELECT
+        principal_arn,
+        action,
+        resource_arn,
+        evaluation_type,
+        evaluation_scope
+    FROM rcp_statement_resolutions
+    WHERE effect = 'Allow'
+      AND condition_result IS TRUE
 ), unresolved_allows AS (
     SELECT
         unresolved.principal_arn,
@@ -144,15 +194,13 @@ WITH resolutions AS (
       AND unresolved.condition_result IS NULL
       AND NOT EXISTS (
           SELECT 1
-          FROM resolutions resolved
+          FROM known_true_allows resolved
           WHERE resolved.principal_arn = unresolved.principal_arn
             AND resolved.action = unresolved.action
             AND resolved.resource_arn = unresolved.resource_arn
             AND resolved.evaluation_type = unresolved.evaluation_type
             AND resolved.evaluation_scope
                 IS NOT DISTINCT FROM unresolved.evaluation_scope
-            AND resolved.effect = 'Allow'
-            AND resolved.condition_result IS TRUE
       )
 ), condition_allow_evidence AS (
     SELECT
@@ -303,7 +351,9 @@ SELECT DISTINCT
     evidence.resolution,
     evidence.defaulted
 FROM evidence
-SEMI JOIN __SCHEMA__.final_permission_triples permissions
+SEMI JOIN final_permission_triples permissions
   ON permissions.principal_arn = evidence.principal_arn
  AND permissions.action = evidence.action
  AND permissions.resource_arn = evidence.resource_arn;
+
+DROP TABLE identity_known_true_allow_keys;

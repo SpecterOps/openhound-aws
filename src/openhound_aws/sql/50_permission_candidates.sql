@@ -183,7 +183,7 @@ WHERE has_not_resource
 -- When evaluating access, action matching is case-insensitive and excludes unsupported actions.
 -- These rows are used later by matched_actions and compatible resource expansion.
 CREATE
-OR REPLACE TABLE matched_action_patterns AS
+OR REPLACE TEMP TABLE matched_action_patterns AS
 WITH supported_actions AS (
     SELECT DISTINCT
         action,
@@ -250,7 +250,7 @@ FROM matches;
 -- These rows are used later by matched_actions and compatible resource expansion.
 -- Important: This only uses the supported actions/edges, not the full AWS catalog
 CREATE
-OR REPLACE TABLE matched_not_action_patterns AS
+OR REPLACE TEMP TABLE matched_not_action_patterns AS
 WITH supported_actions AS (
     SELECT DISTINCT
         action,
@@ -290,12 +290,15 @@ WHERE NOT EXISTS (
 -- Each output row represents one unique statement/matched action pair.
 -- These rows are used later by resource expansion.
 CREATE
-OR REPLACE TABLE matched_actions AS
+OR REPLACE TEMP TABLE matched_actions AS
 SELECT statement_id, policy_eval_type, effect, action
 FROM matched_action_patterns
 UNION ALL
 SELECT statement_id, policy_eval_type, effect, not_action AS action
 FROM matched_not_action_patterns;
+
+DROP TABLE matched_action_patterns;
+DROP TABLE matched_not_action_patterns;
 
 -- This query adds the principal-account and target-mode context needed to reject
 -- account-local resources while each selector branch is being expanded.
@@ -309,6 +312,7 @@ SELECT
     actions.policy_eval_type,
     actions.effect,
     actions.action,
+    action_dimensions.action_id,
     statements.principal_arn,
     split_part(statements.principal_arn, ':', 5) AS principal_account_id,
     statements.has_resource_variables,
@@ -316,10 +320,38 @@ SELECT
     statements.has_not_resource,
     target_rules.target_mode
 FROM matched_actions actions
+JOIN permission_action_dimensions action_dimensions
+  ON action_dimensions.action = actions.action
 JOIN __SCHEMA__.policy_statements statements
   ON statements.statement_id = actions.statement_id
 LEFT JOIN __SCHEMA__.action_target_rules target_rules
-  ON target_rules.action = actions.action;
+  ON target_rules.action = actions.action
+WHERE actions.effect = 'Allow';
+
+DROP TABLE matched_actions;
+
+-- This query establishes the cross-phase output before resource branches run.
+-- Each completed branch appends directly to this table and is then released,
+-- avoiding full-size union intermediates while preserving the phase-60 contract.
+CREATE
+OR REPLACE TEMP TABLE identity_statement_matches AS
+SELECT
+    statements.principal_arn,
+    split_part(statements.principal_arn, ':', 5) AS principal_account_id,
+    statements.statement_id,
+    statements.policy_source,
+    statements.policy_identifier,
+    statements.policy_eval_type,
+    statements.effect,
+    statements.condition,
+    NULL::BOOLEAN AS resource_selector_result,
+    NULL::VARCHAR AS action,
+    resources.arn AS resource_arn,
+    resources.owning_account_id AS resource_account_id,
+    resources.resource_type
+FROM __SCHEMA__.policy_statements statements
+CROSS JOIN policy_resources resources
+WHERE FALSE;
 
 -- __OPENHOUND_TRANSFORM_SECTION__:cross_account_s3_identity_matching
 -- This query matches cross-account S3 identity statements directly to compact
@@ -328,7 +360,7 @@ LEFT JOIN __SCHEMA__.action_target_rules target_rules
 -- Each output row represents one matched identity statement/action/evaluation target.
 -- When evaluating access, the bucket policy only keeps a target possible. Its exact
 -- condition and variable evaluation remains deferred to the S3 evaluator.
--- These rows are used later by matched_resources and phase-105 S3 routing.
+-- These rows are appended directly to identity_statement_matches.
 CREATE
 OR REPLACE TEMP TABLE s3_cross_account_identity_matches AS
 WITH candidate_routes AS (
@@ -457,6 +489,27 @@ SELECT DISTINCT
 FROM resolutions
 WHERE resolutions.resource_selector_result IS NOT FALSE;
 
+INSERT INTO identity_statement_matches
+SELECT
+    statements.principal_arn,
+    split_part(statements.principal_arn, ':', 5) AS principal_account_id,
+    resources.statement_id,
+    statements.policy_source,
+    statements.policy_identifier,
+    resources.policy_eval_type,
+    resources.effect,
+    statements.condition,
+    resources.resource_selector_result,
+    resources.action,
+    resources.resource_arn,
+    resources.resource_account_id,
+    resources.resource_type
+FROM s3_cross_account_identity_matches resources
+JOIN __SCHEMA__.policy_statements statements
+  ON statements.statement_id = resources.statement_id;
+
+DROP TABLE s3_cross_account_identity_matches;
+
 -- __OPENHOUND_TRANSFORM_SECTION__:resource_pattern_routing
 -- This query classifies and deduplicates positive identity Resource patterns before
 -- expanding them over the resource inventory.
@@ -466,7 +519,7 @@ WHERE resolutions.resource_selector_result IS NOT FALSE;
 -- transported as compatible candidates for exact Python evaluation.
 -- These rows are used later by static universal, exact, and wildcard selector branches.
 CREATE
-OR REPLACE TABLE prepared_resource_patterns AS
+OR REPLACE TEMP TABLE prepared_resource_patterns AS
 SELECT DISTINCT
     patterns.statement_id,
     patterns.policy_eval_type,
@@ -493,25 +546,23 @@ WHERE NOT EXISTS (
 -- Each output row represents one raw universal selector match.
 -- These rows are used later by static_matched_resource_patterns.
 CREATE
-OR REPLACE TABLE universal_resource_selector_matches AS
+OR REPLACE TEMP TABLE universal_resource_selector_matches AS
 SELECT
     actions.statement_id,
     actions.policy_eval_type,
     actions.effect,
-    actions.action,
-    resources.arn AS resource_arn,
-    resources.owning_account_id AS resource_account_id,
-    resources.resource_type
+    actions.action_id,
+    resources.target_id
 FROM matched_action_contexts actions
-JOIN prepared_resource_patterns patterns
+SEMI JOIN prepared_resource_patterns patterns
   ON patterns.statement_id = actions.statement_id
  AND patterns.policy_eval_type = actions.policy_eval_type
  AND patterns.effect = actions.effect
  AND patterns.pattern_type = 'universal'
-JOIN __SCHEMA__.action_resource_types types
-  ON types.action = actions.action
-JOIN policy_resources resources
-  ON resources.resource_type = types.resource_type
+JOIN permission_action_resource_type_ids types
+  ON types.action_id = actions.action_id
+JOIN permission_resource_dimensions resources
+  ON resources.resource_type_id = types.resource_type_id
  AND (
      resources.evaluation_action IS NULL
      OR resources.evaluation_action = actions.action
@@ -541,27 +592,25 @@ JOIN policy_resources resources
 -- This query materializes exact Resource expansion independently.
 -- It uses matched actions, classified patterns, action types, and policy resources.
 -- Each output row represents one raw exact selector match.
--- These rows are used later by matched_resource_patterns.
+-- These rows are consolidated with the other static selector branches.
 CREATE
-OR REPLACE TABLE exact_resource_selector_matches AS
+OR REPLACE TEMP TABLE exact_resource_selector_matches AS
 SELECT
     actions.statement_id,
     actions.policy_eval_type,
     actions.effect,
-    actions.action,
-    resources.arn AS resource_arn,
-    resources.owning_account_id AS resource_account_id,
-    resources.resource_type
+    actions.action_id,
+    resources.target_id
 FROM matched_action_contexts actions
 JOIN prepared_resource_patterns patterns
   ON patterns.statement_id = actions.statement_id
  AND patterns.policy_eval_type = actions.policy_eval_type
  AND patterns.effect = actions.effect
  AND patterns.pattern_type = 'exact'
-JOIN __SCHEMA__.action_resource_types types
-  ON types.action = actions.action
-JOIN policy_resources resources
-  ON resources.resource_type = types.resource_type
+JOIN permission_action_resource_type_ids types
+  ON types.action_id = actions.action_id
+JOIN permission_resource_dimensions resources
+  ON resources.resource_type_id = types.resource_type_id
  AND resources.arn = patterns.resource_pattern
  AND (
      resources.evaluation_action IS NULL
@@ -592,27 +641,25 @@ JOIN policy_resources resources
 -- This query materializes wildcard Resource expansion independently.
 -- It uses matched actions, classified patterns, action types, and policy resources.
 -- Each output row represents one raw wildcard selector match.
--- These rows are used later by matched_resource_patterns.
+-- These rows are consolidated with the other static selector branches.
 CREATE
-OR REPLACE TABLE wildcard_resource_selector_matches AS
+OR REPLACE TEMP TABLE wildcard_resource_selector_matches AS
 SELECT
     actions.statement_id,
     actions.policy_eval_type,
     actions.effect,
-    actions.action,
-    resources.arn AS resource_arn,
-    resources.owning_account_id AS resource_account_id,
-    resources.resource_type
+    actions.action_id,
+    resources.target_id
 FROM matched_action_contexts actions
 JOIN prepared_resource_patterns patterns
   ON patterns.statement_id = actions.statement_id
  AND patterns.policy_eval_type = actions.policy_eval_type
  AND patterns.effect = actions.effect
  AND patterns.pattern_type = 'wildcard'
-JOIN __SCHEMA__.action_resource_types types
-  ON types.action = actions.action
-JOIN policy_resources resources
-  ON resources.resource_type = types.resource_type
+JOIN permission_action_resource_type_ids types
+  ON types.action_id = actions.action_id
+JOIN permission_resource_dimensions resources
+  ON resources.resource_type_id = types.resource_type_id
  AND resources.arn GLOB patterns.resource_pattern
  AND (
      resources.evaluation_action IS NULL
@@ -639,29 +686,27 @@ JOIN policy_resources resources
      OR actions.principal_account_id = resources.owning_account_id
  );
 
+DROP TABLE prepared_resource_patterns;
+
 -- This query consolidates the already-evaluated static Resource branches once.
 -- It uses Universal, exact, and wildcard selector matches.
 -- Each output row represents one unique statement/action/complete policy-resource row.
--- These rows are used later by Variable-match suppression and matched_resource_patterns.
+-- These rows are appended directly to identity_statement_matches.
 CREATE
-OR REPLACE TABLE static_matched_resource_patterns AS
+OR REPLACE TEMP TABLE static_matched_resource_patterns AS
 SELECT DISTINCT
     statement_id,
     policy_eval_type,
     effect,
-    action,
-    resource_arn,
-    resource_account_id,
-    resource_type
+    action_id,
+    target_id
 FROM (
     SELECT
         statement_id,
         policy_eval_type,
         effect,
-        action,
-        resource_arn,
-        resource_account_id,
-        resource_type
+        action_id,
+        target_id
     FROM universal_resource_selector_matches
 
     UNION ALL
@@ -670,10 +715,8 @@ FROM (
         statement_id,
         policy_eval_type,
         effect,
-        action,
-        resource_arn,
-        resource_account_id,
-        resource_type
+        action_id,
+        target_id
     FROM exact_resource_selector_matches
 
     UNION ALL
@@ -682,12 +725,39 @@ FROM (
         statement_id,
         policy_eval_type,
         effect,
-        action,
-        resource_arn,
-        resource_account_id,
-        resource_type
+        action_id,
+        target_id
     FROM wildcard_resource_selector_matches
 );
+
+DROP TABLE universal_resource_selector_matches;
+DROP TABLE exact_resource_selector_matches;
+DROP TABLE wildcard_resource_selector_matches;
+
+INSERT INTO identity_statement_matches
+SELECT
+    statements.principal_arn,
+    split_part(statements.principal_arn, ':', 5) AS principal_account_id,
+    resources.statement_id,
+    statements.policy_source,
+    statements.policy_identifier,
+    resources.policy_eval_type,
+    resources.effect,
+    statements.condition,
+    TRUE AS resource_selector_result,
+    actions.action,
+    targets.arn,
+    targets.owning_account_id,
+    targets.resource_type
+FROM static_matched_resource_patterns resources
+JOIN __SCHEMA__.policy_statements statements
+  ON statements.statement_id = resources.statement_id
+JOIN permission_action_dimensions actions
+  ON actions.action_id = resources.action_id
+JOIN permission_target_dimensions targets
+  ON targets.target_id = resources.target_id;
+
+DROP TABLE static_matched_resource_patterns;
 
 -- __OPENHOUND_TRANSFORM_SECTION__:resource_variable_candidates
 -- This query expands the rare variable-bearing identity statements only over
@@ -696,26 +766,24 @@ FROM (
 -- Each output row represents one possible variable statement/action/resource match.
 -- When evaluating access, no policy variable is resolved here. The raw statement is
 -- transported as unknown evidence and Python evaluates it with request context.
--- These rows are used later by matched_resource_patterns and final condition evidence.
+-- These rows are appended directly to identity_statement_matches for final condition evidence.
 CREATE
-OR REPLACE TABLE variable_resource_selector_matches AS
+OR REPLACE TEMP TABLE variable_resource_selector_matches AS
 SELECT
     actions.statement_id,
     actions.policy_eval_type,
     actions.effect,
-    actions.action,
-    resources.arn AS resource_arn,
-    resources.owning_account_id AS resource_account_id,
-    resources.resource_type,
+    actions.action_id,
+    resources.target_id,
     NULL::BOOLEAN AS resource_selector_result
 FROM matched_action_contexts actions
 JOIN __SCHEMA__.policy_statements statements
   ON statements.statement_id = actions.statement_id
  AND statements.has_resource_variables
-JOIN __SCHEMA__.action_resource_types types
-  ON types.action = actions.action
-JOIN policy_resources resources
-  ON resources.resource_type = types.resource_type
+JOIN permission_action_resource_type_ids types
+  ON types.action_id = actions.action_id
+JOIN permission_resource_dimensions resources
+  ON resources.resource_type_id = types.resource_type_id
  AND (
      resources.evaluation_action IS NULL
      OR resources.evaluation_action = actions.action
@@ -741,35 +809,30 @@ JOIN policy_resources resources
      OR actions.principal_account_id = resources.owning_account_id
  );
 
--- This query appends static selector matches and deferred variable candidates.
--- It uses consolidated static and variable matches.
--- Each output row represents one unique statement/action/complete policy-resource row.
--- These rows are used later by matched_resources.
-CREATE
-OR REPLACE TABLE matched_resource_patterns AS
+INSERT INTO identity_statement_matches
 SELECT
-    statement_id,
-    policy_eval_type,
-    effect,
-    action,
-    resource_arn,
-    resource_account_id,
-    resource_type,
-    TRUE AS resource_selector_result
-FROM static_matched_resource_patterns
+    statements.principal_arn,
+    split_part(statements.principal_arn, ':', 5) AS principal_account_id,
+    resources.statement_id,
+    statements.policy_source,
+    statements.policy_identifier,
+    resources.policy_eval_type,
+    resources.effect,
+    statements.condition,
+    resources.resource_selector_result,
+    actions.action,
+    targets.arn,
+    targets.owning_account_id,
+    targets.resource_type
+FROM variable_resource_selector_matches resources
+JOIN __SCHEMA__.policy_statements statements
+  ON statements.statement_id = resources.statement_id
+JOIN permission_action_dimensions actions
+  ON actions.action_id = resources.action_id
+JOIN permission_target_dimensions targets
+  ON targets.target_id = resources.target_id;
 
-UNION ALL
-
-SELECT
-    statement_id,
-    policy_eval_type,
-    effect,
-    action,
-    resource_arn,
-    resource_account_id,
-    resource_type,
-    resource_selector_result
-FROM variable_resource_selector_matches;
+DROP TABLE variable_resource_selector_matches;
 
 -- __OPENHOUND_TRANSFORM_SECTION__:not_resource_pattern_routing
 -- This query deduplicates static NotResource patterns before complement expansion.
@@ -779,7 +842,7 @@ FROM variable_resource_selector_matches;
 -- branch above and are evaluated exactly by Python.
 -- These rows are used later by not_resource_pattern_statements and matched_not_resource_patterns.
 CREATE
-OR REPLACE TABLE prepared_not_resource_patterns AS
+OR REPLACE TEMP TABLE prepared_not_resource_patterns AS
 SELECT DISTINCT
     patterns.statement_id,
     patterns.not_resource_pattern
@@ -796,7 +859,7 @@ WHERE NOT EXISTS (
 -- Each output row represents one negative-resource statement.
 -- These rows are used later by matched_not_resource_patterns.
 CREATE
-OR REPLACE TABLE not_resource_pattern_statements AS
+OR REPLACE TEMP TABLE not_resource_pattern_statements AS
 SELECT DISTINCT
     patterns.statement_id,
     patterns.policy_eval_type,
@@ -814,27 +877,25 @@ WHERE NOT EXISTS (
 -- anti-join path.
 -- It uses matched actions and static NotResource patterns.
 -- Each output row represents one statement/action/complete resource row.
--- These rows are used later by matched_resources.
+-- These rows are appended directly to identity_statement_matches.
 CREATE
-OR REPLACE TABLE matched_not_resource_patterns AS
+OR REPLACE TEMP TABLE matched_not_resource_patterns AS
 SELECT
     actions.statement_id,
     actions.policy_eval_type,
     actions.effect,
-    actions.action,
-    resources.arn AS resource_arn,
-    resources.owning_account_id AS resource_account_id,
-    resources.resource_type,
+    actions.action_id,
+    resources.target_id,
     TRUE AS resource_selector_result
 FROM matched_action_contexts actions
 JOIN not_resource_pattern_statements statements
   ON statements.statement_id = actions.statement_id
  AND statements.policy_eval_type = actions.policy_eval_type
  AND statements.effect = actions.effect
-JOIN __SCHEMA__.action_resource_types types
-  ON types.action = actions.action
-JOIN policy_resources resources
-  ON resources.resource_type = types.resource_type
+JOIN permission_action_resource_type_ids types
+  ON types.action_id = actions.action_id
+JOIN permission_resource_dimensions resources
+  ON resources.resource_type_id = types.resource_type_id
  AND (
      resources.evaluation_action IS NULL
      OR resources.evaluation_action = actions.action
@@ -869,56 +930,10 @@ WHERE NOT EXISTS (
       )
 );
 
--- __OPENHOUND_TRANSFORM_SECTION__:statement_projection
--- This query presents Resource and statement-wide NotResource expansion through one relation.
--- It uses positive and negative complete resource-match tables.
--- Each output row represents one unique statement/action/complete resource row.
--- These rows are used later by identity_statement_matches.
-CREATE
-OR REPLACE TABLE matched_resources AS
-SELECT
-    statement_id,
-    policy_eval_type,
-    effect,
-    action,
-    resource_arn,
-    resource_account_id,
-    resource_type,
-    resource_selector_result
-FROM matched_resource_patterns
-UNION ALL
-SELECT
-    statement_id,
-    policy_eval_type,
-    effect,
-    action,
-    resource_arn,
-    resource_account_id,
-    resource_type,
-    resource_selector_result
-FROM matched_not_resource_patterns
+DROP TABLE prepared_not_resource_patterns;
+DROP TABLE not_resource_pattern_statements;
 
-UNION ALL
-
-SELECT
-    statement_id,
-    policy_eval_type,
-    effect,
-    action,
-    resource_arn,
-    resource_account_id,
-    resource_type,
-    resource_selector_result
-FROM s3_cross_account_identity_matches;
-
--- This query joins identity statements to every compatible modeled action/resource target.
--- It uses Expanded selectors, policy statements, action/resource type definitions, and target rules.
--- Each output row represents one contributing statement/principal/action/resource match.
--- When evaluating access, this query enforces modeled type compatibility and
--- configured account-local target rules.
--- These rows are used later by identity evaluation and concrete constraint reevaluation.
-CREATE
-OR REPLACE TABLE __SCHEMA__.identity_statement_matches AS
+INSERT INTO identity_statement_matches
 SELECT
     statements.principal_arn,
     split_part(statements.principal_arn, ':', 5) AS principal_account_id,
@@ -929,21 +944,98 @@ SELECT
     resources.effect,
     statements.condition,
     resources.resource_selector_result,
-    resources.action,
-    resources.resource_arn,
-    resources.resource_account_id,
-    resources.resource_type
-FROM matched_resources resources
+    actions.action,
+    targets.arn,
+    targets.owning_account_id,
+    targets.resource_type
+FROM matched_not_resource_patterns resources
 JOIN __SCHEMA__.policy_statements statements
-  ON statements.statement_id = resources.statement_id;
--- Account-local filtering above prevents wildcard IAM statements such as
--- Resource: "*" from expanding across users, roles, and groups in other accounts.
--- This query names the statement-match output as the input boundary of identity decisions.
--- It uses identity_statement_matches.
--- The output rows are identical to identity_statement_matches; no transformation is applied.
--- These rows are used later by 60_identity_evaluation.sql.
+  ON statements.statement_id = resources.statement_id
+JOIN permission_action_dimensions actions
+  ON actions.action_id = resources.action_id
+JOIN permission_target_dimensions targets
+  ON targets.target_id = resources.target_id;
+
+DROP TABLE matched_not_resource_patterns;
+
+-- __OPENHOUND_TRANSFORM_SECTION__:candidate_bound_identity_denies
+-- Identity Denies cannot change an identity decision unless an Allow produced the
+-- same principal/action/resource candidate. Match Denies against that compact key
+-- set instead of expanding them independently over the complete resource catalog.
 CREATE
-OR REPLACE VIEW __SCHEMA__.statement_permission_triples AS
+OR REPLACE TEMP TABLE identity_deny_candidate_matches AS
+WITH candidate_statements AS (
+    SELECT
+        candidates.principal_arn,
+        candidates.principal_account_id,
+        candidates.action,
+        candidates.resource_arn,
+        candidates.resource_account_id,
+        candidates.resource_type,
+        statements.statement_id,
+        statements.policy_source,
+        statements.policy_identifier,
+        statements.policy_eval_type,
+        statements.effect,
+        statements.condition,
+        statements.has_resource_variables,
+        statements.has_resource,
+        statements.has_not_resource
+    FROM __SCHEMA__.policy_statements statements
+    JOIN identity_statement_matches candidates
+      ON candidates.principal_arn = statements.principal_arn
+    WHERE statements.effect = 'Deny'
+      AND policy_action_selectors_match(
+            statements.statement_id,
+            candidates.action,
+            statements.has_action,
+            statements.has_not_action,
+            'action_patterns',
+            'not_action_patterns'
+          )
+), resolutions AS (
+    SELECT
+        candidates.principal_arn,
+        candidates.principal_account_id,
+        candidates.action,
+        candidates.resource_arn,
+        candidates.resource_account_id,
+        candidates.resource_type,
+        candidates.statement_id,
+        candidates.policy_source,
+        candidates.policy_identifier,
+        candidates.policy_eval_type,
+        candidates.effect,
+        candidates.condition,
+        resource_policy_selector_result(
+            candidates.statement_id,
+            candidates.resource_arn,
+            candidates.has_resource_variables,
+            candidates.has_resource,
+            candidates.has_not_resource,
+            'resource_patterns',
+            'not_resource_patterns'
+        ) AS resource_selector_result
+    FROM candidate_statements candidates
+)
+SELECT DISTINCT
+    principal_arn,
+    principal_account_id,
+    statement_id,
+    policy_source,
+    policy_identifier,
+    policy_eval_type,
+    effect,
+    condition,
+    resource_selector_result,
+    action,
+    resource_arn,
+    resource_account_id,
+    resource_type
+FROM resolutions
+WHERE resource_selector_result IS NOT FALSE;
+
+INSERT INTO identity_statement_matches
 SELECT
     principal_arn,
     principal_account_id,
@@ -958,4 +1050,31 @@ SELECT
     resource_arn,
     resource_account_id,
     resource_type
-FROM __SCHEMA__.identity_statement_matches;
+FROM identity_deny_candidate_matches;
+
+DROP TABLE identity_deny_candidate_matches;
+
+-- __OPENHOUND_TRANSFORM_SECTION__:statement_projection
+-- Account-local filtering above prevents wildcard IAM statements such as
+-- Resource: "*" from expanding across users, roles, and groups in other accounts.
+-- This query names the statement-match output as the input boundary of identity decisions.
+-- It uses identity_statement_matches.
+-- The output rows are identical to identity_statement_matches; no transformation is applied.
+-- These rows are used later by 60_identity_evaluation.sql.
+CREATE
+OR REPLACE TEMP VIEW statement_permission_triples AS
+SELECT
+    principal_arn,
+    principal_account_id,
+    statement_id,
+    policy_source,
+    policy_identifier,
+    policy_eval_type,
+    effect,
+    condition,
+    resource_selector_result,
+    action,
+    resource_arn,
+    resource_account_id,
+    resource_type
+FROM identity_statement_matches;
