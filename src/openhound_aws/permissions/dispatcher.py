@@ -276,24 +276,14 @@ def account_role_permission_edges(
     rows: Iterable[tuple],
 ) -> Iterator[Edge]:
     """Project native-evaluated role permissions by target role."""
-    statements_by_role: dict[str, list[tuple]] = defaultdict(list)
-    for statement in lookup.iter_resource_policy_statements_for_account(
-        resource_account_id,
-        resource_types=("iam:role",),
-    ):
-        statements_by_role[statement[2]].append(statement)
     for resource_arn, permission_rows in groupby(
         rows,
         key=_resource_arn,
     ):
         permissions = RolePermissions(
             resource_arn,
-            resource_account_id,
-            "iam:role",
             lookup,
             tuple(permission_rows),
-            statement_rows=statements_by_role.get(resource_arn, ()),
-            resource_policy_evaluated=True,
         )
         for candidate in permissions.permission_candidates:
             yield permission_edge(candidate)
@@ -313,18 +303,12 @@ def account_kms_permission_edges(
 def build_account_kms_context(
     resource_account_id: str,
     lookup: "AWSLookup",
-    identity_rows: Iterable[tuple],
+    permission_rows: Iterable[tuple],
 ) -> AccountKMSContext:
     """Load and compile each account KMS key exactly once."""
-    identity_by_key: dict[str, list[tuple]] = defaultdict(list)
-    for row in identity_rows:
-        identity_by_key[_resource_arn(row)].append(row)
-    statements_by_key: dict[str, list[tuple]] = defaultdict(list)
-    for row in lookup.iter_kms_resource_policy_statements_for_account(
-        resource_account_id
-    ):
-        statements_by_key[row[2]].append(row)
-
+    permissions_by_key: dict[str, list[tuple]] = defaultdict(list)
+    for row in permission_rows:
+        permissions_by_key[_resource_arn(row)].append(row)
     key_contexts = tuple(
         lookup.iter_kms_evaluation_contexts_for_account(resource_account_id)
     )
@@ -332,7 +316,7 @@ def build_account_kms_context(
     known_key_arns = {row[0] for row in key_contexts}
     key_contexts = (*key_contexts, *(
         (key_arn, None, None, "[]", None)
-        for key_arn in sorted(set(identity_by_key) - known_key_arns)
+        for key_arn in sorted(set(permissions_by_key) - known_key_arns)
     ))
 
     evaluators_by_arn: dict[str, KMSPermissions] = {}
@@ -340,14 +324,10 @@ def build_account_kms_context(
     for key_arn, key_id, key_manager, aliases_json, key_state in key_contexts:
         evaluator = KMSPermissions(
             key_arn,
-            resource_account_id,
-            "kms:key",
             key_manager,
             lookup,
-            permission_rows=identity_by_key.get(key_arn, ()),
-            statement_rows=statements_by_key.get(key_arn, ()),
+            permission_rows=permissions_by_key.get(key_arn, ()),
             key_state=key_state,
-            resource_policy_evaluated=True,
         )
         evaluators_by_arn[key_arn] = evaluator
         evaluators_by_identifier[key_arn] = evaluator
@@ -369,31 +349,15 @@ def account_lambda_permission_edges(
     lookup: "AWSLookup",
     rows: Iterable[tuple],
 ) -> Iterator[Edge]:
-    """Evaluate all Lambda resource-policy permissions from account streams."""
-    identity_by_function: dict[str, list[tuple]] = defaultdict(list)
+    """Project native-finalized Lambda permissions from account streams."""
+    permissions_by_function: dict[str, list[tuple]] = defaultdict(list)
     for row in rows:
-        identity_by_function[_resource_arn(row)].append(row)
-    statements_by_function: dict[str, list[tuple]] = defaultdict(list)
-    for row in lookup.iter_resource_policy_statements_for_account(
-        resource_account_id,
-        resource_types=("lambda:function",),
-    ):
-        statements_by_function[row[2]].append(row)
-    resource_arns = sorted(
-        {
-            *identity_by_function,
-            *statements_by_function,
-        }
-    )
-    for resource_arn in resource_arns:
+        permissions_by_function[_resource_arn(row)].append(row)
+    for resource_arn in sorted(permissions_by_function):
         permissions = LambdaPermissions(
             resource_arn,
-            resource_account_id,
-            "lambda:function",
             lookup,
-            statement_rows=statements_by_function.get(resource_arn, ()),
-            permission_rows=identity_by_function.get(resource_arn, ()),
-            resource_policy_evaluated=True,
+            permission_rows=permissions_by_function.get(resource_arn, ()),
         )
         for candidate in permissions.permission_candidates:
             yield permission_edge(candidate)

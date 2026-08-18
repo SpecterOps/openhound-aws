@@ -5,7 +5,6 @@ from heapq import merge
 from itertools import groupby
 from typing import TYPE_CHECKING
 
-from openhound_aws.permissions.base import ResourcePolicyPermissions
 from openhound_aws.permissions.catalog import (
     ACTION_TO_EDGE_KIND,
     actions_for_resource_type,
@@ -18,6 +17,9 @@ from openhound_aws.permissions.constraints import (
     prepare_principal_constraints,
 )
 from openhound_aws.permissions.evidence import ConditionEvidence
+from openhound_aws.permissions.s3_policy_evaluation import (
+    S3ResourcePolicyEvaluator,
+)
 from openhound_aws.permissions.types import (
     BoundaryMode,
     EvaluatedPermission,
@@ -118,7 +120,7 @@ class S3ObjectPolicyRoute:
     selectors_preselected: bool
 
 
-class S3Permissions(ResourcePolicyPermissions):
+class S3Permissions(S3ResourcePolicyEvaluator):
     def __init__(
         self,
         resource_arn: str,

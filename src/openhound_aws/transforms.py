@@ -1,4 +1,5 @@
 from pathlib import Path
+from time import perf_counter
 
 import duckdb
 
@@ -29,19 +30,7 @@ PERMISSION_REQUEST_TRANSFORMS = (
     "56_direct_grant_requests.sql",
     "60_conversion_policy_routes.sql",
     "61_native_policy_evaluation.sql",
-    "62_specialized_direct_grant_handoff.sql",
-    "65_direct_resource_policy_matching.sql",
-    "65_direct_resource_policy_condition_contexts.sql",
-    "65_direct_resource_policy_condition_evaluation.sql",
-    "65_direct_resource_policy_condition_projection.sql",
-    "65_direct_resource_policy_decisions.sql",
-    "66_direct_identity_deny_evaluation.sql",
-    "67_constraint_candidate_keys.sql",
-    "68_organization_scope_metadata.sql",
-    "70_boundary_evaluation.sql",
-    "80_scp_evaluation.sql",
-    "90_rcp_evaluation.sql",
-    "96_direct_grant_permissions.sql",
+    "62_native_conversion_handoff.sql",
 )
 
 SERVICE_INPUT_TRANSFORMS = (
@@ -69,121 +58,6 @@ SQL_TRANSFORMS_FILES = tuple(
     for _, stage_files in SQL_TRANSFORM_STAGES
     for filename in stage_files
 )
-
-
-def _defer_scp_candidates(query: str) -> str:
-    """Keep the boundary candidate table when no SCP scope can filter it."""
-    replaced = query.replace(
-        "OR REPLACE TEMP TABLE scp_effective_candidates AS",
-        "OR REPLACE TEMP VIEW scp_effective_candidates AS",
-    ).replace("\nDROP TABLE boundary_effective_candidates;", "")
-    if replaced == query:
-        raise ValueError("Phase 80 SCP deferral substitutions did not apply")
-    return replaced
-
-
-def _consume_deferred_scp_candidates(query: str) -> str:
-    """Drop the deferred Phase 80 view and its Phase 70 backing table."""
-    replaced = query.replace(
-        "DROP TABLE scp_effective_candidates;",
-        "DROP VIEW scp_effective_candidates;\n"
-        "DROP TABLE boundary_effective_candidates;",
-    )
-    if replaced == query:
-        raise ValueError("Phase 90 SCP deferral substitutions did not apply")
-    return replaced
-
-
-def _defer_rcp_candidates(query: str) -> str:
-    """Keep the SCP candidate relation when no RCP scope can filter it."""
-    replaced = query.replace(
-        "OR REPLACE TEMP TABLE rcp_effective_candidates AS",
-        "OR REPLACE TEMP VIEW rcp_effective_candidates AS",
-    )
-    for statement in (
-        "DROP TABLE scp_effective_candidates;",
-        "DROP VIEW scp_effective_candidates;",
-        "DROP TABLE boundary_effective_candidates;",
-        "DROP TABLE organization_policy_scope_requirements;",
-        "DROP TABLE organization_policy_evaluation_statements;",
-    ):
-        replaced = replaced.replace(f"\n{statement}", "")
-    if replaced == query:
-        raise ValueError("Phase 90 RCP deferral substitutions did not apply")
-    return replaced
-
-
-def _consume_deferred_rcp_candidates(
-    query: str,
-    *,
-    scp_candidates_deferred: bool,
-) -> str:
-    """Drop the deferred Phase 90 view and its upstream candidate relation."""
-    scp_cleanup = (
-        "DROP VIEW scp_effective_candidates;\n"
-        "DROP TABLE boundary_effective_candidates;\n"
-        if scp_candidates_deferred
-        else "DROP TABLE scp_effective_candidates;\n"
-    )
-    replaced = query.replace(
-        "DROP TABLE rcp_effective_candidates;",
-        "DROP VIEW rcp_effective_candidates;\n"
-        + scp_cleanup
-        + "DROP TABLE organization_policy_scope_requirements;\n"
-        "DROP TABLE organization_policy_evaluation_statements;",
-    )
-    if replaced == query:
-        raise ValueError("Phase 96 RCP deferral substitutions did not apply")
-    return replaced
-
-
-def _create_direct_grant_identity_placeholders(
-    con: duckdb.DuckDBPyConnection,
-) -> None:
-    """Provide empty identity inputs while SQL finalizes direct grants."""
-    con.execute(
-        """
-        CREATE OR REPLACE TEMP TABLE identity_effective_candidates (
-            principal_arn VARCHAR,
-            principal_account_id VARCHAR,
-            action VARCHAR,
-            resource_arn VARCHAR,
-            resource_account_id VARCHAR,
-            resource_type VARCHAR,
-            principal_id UINTEGER,
-            action_id USMALLINT,
-            target_id UINTEGER
-        );
-        CREATE OR REPLACE TEMP TABLE identity_known_true_deny_keys (
-            principal_arn VARCHAR,
-            action VARCHAR,
-            resource_arn VARCHAR
-        );
-        CREATE OR REPLACE TEMP TABLE identity_statement_resolutions (
-            principal_arn VARCHAR,
-            principal_account_id VARCHAR,
-            action VARCHAR,
-            resource_arn VARCHAR,
-            resource_account_id VARCHAR,
-            resource_type VARCHAR,
-            evaluation_type VARCHAR,
-            evaluation_scope VARCHAR,
-            statement_id VARCHAR,
-            policy_identifier VARCHAR,
-            effect VARCHAR,
-            condition JSON,
-            resource_selector_result BOOLEAN,
-            condition_result BOOLEAN
-        );
-        CREATE OR REPLACE TEMP TABLE identity_known_true_allow_keys (
-            principal_arn VARCHAR,
-            action VARCHAR,
-            resource_arn VARCHAR,
-            evaluation_type VARCHAR,
-            evaluation_scope VARCHAR
-        );
-        """
-    )
 
 
 def create_permission_catalogs(
@@ -679,58 +553,15 @@ def _run_sql_transforms(
     filenames: tuple[str, ...],
 ) -> None:
     """Execute one ordered SQL stage with its existing conditional behavior."""
-    defer_scp_candidates = False
-    defer_rcp_candidates = False
-
     for filename in filenames:
         print(f"Transforming {filename}")
+        started_at = perf_counter()
         query = SQL_TRANSFORMS_PATH.joinpath(filename).read_text(encoding="utf-8")
-        query = query.replace("__SCHEMA__", schema).replace(
-            "__CONSTRAINT_STATEMENT_MATCHER__",
-            "match_policy_statements",
-        )
-        if filename == "60_conversion_policy_routes.sql":
-            _create_direct_grant_identity_placeholders(con)
-        elif filename == "80_scp_evaluation.sql":
-            has_scp_requirements = con.execute(
-                """
-                SELECT EXISTS (
-                    SELECT 1
-                    FROM organization_policy_scope_requirements
-                    WHERE policy_eval_type = 'scp'
-                )
-                """
-            ).fetchone()
-            defer_scp_candidates = (
-                has_scp_requirements is None or not has_scp_requirements[0]
-            )
-            if defer_scp_candidates:
-                query = _defer_scp_candidates(query)
-        elif filename == "90_rcp_evaluation.sql":
-            has_rcp_requirements = con.execute(
-                """
-                SELECT EXISTS (
-                    SELECT 1
-                    FROM organization_policy_scope_requirements
-                    WHERE policy_eval_type = 'rcp'
-                )
-                """
-            ).fetchone()
-            defer_rcp_candidates = (
-                has_rcp_requirements is None or not has_rcp_requirements[0]
-            )
-            if defer_rcp_candidates:
-                query = _defer_rcp_candidates(query)
-            elif defer_scp_candidates:
-                query = _consume_deferred_scp_candidates(query)
-        elif filename == "96_direct_grant_permissions.sql" and defer_rcp_candidates:
-            query = _consume_deferred_rcp_candidates(
-                query,
-                scp_candidates_deferred=defer_scp_candidates,
-            )
+        query = query.replace("__SCHEMA__", schema)
         con.execute(query)
         if filename == "60_conversion_policy_routes.sql":
             materialize_identity_candidate_routes(con, schema)
+        print(f"Transformed {filename} in {perf_counter() - started_at:.2f}s")
 
 
 def normalize_policies(
@@ -752,9 +583,10 @@ def build_permission_requests(
 ) -> None:
     """Build native authorization and specialized direct-source inputs.
 
-    `native_conversion_batches` is streamed to the Rust evaluator during
-    conversion. `direct_grant_permissions` contains only SQL-final S3 inputs
-    that have not moved to native evaluation yet.
+    Compact account headers, resource batches, and account-clustered native
+    requests are streamed to the Rust evaluator during conversion. S3 policy
+    and ACL candidates remain bounded SQL preparation inputs and are authorized
+    by the S3 converter.
     """
     _run_sql_transforms(con, schema, PERMISSION_REQUEST_TRANSFORMS)
 

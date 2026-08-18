@@ -540,55 +540,6 @@ class AWSLookup(LookupManager):
             self.iter_native_conversion_batches_for_account(account_id),
         )
 
-    def iter_resource_policy_statements_for_account(
-            self,
-            account_id: str,
-            *,
-            resource_types: Collection[str],
-            batch_size: int = 2048,
-    ) -> Iterator[tuple]:
-        """Stream normalized resource-policy statements once per account."""
-        if batch_size < 1:
-            raise ValueError("batch_size must be greater than zero")
-        selected_resource_types = tuple(resource_types)
-        if not selected_resource_types:
-            return
-        cursor = self.client.cursor()
-        try:
-            cursor.execute(
-                f"""SELECT
-                    statement_id,
-                    policy_eval_type,
-                    policy_resource_arn,
-                    resource_type,
-                    resource_account_id,
-                    statement_json::VARCHAR,
-                    effect,
-                    principal_json::VARCHAR,
-                    condition::VARCHAR,
-                    has_action,
-                    has_not_action,
-                    has_resource,
-                    has_not_resource,
-                    json_extract_string(
-                        to_json(statements),
-                        '$.policy_version'
-                    ) AS policy_version
-                FROM {self.schema}.resource_policy_statements statements
-                WHERE resource_account_id = ?
-                  AND resource_type IN ?
-                ORDER BY policy_resource_arn, statement_id""",
-                [account_id, list(selected_resource_types)],
-            )
-            while rows := cursor.fetchmany(batch_size):
-                yield from rows
-        except duckdb.CatalogException as err:
-            logger.error("DuckDB lookup failed, missing table: %s", err)
-        except duckdb.Error as err:
-            logger.error("DuckDB lookup query failed: %s", err)
-        finally:
-            cursor.close()
-
     def iter_resource_permission_contexts_for_account(
             self,
             account_id: str,
@@ -642,37 +593,6 @@ class AWSLookup(LookupManager):
             WHERE account_id = ?
               AND json_extract_string(key_metadata, '$.Arn') IS NOT NULL
             ORDER BY resource_arn""",
-            [account_id],
-        )
-
-    def iter_kms_resource_policy_statements_for_account(
-            self,
-            account_id: str,
-    ) -> Iterator[tuple]:
-        """Stream normalized KMS policy statements grouped by target key."""
-        yield from self._find_all_objects(
-            f"""SELECT
-                statement_id,
-                policy_eval_type,
-                policy_resource_arn,
-                resource_type,
-                resource_account_id,
-                statement_json::VARCHAR,
-                effect,
-                principal_json::VARCHAR,
-                condition::VARCHAR,
-                has_action,
-                has_not_action,
-                has_resource,
-                has_not_resource,
-                json_extract_string(
-                    to_json(statements),
-                    '$.policy_version'
-                ) AS policy_version
-            FROM {self.schema}.resource_policy_statements statements
-            WHERE resource_account_id = ?
-              AND resource_type = 'kms:key'
-            ORDER BY policy_resource_arn, statement_id""",
             [account_id],
         )
 
