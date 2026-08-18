@@ -1,8 +1,8 @@
--- This phase puts every authorization path that does not require an identity
--- Allow into one common request format. Sources include resource-policy Allows,
--- S3 ACL grants, and KMS grants. Each request records its principal, action,
--- evaluation resource, graph target, source type, and boundary behavior so the
--- shared Deny and policy-ceiling phases can evaluate all direct paths uniformly.
+-- Build native requests whose authorization does not originate from an
+-- identity-policy Allow. Non-S3 resource-policy Allows and KMS grants enter the
+-- generic Rust evaluator through one compact temporary relation. S3 policy and
+-- ACL candidates stay in the phase-55 tables until bounded S3 conversion input
+-- is built in phase 105.
 
 -- This query enumerates non-S3 resource-model actions and their policy targets.
 -- It uses policy_resources, modeled action/resource pairs, and action ownership.
@@ -54,7 +54,6 @@ SELECT
     statements.condition,
     statements.policy_version,
     statements.has_resource_variables,
-    statements.has_condition_variables,
     statements.has_action,
     statements.has_not_action,
     (
@@ -89,7 +88,6 @@ SELECT
     candidates.condition,
     candidates.policy_version,
     candidates.has_resource_variables,
-    candidates.has_condition_variables,
     candidates.has_action,
     candidates.has_not_action,
     candidates.has_resource,
@@ -112,7 +110,7 @@ DROP VIEW direct_resource_policy_targets;
 -- Each output row represents one source Allow/request-grain resource-policy authorization source.
 -- When evaluating access, role trust always requires boundary Allow; other exact roles do
 -- the same, while exact users use deny-only boundary behavior.
--- These rows are used later by direct_grant_requests.
+-- These rows feed the native independent-request relation below.
 CREATE
 OR REPLACE TEMP TABLE direct_resource_policy_principal_candidates AS
 WITH exact_requests AS (
@@ -123,7 +121,6 @@ WITH exact_requests AS (
         matches.resource_arn,
         matches.resource_account_id,
         matches.resource_type,
-        'resource_policy_exact'::VARCHAR AS authorization_source,
         CASE
             WHEN matches.resource_type = 'iam:role'
                 OR principals.principal_type = 'AssumedRole'
@@ -139,7 +136,6 @@ WITH exact_requests AS (
         matches.constraint_statement_id,
         matches.policy_version,
         matches.has_resource_variables,
-        matches.has_condition_variables,
         matches.has_action,
         matches.has_not_action,
         matches.has_resource,
@@ -163,7 +159,6 @@ WITH exact_requests AS (
         matches.resource_arn,
         matches.resource_account_id,
         matches.resource_type,
-        'resource_policy_wildcard'::VARCHAR AS authorization_source,
         'deny_only'::VARCHAR AS boundary_mode,
         matches.evaluation_arn,
         matches.policy_resource_arn,
@@ -174,7 +169,6 @@ WITH exact_requests AS (
         matches.constraint_statement_id,
         matches.policy_version,
         matches.has_resource_variables,
-        matches.has_condition_variables,
         matches.has_action,
         matches.has_not_action,
         matches.has_resource,
@@ -221,7 +215,6 @@ SELECT
     resource_arn,
     resource_account_id,
     resource_type,
-    authorization_source,
     boundary_mode,
     evaluation_arn,
     policy_resource_arn,
@@ -232,7 +225,6 @@ SELECT
     constraint_statement_id,
     policy_version,
     has_resource_variables,
-    has_condition_variables,
     has_action,
     has_not_action,
     has_resource,
@@ -246,7 +238,6 @@ SELECT
     resource_arn,
     resource_account_id,
     resource_type,
-    authorization_source,
     boundary_mode,
     evaluation_arn,
     policy_resource_arn,
@@ -257,7 +248,6 @@ SELECT
     constraint_statement_id,
     policy_version,
     has_resource_variables,
-    has_condition_variables,
     has_action,
     has_not_action,
     has_resource,
@@ -267,7 +257,7 @@ FROM broad_requests;
 -- This query resolves Resource/NotResource after direct principal expansion.
 -- It uses principal-specific direct candidates and normalized policy selectors.
 -- Each output row represents one source Allow/request-grain resource-policy authorization source.
--- These rows are used later by direct_grant_requests.
+-- These rows feed the native independent-request relation below.
 CREATE
 OR REPLACE TEMP TABLE direct_resource_policy_requests AS
 WITH resolutions AS (
@@ -278,14 +268,12 @@ WITH resolutions AS (
         candidates.resource_arn,
         candidates.resource_account_id,
         candidates.resource_type,
-        candidates.authorization_source,
         candidates.boundary_mode,
         candidates.evaluation_arn,
         candidates.policy_resource_arn,
         candidates.resource_has_policy,
         candidates.source_statement_id,
         candidates.has_resource_variables,
-        candidates.has_condition_variables,
         resource_policy_selector_result(
             candidates.constraint_statement_id,
             candidates.candidate_resource_arn,
@@ -304,15 +292,12 @@ SELECT
     resource_arn,
     resource_account_id,
     resource_type,
-    authorization_source,
     boundary_mode,
     evaluation_arn,
     policy_resource_arn,
     resource_has_policy,
     source_statement_id,
-    resource_selector_result AS source_selector_result,
-    has_resource_variables OR has_condition_variables
-        AS requires_python_evaluation
+    resource_selector_result AS source_selector_result
 FROM resolutions
 WHERE resource_selector_result IS NOT FALSE;
 
@@ -324,7 +309,7 @@ DROP TABLE direct_resource_policy_principal_candidates;
 -- Each output row represents one request per principal/key/modeled grant operation.
 -- When evaluating access, grant constraints remain unresolved source evidence; policy
 -- and generic ceilings are evaluated in the next phase.
--- These rows are used later by direct_grant_requests.
+-- These rows feed the native independent-request relation below.
 CREATE
 OR REPLACE TEMP TABLE kms_grant_requests AS
 WITH grant_actions(operation, action) AS (
@@ -351,7 +336,6 @@ SELECT DISTINCT
     grants.key_arn AS resource_arn,
     grants.account_id AS resource_account_id,
     'kms:key'::VARCHAR AS resource_type,
-    'kms_grant'::VARCHAR AS authorization_source,
     'deny_only'::VARCHAR AS boundary_mode,
     grants.key_arn AS evaluation_arn,
     grants.key_arn AS policy_resource_arn,
@@ -378,14 +362,28 @@ CROSS JOIN json_each(
 JOIN grant_actions actions
   ON actions.operation = json_extract_string(operations.value, '$');
 
--- This query combines all direct authorization sources at request grain.
--- It uses resource-policy requests, S3 policy/ACL requests, and KMS grants.
--- Each output row represents one stable internal ID per unique authorization request.
--- When evaluating access, no generic ceiling decision occurs in this relation.
--- These rows are used later by direct resource-policy, identity-Deny, boundary, SCP, and RCP evaluation.
+-- This query combines the non-identity sources evaluated by Rust: non-S3
+-- resource-policy Allows and KMS grants. S3 policy and ACL candidates remain in
+-- their original bounded tables for phase 105 and are not copied into the
+-- native request pipeline.
 CREATE
-OR REPLACE TEMP TABLE direct_grant_requests AS
-WITH requests AS (
+OR REPLACE TEMP TABLE native_independent_permission_requests AS
+SELECT DISTINCT
+    principal_arn,
+    principal_account_id,
+    action,
+    resource_arn,
+    resource_account_id,
+    resource_type,
+    boundary_mode,
+    evaluation_arn,
+    policy_resource_arn,
+    resource_has_policy,
+    require_policy_allow,
+    source_evaluation_type,
+    source_statement_id,
+    source_condition
+FROM (
     SELECT
         principal_arn,
         principal_account_id,
@@ -393,7 +391,6 @@ WITH requests AS (
         resource_arn,
         resource_account_id,
         resource_type,
-        authorization_source,
         boundary_mode,
         evaluation_arn,
         policy_resource_arn,
@@ -401,8 +398,7 @@ WITH requests AS (
         TRUE AS require_policy_allow,
         NULL::VARCHAR AS source_evaluation_type,
         NULL::VARCHAR AS source_statement_id,
-        NULL::JSON AS source_condition,
-        requires_python_evaluation
+        NULL::JSON AS source_condition
     FROM direct_resource_policy_requests
 
     UNION ALL
@@ -414,49 +410,6 @@ WITH requests AS (
         resource_arn,
         resource_account_id,
         resource_type,
-        authorization_source,
-        boundary_mode,
-        evaluation_arn,
-        policy_resource_arn,
-        resource_has_policy,
-        TRUE,
-        NULL::VARCHAR,
-        NULL::VARCHAR,
-        NULL::JSON,
-        requires_python_evaluation
-    FROM s3_direct_policy_candidates
-
-    UNION ALL
-
-    SELECT
-        principal_arn,
-        principal_account_id,
-        action,
-        resource_arn,
-        resource_account_id,
-        resource_type,
-        authorization_source,
-        boundary_mode,
-        evaluation_arn,
-        policy_resource_arn,
-        resource_has_policy,
-        FALSE,
-        NULL::VARCHAR,
-        NULL::VARCHAR,
-        NULL::JSON,
-        FALSE
-    FROM s3_acl_candidates
-
-    UNION ALL
-
-    SELECT
-        principal_arn,
-        principal_account_id,
-        action,
-        resource_arn,
-        resource_account_id,
-        resource_type,
-        authorization_source,
         boundary_mode,
         evaluation_arn,
         policy_resource_arn,
@@ -464,64 +417,9 @@ WITH requests AS (
         FALSE,
         'kms_grant'::VARCHAR,
         source_statement_id,
-        source_condition,
-        FALSE
-    FROM kms_grant_requests
-), unique_requests AS (
-    SELECT
-        principal_arn,
-        principal_account_id,
-        action,
-        resource_arn,
-        resource_account_id,
-        resource_type,
-        authorization_source,
-        boundary_mode,
-        evaluation_arn,
-        policy_resource_arn,
-        resource_has_policy,
-        require_policy_allow,
-        source_evaluation_type,
-        source_statement_id,
-        source_condition,
-        bool_or(requires_python_evaluation) AS requires_python_evaluation
-    FROM requests
-    GROUP BY
-        principal_arn,
-        principal_account_id,
-        action,
-        resource_arn,
-        resource_account_id,
-        resource_type,
-        authorization_source,
-        boundary_mode,
-        evaluation_arn,
-        policy_resource_arn,
-        resource_has_policy,
-        require_policy_allow,
-        source_evaluation_type,
-        source_statement_id,
         source_condition
-)
-SELECT
-    row_number() OVER () AS request_id,
-    principal_arn,
-    principal_account_id,
-    action,
-    resource_arn,
-    resource_account_id,
-    resource_type,
-    authorization_source,
-    boundary_mode,
-    evaluation_arn,
-    policy_resource_arn,
-    resource_has_policy,
-    require_policy_allow,
-    source_evaluation_type,
-    source_statement_id,
-    source_condition,
-    requires_python_evaluation
-FROM unique_requests;
+    FROM kms_grant_requests
+) requests;
 
 DROP TABLE kms_grant_requests;
 

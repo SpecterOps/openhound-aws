@@ -27,7 +27,7 @@ PERMISSION_REQUEST_TRANSFORMS = (
     "49_permission_dimensions.sql",
     "50_policy_selector_patterns.sql",
     "55_s3_direct_grant_candidates.sql",
-    "56_direct_grant_requests.sql",
+    "56_native_independent_permission_requests.sql",
     "60_conversion_policy_routes.sql",
     "61_native_policy_evaluation.sql",
     "62_native_conversion_handoff.sql",

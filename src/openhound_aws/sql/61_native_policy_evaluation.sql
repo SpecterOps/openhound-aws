@@ -16,21 +16,10 @@ SELECT
     dimensions.principal_arn,
     dimensions.principal_account_id
 FROM permission_principal_dimensions dimensions
-SEMI JOIN direct_grant_requests requests
+SEMI JOIN native_independent_permission_requests requests
   ON requests.principal_arn = dimensions.principal_arn
  AND requests.principal_account_id
-     IS NOT DISTINCT FROM dimensions.principal_account_id
- AND (
-      (
-          requests.require_policy_allow
-          AND requests.resource_type IN (
-              'iam:role',
-              'kms:key',
-              'lambda:function'
-          )
-      )
-      OR requests.source_evaluation_type IS NOT NULL
- );
+     IS NOT DISTINCT FROM dimensions.principal_account_id;
 
 CREATE OR REPLACE TABLE __SCHEMA__.native_principal_programs AS
 WITH statements AS (
@@ -223,7 +212,7 @@ WITH sources AS (
         requests.policy_resource_arn AS evaluation_scope,
         requests.source_statement_id AS statement_id,
         requests.source_condition AS condition
-    FROM direct_grant_requests requests
+    FROM native_independent_permission_requests requests
     JOIN permission_target_dimensions targets
       ON targets.arn = requests.evaluation_arn
      AND targets.resource_type = requests.resource_type
@@ -469,7 +458,7 @@ SELECT
     TRUE AS evaluate_resource_policy,
     requests.require_policy_allow AS require_resource_policy_allow,
     requests.boundary_mode = 'require_allow' AS require_boundary_allow
-FROM direct_grant_requests requests
+FROM native_independent_permission_requests requests
 JOIN __SCHEMA__.native_principal_programs principals
   ON principals.principal_arn = requests.principal_arn
  AND principals.principal_account_id
@@ -494,12 +483,9 @@ LEFT JOIN native_authorization_sources sources
  AND sources.statement_id
      IS NOT DISTINCT FROM requests.source_statement_id
  AND sources.condition
-     IS NOT DISTINCT FROM requests.source_condition
-WHERE (
-    requests.require_policy_allow
-    AND requests.resource_type IN ('iam:role', 'kms:key', 'lambda:function')
-  )
-  OR requests.source_evaluation_type IS NOT NULL;
+     IS NOT DISTINCT FROM requests.source_condition;
+
+DROP TABLE native_independent_permission_requests;
 
 CREATE OR REPLACE TEMP TABLE native_dispatch_permission_requests AS
 SELECT

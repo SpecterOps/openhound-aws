@@ -19,7 +19,7 @@ from openhound_aws.permissions.catalog import (
 from openhound_aws.permissions.definitions import PermissionProjection
 from openhound_aws.permissions.ec2_permissions import (
     EC2_PERMISSION_ACTIONS,
-    EC2InstancePermissions,
+    EC2InstancePermissionProjector,
 )
 from openhound_aws.permissions.edges import (
     finalized_permission_edges,
@@ -55,7 +55,7 @@ from openhound_aws.permissions.s3_permissions import (
 )
 from openhound_aws.permissions.ssm_permissions import (
     SSM_PARAMETER_PERMISSION_ACTIONS,
-    SSMParameterPermissions,
+    SSMParameterPermissionProjector,
 )
 from openhound_aws.permissions.targets import (
     PERMISSION_TARGETS,
@@ -359,10 +359,10 @@ def account_ec2_permission_edges(
     lookup: "AWSLookup",
     rows: Iterable[tuple],
 ) -> Iterator[Edge]:
-    """Evaluate state-dependent EC2 permissions from one account stream."""
+    """Project finalized EC2 permissions using collected instance state."""
     contexts = {
-        resource_arn: (region, json.loads(resource_context), is_ssm_managed)
-        for resource_arn, _, region, resource_context, is_ssm_managed in (
+        resource_arn: (json.loads(resource_context), is_ssm_managed)
+        for resource_arn, _, _, resource_context, is_ssm_managed in (
             lookup.iter_resource_permission_contexts_for_account(
                 resource_account_id,
                 resource_types=("ec2:instance",),
@@ -373,7 +373,7 @@ def account_ec2_permission_edges(
         context = contexts.get(resource_arn)
         if context is None:
             continue
-        region, instance, is_ssm_managed = context
+        instance, is_ssm_managed = context
         root_device_name = instance.get("RootDeviceName")
         has_ebs_root_volume = any(
             mapping.get("DeviceName") == root_device_name
@@ -381,13 +381,8 @@ def account_ec2_permission_edges(
             and bool(mapping["Ebs"].get("VolumeId"))
             for mapping in instance.get("BlockDeviceMappings") or ()
         )
-        permissions = EC2InstancePermissions(
-            resource_arn,
-            resource_account_id,
-            region,
-            instance["InstanceId"],
+        permissions = EC2InstancePermissionProjector(
             has_ebs_root_volume,
-            lookup,
             permission_rows=tuple(permission_rows),
             is_ssm_managed=is_ssm_managed,
         )
@@ -401,7 +396,7 @@ def account_ssm_permission_edges(
     rows: Iterable[tuple],
     kms_context: AccountKMSContext,
 ) -> Iterator[Edge]:
-    """Evaluate SSM data access with account-batched KMS prerequisites."""
+    """Project finalized SSM access with account-batched KMS prerequisites."""
     contexts = {
         resource_arn: (region, json.loads(resource_context))
         for resource_arn, _, region, resource_context, _ in (
@@ -416,10 +411,8 @@ def account_ssm_permission_edges(
         if context is None:
             continue
         region, parameter = context
-        permissions = SSMParameterPermissions(
-            resource_arn,
+        permissions = SSMParameterPermissionProjector(
             resource_account_id,
-            "ssm:parameter",
             region,
             parameter.get("Type"),
             parameter.get("KeyId"),
