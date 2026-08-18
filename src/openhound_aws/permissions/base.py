@@ -405,24 +405,6 @@ class ResourcePolicyPermissions(Permissions):
             resource_account_id=self.resource_account_id,
         )
 
-    def _evaluated_permission(
-        self,
-        request: PermissionRequest,
-        condition_evidence: ConditionEvidence | None = None,
-    ) -> EvaluatedPermission:
-        """Convert an allowed independent request into an evaluated permission."""
-
-        # Independent resource grants do not have a provisional identity permission to reuse.
-        return EvaluatedPermission(
-            principal_arn=request.principal_arn,
-            principal_account_id=request.principal_account_id,
-            action=request.action,
-            resource_arn=request.resource_arn,
-            resource_account_id=request.resource_account_id,
-            resource_type=self.resource_type,
-            condition_evidence=condition_evidence or EMPTY_CONDITION_EVIDENCE,
-        )
-
     @staticmethod
     def _evaluated_provisional(
         permission: ProvisionalPermission,

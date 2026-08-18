@@ -54,7 +54,7 @@ class KMSPermissions(ResourcePolicyPermissions):
             resource_account_id,
             resource_type,
             lookup,
-            statement_rows=statement_rows,
+            statement_rows=statement_rows or (),
             permission_rows=permission_rows or (),
             direct_permission_rows=direct_permission_rows or (),
         )

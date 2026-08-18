@@ -39,13 +39,6 @@ class Lookup:
     def __init__(self, rows: tuple[tuple, ...]) -> None:
         self.rows = rows
 
-    def iter_eks_composition_permissions_for_account(
-        self,
-        account_id: str,
-    ):
-        assert account_id == ACCOUNT_ID
-        return iter(self.rows)
-
     def role_trusted_services(
         self,
         account_id: str,

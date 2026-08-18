@@ -13,10 +13,6 @@ EXPECTED_LOOKUP_INDEXES = {
         "effective_organization_policy_accounts_target_account_id_idx",
     ),
     (
-        "direct_grant_permissions",
-        "direct_grant_permissions_resource_arn_idx",
-    ),
-    (
         "instance_profile_roles",
         "instance_profile_roles_instance_profile_arn_idx",
     ),
@@ -25,12 +21,6 @@ EXPECTED_LOOKUP_INDEXES = {
         "organization_policy_statements_target_account_id_idx",
     ),
     ("permission_boundaries", "permission_boundaries_principal_arn_idx"),
-    (
-        "permission_boundary_statements",
-        "permission_boundary_statements_principal_arn_idx",
-    ),
-    ("policy_attachments", "policy_attachments_policy_arn_idx"),
-    ("policy_statements", "policy_statements_principal_arn_idx"),
     (
         "principal_condition_context",
         "principal_condition_context_principal_arn_idx",
@@ -43,17 +33,7 @@ EXPECTED_LOOKUP_INDEXES = {
         "resource_condition_context",
         "resource_condition_context_resource_arn_idx",
     ),
-    (
-        "s3_bucket_authorization_context",
-        "s3_bucket_authorization_context_bucket_arn_idx",
-    ),
     ("role_trusted_services", "role_trusted_services_account_id_idx"),
-    (
-        "s3_object_permission_requests",
-        "s3_object_permission_requests_bucket_arn_idx",
-    ),
-    ("s3_object_inventory", "s3_object_inventory_bucket_arn_idx"),
-    ("s3_permission_candidates", "s3_permission_candidates_resource_arn_idx"),
 }
 
 
@@ -61,27 +41,16 @@ def _setup_index_tables(con: duckdb.DuckDBPyConnection) -> None:
     con.execute(
         """
         CREATE SCHEMA aws;
-        CREATE TABLE aws.s3_permission_candidates (resource_arn VARCHAR);
-        CREATE TABLE aws.s3_object_permission_requests (bucket_arn VARCHAR);
-        CREATE TABLE aws.s3_object_inventory (bucket_arn VARCHAR);
-        CREATE TABLE aws.direct_grant_permissions (
-            principal_arn VARCHAR,
-            resource_arn VARCHAR
-        );
         CREATE TABLE aws.principal_condition_context (principal_arn VARCHAR);
         CREATE TABLE aws.resource_condition_context (resource_arn VARCHAR);
         CREATE TABLE aws.principal_constraint_inputs (principal_arn VARCHAR);
-        CREATE TABLE aws.policy_statements (principal_arn VARCHAR);
-        CREATE TABLE aws.permission_boundary_statements (principal_arn VARCHAR);
         CREATE TABLE aws.permission_boundaries (principal_arn VARCHAR);
-        CREATE TABLE aws.s3_bucket_authorization_context (bucket_arn VARCHAR);
         CREATE TABLE aws.organization_policy_statements (
             target_account_id VARCHAR
         );
         CREATE TABLE aws.effective_organization_policy_accounts (
             target_account_id VARCHAR
         );
-        CREATE TABLE aws.policy_attachments (policy_arn VARCHAR);
         CREATE TABLE aws.instance_profile_roles (instance_profile_arn VARCHAR);
         CREATE TABLE aws.role_trusted_services (account_id VARCHAR);
         """
@@ -96,29 +65,6 @@ def test_lookup_indexes_run_after_lookup_tables() -> None:
         "106_conversion_s3_partitions.sql",
         "110_lookup_indexes.sql",
     )
-
-
-def test_permission_candidate_notebook_has_independent_sections() -> None:
-    filename = "50_permission_candidates.sql"
-    query = SQL_TRANSFORMS_PATH.joinpath(filename).read_text(encoding="utf-8")
-
-    sections = _notebook_sections(filename, query)
-
-    assert [name for name, _ in sections] == [
-        f"{filename}:selector_patterns",
-        f"{filename}:action_matching",
-        f"{filename}:cross_account_s3_identity_matching",
-        f"{filename}:resource_pattern_routing",
-        f"{filename}:resource_universal_matching",
-        f"{filename}:resource_exact_matching",
-        f"{filename}:resource_wildcard_matching",
-        f"{filename}:resource_variable_candidates",
-        f"{filename}:not_resource_pattern_routing",
-        f"{filename}:not_resource_static_matching",
-        f"{filename}:candidate_bound_identity_denies",
-        f"{filename}:statement_projection",
-    ]
-    assert all(section.endswith(";") for _, section in sections)
 
 
 def test_s3_cross_account_gate_notebook_has_independent_sections() -> None:

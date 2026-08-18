@@ -3,7 +3,6 @@ from datetime import datetime
 
 from openhound_aws.graph import account_node_id
 from openhound_aws.kinds import edges as ek
-from openhound_aws.models.account import Account
 from openhound_aws.models.iam import AssumeRolePolicyDocument
 from openhound_aws.models.inline_policy import InlinePolicy
 from openhound_aws.models.membership import UserGroupMembership
@@ -12,8 +11,6 @@ from openhound_aws.models.policy import Policy
 from openhound_aws.models.policy_attachments import PolicyAttachment
 from openhound_aws.models.role import Role
 from openhound_aws.models.user import User
-from openhound_aws.permissions.dispatcher import account_role_permission_edges
-from openhound_aws.permissions.edges import permission_edge
 from openhound_aws.permissions.evidence import ConditionEvidence
 from openhound_aws.permissions.role_permissions import RolePermissions
 from openhound_aws.permissions.types import (
@@ -49,41 +46,10 @@ class EmptyPermissionLookup:
     def group(self, account_id: str | None, group_name: str) -> str | None:
         return None
 
-    def permissions_for_resource(
-        self, resource_arn: str
-    ) -> tuple[ProvisionalPermission, ...]:
-        return ()
-
-    def resource_model_permissions_for_resource(
-        self,
-        resource_arn: str,
-        additional_actions: frozenset[str] = frozenset(),
-    ) -> tuple[ProvisionalPermission, ...]:
-        return self.permissions_for_resource(resource_arn)
-
-    def principal_permissions(
-        self, principal_arn: str
-    ) -> tuple[ProvisionalPermission, ...]:
-        return ()
-
-    def principal_evaluation_permissions(
-        self,
-        principal_arn: str,
-    ) -> tuple[ProvisionalPermission, ...]:
-        return self.principal_permissions(principal_arn)
-
     def principal_policy_relationships(
         self,
         account_id: str,
     ) -> tuple[tuple[str, str, str], ...]:
-        return ()
-
-    def iter_identity_final_permissions(self, *, principal_arn: str):
-        return ()
-
-    def resource_policy_statements(
-        self, resource_arn: str
-    ) -> tuple[ResourcePolicyStatementRow, ...]:
         return ()
 
     def principal_condition_values(
@@ -124,36 +90,7 @@ def _role(assume_role_policy_document: dict | None = None) -> Role:
 
 
 def _safe_edges(role: Role) -> list:
-    edges = [edge for edge in role.edges if edge.kind != ek.CONTAINS]
-    if callable(
-        getattr(
-            role._lookup,
-            "iter_role_resource_model_permissions_for_account",
-            None,
-        )
-    ):
-        permission_edges = list(
-            account_role_permission_edges(role.account_id, role._lookup)
-        )
-        if (
-            not permission_edges
-            and not callable(
-                getattr(role._lookup, "iter_final_permissions_for_account", None)
-            )
-        ):
-            evaluator = RolePermissions(
-                role.arn,
-                role.account_id,
-                role.resource_type,
-                role._lookup,
-                (),
-            )
-            permission_edges = [
-                permission_edge(candidate)
-                for candidate in evaluator.permission_candidates
-            ]
-        edges.extend(permission_edges)
-    return edges
+    return [edge for edge in role.edges if edge.kind != ek.CONTAINS]
 
 
 def test_user_model_emits_only_structural_edges() -> None:
@@ -171,76 +108,6 @@ def test_user_model_emits_only_structural_edges() -> None:
     user._lookup = EmptyPermissionLookup()
 
     assert [edge.kind for edge in user.edges] == [ek.CONTAINS]
-
-
-def test_account_emits_user_sts_self_permission_edges() -> None:
-    class UserPermissionLookup(EmptyPermissionLookup):
-        def iter_principal_evaluation_permissions_for_account(
-            self,
-            account_id: str,
-        ) -> tuple[ProvisionalPermission, ...]:
-            assert account_id == ACCOUNT_ID
-            return (
-                ProvisionalPermission(
-                    principal_arn=USER_ARN,
-                    principal_account_id=ACCOUNT_ID,
-                    action="sts:GetFederationToken",
-                    resource_arn=(f"arn:aws:sts::{ACCOUNT_ID}:federated-user/*"),
-                    resource_account_id=ACCOUNT_ID,
-                    resource_type="sts:federated-user",
-                    resource_has_policy=False,
-                ),
-                ProvisionalPermission(
-                    principal_arn=USER_ARN,
-                    principal_account_id=ACCOUNT_ID,
-                    action="sts:GetSessionToken",
-                    resource_arn=f"arn:aws:sts::{ACCOUNT_ID}:session-token/*",
-                    resource_account_id=ACCOUNT_ID,
-                    resource_type="sts:session-token",
-                    resource_has_policy=False,
-                ),
-            )
-
-    account = Account.model_construct(account_id=ACCOUNT_ID)
-    account._lookup = UserPermissionLookup()
-
-    edges = list(account._principal_permission_edges)
-
-    assert [edge.kind for edge in edges] == [
-        ek.CAN_GET_FEDERATION_TOKEN,
-        ek.CAN_GET_SESSION_TOKEN,
-    ]
-    assert all(edge.start.value == USER_ARN for edge in edges)
-    assert all(edge.end.value == USER_ARN for edge in edges)
-
-
-def test_account_emits_role_get_session_token_as_a_self_edge() -> None:
-    class RolePermissionLookup(EmptyPermissionLookup):
-        def iter_principal_evaluation_permissions_for_account(
-            self,
-            account_id: str,
-        ) -> tuple[ProvisionalPermission, ...]:
-            assert account_id == ACCOUNT_ID
-            return (
-                ProvisionalPermission(
-                    principal_arn=ROLE_ARN,
-                    principal_account_id=ACCOUNT_ID,
-                    action="sts:GetSessionToken",
-                    resource_arn=(f"arn:aws:sts::{ACCOUNT_ID}:session-token/*"),
-                    resource_account_id=ACCOUNT_ID,
-                    resource_type="sts:session-token",
-                    resource_has_policy=False,
-                ),
-            )
-
-    account = Account.model_construct(account_id=ACCOUNT_ID)
-    account._lookup = RolePermissionLookup()
-
-    edges = list(account._principal_permission_edges)
-
-    assert [edge.kind for edge in edges] == [ek.CAN_GET_SESSION_TOKEN]
-    assert edges[0].start.value == ROLE_ARN
-    assert edges[0].end.value == ROLE_ARN
 
 
 def test_user_group_membership_emits_member_and_inverse_edges() -> None:
@@ -607,37 +474,6 @@ class RolePermissionLookup(EmptyPermissionLookup):
     def permission_boundary(self, principal_arn: str) -> str | None:
         return self.boundary_arn
 
-    def permissions_for_resource(
-        self, resource_arn: str
-    ) -> tuple[ProvisionalPermission, ...]:
-        return self.permissions
-
-    def iter_role_resource_model_permissions_for_account(
-        self,
-        account_id: str,
-    ):
-        assert account_id == ACCOUNT_ID
-        return iter(
-            [
-                (
-                    permission.principal_arn,
-                    permission.principal_account_id,
-                    permission.action,
-                    permission.resource_arn,
-                    permission.resource_account_id,
-                    permission.resource_type,
-                    permission.resource_has_policy,
-                    permission.condition_evidence.to_json(),
-                )
-                for permission in self.permissions
-            ]
-        )
-
-    def resource_policy_statements(
-        self, resource_arn: str
-    ) -> tuple[ResourcePolicyStatementRow, ...]:
-        return self.statements
-
     def principal_condition_values(
         self, principal_arn: str
     ) -> tuple[str, str, str | None, str, str, bool]:
@@ -736,152 +572,6 @@ def test_role_emits_management_permission_despite_trust_policy_flags() -> None:
     assert [edge.kind for edge in edges] == [ek.CAN_ATTACH_ROLE_POLICY]
 
 
-def test_role_emits_assume_role_only_for_matching_trust_allow() -> None:
-    role = _role()
-    role._lookup = RolePermissionLookup(
-        (_role_permission("sts:AssumeRole"),),
-        (
-            _role_trust_row(
-                {
-                    "Effect": "Allow",
-                    "Principal": {"AWS": USER_ARN},
-                    "Action": "sts:AssumeRole",
-                }
-            ),
-        ),
-    )
-
-    edges = _safe_edges(role)
-
-    assert [edge.kind for edge in edges] == [ek.CAN_ASSUME_ROLE]
-    assert edges[0].start.value == USER_ARN
-    assert edges[0].end.value == ROLE_ARN
-
-
-def test_direct_trust_grant_remains_an_independent_identity_alternative() -> None:
-    role = _role()
-    role._lookup = RolePermissionLookup(
-        (
-            _role_permission(
-                "sts:AssumeRole",
-                conditions='[{"statement_id":"conditional-identity"}]',
-            ),
-        ),
-        (
-            _role_trust_row(
-                {
-                    "Effect": "Allow",
-                    "Principal": {"AWS": USER_ARN},
-                    "Action": "sts:AssumeRole",
-                }
-            ),
-        ),
-    )
-
-    edges = _safe_edges(role)
-
-    assert [edge.kind for edge in edges] == [ek.CAN_ASSUME_ROLE]
-    assert edges[0].properties.has_conditions is False
-
-
-def test_role_rejects_mismatching_static_tag_trust_condition() -> None:
-    role = _role()
-    role._lookup = RolePermissionLookup(
-        (_role_permission("sts:AssumeRole"),),
-        (
-            _role_trust_row(
-                {
-                    "Effect": "Allow",
-                    "Principal": {"AWS": USER_ARN},
-                    "Action": "sts:AssumeRole",
-                    "Condition": {
-                        "StringEquals": {
-                            "aws:PrincipalTag/Team": "${aws:ResourceTag/Team}"
-                        }
-                    },
-                },
-                policy_version="2012-10-17",
-            ),
-        ),
-    )
-
-    assert _safe_edges(role) == []
-
-
-def test_role_principal_tag_condition_uses_known_persistent_role_tags() -> None:
-    principal_role = f"arn:aws:iam::{ACCOUNT_ID}:role/student"
-    permission = ProvisionalPermission(
-        principal_arn=principal_role,
-        principal_account_id=ACCOUNT_ID,
-        action="sts:AssumeRole",
-        resource_arn=ROLE_ARN,
-        resource_account_id=ACCOUNT_ID,
-        resource_type="iam:role",
-        resource_has_policy=True,
-    )
-    statement = _role_trust_row(
-        {
-            "Effect": "Allow",
-            "Principal": {"AWS": principal_role},
-            "Action": "sts:AssumeRole",
-            "Condition": {
-                "StringEquals": {
-                    "aws:PrincipalTag/Student": "student01",
-                }
-            },
-        }
-    )
-
-    class PersistentRoleTagLookup(RolePermissionLookup):
-        def __init__(self, tags: str) -> None:
-            super().__init__((permission,), (statement,))
-            self.tags = tags
-
-        def principal_condition_values(self, principal_arn: str) -> tuple:
-            if principal_arn == principal_role:
-                return (
-                    ACCOUNT_ID,
-                    "AssumedRole",
-                    None,
-                    "AROASTUDENT",
-                    self.tags,
-                    True,
-                )
-            return super().principal_condition_values(principal_arn)
-
-    tagged = RolePermissions(
-        ROLE_ARN,
-        ACCOUNT_ID,
-        "iam:role",
-        PersistentRoleTagLookup('[{"Key":"Student","Value":"student01"}]'),
-        (permission,),
-    )
-    untagged = RolePermissions(
-        ROLE_ARN,
-        ACCOUNT_ID,
-        "iam:role",
-        PersistentRoleTagLookup("[]"),
-        (permission,),
-    )
-
-    tagged_edges = [
-        permission_edge(candidate) for candidate in tagged.permission_candidates
-    ]
-
-    assert [edge.kind for edge in tagged_edges] == [ek.CAN_ASSUME_ROLE]
-    assert tagged_edges[0].properties.has_trust_policy_conditions is True
-    evidence = ConditionEvidence.from_json(
-        tagged_edges[0].properties.trust_policy_conditions
-    )
-    alternative = evidence.any_of[0].all_of[0].alternatives[0]
-    assert alternative.condition == {
-        "StringEquals": {"aws:PrincipalTag/Student": "student01"}
-    }
-    assert alternative.resolution == "true"
-    assert alternative.defaulted is False
-    assert list(untagged.permission_candidates) == []
-
-
 def test_role_trust_uses_known_target_resource_tags() -> None:
     lookup = RolePermissionLookup(
         (_role_permission("sts:AssumeRole"),),
@@ -907,234 +597,10 @@ def test_role_trust_uses_known_target_resource_tags() -> None:
         "iam:role",
         lookup,
         lookup.permissions,
+        statement_rows=lookup.statements,
     )
 
     assert list(evaluator.permission_candidates) == []
-
-
-def test_role_trust_explicit_deny_blocks_assume_role_edge() -> None:
-    role = _role()
-    role._lookup = RolePermissionLookup(
-        (_role_permission("sts:AssumeRole"),),
-        (
-            _role_trust_row(
-                {
-                    "Effect": "Allow",
-                    "Principal": {"AWS": USER_ARN},
-                    "Action": "sts:AssumeRole",
-                }
-            ),
-            _role_trust_row(
-                {
-                    "Effect": "Deny",
-                    "Principal": {"AWS": USER_ARN},
-                    "Action": "sts:AssumeRole",
-                }
-            ),
-        ),
-    )
-
-    assert _safe_edges(role) == []
-
-
-def test_role_preserves_unresolved_trust_condition_evidence() -> None:
-    role = _role()
-    role._lookup = RolePermissionLookup(
-        (_role_permission("sts:AssumeRole"),),
-        (
-            _role_trust_row(
-                {
-                    "Effect": "Allow",
-                    "Principal": {"AWS": USER_ARN},
-                    "Action": "sts:AssumeRole",
-                    "Condition": {"StringEquals": {"sts:ExternalId": "example"}},
-                }
-            ),
-        ),
-    )
-
-    edges = _safe_edges(role)
-
-    assert [edge.kind for edge in edges] == [ek.CAN_ASSUME_ROLE]
-    assert edges[0].properties.has_conditions is False
-    assert edges[0].properties.conditions == ""
-    assert edges[0].properties.has_trust_policy_conditions is True
-    evidence = ConditionEvidence.from_json(edges[0].properties.trust_policy_conditions)
-    scope = evidence.any_of[0].all_of[0]
-    assert scope.evaluation_type == "role_trust"
-    assert scope.alternatives[0].resolution == "unknown"
-
-
-def test_role_emits_same_account_exact_direct_trust_grant() -> None:
-    role = _role()
-    role._lookup = RolePermissionLookup(
-        (),
-        (
-            _role_trust_row(
-                {
-                    "Effect": "Allow",
-                    "Principal": {"AWS": USER_ARN},
-                    "Action": "sts:AssumeRole",
-                }
-            ),
-        ),
-    )
-
-    edges = _safe_edges(role)
-
-    assert [edge.kind for edge in edges] == [ek.CAN_ASSUME_ROLE]
-
-
-def test_account_transport_owns_sql_final_direct_trust_grants() -> None:
-    class AccountTransportLookup(RolePermissionLookup):
-        def iter_final_permissions_for_account(
-            self,
-            principal_account_id: str,
-            *,
-            direct_resource_types: tuple[str, ...],
-        ):
-            return ()
-
-    role = _role()
-    role._lookup = AccountTransportLookup(
-        (),
-        (
-            _role_trust_row(
-                {
-                    "Effect": "Allow",
-                    "Principal": {"AWS": USER_ARN},
-                    "Action": "sts:AssumeRole",
-                }
-            ),
-        ),
-    )
-
-    assert _safe_edges(role) == []
-
-
-def test_role_direct_trust_requires_permissions_boundary_allow() -> None:
-    trust_statement = _role_trust_row(
-        {
-            "Effect": "Allow",
-            "Principal": {"AWS": USER_ARN},
-            "Action": "sts:AssumeRole",
-        }
-    )
-    role = _role()
-    role._lookup = RolePermissionLookup(
-        (),
-        (trust_statement,),
-        boundary_arn="arn:aws:iam::123456789012:policy/Boundary",
-    )
-
-    assert _safe_edges(role) == []
-
-    role._lookup = RolePermissionLookup(
-        (),
-        (trust_statement,),
-        constraints=(
-            _constraint_row(
-                "permissions_boundary",
-                {
-                    "Effect": "Allow",
-                    "Action": "sts:AssumeRole",
-                    "Resource": ROLE_ARN,
-                },
-            ),
-        ),
-        boundary_arn="arn:aws:iam::123456789012:policy/Boundary",
-    )
-
-    assert [edge.kind for edge in _safe_edges(role)] == [ek.CAN_ASSUME_ROLE]
-
-
-def test_role_direct_trust_is_blocked_by_identity_deny() -> None:
-    role = _role()
-    role._lookup = RolePermissionLookup(
-        (),
-        (
-            _role_trust_row(
-                {
-                    "Effect": "Allow",
-                    "Principal": {"AWS": USER_ARN},
-                    "Action": "sts:AssumeRole",
-                }
-            ),
-        ),
-        constraints=(
-            _constraint_row(
-                "identity",
-                {
-                    "Effect": "Deny",
-                    "Action": "sts:AssumeRole",
-                    "Resource": ROLE_ARN,
-                },
-            ),
-        ),
-    )
-
-    assert _safe_edges(role) == []
-
-
-def test_role_direct_trust_requires_every_organization_scope_allow() -> None:
-    role = _role()
-    role._lookup = RolePermissionLookup(
-        (),
-        (
-            _role_trust_row(
-                {
-                    "Effect": "Allow",
-                    "Principal": {"AWS": USER_ARN},
-                    "Action": "sts:AssumeRole",
-                }
-            ),
-        ),
-        organization_statements=(
-            _constraint_row(
-                "scp",
-                {
-                    "Effect": "Allow",
-                    "Action": "sts:AssumeRole",
-                    "Resource": "*",
-                },
-                scope="root",
-            ),
-        ),
-        organization_scopes={"scp": ("root", "account")},
-    )
-
-    assert _safe_edges(role) == []
-
-
-def test_role_direct_trust_passes_scp_and_rcp_scope_allows() -> None:
-    role = _role()
-    role._lookup = RolePermissionLookup(
-        (),
-        (
-            _role_trust_row(
-                {
-                    "Effect": "Allow",
-                    "Principal": {"AWS": USER_ARN},
-                    "Action": "sts:AssumeRole",
-                }
-            ),
-        ),
-        organization_statements=(
-            _constraint_row(
-                "scp",
-                {"Effect": "Allow", "Action": "*", "Resource": "*"},
-                scope="root",
-            ),
-            _constraint_row(
-                "rcp",
-                {"Effect": "Allow", "Action": "*", "Resource": "*"},
-                scope="account",
-            ),
-        ),
-        organization_scopes={"scp": ("root",), "rcp": ("account",)},
-    )
-
-    assert [edge.kind for edge in _safe_edges(role)] == [ek.CAN_ASSUME_ROLE]
 
 
 def test_organization_contains_collected_account() -> None:

@@ -3,10 +3,8 @@ import json
 from openhound_aws.kinds import edges as ek
 from openhound_aws.models.lambda_function import LambdaFunction
 from openhound_aws.permissions import base as permission_base
-from openhound_aws.permissions.lambda_permissions import (
-    LAMBDA_PERMISSION_ACTIONS,
-    LambdaPermissions,
-)
+from openhound_aws.permissions.edges import permission_edge
+from openhound_aws.permissions.lambda_permissions import LambdaPermissions
 from openhound_aws.permissions.types import (
     ConstraintPolicyStatementRow,
     ProvisionalPermission,
@@ -36,30 +34,6 @@ class LambdaPermissionLookup:
         self.boundary_principals = boundary_principals
         self.permission_requests = 0
         self.resource_policy_requests = 0
-
-    def permissions_for_resource(
-        self, resource_arn: str
-    ) -> tuple[ProvisionalPermission, ...]:
-        self.permission_requests += 1
-        return self.permissions
-
-    def resource_model_permissions_for_resource(
-        self,
-        resource_arn: str,
-        additional_actions: frozenset[str] = frozenset(),
-    ) -> tuple[ProvisionalPermission, ...]:
-        self.permission_requests += 1
-        return tuple(
-            permission
-            for permission in self.permissions
-            if permission.action in LAMBDA_PERMISSION_ACTIONS | additional_actions
-        )
-
-    def resource_policy_statements(
-        self, resource_arn: str
-    ) -> tuple[ResourcePolicyStatementRow, ...]:
-        self.resource_policy_requests += 1
-        return self.statements
 
     def principal_condition_values(
         self, principal_arn: str
@@ -94,14 +68,6 @@ class LambdaPermissionLookup:
         self, policy_eval_type: str, account_id: str
     ) -> tuple[str, ...]:
         return ()
-
-    def iam_principals(self) -> tuple[tuple[str, str, str], ...]:
-        return (
-            (USER_ARN, ACCOUNT_ID, "IAMUser"),
-            (ROLE_ARN, ACCOUNT_ID, "AssumedRole"),
-            (OTHER_USER_ARN, OTHER_ACCOUNT_ID, "IAMUser"),
-        )
-
 
 def _function() -> LambdaFunction:
     return LambdaFunction.model_validate(
@@ -169,7 +135,19 @@ def _constraint_row(
 
 
 def _permission_edges(function: LambdaFunction) -> list:
-    return [edge for edge in function.edges if edge.kind != ek.CONTAINS]
+    lookup = function._lookup
+    evaluator = LambdaPermissions(
+        FUNCTION_ARN,
+        ACCOUNT_ID,
+        "lambda:function",
+        lookup,
+        permission_rows=lookup.permissions,
+        statement_rows=lookup.statements,
+    )
+    return [
+        permission_edge(candidate)
+        for candidate in evaluator.permission_candidates
+    ]
 
 
 def _finalized_row(permission: ProvisionalPermission) -> tuple:
@@ -202,6 +180,7 @@ def test_resource_policy_statements_are_parsed_once_per_evaluator(
         ACCOUNT_ID,
         "lambda:function",
         lookup,
+        statement_rows=(statement,),
     )
     request = evaluator._request(
         USER_ARN,
@@ -248,8 +227,8 @@ def test_lambda_management_permission_is_emitted_by_principal_dispatch() -> None
     assert [edge.kind for edge in edges] == [
         ek.CAN_UPDATE_LAMBDA_CODE
     ]
-    assert lookup.permission_requests == 1
-    assert lookup.resource_policy_requests == 1
+    assert lookup.permission_requests == 0
+    assert lookup.resource_policy_requests == 0
 
 
 def test_cross_account_lambda_management_permission_is_rejected() -> None:
@@ -387,268 +366,6 @@ def test_cross_account_lambda_invoke_accepts_account_delegation() -> None:
     ]
 
 
-def test_direct_user_invoke_bypasses_boundary_implicit_deny() -> None:
-    function = _function()
-    function._lookup = LambdaPermissionLookup(
-        statements=(
-            _policy_row(
-                {
-                    "Effect": "Allow",
-                    "Principal": {"AWS": USER_ARN},
-                    "Action": "lambda:InvokeFunction",
-                    "Resource": FUNCTION_ARN,
-                }
-            ),
-        ),
-        constraints=(
-            _constraint_row(
-                {
-                    "Effect": "Allow",
-                    "Action": "s3:ListBucket",
-                    "Resource": "*",
-                }
-            ),
-        ),
-        boundary_principals=frozenset({USER_ARN}),
-    )
-
-    assert [edge.kind for edge in _permission_edges(function)] == [
-        ek.CAN_INVOKE_LAMBDA_FUNCTION
-    ]
-
-
-def test_account_transport_owns_sql_final_direct_lambda_grants() -> None:
-    class AccountTransportLookup(LambdaPermissionLookup):
-        def iter_final_permissions_for_account(
-            self,
-            principal_account_id: str,
-            *,
-            direct_resource_types: tuple[str, ...],
-        ):
-            return ()
-
-    function = _function()
-    function._lookup = AccountTransportLookup(
-        statements=(
-            _policy_row(
-                {
-                    "Effect": "Allow",
-                    "Principal": {"AWS": USER_ARN},
-                    "Action": "lambda:InvokeFunction",
-                    "Resource": FUNCTION_ARN,
-                }
-            ),
-        )
-    )
-
-    assert _permission_edges(function) == []
-
-
-def test_direct_user_invoke_honors_identity_and_boundary_explicit_denies() -> None:
-    policy = _policy_row(
-        {
-            "Effect": "Allow",
-            "Principal": {"AWS": USER_ARN},
-            "Action": "lambda:InvokeFunction",
-            "Resource": FUNCTION_ARN,
-        }
-    )
-    denies = (
-        _constraint_row(
-            {
-                "Effect": "Deny",
-                "Action": "lambda:InvokeFunction",
-                "Resource": FUNCTION_ARN,
-            },
-            evaluation_type="identity",
-        ),
-        _constraint_row(
-            {
-                "Effect": "Deny",
-                "Action": "lambda:InvokeFunction",
-                "Resource": FUNCTION_ARN,
-            }
-        ),
-    )
-
-    for deny in denies:
-        function = _function()
-        function._lookup = LambdaPermissionLookup(
-            statements=(policy,),
-            constraints=(deny,),
-            boundary_principals=frozenset({USER_ARN}),
-        )
-
-        assert _permission_edges(function) == []
-
-
-def test_direct_role_invoke_requires_boundary_allow() -> None:
-    policy = _policy_row(
-        {
-            "Effect": "Allow",
-            "Principal": {"AWS": ROLE_ARN},
-            "Action": "lambda:InvokeFunction",
-            "Resource": FUNCTION_ARN,
-        }
-    )
-    function = _function()
-    function._lookup = LambdaPermissionLookup(
-        statements=(policy,),
-        constraints=(
-            _constraint_row(
-                {
-                    "Effect": "Allow",
-                    "Action": "s3:ListBucket",
-                    "Resource": "*",
-                }
-            ),
-        ),
-        boundary_principals=frozenset({ROLE_ARN}),
-    )
-    assert _permission_edges(function) == []
-
-    function._lookup = LambdaPermissionLookup(
-        statements=(policy,),
-        constraints=(
-            _constraint_row(
-                {
-                    "Effect": "Allow",
-                    "Action": "lambda:InvokeFunction",
-                    "Resource": FUNCTION_ARN,
-                }
-            ),
-        ),
-        boundary_principals=frozenset({ROLE_ARN}),
-    )
-
-    assert [edge.kind for edge in _permission_edges(function)] == [
-        ek.CAN_INVOKE_LAMBDA_FUNCTION
-    ]
-
-
-def test_lambda_account_principal_is_not_expanded_as_direct_grant() -> None:
-    function = _function()
-    function._lookup = LambdaPermissionLookup(
-        statements=(
-            _policy_row(
-                {
-                    "Effect": "Allow",
-                    "Principal": {"AWS": f"arn:aws:iam::{ACCOUNT_ID}:root"},
-                    "Action": "lambda:InvokeFunction",
-                    "Resource": FUNCTION_ARN,
-                }
-            ),
-        ),
-    )
-
-    assert _permission_edges(function) == []
-
-
-def test_lambda_wildcard_grant_expands_only_same_account_principals() -> None:
-    function = _function()
-    function._lookup = LambdaPermissionLookup(
-        statements=(
-            _policy_row(
-                {
-                    "Effect": "Allow",
-                    "Principal": "*",
-                    "Action": "lambda:InvokeFunction",
-                    "Resource": FUNCTION_ARN,
-                }
-            ),
-        ),
-        constraints=(
-            _constraint_row(
-                {
-                    "Effect": "Allow",
-                    "Action": "s3:ListBucket",
-                    "Resource": "*",
-                }
-            ),
-        ),
-        boundary_principals=frozenset({ROLE_ARN}),
-    )
-
-    edges = _permission_edges(function)
-
-    assert {edge.start.value for edge in edges} == {USER_ARN, ROLE_ARN}
-    assert {edge.kind for edge in edges} == {ek.CAN_INVOKE_LAMBDA_FUNCTION}
-
-
-def test_lambda_wildcard_grant_evaluates_principal_condition() -> None:
-    function = _function()
-    function._lookup = LambdaPermissionLookup(
-        statements=(
-            _policy_row(
-                {
-                    "Effect": "Allow",
-                    "Principal": "*",
-                    "Action": "lambda:InvokeFunction",
-                    "Resource": FUNCTION_ARN,
-                    "Condition": {"StringNotEquals": {"aws:username": "alice"}},
-                }
-            ),
-        )
-    )
-
-    edges = _permission_edges(function)
-
-    assert [edge.start.value for edge in edges] == [ROLE_ARN]
-
-
-def test_lambda_preserves_unresolved_policy_condition() -> None:
-    function = _function()
-    function._lookup = LambdaPermissionLookup(
-        statements=(
-            _policy_row(
-                {
-                    "Effect": "Allow",
-                    "Principal": {"AWS": USER_ARN},
-                    "Action": "lambda:InvokeFunction",
-                    "Resource": FUNCTION_ARN,
-                    "Condition": {"IpAddress": {"aws:SourceIp": "192.0.2.0/24"}},
-                }
-            ),
-        ),
-    )
-
-    edges = _permission_edges(function)
-
-    assert [edge.kind for edge in edges] == [ek.CAN_INVOKE_LAMBDA_FUNCTION]
-    assert edges[0].properties.has_conditions is True
-    evidence = ConditionEvidence.from_json(edges[0].properties.conditions)
-    alternative = evidence.any_of[0].all_of[0].alternatives[0]
-    assert evidence.any_of[0].all_of[0].evaluation_type == "resource"
-    assert alternative.resolution == "unknown"
-
-
-def test_lambda_preserves_unresolved_policy_allows_as_alternatives() -> None:
-    function = _function()
-    function._lookup = LambdaPermissionLookup(
-        statements=tuple(
-            _policy_row(
-                {
-                    "Effect": "Allow",
-                    "Principal": {"AWS": USER_ARN},
-                    "Action": "lambda:InvokeFunction",
-                    "Resource": FUNCTION_ARN,
-                    "Condition": {"IpAddress": {"aws:SourceIp": source_ip}},
-                },
-                index,
-            )
-            for index, source_ip in enumerate(("192.0.2.0/24", "198.51.100.0/24"))
-        ),
-    )
-
-    edges = _permission_edges(function)
-
-    evidence = ConditionEvidence.from_json(edges[0].properties.conditions)
-    assert len(evidence.any_of) == 2
-    assert {
-        path.all_of[0].alternatives[0].statement_id for path in evidence.any_of
-    } == {"lambda:0", "lambda:1"}
-
-
 def test_same_account_identity_ignores_unneeded_conditional_allow() -> None:
     function = _function()
     function._lookup = LambdaPermissionLookup(
@@ -661,33 +378,6 @@ def test_same_account_identity_ignores_unneeded_conditional_allow() -> None:
                     "Action": "lambda:InvokeFunction",
                     "Resource": FUNCTION_ARN,
                     "Condition": {"IpAddress": {"aws:SourceIp": "192.0.2.0/24"}},
-                }
-            ),
-        ),
-    )
-
-    edges = _permission_edges(function)
-
-    assert [edge.kind for edge in edges] == [ek.CAN_INVOKE_LAMBDA_FUNCTION]
-    assert edges[0].properties.has_conditions is False
-
-
-def test_direct_invoke_grant_remains_an_independent_identity_alternative() -> None:
-    function = _function()
-    function._lookup = LambdaPermissionLookup(
-        permissions=(
-            _permission(
-                "lambda:InvokeFunction",
-                conditions='[{"statement_id":"conditional-identity"}]',
-            ),
-        ),
-        statements=(
-            _policy_row(
-                {
-                    "Effect": "Allow",
-                    "Principal": {"AWS": USER_ARN},
-                    "Action": "lambda:InvokeFunction",
-                    "Resource": FUNCTION_ARN,
                 }
             ),
         ),

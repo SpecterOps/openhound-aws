@@ -296,7 +296,12 @@ def test_account_principal_dispatch_groups_rows_for_self_and_composite_edges() -
             return ()
 
     rows = (
-        permission_row(principal_arn, "iam:AttachRolePolicy", role_wildcard, "iam:role"),
+        permission_row(
+            principal_arn,
+            "iam:AttachRolePolicy",
+            role_wildcard,
+            "iam:role",
+        ),
         permission_row(principal_arn, "iam:CreateRole", role_wildcard, "iam:role"),
         permission_row(principal_arn, "sts:AssumeRole", role_wildcard, "iam:role"),
         permission_row(

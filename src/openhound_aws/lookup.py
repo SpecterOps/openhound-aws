@@ -22,7 +22,6 @@ class AWSLookup(LookupManager):
         self.schema = schema
         self.client = client
         self._principal_constraint_inputs: dict[str, PrincipalConstraintInput] = {}
-        self._principal_constraint_inputs_available: bool | None = None
 
     def _find_single_row(self, *args) -> tuple | None:
         """Execute a lookup and return one row while logging DuckDB failures."""
@@ -126,19 +125,6 @@ class AWSLookup(LookupManager):
             WHERE resource_arn = ?
               AND resource_tags_known;""",
             [resource_arn],
-        )
-
-    @lru_cache
-    def iam_principals(self) -> list[tuple[str, str, str]]:
-        """Return the finite IAM principal inventory used for policy expansion."""
-        return self._find_all_objects(
-            f"""SELECT
-                principal_arn,
-                account_id,
-                principal_type
-            FROM {self.schema}.principal_condition_context
-            ORDER BY principal_arn;
-            """
         )
 
     def iam_principals_for_account(
@@ -402,18 +388,6 @@ class AWSLookup(LookupManager):
         )
 
     @lru_cache
-    def managed_policy_principals(self, policy_arn: str) -> list[tuple[str]]:
-        """Return users and roles directly attached to a managed policy."""
-        return self._find_all_objects(
-            f"""SELECT DISTINCT entity_arn
-            FROM {self.schema}.policy_attachments
-            WHERE policy_arn = ?
-              AND entity_type IN ('User', 'Role')
-            ORDER BY entity_arn""",
-            [policy_arn],
-        )
-
-    @lru_cache
     def group(self, account_id: str | None, group_name: str) -> str | None:
         """Resolve an IAM group name to its ARN within one account."""
         return self._find_single_object(
@@ -424,18 +398,6 @@ class AWSLookup(LookupManager):
               AND group_name = ?;
             """,
             [account_id, group_name],
-        )
-
-    @lru_cache
-    def used_policy(self, policy_arn: str) -> str | None:
-        """Return the policy ARN only when an attachment or boundary uses it."""
-        return self._find_single_object(
-            f"""SELECT
-            policy_arn
-            FROM {self.schema}.used_policies
-            WHERE policy_arn = ?
-            """,
-            [policy_arn],
         )
 
     def iter_native_conversion_batches_for_account(
@@ -810,49 +772,7 @@ class AWSLookup(LookupManager):
             self, principal_arn: str
     ) -> tuple[ConstraintPolicyStatementRow, ...]:
         """Return identity and boundary statements for concrete reevaluation."""
-        if self._principal_constraint_inputs_available is None:
-            row = self._find_single_row(
-                """SELECT count(*) = 1
-                FROM information_schema.tables
-                WHERE table_schema = ?
-                  AND table_name = 'principal_constraint_inputs'""",
-                [self.schema],
-            )
-            self._principal_constraint_inputs_available = bool(row and row[0])
-        if self._principal_constraint_inputs_available:
-            return self.principal_constraint_inputs((principal_arn,))[0].statements
-
-        rows: list[ConstraintPolicyStatementRow] = []
-        for table_name in ("policy_statements", "permission_boundary_statements"):
-            rows.extend(
-                ConstraintPolicyStatementRow(*row)
-                for row in self._find_all_objects(
-                    f"""SELECT
-                        statement_id,
-                        policy_eval_type,
-                        policy_identifier AS evaluation_scope,
-                        policy_identifier,
-                        statement_json::VARCHAR,
-                        condition::VARCHAR,
-                        json_extract_string(
-                            to_json(statements),
-                            '$.policy_version'
-                        ) AS policy_version
-                    FROM {self.schema}.{table_name} statements
-                    WHERE principal_arn = ?""",
-                    [principal_arn],
-                )
-            )
-        return tuple(
-            sorted(
-                rows,
-                key=lambda statement: (
-                    statement.evaluation_type,
-                    statement.evaluation_scope,
-                    statement.statement_id,
-                ),
-            )
-        )
+        return self.principal_constraint_inputs((principal_arn,))[0].statements
 
     def principal_constraint_inputs(
             self,

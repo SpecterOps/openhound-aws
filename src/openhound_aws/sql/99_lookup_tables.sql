@@ -1,6 +1,5 @@
 -- This phase reshapes preprocessing results for efficient conversion-time
--- lookups. It resolves instance profiles, records managed policies that are
--- actually referenced, packages principal-local statements and condition
+-- lookups. It resolves instance profiles, packages principal-local statements and condition
 -- context, normalizes graph-facing permission targets, and groups permissions
 -- in the physical order used by resource and principal evaluators. It does not
 -- introduce new authorization decisions.
@@ -17,20 +16,6 @@ SELECT DISTINCT roles.account_id,
 FROM __SCHEMA__.roles roles
 CROSS JOIN json_each(coalesce(roles.instance_profile_list, '[]'::JSON)) profiles
 WHERE json_extract_string(profiles.value, '$.Arn') IS NOT NULL;
-
--- This query identifies managed policies referenced by attachments or boundaries.
--- It uses policy_attachments and permission_boundaries.
--- Each output row represents one distinct used policy ARN.
--- These rows are used later by Managed-policy model conversion.
-CREATE
-OR REPLACE TABLE __SCHEMA__.used_policies AS
-SELECT policy_arn
-FROM __SCHEMA__.policy_attachments
-WHERE policy_arn IS NOT NULL
-UNION
-SELECT boundary_policy_arn
-FROM __SCHEMA__.permission_boundaries
-WHERE boundary_policy_arn IS NOT NULL;
 
 -- This query materializes all principal-local inputs needed for concrete
 -- permissions-boundary and identity-policy reevaluation.

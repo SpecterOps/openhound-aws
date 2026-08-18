@@ -285,18 +285,6 @@ def test_python_action_target_rules_seed_duckdb() -> None:
     )
 
 
-def test_notebook_uses_modeled_action_catalogs() -> None:
-    notebook_path = Path(__file__).parents[1] / "notebooks" / "lookup.py"
-    notebook_source = notebook_path.read_text(encoding="utf-8")
-
-    assert "aws.action_catalog" not in notebook_source
-    assert "aws.action_resource_types" in notebook_source
-    assert "from openhound_aws.permissions.catalog import (" in notebook_source
-    assert "PERMISSION_DEFINITIONS," in notebook_source
-    assert "action_target_rule_rows," in notebook_source
-    assert "aws_action_targets.json" not in notebook_source
-
-
 def test_preprocessing_does_not_reference_the_legacy_full_action_catalog() -> None:
     sql_path = (
         Path(__file__).parents[1]

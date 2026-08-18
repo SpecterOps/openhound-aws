@@ -7,12 +7,8 @@ from openhound_aws.models.kms import KMSKey
 from openhound_aws.permissions.edges import permission_edge
 from openhound_aws.permissions.evidence import (
     EMPTY_CONDITION_EVIDENCE,
-    ConditionEvidence,
 )
-from openhound_aws.permissions.kms_permissions import (
-    KMS_PERMISSION_ACTIONS,
-    KMSPermissions,
-)
+from openhound_aws.permissions.kms_permissions import KMSPermissions
 from openhound_aws.permissions.types import (
     ConstraintPolicyStatementRow,
     ProvisionalPermission,
@@ -42,27 +38,6 @@ class KMSPermissionLookup:
         self.boundary_principals = boundary_principals
         self.organization_constraints = organization_constraints
         self.organization_scopes = organization_scopes
-
-    def permissions_for_resource(
-        self, resource_arn: str
-    ) -> tuple[ProvisionalPermission, ...]:
-        return self.permissions
-
-    def resource_model_permissions_for_resource(
-        self,
-        resource_arn: str,
-        additional_actions: frozenset[str] = frozenset(),
-    ) -> tuple[ProvisionalPermission, ...]:
-        return tuple(
-            permission
-            for permission in self.permissions_for_resource(resource_arn)
-            if permission.action in KMS_PERMISSION_ACTIONS | additional_actions
-        )
-
-    def resource_policy_statements(
-        self, resource_arn: str
-    ) -> tuple[ResourcePolicyStatementRow, ...]:
-        return self.statements
 
     def principal_condition_values(
         self, principal_arn: str
@@ -199,8 +174,9 @@ def _permission_edges(key: KMSKey) -> list:
         key.account_id,
         key.resource_type,
         key.key_metadata.key_manager,
-        key.grants,
         key._lookup,
+        permission_rows=key._lookup.permissions,
+        statement_rows=key._lookup.statements,
         key_state=key.key_metadata.key_state,
     )
     return [
@@ -213,7 +189,6 @@ def test_identity_permission_requires_matching_key_policy_allow() -> None:
     key = _key()
     key._lookup = KMSPermissionLookup(permissions=(_permission("kms:Decrypt"),))
     assert _permission_edges(key) == []
-
     key._lookup = KMSPermissionLookup(
         permissions=(_permission("kms:Decrypt"),),
         statements=(
@@ -237,7 +212,6 @@ def test_raw_identity_row_resolves_key_policy_resource_variable() -> None:
         ACCOUNT_ID,
         "kms:key",
         "CUSTOMER",
-        [],
         KMSPermissionLookup(),
         permission_rows=(_permission_row("kms:Decrypt"),),
         statement_rows=(
@@ -280,21 +254,12 @@ def test_raw_kms_rows_materialize_only_after_policy_acceptance() -> None:
         ),
     )
 
-    class Lookup(KMSPermissionLookup):
-        def iter_direct_grant_permissions_for_resource(
-            self,
-            resource_arn: str,
-        ):
-            assert resource_arn == KEY_ARN
-            return iter(())
-
     permissions = KMSPermissions(
         KEY_ARN,
         ACCOUNT_ID,
         "kms:key",
         "CUSTOMER",
-        [],
-        Lookup(statements=statements),
+        KMSPermissionLookup(statements=statements),
         permission_rows=(
             _permission_row("kms:Decrypt"),
             _permission_row("kms:Encrypt"),
@@ -344,30 +309,6 @@ def test_create_grant_emits_primitive_and_kms_self_grant_implication() -> None:
     assert all(edge.properties.composed is False for edge in edges)
 
 
-def test_exact_same_account_key_policy_grants_direct_permission() -> None:
-    key = _key()
-    key._lookup = KMSPermissionLookup(
-        statements=(
-            _policy_row(
-                {
-                    "Effect": "Allow",
-                    "Principal": {"AWS": USER_ARN},
-                    "Action": "kms:Decrypt",
-                    "Resource": "*",
-                    "Condition": {"IpAddress": {"aws:SourceIp": "192.0.2.0/24"}},
-                }
-            ),
-        ),
-    )
-
-    edges = _permission_edges(key)
-
-    assert [edge.kind for edge in edges] == [ek.CAN_DECRYPT_KMS_KEY]
-    assert edges[0].properties.has_conditions is True
-    evidence = ConditionEvidence.from_json(edges[0].properties.conditions)
-    assert evidence.any_of[0].all_of[0].evaluation_type == "resource"
-
-
 def test_key_policy_deny_blocks_identity_and_direct_permission() -> None:
     statements = (
         _policy_row(
@@ -392,167 +333,6 @@ def test_key_policy_deny_blocks_identity_and_direct_permission() -> None:
     key._lookup = KMSPermissionLookup(
         permissions=(_permission("kms:Decrypt"),),
         statements=statements,
-    )
-
-    assert _permission_edges(key) == []
-
-
-def test_direct_role_key_policy_grant_requires_boundary_allow() -> None:
-    policy = _policy_row(
-        {
-            "Effect": "Allow",
-            "Principal": {"AWS": ROLE_ARN},
-            "Action": "kms:Decrypt",
-            "Resource": "*",
-        }
-    )
-    key = _key()
-    key._lookup = KMSPermissionLookup(
-        statements=(policy,),
-        constraints=(
-            _constraint_row(
-                {
-                    "Effect": "Allow",
-                    "Action": "s3:ListBucket",
-                    "Resource": "*",
-                }
-            ),
-        ),
-        boundary_principals=frozenset({ROLE_ARN}),
-    )
-    assert _permission_edges(key) == []
-
-    key._lookup = KMSPermissionLookup(
-        statements=(policy,),
-        constraints=(
-            _constraint_row(
-                {
-                    "Effect": "Allow",
-                    "Action": "kms:Decrypt",
-                    "Resource": KEY_ARN,
-                }
-            ),
-        ),
-        boundary_principals=frozenset({ROLE_ARN}),
-    )
-
-    assert [edge.kind for edge in _permission_edges(key)] == [ek.CAN_DECRYPT_KMS_KEY]
-
-
-def test_kms_grant_authorizes_and_preserves_runtime_constraints() -> None:
-    key = _key(
-        grants=[
-            {
-                "GrantId": "grant-1",
-                "GranteePrincipal": USER_ARN,
-                "Operations": ["Decrypt"],
-                "Constraints": {"EncryptionContextEquals": {"application": "example"}},
-            }
-        ]
-    )
-    key._lookup = KMSPermissionLookup()
-
-    edges = _permission_edges(key)
-
-    assert [edge.kind for edge in edges] == [ek.CAN_DECRYPT_KMS_KEY]
-    evidence = ConditionEvidence.from_json(edges[0].properties.conditions)
-    scope = evidence.any_of[0].all_of[0]
-    assert scope.evaluation_type == "kms_grant"
-    assert scope.alternatives[0].statement_id == "grant-1"
-    assert scope.alternatives[0].resolution == "unknown"
-
-
-@pytest.mark.parametrize(
-    "evaluation_type,boundary_principals",
-    [
-        ("identity", frozenset()),
-        ("permissions_boundary", frozenset({USER_ARN})),
-    ],
-)
-def test_explicit_principal_deny_blocks_kms_grant(
-    evaluation_type: str,
-    boundary_principals: frozenset[str],
-) -> None:
-    key = _key(
-        grants=[
-            {
-                "GrantId": "grant-1",
-                "GranteePrincipal": USER_ARN,
-                "Operations": ["Decrypt"],
-            }
-        ]
-    )
-    key._lookup = KMSPermissionLookup(
-        constraints=(
-            _constraint_row(
-                {
-                    "Effect": "Deny",
-                    "Action": "kms:Decrypt",
-                    "Resource": KEY_ARN,
-                },
-                evaluation_type=evaluation_type,
-            ),
-        ),
-        boundary_principals=boundary_principals,
-    )
-
-    assert _permission_edges(key) == []
-
-
-def test_key_policy_deny_blocks_kms_grant() -> None:
-    key = _key(
-        grants=[
-            {
-                "GrantId": "grant-1",
-                "GranteePrincipal": USER_ARN,
-                "Operations": ["Decrypt"],
-            }
-        ]
-    )
-    key._lookup = KMSPermissionLookup(
-        statements=(
-            _policy_row(
-                {
-                    "Effect": "Deny",
-                    "Principal": {"AWS": USER_ARN},
-                    "Action": "kms:Decrypt",
-                    "Resource": "*",
-                }
-            ),
-        ),
-    )
-
-    assert _permission_edges(key) == []
-
-
-def test_organization_deny_blocks_kms_grant() -> None:
-    key = _key(
-        grants=[
-            {
-                "GrantId": "grant-1",
-                "GranteePrincipal": USER_ARN,
-                "Operations": ["Decrypt"],
-            }
-        ]
-    )
-    key._lookup = KMSPermissionLookup(
-        organization_constraints=(
-            _constraint_row(
-                {"Effect": "Allow", "Action": "*", "Resource": "*"},
-                evaluation_type="scp",
-                evaluation_scope="r-root",
-            ),
-            _constraint_row(
-                {
-                    "Effect": "Deny",
-                    "Action": "kms:Decrypt",
-                    "Resource": "*",
-                },
-                evaluation_type="scp",
-                evaluation_scope="r-root",
-            ),
-        ),
-        organization_scopes=("r-root",),
     )
 
     assert _permission_edges(key) == []
@@ -603,34 +383,3 @@ def test_pending_deletion_key_omits_usable_capabilities(key_state: str) -> None:
     )
 
     assert _permission_edges(key) == []
-
-
-def test_overlapping_kms_sources_emit_one_unconditional_edge() -> None:
-    key = _key(
-        grants=[
-            {
-                "GrantId": "grant-1",
-                "GranteePrincipal": USER_ARN,
-                "Operations": ["Decrypt"],
-            }
-        ]
-    )
-    key._lookup = KMSPermissionLookup(
-        permissions=(_permission("kms:Decrypt"),),
-        statements=(
-            _policy_row(
-                {
-                    "Effect": "Allow",
-                    "Principal": {"AWS": USER_ARN},
-                    "Action": "kms:Decrypt",
-                    "Resource": "*",
-                    "Condition": {"IpAddress": {"aws:SourceIp": "192.0.2.0/24"}},
-                }
-            ),
-        ),
-    )
-
-    edges = _permission_edges(key)
-
-    assert [edge.kind for edge in edges] == [ek.CAN_DECRYPT_KMS_KEY]
-    assert edges[0].properties.has_conditions is False

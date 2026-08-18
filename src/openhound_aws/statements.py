@@ -346,25 +346,6 @@ class EvaluationContext(BaseModel):
             return None
         return [":".join((*parts[:5], value)) for value in resource_values]
 
-    def resolve_resource_values(
-        self,
-        selectors: list[str],
-        *,
-        variables_enabled: bool = True,
-    ) -> list[str] | None:
-        """Resolve variables only in the resource component of ARN selectors."""
-        resolved: list[str] = []
-        for selector in selectors:
-            selector_values = self.resolve_resource_selector(
-                selector,
-                variables_enabled=variables_enabled,
-            )
-            if selector_values is None:
-                return None
-            resolved.extend(selector_values)
-        return resolved
-
-
 class ConditionModifier(StrEnum):
     FOR_ALL_VALUES = "ForAllValues"
     FOR_ANY_VALUE = "ForAnyValue"
@@ -766,10 +747,6 @@ class Statement(BaseModel):
     @property
     def aws_principals(self) -> tuple[str, ...]:
         return tuple(self._principal_values(self.principal))
-
-    @property
-    def service_principals(self) -> tuple[str, ...]:
-        return tuple(self._principal_values(self.principal, "Service"))
 
     @property
     def has_resource_policy_variables(self) -> bool:

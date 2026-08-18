@@ -23,7 +23,6 @@ from openhound_aws.permissions.types import (
     EvaluatedPermission,
     PermissionEdgeCandidate,
     PermissionRequest,
-    PrincipalConstraintInput,
     ProvisionalPermission,
     ResourcePolicyStatementRow,
     S3ObjectPermissionRequestRow,
@@ -55,25 +54,6 @@ S3_ACL_PERMISSION_ACTIONS = {
         }
     ),
 }
-
-
-def has_modeled_public_acl(acl: dict | None) -> bool:
-    """Return whether a collected ACL can produce one of the modeled grants."""
-    if not isinstance(acl, dict):
-        return False
-
-    for grant in acl.get("Grants", ()):
-        grantee = grant.get("Grantee", {})
-        if grantee.get("Type") != "Group":
-            continue
-        if grantee.get("URI", "").rsplit("/", 1)[-1] not in {
-            "AllUsers",
-            "AuthenticatedUsers",
-        }:
-            continue
-        if grant.get("Permission") in S3_ACL_PERMISSION_ACTIONS:
-            return True
-    return False
 
 
 @dataclass(frozen=True, slots=True)
@@ -585,30 +565,6 @@ class S3Permissions(ResourcePolicyPermissions):
             self._object_request_contexts[principal_arn] = context
         return context
 
-    def _principal_constraint_inputs(
-        self,
-        principal_arns: tuple[str, ...],
-    ) -> tuple[PrincipalConstraintInput, ...]:
-        """Load one bucket batch, with a fallback for lightweight test lookups."""
-        batch_loader = getattr(self.lookup, "principal_constraint_inputs", None)
-        if callable(batch_loader):
-            return batch_loader(principal_arns)
-        return tuple(
-            PrincipalConstraintInput(
-                principal_arn=principal_arn,
-                condition_values=self.lookup.principal_condition_values(
-                    principal_arn
-                ),
-                has_boundary=(
-                    self.lookup.permission_boundary(principal_arn) is not None
-                ),
-                statements=self.lookup.principal_constraint_statements(
-                    principal_arn
-                ),
-            )
-            for principal_arn in principal_arns
-        )
-
     def _prepare_object_constraint_programs(
         self,
         request_rows: tuple[S3ObjectPermissionRequestRow, ...],
@@ -627,7 +583,7 @@ class S3Permissions(ResourcePolicyPermissions):
         )
         inputs = {
             constraint_input.principal_arn: constraint_input
-            for constraint_input in self._principal_constraint_inputs(
+            for constraint_input in self.lookup.principal_constraint_inputs(
                 principal_arns
             )
         }
