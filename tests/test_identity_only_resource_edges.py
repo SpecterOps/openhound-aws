@@ -363,24 +363,3 @@ def test_cloudformation_change_set_requires_both_actions() -> None:
     assert composite.end.value == stack.arn
     assert composite.properties.composed is True
     assert composite.properties.is_traversable is True
-
-
-def _ec2_instance(*, ebs_root: bool = True) -> EC2Instance:
-    mappings = [
-        {
-            "DeviceName": "/dev/xvda" if ebs_root else "/dev/xvdb",
-            "Ebs": {"VolumeId": "vol-example"},
-        }
-    ]
-    return EC2Instance.model_validate(
-        {
-            "AccountId": ACCOUNT_ID,
-            "Region": "us-east-1",
-            "Arn": f"arn:aws:ec2:us-east-1:{ACCOUNT_ID}:instance/i-example",
-            "Instance": {
-                "InstanceId": "i-example",
-                "RootDeviceName": "/dev/xvda",
-                "BlockDeviceMappings": mappings,
-            },
-        }
-    )

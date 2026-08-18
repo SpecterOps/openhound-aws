@@ -10,7 +10,6 @@ from openhound_aws.transforms import (
     SQL_TRANSFORMS_FILES,
     SQL_TRANSFORMS_PATH,
 )
-from scripts.generate_preproc_phase_notebooks import _notebook_sections
 
 EXPECTED_LOOKUP_INDEXES = {
     (
@@ -84,36 +83,7 @@ def test_sql_transform_stages_preserve_the_complete_phase_order() -> None:
         for _, stage_files in SQL_TRANSFORM_STAGES
         for filename in stage_files
     )
-    assert len(SQL_TRANSFORMS_FILES) == 33
-
-
-def test_s3_cross_account_gate_notebook_has_independent_sections() -> None:
-    filename = "47_s3_cross_account_identity_targets.sql"
-    query = SQL_TRANSFORMS_PATH.joinpath(filename).read_text(encoding="utf-8")
-
-    sections = _notebook_sections(filename, query)
-
-    assert [name for name, _ in sections] == [
-        f"{filename}:policy_target_matching",
-        f"{filename}:possible_allow_targets",
-        f"{filename}:principal_allow_routes",
-    ]
-    assert all(section.endswith(";") for _, section in sections)
-
-
-def test_s3_object_request_notebook_has_independent_sections() -> None:
-    filename = "106_s3_object_permission_requests.sql"
-    query = SQL_TRANSFORMS_PATH.joinpath(filename).read_text(encoding="utf-8")
-
-    sections = _notebook_sections(filename, query)
-
-    assert [name for name, _ in sections] == [
-        f"{filename}:identity_actions",
-        f"{filename}:policy_principal_routes",
-        f"{filename}:bucket_request_routing",
-        f"{filename}:object_inventory",
-    ]
-    assert all(section.endswith(";") for _, section in sections)
+    assert len(SQL_TRANSFORMS_FILES) == 21
 
 
 @pytest.mark.parametrize("with_objects", [False, True])
@@ -144,8 +114,11 @@ def test_s3_object_inventory_materialization_handles_optional_input(
     query = SQL_TRANSFORMS_PATH.joinpath(filename).read_text(
         encoding="utf-8"
     ).replace("__SCHEMA__", "aws")
-    sections = dict(_notebook_sections(filename, query))
-    con.execute(sections[f"{filename}:object_inventory"])
+    object_inventory_sql = query.split(
+        "-- __OPENHOUND_TRANSFORM_SECTION__:object_inventory",
+        maxsplit=1,
+    )[1]
+    con.execute(object_inventory_sql)
 
     rows = con.execute(
         """SELECT bucket_arn, object_arn

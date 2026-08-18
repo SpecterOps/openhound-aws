@@ -292,6 +292,13 @@ SELECT
     action
 FROM not_principal_requests;
 
+DROP TABLE action_patterns;
+DROP TABLE IF EXISTS action_patterns;
+DROP TABLE not_action_patterns;
+DROP TABLE IF EXISTS not_action_patterns;
+DROP TABLE resource_patterns;
+DROP TABLE IF EXISTS resource_patterns;
+
 -- __OPENHOUND_TRANSFORM_SECTION__:object_inventory
 -- This query materializes the bounded object endpoints used by bucket conversion.
 -- It uses optional collected S3 object inventory.

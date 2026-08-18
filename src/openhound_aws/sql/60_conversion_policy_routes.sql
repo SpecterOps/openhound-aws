@@ -336,3 +336,5 @@ FROM candidates
 ORDER BY principal_account_id, principal_arn, action, evaluation_arn;
 
 DROP TABLE conversion_action_target_routes;
+DROP TABLE not_resource_patterns;
+DROP TABLE IF EXISTS not_resource_patterns;

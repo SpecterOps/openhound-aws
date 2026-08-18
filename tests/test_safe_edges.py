@@ -11,14 +11,7 @@ from openhound_aws.models.policy import Policy
 from openhound_aws.models.policy_attachments import PolicyAttachment
 from openhound_aws.models.role import Role
 from openhound_aws.models.user import User
-from openhound_aws.permissions.evidence import ConditionEvidence
-from openhound_aws.permissions.role_permissions import RolePermissions
 from openhound_aws.permissions.targets import PERMISSION_TARGETS_BY_RESOURCE_TYPE
-from openhound_aws.permissions.types import (
-    ConstraintPolicyStatementRow,
-    ProvisionalPermission,
-    ResourcePolicyStatementRow,
-)
 
 ACCOUNT_ID = "123456789012"
 OTHER_ACCOUNT_ID = "210987654321"
@@ -45,33 +38,6 @@ class EmptyPermissionLookup:
 
     def group(self, account_id: str | None, group_name: str) -> str | None:
         return None
-
-    def principal_policy_relationships(
-        self,
-        account_id: str,
-    ) -> tuple[tuple[str, str, str], ...]:
-        return ()
-
-    def principal_condition_values(
-        self, principal_arn: str
-    ) -> tuple[str | None, str | None, str | None, str | None] | None:
-        return None
-
-    def principal_constraint_statements(
-        self, principal_arn: str
-    ) -> tuple[ConstraintPolicyStatementRow, ...]:
-        return ()
-
-    def organization_constraint_statements(
-        self, policy_eval_type: str, account_id: str
-    ) -> tuple[ConstraintPolicyStatementRow, ...]:
-        return ()
-
-    def organization_policy_scopes(
-        self, policy_eval_type: str, account_id: str
-    ) -> tuple[str, ...]:
-        return ()
-
 
 def _role(assume_role_policy_document: dict | None = None) -> Role:
     role_data = {
@@ -430,141 +396,16 @@ def test_role_trust_edges_skip_non_allow_wrong_action_and_cross_account() -> Non
     assert _safe_edges(role) == []
 
 
-def _role_trust_row(
-    statement: dict,
-    *,
-    policy_version: str | None = None,
-) -> ResourcePolicyStatementRow:
-    condition = statement.get("Condition")
-    return ResourcePolicyStatementRow(
-        statement_id="role-trust:0",
-        policy_eval_type="role_trust",
-        policy_resource_arn=ROLE_ARN,
-        resource_type="iam:role",
-        resource_account_id=ACCOUNT_ID,
-        statement_json=json.dumps(statement),
-        effect=statement["Effect"],
-        principal_json=json.dumps(statement.get("Principal")),
-        condition=json.dumps(condition) if condition is not None else None,
-        has_action="Action" in statement,
-        has_not_action="NotAction" in statement,
-        has_resource="Resource" in statement,
-        has_not_resource="NotResource" in statement,
-        policy_version=policy_version,
-    )
-
-
-class RolePermissionLookup(EmptyPermissionLookup):
-    def __init__(
-        self,
-        permissions: tuple[ProvisionalPermission, ...],
-        statements: tuple[ResourcePolicyStatementRow, ...] = (),
-        constraints: tuple[ConstraintPolicyStatementRow, ...] = (),
-        boundary_arn: str | None = None,
-        organization_statements: tuple[ConstraintPolicyStatementRow, ...] = (),
-        organization_scopes: dict[str, tuple[str, ...]] | None = None,
-    ) -> None:
-        self.permissions = permissions
-        self.statements = statements
-        self.constraints = constraints
-        self.boundary_arn = boundary_arn
-        self.organization_statements = organization_statements
-        self.scopes = organization_scopes or {}
-
-    def permission_boundary(self, principal_arn: str) -> str | None:
-        return self.boundary_arn
-
-    def principal_condition_values(
-        self, principal_arn: str
-    ) -> tuple[str, str, str | None, str, str, bool]:
-        if principal_arn == ROLE_ARN:
-            return (
-                ACCOUNT_ID,
-                "AssumedRole",
-                None,
-                "AROATARGET",
-                '[{"Key":"Team","Value":"engineering"}]',
-                False,
-            )
-        return (
-            ACCOUNT_ID,
-            "IAMUser",
-            "alice",
-            "AIDAALICE",
-            '[{"Key":"Team","Value":"platform"}]',
-            True,
-        )
-
-    def principal_resource_tags(self, principal_arn: str) -> str | None:
-        if principal_arn == ROLE_ARN:
-            return '[{"Key":"Team","Value":"engineering"}]'
-        if principal_arn == USER_ARN:
-            return '[{"Key":"Team","Value":"platform"}]'
-        return None
-
-    def principal_constraint_statements(
-        self, principal_arn: str
-    ) -> tuple[ConstraintPolicyStatementRow, ...]:
-        return self.constraints
-
-    def organization_constraint_statements(
-        self, policy_eval_type: str, account_id: str
-    ) -> tuple[ConstraintPolicyStatementRow, ...]:
-        return tuple(
-            row
-            for row in self.organization_statements
-            if row.evaluation_type == policy_eval_type
-        )
-
-    def organization_policy_scopes(
-        self, policy_eval_type: str, account_id: str
-    ) -> tuple[str, ...]:
-        return self.scopes.get(policy_eval_type, ())
-
-    def account_organization(self, account_id: str) -> tuple[str, str] | None:
-        return None
-
-
-def _role_permission(action: str, *, conditions: str = "") -> ProvisionalPermission:
-    return ProvisionalPermission(
-        principal_arn=USER_ARN,
-        principal_account_id=ACCOUNT_ID,
-        action=action,
-        resource_arn=ROLE_ARN,
-        resource_account_id=ACCOUNT_ID,
-        resource_type="iam:role",
-        resource_has_policy=True,
-        condition_evidence=ConditionEvidence.from_json(conditions),
-    )
-
-
-def _constraint_row(
-    evaluation_type: str,
-    statement: dict,
-    scope: str = "policy",
-) -> ConstraintPolicyStatementRow:
-    condition = statement.get("Condition")
-    return ConstraintPolicyStatementRow(
-        statement_id=f"{evaluation_type}:0",
-        evaluation_type=evaluation_type,
-        evaluation_scope=scope,
-        policy_identifier=f"{evaluation_type}-policy",
-        statement_json=json.dumps(statement),
-        condition=json.dumps(condition) if condition is not None else None,
-    )
-
-
 def test_role_emits_management_permission_despite_trust_policy_flags() -> None:
-    permission = _role_permission("iam:AttachRolePolicy")
     row = (
-        permission.principal_arn,
-        permission.principal_account_id,
-        permission.action,
-        permission.resource_arn,
-        permission.resource_account_id,
-        permission.resource_type,
-        permission.resource_has_policy,
-        permission.condition_evidence.to_json(),
+        USER_ARN,
+        ACCOUNT_ID,
+        "iam:AttachRolePolicy",
+        ROLE_ARN,
+        ACCOUNT_ID,
+        "iam:role",
+        True,
+        "",
     )
 
     edges = list(
@@ -574,37 +415,6 @@ def test_role_emits_management_permission_despite_trust_policy_flags() -> None:
     )
 
     assert [edge.kind for edge in edges] == [ek.CAN_ATTACH_ROLE_POLICY]
-
-
-def test_role_trust_uses_known_target_resource_tags() -> None:
-    lookup = RolePermissionLookup(
-        (_role_permission("sts:AssumeRole"),),
-        (
-            _role_trust_row(
-                {
-                    "Effect": "Allow",
-                    "Principal": {"AWS": USER_ARN},
-                    "Action": "sts:AssumeRole",
-                    "Condition": {
-                        "StringEquals": {
-                            "aws:PrincipalTag/Team": "${aws:ResourceTag/Team}"
-                        }
-                    },
-                },
-                policy_version="2012-10-17",
-            ),
-        ),
-    )
-    evaluator = RolePermissions(
-        ROLE_ARN,
-        ACCOUNT_ID,
-        "iam:role",
-        lookup,
-        lookup.permissions,
-        statement_rows=lookup.statements,
-    )
-
-    assert list(evaluator.permission_candidates) == []
 
 
 def test_organization_contains_collected_account() -> None:

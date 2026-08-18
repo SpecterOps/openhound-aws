@@ -1,7 +1,4 @@
 import json
-import subprocess
-import sys
-from pathlib import Path
 from time import perf_counter
 
 import pytest
@@ -1513,31 +1510,6 @@ def test_bucket_namespace_prunes_unsupported_alternatives_path_aware() -> None:
     assert remaining_paths[0].all_of[0].alternatives == (ordinary_condition,)
 
 
-def _profile_s3_permissions(
-    resource_count: int,
-    principal_count: int,
-    *stages: str,
-) -> dict[str, dict[str, int | float]]:
-    script = Path(__file__).parents[1] / "scripts" / "profile_s3_permissions.py"
-    completed = subprocess.run(
-        [
-            sys.executable,
-            str(script),
-            "--resources",
-            str(resource_count),
-            "--principals",
-            str(principal_count),
-            "--stages",
-            *stages,
-            "--json",
-        ],
-        check=True,
-        capture_output=True,
-        text=True,
-    )
-    return json.loads(completed.stdout)
-
-
 def test_same_account_identity_permission_needs_no_bucket_policy_allow() -> None:
     obj = _object()
     obj._lookup = CountingS3PermissionLookup(
@@ -2569,58 +2541,4 @@ def test_bucket_permission_generation_remains_bounded() -> None:
     assert lookup.authorization_context_requests == 1
     assert elapsed < 5.0, (
         f"generated {permission_count} S3 permission edges in {elapsed:.2f}s"
-    )
-
-
-def test_s3_permission_stage_counts_identify_candidate_expansion() -> None:
-    resource_count = 2
-    principal_count = 3
-    action_count = len(S3_BUCKET_PERMISSION_ACTIONS)
-    results = _profile_s3_permissions(
-        resource_count,
-        principal_count,
-        "identity",
-        "direct_policy",
-        "wildcard_policy",
-        "acl",
-        "evaluation",
-        "final_candidates",
-    )
-
-    assert results["identity"]["emitted"] == (
-        resource_count * principal_count * action_count
-    )
-    assert results["direct_policy"]["emitted"] == resource_count * action_count
-    assert (
-        results["wildcard_policy"]["emitted"]
-        == resource_count * principal_count * action_count
-    )
-    assert results["acl"]["emitted"] == resource_count * principal_count * 4
-    assert results["evaluation"]["emitted"] == (
-        results["identity"]["emitted"]
-        + results["direct_policy"]["emitted"]
-        + results["wildcard_policy"]["emitted"]
-        + results["acl"]["emitted"]
-    )
-    assert results["final_candidates"]["emitted"] == (
-        resource_count * principal_count * (action_count + 3)
-    )
-
-
-def test_streamed_s3_projection_does_not_retain_completed_resources() -> None:
-    principal_count = 50
-    one_resource = _profile_s3_permissions(
-        1,
-        principal_count,
-        "streamed_projection",
-    )["streamed_projection"]
-    many_resources = _profile_s3_permissions(
-        10,
-        principal_count,
-        "streamed_projection",
-    )["streamed_projection"]
-
-    assert many_resources["emitted"] == one_resource["emitted"] * 10
-    assert many_resources["traced_peak_bytes"] <= (
-        one_resource["traced_peak_bytes"] * 2 + 1_000_000
     )

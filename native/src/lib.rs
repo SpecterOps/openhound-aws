@@ -1,3 +1,19 @@
+//! Generic IAM policy evaluation for bounded requests prepared by DuckDB.
+//!
+//! DuckDB owns resource discovery, candidate routing, and compact numeric IDs.
+//! Python streams one resource partition at a time across the extension boundary.
+//! This module parses the shared policy programs once per batch, evaluates each
+//! request without service-specific branches, and returns a dense state vector
+//! plus sparse evidence references for Conditional results.
+//!
+//! A request passes through the IAM scopes in this order:
+//! identity policy, permission boundary, organization policies (SCP/RCP),
+//! resource policy, and an optional independent authorization source. Request
+//! flags decide whether a scope is a deny-only filter or must also contain an
+//! Allow. A definite Deny stops evaluation. Unknown selectors or conditions do
+//! not trigger Python reevaluation; their statement indexes are returned so
+//! Python can reconstruct graph evidence from the original program payloads.
+
 use std::collections::HashMap;
 
 use pyo3::exceptions::PyValueError;
@@ -7,6 +23,8 @@ use serde::Deserialize;
 use serde_json::Value;
 use wildmatch::WildMatch;
 
+// These values are part of the Python extension contract. Keep them aligned
+// with permissions/native_evaluation.py and the SQL native handoff macros.
 const DENIED: u8 = 0;
 const ALLOWED: u8 = 1;
 const CONDITIONAL: u8 = 2;
@@ -19,7 +37,9 @@ const RCP_EVIDENCE: u8 = 3;
 const RESOURCE_EVIDENCE: u8 = 4;
 const SOURCE_EVIDENCE: u8 = 5;
 
+// (source kind, statement/source index, unresolved Resource selector).
 type EvidenceReference = (u8, u32, bool);
+// Required evidence and alternative Allow evidence for one IAM scope.
 type ScopeEvidence = (Vec<EvidenceReference>, Vec<EvidenceReference>);
 type ConditionalEvidence = Vec<ScopeEvidence>;
 
@@ -31,6 +51,10 @@ where
     Ok(Option::<T>::deserialize(deserializer)?.unwrap_or_default())
 }
 
+/// Three-valued matching preserves uncertainty for graph evidence.
+///
+/// Unknown means the available collection context cannot decide the selector
+/// or condition. It is neither an implicit Allow nor an implicit Deny.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum MatchResult {
     True,
@@ -190,6 +214,8 @@ struct RequestContext<'a> {
 impl RequestContext<'_> {
     fn get(&self, key: &str) -> Option<&[String]> {
         let normalized = key.to_lowercase();
+        // A known tag map distinguishes an absent tag (empty slice) from a tag
+        // collection that was not available (None/Unknown).
         if let Some(tag) = normalized.strip_prefix("aws:principaltag/") {
             return self
                 .principal
@@ -212,6 +238,8 @@ impl RequestContext<'_> {
         if normalized == "ec2:managedresourceoperator" {
             return self.resource.resource_tags_known.then_some(&[]);
         }
+        // Resource-specific request values take precedence over principal
+        // values when both programs provide the same condition key.
         if self.resource.values.contains_key(&normalized) {
             self.resource.value(&normalized)
         } else {
@@ -221,6 +249,7 @@ impl RequestContext<'_> {
 }
 
 #[derive(Clone, Deserialize)]
+/// Statements and principal context shared by every request for one principal.
 struct PrincipalProgram {
     principal_arn: String,
     has_boundary: bool,
@@ -230,18 +259,21 @@ struct PrincipalProgram {
 }
 
 #[derive(Clone, Deserialize)]
+/// One deduplicated organization-policy program and its hierarchy scopes.
 struct OrganizationProgram {
     scopes: Vec<String>,
     statements: Vec<StatementRow>,
 }
 
 #[derive(Clone, Deserialize)]
+/// A non-policy Allow source already selected by preprocessing.
 struct AuthorizationSource {
     #[serde(default)]
     has_condition: bool,
 }
 
 #[derive(Clone, Deserialize)]
+/// Resource context and policy data shared by requests in one resource batch.
 struct ResourceProgram {
     arn: String,
     context: EvaluationContext,
@@ -251,6 +283,7 @@ struct ResourceProgram {
     authorization_sources: Vec<AuthorizationSource>,
 }
 
+/// The result of intersecting one logical IAM policy scope.
 struct ScopeDecision {
     allowed: bool,
     evidence: Option<ScopeEvidence>,
@@ -636,6 +669,13 @@ fn evaluate_conditions(
     result
 }
 
+/// Evaluate one policy scope as either a deny filter or an allow-list.
+///
+/// `require_allow` selects the IAM role of the scope. When false, the scope
+/// starts allowed and only matching Denies can reject it. When true, at least
+/// one matching Allow is also required. `match_principal` is enabled for
+/// resource policies, whose Principal/NotPrincipal selectors participate in
+/// statement applicability.
 fn evaluate_scope<'a>(
     rows: impl Iterator<Item = (usize, &'a StatementRow)>,
     evidence_source: u8,
@@ -688,6 +728,8 @@ fn evaluate_scope<'a>(
             condition = MatchResult::Unknown;
         }
         if statement.effect.eq_ignore_ascii_case("deny") {
+            // A definite explicit Deny dominates every Allow and needs no
+            // evidence because the request will not become a graph edge.
             if condition == MatchResult::True {
                 return ScopeDecision {
                     allowed: false,
@@ -695,6 +737,8 @@ fn evaluate_scope<'a>(
                 };
             }
             if condition == MatchResult::Unknown {
+                // An unresolved Deny is required evidence on a conditional
+                // edge: the edge is traversable only if this Deny does not hold.
                 required_evidence.push((
                     evidence_source,
                     statement_index as u32,
@@ -706,6 +750,8 @@ fn evaluate_scope<'a>(
                 has_allow = true;
                 has_definite_allow = true;
             } else if condition == MatchResult::Unknown {
+                // When this scope requires an Allow, unresolved Allows are
+                // alternatives: any one of them may satisfy the scope.
                 has_allow = true;
                 allow_alternatives.push((
                     evidence_source,
@@ -716,6 +762,8 @@ fn evaluate_scope<'a>(
         }
     }
 
+    // Definite Allows need no evidence. Unknown Denies always do; unknown
+    // Allows matter only when no definite Allow satisfied a required scope.
     let evidence = if !has_allow {
         None
     } else if !required_evidence.is_empty()
@@ -739,6 +787,7 @@ fn evaluate_scope<'a>(
 }
 
 #[pyclass]
+/// Immutable principal and organization programs reused across resource batches.
 struct NativeEvaluator {
     principals: Vec<PrincipalProgram>,
     organizations: Vec<OrganizationProgram>,
@@ -751,6 +800,8 @@ impl NativeEvaluator {
         principal_programs: Vec<String>,
         organization_programs: Vec<String>,
     ) -> PyResult<Self> {
+        // Principal and organization JSON are account-wide and are parsed once
+        // when Python begins converting that account.
         Ok(Self {
             principals: parse_programs(principal_programs)?,
             organizations: parse_programs(organization_programs)?,
@@ -772,6 +823,8 @@ impl NativeEvaluator {
         require_resource_policy_allow: Vec<bool>,
         require_boundary_allow: Vec<bool>,
     ) -> PyResult<(Vec<u8>, Vec<(u32, ConditionalEvidence)>)> {
+        // Resource programs are partition-local. Column vectors keep the hot
+        // boundary flat and avoid materializing one Python object per request.
         let resources: Vec<ResourceProgram> = parse_programs(resource_programs)?;
         let length = principal_ids.len();
         if [
@@ -790,6 +843,8 @@ impl NativeEvaluator {
         {
             return Err(PyValueError::new_err("request columns have different lengths"));
         }
+        // Release the GIL while Rayon evaluates fixed-size chunks. Collecting
+        // chunk results in start order preserves alignment with the input rows.
         const CHUNK_SIZE: usize = 1024;
         let chunk_starts: Vec<usize> = (0..length).step_by(CHUNK_SIZE).collect();
         let results = py.detach(|| {
@@ -815,6 +870,8 @@ impl NativeEvaluator {
                         )?;
                         states.push(state);
                         if state == CONDITIONAL {
+                            // Evidence is sparse: denied and unconditional
+                            // requests return only their byte in `states`.
                             conditional_evidence.push((index as u32, evidence));
                         }
                     }
@@ -861,6 +918,13 @@ impl NativeEvaluator {
         };
         let mut evidence = Vec::new();
 
+        // Phase 1: identity policy supplies the normal Allow and always applies
+        // explicit Denies. Independent authorization sources set
+        // `require_identity_allow` false, turning this into a deny-only scope.
+        //
+        // Phase 2: a permissions boundary is a principal ceiling. It requires
+        // its own Allow for identity authorization, or when an independent
+        // source explicitly requires the boundary ceiling.
         for decision in [
             evaluate_scope(
                 principal.identity.iter().enumerate(),
@@ -892,6 +956,9 @@ impl NativeEvaluator {
             }
         }
 
+        // Phase 3: every organization hierarchy scope is an independent
+        // allow-list. A request must survive every selected SCP/RCP scope.
+        // AWS service-linked roles are exempt from these organization policies.
         if !principal.principal_arn.contains(":role/aws-service-role/") {
             for (program_id, evidence_source) in [
                 (scp_program_id, SCP_EVIDENCE),
@@ -929,6 +996,9 @@ impl NativeEvaluator {
             }
         }
 
+        // Phase 4: request metadata selects resource-policy participation and
+        // whether an Allow is mandatory. Principal matching is enabled only
+        // here; the evaluator remains unaware of the AWS service/resource type.
         if evaluate_resource_policy {
             let decision = evaluate_scope(
                 resource.resource_policies.iter().enumerate(),
@@ -948,6 +1018,10 @@ impl NativeEvaluator {
             }
         }
 
+        // Phase 5: preprocessing may attach a non-policy independent source
+        // (currently used for sources such as grants). Its Allow is already
+        // represented by the request; unresolved source constraints are kept as
+        // evidence so Python can project them without reevaluating the source.
         if authorization_source_id != NO_PROGRAM {
             let source = resource
                 .authorization_sources
@@ -961,6 +1035,8 @@ impl NativeEvaluator {
             }
         }
 
+        // Conditional and Allowed are both authorization successes. The
+        // distinction tells Python whether it must rehydrate evidence.
         Ok(if evidence.is_empty() {
             (ALLOWED, evidence)
         } else {

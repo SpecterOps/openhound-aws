@@ -28,10 +28,6 @@ from openhound_aws.permissions.lambda_permissions import (
 from openhound_aws.permissions.principal_evaluation import (
     PRINCIPAL_EVALUATION_ACTIONS,
 )
-from openhound_aws.permissions.role_permissions import (
-    ROLE_MANAGEMENT_PERMISSION_ACTIONS,
-    ROLE_PERMISSION_ACTIONS,
-)
 from openhound_aws.permissions.s3_permissions import (
     S3_ACL_PERMISSION_ACTIONS,
     S3_BUCKET_PERMISSION_ACTIONS,
@@ -166,9 +162,14 @@ def test_permission_definition_exceptions_are_explicit() -> None:
 
 
 def test_semantic_action_subsets_are_catalogued() -> None:
+    role_permission_actions = actions_for_resource_type("iam:role") - {
+        "iam:CreateRole",
+        "iam:PassRole",
+    }
+    role_management_actions = role_permission_actions - {"sts:AssumeRole"}
     assert KMS_CUSTOMER_MANAGED_ACTIONS <= KMS_PERMISSION_ACTIONS
     assert LAMBDA_MANAGEMENT_PERMISSION_ACTIONS <= LAMBDA_PERMISSION_ACTIONS
-    assert ROLE_MANAGEMENT_PERMISSION_ACTIONS <= ROLE_PERMISSION_ACTIONS
+    assert role_management_actions <= role_permission_actions
     assert SSM_PARAMETER_DELETE_ACTIONS | SSM_PARAMETER_DATA_ACTIONS == (
         SSM_PARAMETER_PERMISSION_ACTIONS
     )

@@ -1,5 +1,3 @@
-import json
-
 import pytest
 
 from openhound_aws.kinds import edges as ek
@@ -17,13 +15,11 @@ from openhound_aws.permissions.dispatcher import (
     account_role_permission_edges,
     build_account_kms_context,
 )
-from openhound_aws.permissions.role_permissions import RolePermissions
 from openhound_aws.permissions.s3_permissions import S3_OBJECT_PERMISSION_ACTIONS
 from openhound_aws.permissions.targets import (
     PERMISSION_TARGETS,
     PERMISSION_TARGETS_BY_RESOURCE_TYPE,
 )
-from openhound_aws.permissions.types import EvaluatedPermission
 
 ACCOUNT_ID = "123456789012"
 GROUP_ARN = f"arn:aws:iam::{ACCOUNT_ID}:group/admins"
@@ -249,9 +245,7 @@ def test_account_principal_dispatch_groups_rows_for_self_and_composite_edges() -
     assert all(edge.start.value == principal_arn for edge in edges)
 
 
-def test_account_role_dispatch_projects_native_paths(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
+def test_account_role_dispatch_projects_native_paths() -> None:
     principal_arn = f"arn:aws:iam::{ACCOUNT_ID}:user/alice"
     role_arn = f"arn:aws:iam::{ACCOUNT_ID}:role/target"
     row = permission_row(
@@ -261,28 +255,7 @@ def test_account_role_dispatch_projects_native_paths(
         "iam:role",
     )
 
-    class Lookup:
-        def iter_resource_policy_statements_for_account(
-            self,
-            account_id: str,
-            *,
-            resource_types: tuple[str, ...],
-        ):
-            assert account_id == ACCOUNT_ID
-            assert resource_types == ("iam:role",)
-            return iter(())
-
-    def evaluate_permissions(self: RolePermissions):
-        for permission in self.permissions:
-            yield EvaluatedPermission.from_provisional(permission)
-
-    monkeypatch.setattr(
-        RolePermissions,
-        "_evaluate_permissions",
-        evaluate_permissions,
-    )
-
-    edges = list(account_role_permission_edges(ACCOUNT_ID, Lookup(), (row,)))
+    edges = list(account_role_permission_edges(ACCOUNT_ID, object(), (row,)))
 
     assert [edge.kind for edge in edges] == [ek.CAN_ASSUME_ROLE]
     assert edges[0].start.value == principal_arn
@@ -297,38 +270,10 @@ def test_account_kms_dispatch_consolidates_identity_and_direct_paths() -> None:
         KEY_ARN,
         "kms:key",
     )
-    statement = {
-        "Effect": "Allow",
-        "Principal": {"AWS": principal_arn},
-        "Action": "kms:Decrypt",
-        "Resource": "*",
-    }
-
     class Lookup:
         def iter_kms_evaluation_contexts_for_account(self, account_id: str):
             assert account_id == ACCOUNT_ID
             yield KEY_ARN, None, "CUSTOMER", "[]", None
-
-        def iter_kms_resource_policy_statements_for_account(
-            self,
-            account_id: str,
-        ):
-            assert account_id == ACCOUNT_ID
-            yield (
-                "kms:0",
-                "resource",
-                KEY_ARN,
-                "kms:key",
-                ACCOUNT_ID,
-                json.dumps(statement),
-                "Allow",
-                json.dumps(statement["Principal"]),
-                None,
-                True,
-                False,
-                True,
-                False,
-            )
 
     context = build_account_kms_context(ACCOUNT_ID, Lookup(), (row,))
     edges = list(account_kms_permission_edges(context))

@@ -220,7 +220,7 @@ def test_principal_policy_relationships_lookup_is_account_batched() -> None:
     }
 
 
-def test_direct_grant_constraint_statement_lookups() -> None:
+def test_s3_constraint_statement_lookups() -> None:
     con = duckdb.connect(":memory:")
     con.execute("CREATE SCHEMA aws")
     con.execute(
