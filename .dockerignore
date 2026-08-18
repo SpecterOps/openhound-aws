@@ -1,0 +1,46 @@
+# Version control and local tooling
+.git
+.github
+.agents
+.idea
+.vscode
+.DS_Store
+
+# Local configuration and credentials
+.env
+.env.*
+.dlt
+
+# Python environments and caches
+.venv*
+env
+venv
+__pycache__
+*.py[cod]
+.cache
+.mypy_cache
+.pytest_cache
+.ruff_cache
+.tox
+.nox
+.coverage*
+htmlcov
+
+# Python and Rust build output
+build
+dist
+target
+*.egg-info
+*.so
+
+# Custom / local datasets
+graphs
+logs
+metrics
+notebooks
+output
+site
+*.duckdb
+*.log
+scripts
+tests
