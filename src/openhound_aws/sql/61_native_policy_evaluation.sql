@@ -483,16 +483,3 @@ ORDER BY account_id, partition_id;
 DROP TABLE native_account_organization_programs;
 DROP TABLE native_dispatch_principal_programs;
 DROP TABLE native_dispatch_permission_requests;
-
--- Compatibility input for downstream resource-policy transforms during the
--- migration. Identity decisions are intentionally absent: conversion owns them.
-CREATE OR REPLACE TABLE __SCHEMA__.native_identity_permissions (
-    principal_arn VARCHAR,
-    principal_account_id VARCHAR,
-    action VARCHAR,
-    resource_arn VARCHAR,
-    resource_account_id VARCHAR,
-    resource_type VARCHAR,
-    resource_has_policy BOOLEAN,
-    conditions VARCHAR
-);

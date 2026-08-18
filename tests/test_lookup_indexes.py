@@ -44,28 +44,8 @@ EXPECTED_LOOKUP_INDEXES = {
         "resource_condition_context_resource_arn_idx",
     ),
     (
-        "principal_evaluation_permissions",
-        "principal_evaluation_permissions_principal_arn_idx",
-    ),
-    (
-        "principal_permission_edges",
-        "principal_permission_edges_resource_arn_idx",
-    ),
-    (
-        "principal_permission_edges",
-        "principal_permission_edges_principal_arn_idx",
-    ),
-    (
-        "principal_permission_edges",
-        "principal_permission_edges_principal_account_id_idx",
-    ),
-    (
         "s3_bucket_authorization_context",
         "s3_bucket_authorization_context_bucket_arn_idx",
-    ),
-    (
-        "s3_identity_fast_permissions",
-        "s3_identity_fast_permissions_principal_arn_idx",
     ),
     ("role_trusted_services", "role_trusted_services_account_id_idx"),
     (
@@ -81,18 +61,9 @@ def _setup_index_tables(con: duckdb.DuckDBPyConnection) -> None:
     con.execute(
         """
         CREATE SCHEMA aws;
-        CREATE TABLE aws.principal_permission_edges (
-            principal_arn VARCHAR,
-            principal_account_id VARCHAR,
-            resource_arn VARCHAR
-        );
-        CREATE TABLE aws.identity_resource_route_bundles (output_arn VARCHAR);
-        CREATE TABLE aws.permission_resource_bundles (resource_arn VARCHAR);
-        CREATE TABLE aws.principal_evaluation_permissions (principal_arn VARCHAR);
         CREATE TABLE aws.s3_permission_candidates (resource_arn VARCHAR);
         CREATE TABLE aws.s3_object_permission_requests (bucket_arn VARCHAR);
         CREATE TABLE aws.s3_object_inventory (bucket_arn VARCHAR);
-        CREATE TABLE aws.s3_identity_fast_permissions (principal_arn VARCHAR);
         CREATE TABLE aws.direct_grant_permissions (
             principal_arn VARCHAR,
             resource_arn VARCHAR

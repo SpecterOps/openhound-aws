@@ -100,19 +100,10 @@ PHASE_4_TEMP_TABLES = {
         "rcp_statement_resolutions",
         "rcp_effective_candidates",
     },
-    "95_final_permissions.sql": {
-        "final_permission_triples",
-        "final_permission_condition_evidence",
-    },
     "96_direct_grant_permissions.sql": {
         "direct_ceiling_effective_requests",
         "direct_grant_condition_evidence",
         "direct_grant_permissions_unordered",
-    },
-    "99_lookup_tables.sql": {"principal_permission_edges_unordered"},
-    "105_service_permission_candidates.sql": {
-        "s3_resource_evaluation_requirements",
-        "s3_permission_candidates_unordered",
     },
 }
 

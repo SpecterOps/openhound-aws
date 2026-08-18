@@ -1,8 +1,9 @@
-import json
 from collections.abc import Collection, Iterable, Iterator
 from dataclasses import replace
 from functools import cached_property
 from typing import TYPE_CHECKING, Any, Literal, cast
+
+from dlt.common import json
 
 from openhound_aws.kinds.meta import META_EDGE_DEFINITIONS
 from openhound_aws.permissions.catalog import ACTION_TO_EDGE_KIND

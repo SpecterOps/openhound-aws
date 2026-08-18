@@ -344,6 +344,7 @@ ORDER BY
     permissions.authorization_source;
 
 DROP TABLE direct_grant_permissions_unordered;
+DROP TABLE identity_known_true_allow_keys;
 DROP TABLE identity_statement_resolutions;
 DROP TABLE direct_identity_deny_resolutions;
 DROP TABLE direct_identity_effective_requests;

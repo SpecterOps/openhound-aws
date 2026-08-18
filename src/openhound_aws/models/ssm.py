@@ -19,12 +19,10 @@ from openhound_aws.kinds import nodes as nk
 from openhound_aws.main import app
 from openhound_aws.permissions.edges import (
     finalized_permission_edges,
-    permission_edge,
     permission_edge_definitions,
 )
 from openhound_aws.permissions.ssm_permissions import (
     SSM_PARAMETER_PERMISSION_ACTIONS,
-    SSMParameterPermissions,
 )
 
 
@@ -164,29 +162,8 @@ class SSMParameter(BaseAsset):
         yield from finalized_permission_edges(rows, cls.resource_type)
 
     @property
-    def _permission_edges(self) -> Iterator[Edge]:
-        permissions = SSMParameterPermissions(
-            self.arn,
-            self.account_id,
-            self.resource_type,
-            self.region,
-            self.parameter.parameter_type,
-            self.parameter.key_id,
-            self._lookup,
-        )
-        for candidate in permissions.permission_candidates:
-            yield permission_edge(candidate)
-
-    @property
     def edges(self) -> Iterator[Edge]:
         yield from self._containment_edges
-        account_dispatch = getattr(
-            self._lookup,
-            "account_permission_dispatch_available",
-            None,
-        )
-        if not callable(account_dispatch) or not account_dispatch():
-            yield from self._permission_edges
 
 
 @app.asset(

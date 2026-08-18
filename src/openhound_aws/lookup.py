@@ -6,23 +6,15 @@ from duckdb import DuckDBPyConnection
 from openhound.core.lookup import LookupManager, logger
 
 from openhound_aws.permissions.catalog import PERMISSION_DEFINITIONS
-from openhound_aws.permissions.conversion_evaluation import (
-    AccountIdentityPermissionRows,
-    ConversionIdentityEvaluator,
-)
 from openhound_aws.permissions.definitions import PermissionEvaluationOwner
-from openhound_aws.permissions.evidence import ConditionEvidence
 from openhound_aws.permissions.native_evaluation import (
     evaluate_native_account_batches,
 )
 from openhound_aws.permissions.principal_evaluation import (
     PRINCIPAL_EVALUATION_ACTIONS,
 )
-from openhound_aws.permissions.route_bitmaps import (
-    ROUTE_BITMAP_CODEC,
-    ROUTE_BITMAP_VERSION,
-)
 from openhound_aws.permissions.types import (
+    AccountIdentityPermissionRows,
     ConstraintPolicyStatementRow,
     PrincipalConstraintInput,
     S3ConversionPartition,
@@ -41,15 +33,6 @@ class AWSLookup(LookupManager):
         self.client = client
         self._principal_constraint_inputs: dict[str, PrincipalConstraintInput] = {}
         self._principal_constraint_inputs_available: bool | None = None
-        self._native_conversion_batches_available: bool | None = None
-        self._conversion_identity_routes_available: bool | None = None
-        self._identity_route_outcomes_available: bool | None = None
-        self._conversion_identity_evaluator: ConversionIdentityEvaluator | None = None
-        self._identity_evaluation_programs: tuple[dict, ...] = ()
-        self._identity_broad_principal_actions: tuple[dict, ...] = ()
-        self._compact_permission_lookup_available: bool | None = None
-        self._permission_lookup_principals: tuple[tuple, ...] = ()
-        self._permission_lookup_actions: tuple[tuple, ...] = ()
 
     def _find_single_row(self, *args) -> tuple | None:
         """Execute a lookup and return one row while logging DuckDB failures."""
@@ -571,113 +554,11 @@ class AWSLookup(LookupManager):
             parameters,
         )
 
-    def _has_compact_permission_lookup(self) -> bool:
-        """Return whether every compact permission lookup table is available."""
-        if self._compact_permission_lookup_available is None:
-            required_tables = [
-                "permission_lookup_actions",
-                "permission_lookup_facts",
-                "permission_lookup_metadata",
-                "permission_lookup_principals",
-                "permission_lookup_resources",
-                "permission_resource_bundles",
-            ]
-            row = self._find_single_row(
-                """SELECT count(DISTINCT table_name)
-                FROM information_schema.tables
-                WHERE table_schema = ?
-                  AND table_name IN ?""",
-                [self.schema, required_tables],
-            )
-            self._compact_permission_lookup_available = bool(
-                row and row[0] == len(required_tables)
-            )
-            if self._compact_permission_lookup_available:
-                completion = self._find_single_row(
-                    f"""SELECT coalesce(bool_or(is_complete), FALSE)
-                    FROM {self.schema}.permission_lookup_metadata"""
-                )
-                self._compact_permission_lookup_available = bool(
-                    completion and completion[0]
-                )
-        return self._compact_permission_lookup_available
-
-    def _has_conversion_identity_routes(self) -> bool:
-        """Return whether conversion-time identity routing is available."""
-        if self._conversion_identity_routes_available is None:
-            required_tables = [
-                "identity_route_partition_metadata",
-                "identity_route_partitions",
-                "identity_resource_route_bundles",
-            ]
-            row = self._find_single_row(
-                """SELECT count(DISTINCT table_name)
-                FROM information_schema.tables
-                WHERE table_schema = ?
-                  AND table_name IN ?""",
-                [self.schema, required_tables],
-            )
-            self._conversion_identity_routes_available = bool(
-                row and row[0] == len(required_tables)
-            )
-            if self._conversion_identity_routes_available:
-                completion = self._find_single_row(
-                    f"""SELECT
-                        is_complete,
-                        route_bitmap_codec,
-                        route_bitmap_version,
-                        programs,
-                        broad_principal_actions
-                    FROM {self.schema}.identity_route_partition_metadata"""
-                )
-                if completion and completion[0] and (
-                    completion[1] != ROUTE_BITMAP_CODEC
-                    or completion[2] != ROUTE_BITMAP_VERSION
-                ):
-                    raise RuntimeError(
-                        "Unsupported identity route bitmap format: "
-                        f"{completion[1]}/{completion[2]}"
-                    )
-                self._conversion_identity_routes_available = bool(
-                    completion
-                    and completion[0]
-                )
-                if self._conversion_identity_routes_available and completion:
-                    self._identity_evaluation_programs = tuple(completion[3] or ())
-                    self._identity_broad_principal_actions = tuple(
-                        completion[4] or ()
-                    )
-                    if self._conversion_identity_evaluator is not None:
-                        self._conversion_identity_evaluator.load_programs(
-                            self._identity_evaluation_programs
-                        )
-                        self._conversion_identity_evaluator.load_broad_principal_actions(
-                            self._identity_broad_principal_actions
-                        )
-                        self._identity_evaluation_programs = ()
-                        self._identity_broad_principal_actions = ()
-        return self._conversion_identity_routes_available
-
-    def _has_native_conversion_batches(self) -> bool:
-        """Return whether preprocessing produced conversion-time native batches."""
-        if self._native_conversion_batches_available is None:
-            row = self._find_single_row(
-                """SELECT EXISTS (
-                    SELECT 1
-                    FROM information_schema.tables
-                    WHERE table_schema = ?
-                      AND table_name = 'native_conversion_batches'
-                )""",
-                [self.schema],
-            )
-            self._native_conversion_batches_available = bool(row and row[0])
-        return self._native_conversion_batches_available
-
     def iter_native_conversion_batches_for_account(
             self,
             account_id: str,
             *,
-            batch_size: int = 16,
+            batch_size: int = 1,
     ) -> Iterator[tuple]:
         """Stream bounded native inputs through one simple, join-free scan."""
         if batch_size < 1:
@@ -700,512 +581,10 @@ class AWSLookup(LookupManager):
             while rows := cursor.fetchmany(batch_size):
                 yield from rows
         except duckdb.CatalogException as err:
-            logger.error("DuckDB lookup failed, missing table: %s", err)
-        except duckdb.Error as err:
-            logger.error("DuckDB lookup query failed: %s", err)
-        finally:
-            cursor.close()
-
-    def _identity_evaluator(self) -> ConversionIdentityEvaluator:
-        """Return the conversion-scoped identity evaluator."""
-        if self._conversion_identity_evaluator is None:
-            self._conversion_identity_evaluator = ConversionIdentityEvaluator(self)
-            self._identity_evaluation_programs = ()
-            self._identity_broad_principal_actions = ()
-        return self._conversion_identity_evaluator
-
-    def _has_identity_route_outcomes(self) -> bool:
-        """Return whether phase 99 completed composite route outcomes."""
-        if self._identity_route_outcomes_available is None:
-            row = self._find_single_row(
-                """SELECT count(*)
-                FROM information_schema.columns
-                WHERE table_schema = ?
-                  AND table_name = 'identity_route_partitions'
-                  AND column_name IN (
-                      'outcome_route_count',
-                      'definite_route_ids',
-                      'fallback_route_ids'
-                  )""",
-                [self.schema],
-            )
-            self._identity_route_outcomes_available = bool(row and row[0] == 3)
-        return self._identity_route_outcomes_available
-
-    def _load_permission_lookup_dimensions(self) -> None:
-        """Cache compact principal and action dimensions once per conversion."""
-        if self._permission_lookup_actions:
-            return
-        self._permission_lookup_principals = tuple(
-            self._find_all_objects(
-                f"""SELECT principal_arn, principal_account_id
-                FROM {self.schema}.permission_lookup_principals
-                ORDER BY principal_id"""
-            )
-        )
-        self._permission_lookup_actions = tuple(
-            self._find_all_objects(
-                f"""SELECT action, evaluation_owner
-                FROM {self.schema}.permission_lookup_actions
-                ORDER BY action_id"""
-            )
-        )
-
-    def _compact_permission_row(
-            self,
-            principal_id: int,
-            action_id: int,
-            resource_arn: str,
-            resource_account_id: str | None,
-            resource_type: str | None,
-            flags: int,
-            conditions: str | None,
-    ) -> tuple:
-        """Reconstruct the existing public permission tuple from compact IDs."""
-        principal = self._permission_lookup_principals[principal_id]
-        action = self._permission_lookup_actions[action_id]
-        return (
-            principal[0],
-            principal[1],
-            action[0],
-            resource_arn,
-            resource_account_id,
-            resource_type,
-            bool(flags & 1),
-            conditions,
-        )
-
-    def _compact_permission_rows_for_resource(
-            self,
-            resource_arn: str,
-            additional_actions: frozenset[str] | None,
-    ) -> list[tuple]:
-        """Read and reconstruct one indexed compact resource bundle."""
-        self._load_permission_lookup_dimensions()
-        bundle = self._find_single_row(
-            f"""SELECT
-                resource_arn,
-                resource_account_id,
-                resource_type,
-                facts
-            FROM {self.schema}.permission_resource_bundles
-            WHERE resource_arn = ?""",
-            [resource_arn],
-        )
-        if bundle is None:
-            return []
-
-        target_arn, target_account_id, target_type, facts = bundle
-        rows = []
-        for fact in facts:
-            action = self._permission_lookup_actions[fact["action_id"]]
-            if additional_actions is not None and not (
-                action[1] == PermissionEvaluationOwner.RESOURCE_MODEL.value
-                or action[0] in additional_actions
-            ):
-                continue
-            rows.append(
-                self._compact_permission_row(
-                    fact["principal_id"],
-                    fact["action_id"],
-                    target_arn,
-                    target_account_id,
-                    target_type,
-                    fact["flags"],
-                    fact["conditions"],
-                )
-            )
-        return rows
-
-    def _compact_permission_rows_for_principal(
-            self,
-            principal_arn: str,
-    ) -> list[tuple]:
-        """Read compact facts for one principal and reconstruct public rows."""
-        self._load_permission_lookup_dimensions()
-        principal_ids = [
-            principal_id
-            for principal_id, principal in enumerate(
-                self._permission_lookup_principals
-            )
-            if principal[0] == principal_arn
-        ]
-        if not principal_ids:
-            return []
-        fact_rows = self._find_all_objects(
-            f"""SELECT
-                facts.principal_id,
-                facts.action_id,
-                resources.resource_arn,
-                resources.resource_account_id,
-                resources.resource_type,
-                facts.flags,
-                facts.conditions
-            FROM {self.schema}.permission_lookup_facts facts
-            JOIN {self.schema}.permission_lookup_resources resources
-              USING (resource_id)
-            WHERE facts.principal_id IN ?
-            ORDER BY
-                facts.resource_id,
-                facts.action_id,
-                facts.principal_id""",
-            [principal_ids],
-        )
-        return [self._compact_permission_row(*row) for row in fact_rows]
-
-    def _iter_compact_identity_final_permissions(
-            self,
-            resource_account_id: str | None,
-            principal_arn: str | None,
-            batch_size: int,
-    ) -> Iterator[tuple]:
-        """Stream compact same-account identity-final permission facts."""
-        self._load_permission_lookup_dimensions()
-        account_filter = ""
-        parameters: list[object] = [
-            PermissionEvaluationOwner.IDENTITY_FINAL.value
-        ]
-        if resource_account_id is not None:
-            account_filter = """AND coalesce(
-                resources.resource_account_id,
-                principals.principal_account_id
-            ) = ?"""
-            parameters.append(resource_account_id)
-
-        principal_filter = ""
-        if principal_arn is not None:
-            principal_filter = "AND principals.principal_arn = ?"
-            parameters.append(principal_arn)
-
-        cursor = self.client.cursor()
-        try:
-            cursor.execute(
-                f"""SELECT
-                    facts.principal_id,
-                    facts.action_id,
-                    resources.resource_arn,
-                    resources.resource_account_id,
-                    resources.resource_type,
-                    facts.flags,
-                    facts.conditions
-                FROM {self.schema}.permission_lookup_facts facts
-                JOIN {self.schema}.permission_lookup_principals principals
-                  USING (principal_id)
-                JOIN {self.schema}.permission_lookup_actions actions
-                  USING (action_id)
-                JOIN {self.schema}.permission_lookup_resources resources
-                  USING (resource_id)
-                WHERE actions.evaluation_owner = ?
-                  AND (
-                      resources.resource_account_id IS NULL
-                      OR principals.principal_account_id
-                          = resources.resource_account_id
-                  )
-                  {account_filter}
-                  {principal_filter}
-                ORDER BY
-                    coalesce(
-                        resources.resource_account_id,
-                        principals.principal_account_id
-                    ),
-                    resources.resource_type,
-                    resources.resource_arn,
-                    principals.principal_arn,
-                    actions.action""",
-                parameters,
-            )
-            while fact_rows := cursor.fetchmany(batch_size):
-                for fact_row in fact_rows:
-                    yield self._compact_permission_row(*fact_row)
-        except duckdb.CatalogException as err:
-            logger.error("DuckDB lookup failed, missing table: %s", err)
-        except duckdb.Error as err:
-            logger.error("DuckDB lookup query failed: %s", err)
-        finally:
-            cursor.close()
-
-    def _iter_compact_resource_model_permissions_for_account(
-            self,
-            account_id: str,
-            resource_type: str,
-            batch_size: int,
-    ) -> Iterator[tuple]:
-        """Stream one resource type from compact resource-ordered facts."""
-        self._load_permission_lookup_dimensions()
-        cursor = self.client.cursor()
-        try:
-            cursor.execute(
-                f"""SELECT
-                    facts.principal_id,
-                    facts.action_id,
-                    resources.resource_arn,
-                    resources.resource_account_id,
-                    resources.resource_type,
-                    facts.flags,
-                    facts.conditions
-                FROM {self.schema}.permission_lookup_facts facts
-                JOIN {self.schema}.permission_lookup_resources resources
-                  USING (resource_id)
-                JOIN {self.schema}.permission_lookup_actions actions
-                  USING (action_id)
-                WHERE resources.resource_account_id = ?
-                  AND resources.resource_type = ?
-                  AND actions.evaluation_owner = ?
-                ORDER BY
-                    facts.resource_id,
-                    facts.action_id,
-                    facts.principal_id""",
-                [
-                    account_id,
-                    resource_type,
-                    PermissionEvaluationOwner.RESOURCE_MODEL.value,
-                ],
-            )
-            while fact_rows := cursor.fetchmany(batch_size):
-                for fact_row in fact_rows:
-                    yield self._compact_permission_row(*fact_row)
-        except duckdb.CatalogException as err:
-            logger.error("DuckDB lookup failed, missing table: %s", err)
-        except duckdb.Error as err:
-            logger.error("DuckDB lookup query failed: %s", err)
-        finally:
-            cursor.close()
-
-    def iter_identity_final_permissions(
-            self,
-            resource_account_id: str | None = None,
-            *,
-            principal_arn: str | None = None,
-            batch_size: int = 2048,
-    ) -> Iterator[tuple]:
-        """Stream same-account identity-final permission facts in dispatch order."""
-        if batch_size < 1:
-            raise ValueError("batch_size must be greater than zero")
-        if self._has_conversion_identity_routes():
-            yield from self._identity_evaluator().iter_permissions(
-                output_account_id=resource_account_id,
-                principal_arn=principal_arn,
-                evaluation_owner=PermissionEvaluationOwner.IDENTITY_FINAL.value,
-                same_account=True,
-            )
-            return
-        if self._has_compact_permission_lookup():
-            yield from self._iter_compact_identity_final_permissions(
-                resource_account_id,
-                principal_arn,
-                batch_size,
-            )
-            return
-
-        account_filter = ""
-        parameters: list[object] = [
-            PermissionEvaluationOwner.IDENTITY_FINAL.value
-        ]
-        if resource_account_id is not None:
-            account_filter = """AND coalesce(
-                permissions.resource_account_id,
-                permissions.principal_account_id
-            ) = ?"""
-            parameters.append(resource_account_id)
-
-        principal_filter = ""
-        if principal_arn is not None:
-            principal_filter = "AND permissions.principal_arn = ?"
-            parameters.append(principal_arn)
-
-        cursor = self.client.cursor()
-        try:
-            cursor.execute(
-                f"""SELECT
-                    permissions.principal_arn,
-                    permissions.principal_account_id,
-                    permissions.action,
-                    permissions.resource_arn,
-                    permissions.resource_account_id,
-                    permissions.resource_type,
-                    permissions.resource_has_policy,
-                    permissions.conditions
-                FROM {self.schema}.principal_permission_edges permissions
-                JOIN {self.schema}.action_evaluation_routes routes
-                  ON routes.action = permissions.action
-                WHERE routes.evaluation_owner = ?
-                  AND (
-                      permissions.resource_account_id IS NULL
-                      OR permissions.principal_account_id
-                          = permissions.resource_account_id
-                  )
-                  {account_filter}
-                  {principal_filter}
-                ORDER BY
-                    coalesce(
-                        permissions.resource_account_id,
-                        permissions.principal_account_id
-                    ),
-                    permissions.resource_type,
-                    permissions.resource_arn,
-                    permissions.principal_arn,
-                    permissions.action""",
-                parameters,
-            )
-            while rows := cursor.fetchmany(batch_size):
-                yield from rows
-        except duckdb.CatalogException as err:
-            logger.error("DuckDB lookup failed, missing table: %s", err)
-        except duckdb.Error as err:
-            logger.error("DuckDB lookup query failed: %s", err)
-        finally:
-            cursor.close()
-
-    def iter_final_permissions_for_account(
-            self,
-            principal_account_id: str,
-            *,
-            direct_resource_types: Collection[str],
-            batch_size: int = 2048,
-    ) -> Iterator[tuple]:
-        """Stream identity-final and selected direct grants for one account."""
-        if batch_size < 1:
-            raise ValueError("batch_size must be greater than zero")
-
-        resource_types = tuple(direct_resource_types)
-        if self._has_conversion_identity_routes():
-            rows = self._identity_evaluator().permissions(
-                principal_account_id=principal_account_id,
-                evaluation_owner=PermissionEvaluationOwner.IDENTITY_FINAL.value,
-                same_account=True,
-            )
-            if resource_types:
-                rows.extend(
-                    self._find_all_objects(
-                        f"""SELECT
-                            principal_arn,
-                            principal_account_id,
-                            action,
-                            resource_arn,
-                            resource_account_id,
-                            resource_type,
-                            resource_has_policy,
-                            conditions
-                        FROM {self.schema}.direct_grant_permissions
-                        WHERE principal_account_id = ?
-                          AND resource_type IN ?
-                          AND NOT contains_policy_variables""",
-                        [principal_account_id, list(resource_types)],
-                    )
-                )
-            yield from sorted(rows, key=lambda row: (row[0], row[5], row[3], row[2]))
-            return
-        if self._has_compact_permission_lookup():
-            identity_permissions = f"""SELECT
-                        principals.principal_arn,
-                        principals.principal_account_id,
-                        actions.action,
-                        resources.resource_arn,
-                        resources.resource_account_id,
-                        resources.resource_type,
-                        (facts.flags & 1) = 1 AS resource_has_policy,
-                        facts.conditions
-                    FROM {self.schema}.permission_lookup_facts facts
-                    JOIN {self.schema}.permission_lookup_principals principals
-                      USING (principal_id)
-                    JOIN {self.schema}.permission_lookup_actions actions
-                      USING (action_id)
-                    JOIN {self.schema}.permission_lookup_resources resources
-                      USING (resource_id)
-                    WHERE actions.evaluation_owner = ?
-                      AND principals.principal_account_id = ?
-                      AND (
-                          resources.resource_account_id IS NULL
-                          OR principals.principal_account_id
-                              = resources.resource_account_id
-                      )"""
-        else:
-            identity_permissions = f"""SELECT
-                        permissions.principal_arn,
-                        permissions.principal_account_id,
-                        permissions.action,
-                        permissions.resource_arn,
-                        permissions.resource_account_id,
-                        permissions.resource_type,
-                        permissions.resource_has_policy,
-                        permissions.conditions
-                    FROM {self.schema}.principal_permission_edges permissions
-                    JOIN {self.schema}.action_evaluation_routes routes
-                      ON routes.action = permissions.action
-                    WHERE routes.evaluation_owner = ?
-                      AND permissions.principal_account_id = ?
-                      AND (
-                          permissions.resource_account_id IS NULL
-                          OR permissions.principal_account_id
-                              = permissions.resource_account_id
-                      )"""
-        additional_permissions = f"""
-
-                UNION ALL
-
-                SELECT
-                    permissions.principal_arn,
-                    permissions.principal_account_id,
-                    permissions.action,
-                    permissions.resource_arn,
-                    permissions.resource_account_id,
-                    permissions.resource_type,
-                    permissions.resource_has_policy,
-                    permissions.conditions
-                FROM {self.schema}.s3_identity_fast_permissions permissions
-                WHERE permissions.principal_account_id = ?"""
-        parameters: list[object] = [
-            PermissionEvaluationOwner.IDENTITY_FINAL.value,
-            principal_account_id,
-            principal_account_id,
-        ]
-        if resource_types:
-            additional_permissions += f"""
-
-                UNION ALL
-
-                SELECT
-                    permissions.principal_arn,
-                    permissions.principal_account_id,
-                    permissions.action,
-                    permissions.resource_arn,
-                    permissions.resource_account_id,
-                    permissions.resource_type,
-                    permissions.resource_has_policy,
-                    permissions.conditions
-                FROM {self.schema}.direct_grant_permissions permissions
-                WHERE permissions.principal_account_id = ?
-                  AND permissions.resource_type IN ?
-                  AND NOT permissions.contains_policy_variables"""
-            parameters.extend((principal_account_id, list(resource_types)))
-
-        cursor = self.client.cursor()
-        try:
-            cursor.execute(
-                f"""SELECT
-                    permissions.principal_arn,
-                    permissions.principal_account_id,
-                    permissions.action,
-                    permissions.resource_arn,
-                    permissions.resource_account_id,
-                    permissions.resource_type,
-                    permissions.resource_has_policy,
-                    permissions.conditions
-                FROM (
-                    {identity_permissions}
-                    {additional_permissions}
-                ) permissions
-                ORDER BY
-                    permissions.principal_arn,
-                    permissions.resource_type,
-                    permissions.resource_arn,
-                    permissions.action""",
-                parameters,
-            )
-            while rows := cursor.fetchmany(batch_size):
-                yield from rows
-        except duckdb.CatalogException as err:
-            logger.error("DuckDB lookup failed, missing table: %s", err)
+            raise RuntimeError(
+                "lookup is missing required native conversion batches; "
+                "run preprocessing with the current OpenHound AWS version"
+            ) from err
         except duckdb.Error as err:
             logger.error("DuckDB lookup query failed: %s", err)
         finally:
@@ -1215,22 +594,11 @@ class AWSLookup(LookupManager):
     def account_identity_permission_rows(
             self,
             account_id: str,
-    ) -> AccountIdentityPermissionRows | None:
+    ) -> AccountIdentityPermissionRows:
         """Return one shared identity evaluation for all account dispatchers."""
-        if self._has_native_conversion_batches():
-            return evaluate_native_account_batches(
-                account_id,
-                self.iter_native_conversion_batches_for_account(account_id),
-            )
-        if not self._has_conversion_identity_routes():
-            return None
-        return self._identity_evaluator().account_permission_rows(account_id)
-
-    def account_permission_dispatch_available(self) -> bool:
-        """Return whether Account assets own permission edge generation."""
-        return (
-            self._has_native_conversion_batches()
-            or self._has_conversion_identity_routes()
+        return evaluate_native_account_batches(
+            account_id,
+            self.iter_native_conversion_batches_for_account(account_id),
         )
 
     def iter_final_direct_grant_permissions_for_account(
@@ -1418,21 +786,15 @@ class AWSLookup(LookupManager):
             self, principal_arn: str
     ) -> list[tuple]:
         """Return every normalized permission owned by one principal."""
-        if self._has_native_conversion_batches():
-            arn_parts = principal_arn.split(":", 5)
-            account_id = arn_parts[4] if len(arn_parts) == 6 else ""
-            if not account_id:
-                return []
-            return [
-                row
-                for row in self.account_identity_permission_rows(account_id).all
-                if row[0] == principal_arn
-            ]
-        if self._has_conversion_identity_routes():
-            return self._identity_evaluator().permissions(principal_arn=principal_arn)
-        if self._has_compact_permission_lookup():
-            return self._compact_permission_rows_for_principal(principal_arn)
-        return self._permission_rows("principal_arn = ?", [principal_arn])
+        arn_parts = principal_arn.split(":", 5)
+        account_id = arn_parts[4] if len(arn_parts) == 6 else ""
+        if not account_id:
+            return []
+        return [
+            row
+            for row in self.account_identity_permission_rows(account_id).all
+            if row[0] == principal_arn
+        ]
 
     @lru_cache(maxsize=2)
     def principal_evaluation_permissions(
@@ -1440,155 +802,26 @@ class AWSLookup(LookupManager):
             principal_arn: str,
     ) -> list[tuple]:
         """Return one principal's fixed action subset for principal evaluation."""
-        if self._has_native_conversion_batches():
-            return [
-                row
-                for row in self.principal_permissions(principal_arn)
-                if row[2] in PRINCIPAL_EVALUATION_ACTIONS
-            ]
-        if self._has_conversion_identity_routes():
-            return self._identity_evaluator().permissions(
-                principal_arn=principal_arn,
-                actions=PRINCIPAL_EVALUATION_ACTIONS,
-            )
-        return self._permission_rows(
-            "principal_arn = ?",
-            [principal_arn],
-            "principal_evaluation_permissions",
-        )
-
-    def iter_principal_evaluation_permissions_for_account(
-            self,
-            principal_account_id: str,
-            *,
-            batch_size: int = 2048,
-    ) -> Iterator[tuple]:
-        """Stream one account's principal-evaluation rows grouped by principal."""
-        if batch_size < 1:
-            raise ValueError("batch_size must be greater than zero")
-        if self._has_native_conversion_batches():
-            yield from self.account_identity_permission_rows(
-                principal_account_id
-            ).principal
-            return
-        if self._has_conversion_identity_routes():
-            yield from self._identity_evaluator().iter_permissions(
-                principal_account_id=principal_account_id,
-                actions=PRINCIPAL_EVALUATION_ACTIONS,
-            )
-            return
-
-        cursor = self.client.cursor()
-        try:
-            cursor.execute(
-                f"""SELECT
-                    principal_arn,
-                    principal_account_id,
-                    action,
-                    resource_arn,
-                    resource_account_id,
-                    resource_type,
-                    resource_has_policy,
-                    conditions
-                FROM {self.schema}.principal_evaluation_permissions
-                WHERE principal_account_id = ?
-                ORDER BY
-                    principal_arn,
-                    resource_type,
-                    resource_arn,
-                    action""",
-                [principal_account_id],
-            )
-            while rows := cursor.fetchmany(batch_size):
-                yield from rows
-        except duckdb.CatalogException as err:
-            logger.error("DuckDB lookup failed, missing table: %s", err)
-        except duckdb.Error as err:
-            logger.error("DuckDB lookup query failed: %s", err)
-        finally:
-            cursor.close()
-
-    def iter_eks_composition_permissions_for_account(
-            self,
-            principal_account_id: str,
-            *,
-            batch_size: int = 2048,
-    ) -> Iterator[tuple]:
-        """Stream one account's EKS composition rows grouped by principal."""
-        if batch_size < 1:
-            raise ValueError("batch_size must be greater than zero")
-        if self._has_native_conversion_batches():
-            yield from self.account_identity_permission_rows(
-                principal_account_id
-            ).eks
-            return
-        if self._has_conversion_identity_routes():
-            yield from self._identity_evaluator().iter_permissions(
-                principal_account_id=principal_account_id,
-                actions=(
-                    "eks:AssociateAccessPolicy",
-                    "eks:CreateAccessEntry",
-                    "eks:CreateNodegroup",
-                    "eks:CreatePodIdentityAssociation",
-                ),
-            )
-            return
-
-        cursor = self.client.cursor()
-        try:
-            cursor.execute(
-                f"""SELECT
-                    principal_arn,
-                    principal_account_id,
-                    action,
-                    resource_arn,
-                    resource_account_id,
-                    resource_type,
-                    resource_has_policy,
-                    conditions
-                FROM {self.schema}.principal_evaluation_permissions
-                WHERE principal_account_id = ?
-                  AND action IN (
-                      'eks:AssociateAccessPolicy',
-                      'eks:CreateAccessEntry',
-                      'eks:CreateNodegroup',
-                      'eks:CreatePodIdentityAssociation'
-                  )
-                ORDER BY
-                    principal_arn,
-                    resource_arn,
-                    action""",
-                [principal_account_id],
-            )
-            while rows := cursor.fetchmany(batch_size):
-                yield from rows
-        except duckdb.CatalogException as err:
-            logger.error("DuckDB lookup failed, missing table: %s", err)
-        except duckdb.Error as err:
-            logger.error("DuckDB lookup query failed: %s", err)
-        finally:
-            cursor.close()
+        return [
+            row
+            for row in self.principal_permissions(principal_arn)
+            if row[2] in PRINCIPAL_EVALUATION_ACTIONS
+        ]
 
     @lru_cache(maxsize=2)
     def permissions_for_resource(
             self, resource_arn: str
     ) -> list[tuple]:
         """Return every normalized permission targeting one graph resource."""
-        if self._has_native_conversion_batches():
-            arn_parts = resource_arn.split(":", 5)
-            account_id = arn_parts[4] if len(arn_parts) == 6 else ""
-            if account_id:
-                return [
-                    row
-                    for row in self.account_identity_permission_rows(account_id).all
-                    if row[3] == resource_arn
-                ]
-            return []
-        if self._has_conversion_identity_routes():
-            return self._identity_evaluator().permissions(output_arn=resource_arn)
-        if self._has_compact_permission_lookup():
-            return self._compact_permission_rows_for_resource(resource_arn, None)
-        return self._permission_rows("resource_arn = ?", [resource_arn])
+        arn_parts = resource_arn.split(":", 5)
+        account_id = arn_parts[4] if len(arn_parts) == 6 else ""
+        if account_id:
+            return [
+                row
+                for row in self.account_identity_permission_rows(account_id).all
+                if row[3] == resource_arn
+            ]
+        return []
 
     @lru_cache(maxsize=2)
     def resource_model_permissions_for_resource(
@@ -1597,98 +830,13 @@ class AWSLookup(LookupManager):
             additional_actions: frozenset[str] = frozenset(),
     ) -> list[tuple]:
         """Return resource-owned permissions plus explicit model prerequisites."""
-        if self._has_conversion_identity_routes():
-            evaluator = self._identity_evaluator()
-            routes = list(evaluator.evaluated_routes(
-                output_arn=resource_arn,
-                evaluation_owner=PermissionEvaluationOwner.RESOURCE_MODEL.value,
-            ))
-            if additional_actions:
-                routes.extend(
-                    evaluator.evaluated_routes(
-                        output_arn=resource_arn,
-                        actions=additional_actions,
-                    )
-                )
-            return evaluator.consolidate_routes(routes)
-        if self._has_compact_permission_lookup():
-            return self._compact_permission_rows_for_resource(
-                resource_arn,
-                additional_actions,
-            )
         return [
             row
-            for row in self._permission_rows(
-                "resource_arn = ?",
-                [resource_arn],
-            )
+            for row in self.permissions_for_resource(resource_arn)
             if _EVALUATION_OWNER_BY_ACTION.get(row[2])
             == PermissionEvaluationOwner.RESOURCE_MODEL
             or row[2] in additional_actions
         ]
-
-    def iter_role_resource_model_permissions_for_account(
-            self,
-            account_id: str,
-            *,
-            batch_size: int = 2048,
-    ) -> Iterator[tuple]:
-        """Stream resource-owned role permissions grouped by target role."""
-        if batch_size < 1:
-            raise ValueError("batch_size must be greater than zero")
-        if self._has_conversion_identity_routes():
-            yield from sorted(
-                self._identity_evaluator().permissions(
-                    output_account_id=account_id,
-                    evaluation_owner=PermissionEvaluationOwner.RESOURCE_MODEL.value,
-                    output_resource_type="iam:role",
-                ),
-                key=lambda row: (row[3], row[2], row[0]),
-            )
-            return
-        if self._has_compact_permission_lookup():
-            yield from self._iter_compact_resource_model_permissions_for_account(
-                account_id,
-                "iam:role",
-                batch_size,
-            )
-            return
-
-        cursor = self.client.cursor()
-        try:
-            cursor.execute(
-                f"""SELECT
-                    permissions.principal_arn,
-                    permissions.principal_account_id,
-                    permissions.action,
-                    permissions.resource_arn,
-                    permissions.resource_account_id,
-                    permissions.resource_type,
-                    permissions.resource_has_policy,
-                    permissions.conditions
-                FROM {self.schema}.principal_permission_edges permissions
-                JOIN {self.schema}.action_evaluation_routes routes
-                  ON routes.action = permissions.action
-                WHERE permissions.resource_account_id = ?
-                  AND permissions.resource_type = 'iam:role'
-                  AND routes.evaluation_owner = ?
-                ORDER BY
-                    permissions.resource_arn,
-                    permissions.action,
-                    permissions.principal_arn""",
-                [
-                    account_id,
-                    PermissionEvaluationOwner.RESOURCE_MODEL.value,
-                ],
-            )
-            while rows := cursor.fetchmany(batch_size):
-                yield from rows
-        except duckdb.CatalogException as err:
-            logger.error("DuckDB lookup failed, missing table: %s", err)
-        except duckdb.Error as err:
-            logger.error("DuckDB lookup query failed: %s", err)
-        finally:
-            cursor.close()
 
     def iter_role_direct_grant_permissions_for_account(
             self,
@@ -1726,69 +874,6 @@ class AWSLookup(LookupManager):
                     action,
                     principal_arn""",
                 [account_id],
-            )
-            while rows := cursor.fetchmany(batch_size):
-                yield from rows
-        except duckdb.CatalogException as err:
-            logger.error("DuckDB lookup failed, missing table: %s", err)
-        except duckdb.Error as err:
-            logger.error("DuckDB lookup query failed: %s", err)
-        finally:
-            cursor.close()
-
-    def iter_kms_resource_model_permissions_for_account(
-            self,
-            account_id: str,
-            *,
-            batch_size: int = 2048,
-    ) -> Iterator[tuple]:
-        """Stream resource-owned KMS permissions grouped by target key."""
-        if batch_size < 1:
-            raise ValueError("batch_size must be greater than zero")
-        if self._has_conversion_identity_routes():
-            yield from sorted(
-                self._identity_evaluator().permissions(
-                    output_account_id=account_id,
-                    evaluation_owner=PermissionEvaluationOwner.RESOURCE_MODEL.value,
-                    output_resource_type="kms:key",
-                ),
-                key=lambda row: (row[3], row[2], row[0]),
-            )
-            return
-        if self._has_compact_permission_lookup():
-            yield from self._iter_compact_resource_model_permissions_for_account(
-                account_id,
-                "kms:key",
-                batch_size,
-            )
-            return
-
-        cursor = self.client.cursor()
-        try:
-            cursor.execute(
-                f"""SELECT
-                    permissions.principal_arn,
-                    permissions.principal_account_id,
-                    permissions.action,
-                    permissions.resource_arn,
-                    permissions.resource_account_id,
-                    permissions.resource_type,
-                    permissions.resource_has_policy,
-                    permissions.conditions
-                FROM {self.schema}.principal_permission_edges permissions
-                JOIN {self.schema}.action_evaluation_routes routes
-                  ON routes.action = permissions.action
-                WHERE permissions.resource_account_id = ?
-                  AND permissions.resource_type = 'kms:key'
-                  AND routes.evaluation_owner = ?
-                ORDER BY
-                    permissions.resource_arn,
-                    permissions.action,
-                    permissions.principal_arn""",
-                [
-                    account_id,
-                    PermissionEvaluationOwner.RESOURCE_MODEL.value,
-                ],
             )
             while rows := cursor.fetchmany(batch_size):
                 yield from rows
@@ -1952,13 +1037,7 @@ class AWSLookup(LookupManager):
             resource_arn: str,
     ) -> list[tuple]:
         """Return pre-expanded S3 authorization sources for one graph target."""
-        conversion_routes = self._has_conversion_identity_routes()
-        authorization_filter = (
-            "AND authorization_source != 'identity'"
-            if conversion_routes
-            else ""
-        )
-        rows = self._find_all_objects(
+        return self._find_all_objects(
             f"""SELECT
                 principal_arn,
                 principal_account_id,
@@ -1979,63 +1058,9 @@ class AWSLookup(LookupManager):
                 requires_resource_context,
                 requires_condition_evaluation
             FROM {self.schema}.s3_permission_candidates
-            WHERE resource_arn = ?
-              {authorization_filter}""",
+            WHERE resource_arn = ?""",
             [resource_arn],
         )
-        if not conversion_routes:
-            return rows
-
-        identity_routes: dict[
-            tuple[str, str, str, str, str | None, str, str],
-            tuple[bool, ConditionEvidence],
-        ] = {}
-        for route in self._identity_evaluator().evaluated_routes(
-            output_arn=resource_arn,
-            evaluation_owner=PermissionEvaluationOwner.RESOURCE_MODEL.value,
-            output_resource_type="s3:bucket",
-        ):
-            key = (
-                route.principal_arn,
-                route.principal_account_id,
-                route.action,
-                route.output_arn,
-                route.output_account_id,
-                route.output_resource_type,
-                route.evaluation_arn,
-            )
-            existing = identity_routes.get(key)
-            if existing is None:
-                identity_routes[key] = (
-                    route.resource_has_policy,
-                    route.condition_evidence,
-                )
-            else:
-                identity_routes[key] = (
-                    existing[0] or route.resource_has_policy,
-                    existing[1].alternative(route.condition_evidence),
-                )
-
-        for key, (resource_has_policy, evidence) in identity_routes.items():
-            conditions = evidence.to_json()
-            rows.append(
-                (
-                    *key[:6],
-                    "identity",
-                    None,
-                    None,
-                    None,
-                    conditions,
-                    key[6],
-                    resource_arn.split("/", 1)[0],
-                    resource_has_policy,
-                    False,
-                    "${" in conditions,
-                    "resourcetag/" in conditions.lower(),
-                    bool(evidence),
-                )
-        )
-        return sorted(rows, key=lambda row: (row[2], row[0], row[6]))
 
     def iter_s3_permission_candidates(
             self,
@@ -2046,10 +1071,6 @@ class AWSLookup(LookupManager):
         """Stream compact S3 requests without materializing a second typed copy."""
         if batch_size < 1:
             raise ValueError("batch_size must be greater than zero")
-        if self._has_conversion_identity_routes():
-            yield from self.s3_permission_candidates(resource_arn)
-            return
-
         cursor = self.client.cursor()
         try:
             cursor.execute(
@@ -2131,25 +1152,11 @@ class AWSLookup(LookupManager):
             self, account_id: str
     ) -> list[tuple]:
         """Return account-targeted permissions for one resource account."""
-        if self._has_native_conversion_batches():
-            return [
-                row
-                for row in self.account_identity_permission_rows(account_id).all
-                if row[4] == account_id and row[5] == "aws:account"
-            ]
-        if self._has_conversion_identity_routes():
-            return self._identity_evaluator().permissions(
-                output_arn=f"arn:aws:iam::{account_id}:root",
-            )
-        if self._has_compact_permission_lookup():
-            return self._compact_permission_rows_for_resource(
-                f"arn:aws:iam::{account_id}:root",
-                None,
-            )
-        return self._permission_rows(
-            "resource_account_id = ? AND resource_type = 'aws:account'",
-            [account_id],
-        )
+        return [
+            row
+            for row in self.account_identity_permission_rows(account_id).all
+            if row[4] == account_id and row[5] == "aws:account"
+        ]
 
     @lru_cache
     def kms_key(

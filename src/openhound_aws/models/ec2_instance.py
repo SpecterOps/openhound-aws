@@ -1,9 +1,9 @@
-import json
 from collections.abc import Iterable, Iterator
 from dataclasses import dataclass
 from datetime import datetime
 from typing import Any, ClassVar
 
+from dlt.common import json
 from dlt.common.libs.pydantic import DltConfig
 from openhound.core.asset import BaseAsset, EdgeDef, NodeDef
 from pydantic import BaseModel, ConfigDict, Field
@@ -23,11 +23,9 @@ from openhound_aws.permissions.ec2_permissions import (
     EC2_INSTANCE_PERMISSION_ACTIONS,
     EC2_PERMISSION_ACTIONS,
     EC2_VOLUME_SWAP_ACTIONS,
-    EC2InstancePermissions,
 )
 from openhound_aws.permissions.edges import (
     finalized_permission_edges,
-    permission_edge,
     permission_edge_definitions,
 )
 
@@ -249,26 +247,6 @@ class EC2Instance(BaseAsset):
         yield from finalized_permission_edges(ordinary_rows(), cls.resource_type)
 
     @property
-    def _permission_edges(self) -> Iterator[Edge]:
-        permissions = EC2InstancePermissions(
-            self.arn,
-            self.account_id,
-            self.region,
-            self.instance.instance_id,
-            self.has_ebs_root_volume,
-            self._lookup,
-        )
-        for candidate in permissions.permission_candidates:
-            yield permission_edge(candidate)
-
-    @property
     def edges(self) -> Iterator[Edge]:
         yield from self._containment_edges
         yield from self._runs_as_edges
-        account_dispatch = getattr(
-            self._lookup,
-            "account_permission_dispatch_available",
-            None,
-        )
-        if not callable(account_dispatch) or not account_dispatch():
-            yield from self._permission_edges

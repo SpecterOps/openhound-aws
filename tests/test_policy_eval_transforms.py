@@ -11,6 +11,7 @@ from openhound_aws.permissions.base import Permissions
 from openhound_aws.permissions.dispatcher import (
     account_eks_permission_edges,
     account_final_permission_edges,
+    account_permission_edges,
     account_principal_permission_edges,
 )
 from openhound_aws.permissions.evidence import ConditionEvidence
@@ -62,13 +63,29 @@ def _json(value: object) -> str:
     return json.dumps(value)
 
 
+def _table_exists(con: duckdb.DuckDBPyConnection, table_name: str) -> bool:
+    return bool(
+        con.execute(
+            """SELECT EXISTS (
+                SELECT 1
+                FROM information_schema.tables
+                WHERE table_schema = 'aws'
+                  AND table_name = ?
+            )""",
+            [table_name],
+        ).fetchone()[0]
+    )
+
+
 def _permissions_for(
     con: duckdb.DuckDBPyConnection, principal_arn: str, resource_arn: str
 ) -> list[str]:
+    account_id = principal_arn.split(":", 5)[4]
+    native_rows = AWSLookup(con).account_identity_permission_rows(account_id)
     return sorted(
         row[2]
-        for row in AWSLookup(con).permissions_for_resource(resource_arn)
-        if row[0] == principal_arn
+        for row in native_rows.all
+        if row[0] == principal_arn and row[3] == resource_arn
     )
 
 
@@ -898,9 +915,10 @@ def test_conversion_resource_policy_deny_suppresses_provisional_permission() -> 
 
     transforms(con)
 
+    shared = AWSLookup(con).account_identity_permission_rows(ACCOUNT_ID)
+    assert shared is not None
     permissions = tuple(
-        ProvisionalPermission.from_lookup_row(row)
-        for row in AWSLookup(con).permissions_for_resource(LAMBDA_ARN)
+        ProvisionalPermission.from_lookup_row(row) for row in shared.lambda_
     )
     assert [permission.action for permission in permissions] == [
         "lambda:InvokeFunction"
@@ -908,9 +926,7 @@ def test_conversion_resource_policy_deny_suppresses_provisional_permission() -> 
     assert _lambda_permission_edge_kinds(con) == []
 
 
-def test_conversion_identity_routes_are_pre_resolved_and_join_free(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
+def test_conversion_identity_routes_are_pre_resolved_and_join_free() -> None:
     con = _setup_connection()
     con.execute(
         """
@@ -935,127 +951,65 @@ def test_conversion_identity_routes_are_pre_resolved_and_join_free(
 
     transforms(con)
 
-    route = con.execute(
-        """SELECT
-            routes.principal_id,
-            routes.action_id,
-            routes.evaluation_target_id,
-            routes.output_resource_id,
-            routes.evaluation_arn,
-            routes.output_arn
-        FROM aws.identity_candidate_routes routes
-        JOIN aws.identity_route_principals principals USING (principal_id)
-        JOIN aws.identity_route_actions actions USING (action_id)
-        WHERE principals.principal_arn = ?
-          AND actions.action = 'lambda:InvokeFunction'
-          AND routes.output_arn = ?""",
-        [USER_ARN, LAMBDA_ARN],
-    ).fetchone()
-    assert route is not None
-    assert all(value is not None for value in route[:4])
-    assert route[4:] == (LAMBDA_ARN, LAMBDA_ARN)
     assert con.execute(
-        """SELECT count(*)
-        FROM information_schema.tables
-        WHERE table_schema = 'aws'
-          AND table_name IN (
-              'identity_principal_action_routes',
-              'identity_action_target_routes',
-              'identity_cross_account_s3_routes'
-          )"""
-    ).fetchone() == (0,)
+        """SELECT action, output_arn, output_resource_type
+        FROM aws.native_permission_requests
+        WHERE principal_account_id = ?""",
+        [ACCOUNT_ID],
+    ).fetchall() == [
+        ("lambda:InvokeFunction", LAMBDA_ARN, "lambda:function")
+    ]
+    batch = con.execute(
+        """SELECT principal_programs, resource_programs, requests
+        FROM aws.native_conversion_batches
+        WHERE account_id = ?""",
+        [ACCOUNT_ID],
+    ).fetchone()
+    assert len(batch[0]) == 1
+    assert batch[1]
+    assert batch[2][0]["action"] == "lambda:InvokeFunction"
 
-    lookup = AWSLookup(con)
-    original_all = lookup._find_all_objects
-    original_single_row = lookup._find_single_row
-    original_single_object = lookup._find_single_object
-    conversion_queries: list[str] = []
-    candidate_queries: list[str] = []
-
-    def normalized_query(query: str) -> str:
-        return " " + " ".join(query.upper().split()) + " "
-
-    def record_all(query: str, parameters: list[object] | None = None) -> list:
-        normalized = normalized_query(query)
-        if "INFORMATION_SCHEMA" not in normalized:
-            conversion_queries.append(normalized)
-        if "FROM aws.identity_route_partitions" in query:
-            candidate_queries.append(normalized)
-        if parameters is None:
-            return original_all(query)
-        return original_all(query, parameters)
-
-    def record_single_row(
-        query: str,
-        parameters: list[object] | None = None,
-    ) -> tuple | None:
-        normalized = normalized_query(query)
-        if "INFORMATION_SCHEMA" not in normalized:
-            conversion_queries.append(normalized)
-        if parameters is None:
-            return original_single_row(query)
-        return original_single_row(query, parameters)
-
-    def record_single_object(
-        query: str,
-        parameters: list[object] | None = None,
-    ) -> object:
-        conversion_queries.append(normalized_query(query))
-        if parameters is None:
-            return original_single_object(query)
-        return original_single_object(query, parameters)
-
-    monkeypatch.setattr(lookup, "_find_all_objects", record_all)
-    monkeypatch.setattr(lookup, "_find_single_row", record_single_row)
-    monkeypatch.setattr(lookup, "_find_single_object", record_single_object)
-    lookup._identity_evaluator()
-    assert conversion_queries == []
-    assert [
-        row[2]
-        for row in lookup.permissions_for_resource(LAMBDA_ARN)
-        if row[0] == USER_ARN
-    ] == ["lambda:InvokeFunction"]
-    first_permission_queries = tuple(conversion_queries)
-    assert sum(
-        "FROM AWS.IDENTITY_RESOURCE_ROUTE_BUNDLES" in query
-        for query in first_permission_queries
-    ) == 1
-    assert all(
-        "FROM AWS.IDENTITY_ROUTE_PARTITIONS" not in query
-        for query in first_permission_queries
+    rows = AWSLookup(con).account_identity_permission_rows(ACCOUNT_ID)
+    assert rows is not None
+    assert rows.lambda_[0][:6] == (
+        USER_ARN,
+        ACCOUNT_ID,
+        "lambda:InvokeFunction",
+        LAMBDA_ARN,
+        ACCOUNT_ID,
+        "lambda:function",
     )
-    for table_name in (
-        "ACCOUNT_ORGANIZATION_CONTEXT",
-        "EFFECTIVE_ORGANIZATION_POLICY_ACCOUNTS",
-        "ORGANIZATION_POLICY_STATEMENTS",
-        "PRINCIPAL_CONSTRAINT_INPUTS",
-        "RESOURCE_CONDITION_CONTEXT",
-    ):
-        assert all(table_name not in query for query in first_permission_queries)
-    lookup.principal_permissions(USER_ARN)
-    lookup.principal_evaluation_permissions(USER_ARN)
-    lookup.resource_model_permissions_for_resource(LAMBDA_ARN)
-    lookup.permissions_for_account(ACCOUNT_ID)
-    list(lookup.iter_identity_final_permissions())
-    list(
-        lookup.iter_final_permissions_for_account(
+
+
+def test_native_conversion_treats_null_condition_as_absent() -> None:
+    con = _setup_connection()
+    con.execute(
+        """
+        INSERT INTO aws.inline_policies VALUES
+            ('User', 'alice', 'AIDAALICE', ?, 'InvokeFunction', json(?), ?)
+        """,
+        [
+            USER_ARN,
+            _json(
+                {
+                    "Version": "2012-10-17",
+                    "Statement": {
+                        "Effect": "Allow",
+                        "Action": "lambda:InvokeFunction",
+                        "Resource": LAMBDA_ARN,
+                        "Condition": None,
+                    },
+                }
+            ),
             ACCOUNT_ID,
-            direct_resource_types=(),
-        )
+        ],
     )
-    list(lookup.iter_principal_evaluation_permissions_for_account(ACCOUNT_ID))
-    list(lookup.iter_eks_composition_permissions_for_account(ACCOUNT_ID))
-    list(lookup.iter_role_resource_model_permissions_for_account(ACCOUNT_ID))
-    list(lookup.iter_kms_resource_model_permissions_for_account(ACCOUNT_ID))
-    lookup.s3_permission_candidates(BUCKET_ARN)
-    list(lookup.iter_s3_permission_candidates(BUCKET_ARN))
-    assert candidate_queries
-    for query in conversion_queries:
-        assert " JOIN " not in query
-        assert " UNION " not in query
-        assert " GROUP BY " not in query
-        assert " ORDER BY " not in query
-        assert "SELECT DISTINCT" not in query
+
+    transforms(con)
+
+    rows = AWSLookup(con).account_identity_permission_rows(ACCOUNT_ID)
+    assert rows is not None
+    assert [row[2] for row in rows.lambda_] == ["lambda:InvokeFunction"]
 
 
 def _insert_kms_key(
@@ -1906,11 +1860,9 @@ def test_identity_grant_resolves_boundary_resource_variable() -> None:
 
     transforms(con)
 
-    assert [
-        row[2]
-        for row in AWSLookup(con).permissions_for_resource(username_bucket_arn)
-        if row[0] == USER_ARN
-    ] == ["s3:ListBucket"]
+    assert _permissions_for(con, USER_ARN, username_bucket_arn) == [
+        "s3:ListBucket"
+    ]
 
 
 def test_direct_role_grant_preserves_unknown_boundary_evidence() -> None:
@@ -3026,15 +2978,7 @@ def test_resource_policy_authorizes_conditional_cross_account_candidate() -> Non
         """,
         [USER_ARN, OTHER_BUCKET_ARN],
     ).fetchall() == [(USER_ARN, "s3:GetObject")]
-    assert con.execute(
-        """
-        SELECT count(*)
-        FROM aws.principal_permission_edges
-        WHERE principal_arn = ?
-          AND resource_arn = ?
-        """,
-        [USER_ARN, OTHER_OBJECT_ARN],
-    ).fetchone() == (0,)
+    assert not _table_exists(con, "principal_permission_edges")
 
     permissions = tuple(
         S3Permissions(
@@ -3199,10 +3143,13 @@ def test_s3_cross_account_object_actions_keep_parent_evaluation_target() -> None
 
     transforms(con)
 
+    shared = AWSLookup(con).account_identity_permission_rows(OTHER_ACCOUNT_ID)
+    assert shared is not None
     candidates = [
-        S3PermissionCandidateRow.from_lookup_row(row)
-        for row in AWSLookup(con).s3_permission_candidates(OTHER_BUCKET_ARN)
-        if row[0] == USER_ARN and row[6] == "identity"
+        row
+        for row in shared.s3
+        if row.principal_arn == USER_ARN
+        and row.authorization_source == "identity"
     ]
     assert [
         (row.action, row.evaluation_arn, row.resource_arn, row.resource_type)
@@ -3363,15 +3310,7 @@ def test_s3_cross_account_universal_identity_selector_bypasses_generic_fanout() 
 
     transforms(con)
 
-    assert con.execute(
-        """
-        SELECT count(*)
-        FROM aws.principal_permission_edges
-        WHERE principal_arn = ?
-          AND resource_arn = ?
-        """,
-        [USER_ARN, OTHER_OBJECT_ARN],
-    ).fetchone() == (0,)
+    assert not _table_exists(con, "principal_permission_edges")
     assert con.execute(
         """
         SELECT action
@@ -4230,11 +4169,9 @@ def test_organization_policies_do_not_restrict_service_linked_roles() -> None:
 
         transforms(con)
 
-        assert [
-            row[2]
-            for row in AWSLookup(con).permissions_for_resource(LAMBDA_ARN)
-            if row[0] == SERVICE_LINKED_ROLE_ARN
-        ] == ["lambda:InvokeFunction"]
+        assert _permissions_for(con, SERVICE_LINKED_ROLE_ARN, LAMBDA_ARN) == [
+            "lambda:InvokeFunction"
+        ]
 
 
 def test_organization_policy_account_edges_include_inherited_scope() -> None:
@@ -6316,19 +6253,21 @@ def test_s3_object_parent_targets_normalize_namespace_scope_to_bucket(
         [f"{BUCKET_ARN}/*", BUCKET_ARN, actions],
     ).fetchall() == [(action, 1) for action in actions]
     assert _permissions_for(con, USER_ARN, BUCKET_ARN) == actions
+    shared = AWSLookup(con).account_identity_permission_rows(ACCOUNT_ID)
+    assert shared is not None
     rows = [
         row
-        for row in AWSLookup(con).s3_permission_candidates(BUCKET_ARN)
-        if row[0] == USER_ARN and row[6] == "identity" and row[2] in actions
+        for row in shared.s3
+        if row.principal_arn == USER_ARN and row.action in actions
     ]
     assert {
-        (row[2], row[3], row[5])
+        (row.action, row.resource_arn, row.resource_type)
         for row in rows
     } == {(action, BUCKET_ARN, "s3:bucket") for action in actions}
     assert all(
         any(
             scope.evaluation_type == "identity"
-            for path in ConditionEvidence.from_json(row[10]).any_of
+            for path in ConditionEvidence.from_json(row.conditions).any_of
             for scope in path.all_of
         )
         for row in rows
@@ -6367,26 +6306,7 @@ def test_s3_object_parent_targets_do_not_generalize_one_object() -> None:
     transforms(con)
 
     assert _permissions_for(con, USER_ARN, OBJECT_ARN) == []
-    assert con.execute(
-        """
-        SELECT count(*)
-        FROM aws.principal_permission_edges
-        WHERE principal_arn = ?
-          AND action IN (SELECT unnest(?::VARCHAR[]))
-          AND resource_arn = ?
-        """,
-        [USER_ARN, actions, OBJECT_ARN],
-    ).fetchone() == (0,)
-    assert con.execute(
-        """
-        SELECT count(*)
-        FROM aws.principal_permission_edges
-        WHERE principal_arn = ?
-          AND action IN (SELECT unnest(?::VARCHAR[]))
-          AND resource_arn = ?
-        """,
-        [USER_ARN, actions, BUCKET_ARN],
-    ).fetchone() == (0,)
+    assert not _table_exists(con, "principal_permission_edges")
     assert con.execute(
         """
         SELECT action
@@ -7153,9 +7073,17 @@ def test_s3_permission_candidates_expand_sources_in_duckdb() -> None:
     transforms(con)
 
     lookup = AWSLookup(con)
-    bucket_rows = tuple(
+    preprocessed_bucket_rows = tuple(
         S3PermissionCandidateRow.from_lookup_row(row)
         for row in lookup.s3_permission_candidates(BUCKET_ARN)
+    )
+    shared = lookup.account_identity_permission_rows(ACCOUNT_ID)
+    assert shared is not None
+    bucket_rows = tuple(
+        sorted(
+            (*preprocessed_bucket_rows, *shared.s3),
+            key=lambda row: (row.action, row.principal_arn, row.authorization_source),
+        )
     )
     object_rows = tuple(
         S3PermissionCandidateRow.from_lookup_row(row)
@@ -7208,6 +7136,7 @@ def test_s3_permission_candidates_expand_sources_in_duckdb() -> None:
         ACCOUNT_ID,
         "s3:bucket",
         lookup,
+        candidate_rows=bucket_rows,
     )
     assert {
         (permission.principal_arn, permission.action)
@@ -7228,6 +7157,7 @@ def test_s3_permission_candidates_expand_sources_in_duckdb() -> None:
         ACCOUNT_ID,
         "s3:object",
         lookup,
+        candidate_rows=bucket_rows,
     )
     assert [
         (permission.principal_arn, permission.action)
@@ -7296,13 +7226,13 @@ def test_s3_acl_routes_only_its_action_to_resource_evaluation() -> None:
 
     transforms(con)
 
-    assert con.execute(
-        "SELECT count(*) FROM aws.s3_identity_fast_permissions"
-    ).fetchone() == (0,)
+    lookup = AWSLookup(con)
+    shared = lookup.account_identity_permission_rows(ACCOUNT_ID)
+    assert shared is not None
     assert [
-        (row[2], row[3])
-        for row in AWSLookup(con).s3_permission_candidates(BUCKET_ARN)
-        if row[0] == USER_ARN and row[6] == "identity"
+        (row.action, row.resource_arn)
+        for row in shared.s3
+        if row.principal_arn == USER_ARN
     ] == [
         ("s3:DeleteBucket", BUCKET_ARN),
         ("s3:GetBucketAcl", BUCKET_ARN),
@@ -7319,34 +7249,12 @@ def test_s3_acl_routes_only_its_action_to_resource_evaluation() -> None:
         ("s3:ListBucket", BUCKET_ARN, "s3:bucket"),
     ]
 
-    assert {
-        permission.action
-        for permission in S3Permissions(
-            BUCKET_ARN,
-            ACCOUNT_ID,
-            "s3:bucket",
-            AWSLookup(con),
-        )._evaluate_permissions()
-        if permission.principal_arn == USER_ARN
-    } >= {"s3:DeleteBucket", "s3:GetBucketAcl"}
-    assert con.execute(
-        """
-        SELECT action
-        FROM aws.s3_object_permission_requests
-        WHERE principal_arn = ?
-          AND bucket_arn = ?
-        """,
-        [USER_ARN, BUCKET_ARN],
-    ).fetchall() == [("s3:GetObjectAcl",)]
-    assert [
-        permission.action
-        for permission in S3Permissions(
-            OBJECT_ARN,
-            ACCOUNT_ID,
-            "s3:object",
-            AWSLookup(con),
-        )._evaluate_permissions()
-    ] == ["s3:GetObjectAcl"]
+    edge_kinds = {
+        edge.kind
+        for edge in account_permission_edges(ACCOUNT_ID, lookup)
+        if edge.start.value == USER_ARN
+    }
+    assert {ek.CAN_DELETE_BUCKET, ek.CAN_GET_BUCKET_ACL, ek.CAN_GET_OBJECT_ACL} <= edge_kinds
 
 
 def test_s3_bounded_object_overlay_resolves_exact_and_prefix_selectors() -> None:
@@ -7836,16 +7744,7 @@ def test_s3_variable_identity_selectors_use_exceptional_namespace_path() -> None
 
     transforms(con)
 
-    assert con.execute(
-        """
-        SELECT action
-        FROM aws.s3_identity_fast_permissions
-        WHERE principal_arn = ?
-          AND action IN (SELECT unnest(?::VARCHAR[]))
-        ORDER BY action
-        """,
-        [USER_ARN, actions],
-    ).fetchall() == []
+    assert not _table_exists(con, "s3_identity_fast_permissions")
     assert [
         row
         for row in AWSLookup(con).s3_permission_candidates(BUCKET_ARN)
@@ -7857,7 +7756,11 @@ def test_s3_variable_identity_selectors_use_exceptional_namespace_path() -> None
     lookup = AWSLookup(con)
     assert [
         edge
-        for edge in account_final_permission_edges(ACCOUNT_ID, lookup)
+        for edge in account_final_permission_edges(
+            ACCOUNT_ID,
+            lookup,
+            iter(lookup.account_identity_permission_rows(ACCOUNT_ID).identity_final),
+        )
         if edge.start.value == USER_ARN
         if edge.end.value == BUCKET_ARN
     ] == []
@@ -7912,9 +7815,12 @@ def test_policy_free_s3_identity_permissions_use_principal_fast_path() -> None:
 
     transforms(con)
 
-    assert con.execute(
-        "SELECT count(*) FROM aws.s3_identity_fast_permissions"
-    ).fetchone() == (0,)
+    lookup = AWSLookup(con)
+    shared = lookup.account_identity_permission_rows(ACCOUNT_ID)
+    assert shared is not None
+    assert [
+        row.action for row in shared.s3 if row.principal_arn == USER_ARN
+    ] == ["s3:ListBucket"]
     assert con.execute(
         """
         SELECT count(*)
@@ -7925,34 +7831,18 @@ def test_policy_free_s3_identity_permissions_use_principal_fast_path() -> None:
         [USER_ARN, BUCKET_ARN, OBJECT_ARN],
     ).fetchone() == (0,)
 
-    assert [
-        permission.action
-        for permission in S3Permissions(
-            BUCKET_ARN,
-            ACCOUNT_ID,
-            "s3:bucket",
-            AWSLookup(con),
-        )._evaluate_permissions()
-        if permission.principal_arn == USER_ARN
-    ] == ["s3:ListBucket"]
+    assert {
+        edge.kind
+        for edge in account_permission_edges(ACCOUNT_ID, lookup)
+        if edge.start.value == USER_ARN
+    } >= {ek.CAN_LIST_BUCKET, ek.CAN_GET_OBJECT}
     assert con.execute(
-        """
-        SELECT action
+        """SELECT action
         FROM aws.s3_object_permission_requests
         WHERE principal_arn = ?
-          AND bucket_arn = ?
-        """,
+          AND bucket_arn = ?""",
         [USER_ARN, BUCKET_ARN],
     ).fetchall() == [("s3:GetObject",)]
-    assert [
-        permission.action
-        for permission in S3Permissions(
-            OBJECT_ARN,
-            ACCOUNT_ID,
-            "s3:object",
-            AWSLookup(con),
-        )._evaluate_permissions()
-    ] == ["s3:GetObject"]
 
 
 def test_s3_resource_tag_identity_conditions_use_exceptional_path() -> None:
@@ -7993,16 +7883,7 @@ def test_s3_resource_tag_identity_conditions_use_exceptional_path() -> None:
 
     transforms(con)
 
-    assert con.execute(
-        """
-        SELECT count(*)
-        FROM aws.s3_identity_fast_permissions
-        WHERE principal_arn = ?
-          AND action = 's3:GetObject'
-          AND resource_arn = ?
-        """,
-        [USER_ARN, OBJECT_ARN],
-    ).fetchone() == (0,)
+    assert not _table_exists(con, "s3_identity_fast_permissions")
     assert con.execute(
         """
         SELECT count(*)
@@ -8091,11 +7972,9 @@ def test_conversion_tables_survive_reopening_without_phase_4_staging(
     con.close()
 
     reopened = duckdb.connect(str(database), read_only=True)
-    assert [
-        row[2]
-        for row in AWSLookup(reopened).permissions_for_resource(BUCKET_ARN)
-        if row[0] == USER_ARN
-    ] == ["s3:ListBucket"]
+    shared = AWSLookup(reopened).account_identity_permission_rows(ACCOUNT_ID)
+    assert shared is not None
+    assert [row.action for row in shared.s3] == ["s3:ListBucket"]
     assert reopened.execute(
         """
         SELECT table_name

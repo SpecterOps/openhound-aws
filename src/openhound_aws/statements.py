@@ -1,6 +1,5 @@
 """Typed AWS policy statement and condition evaluation contracts."""
 
-import json
 import re
 from enum import StrEnum
 from fnmatch import fnmatchcase
@@ -8,6 +7,7 @@ from functools import lru_cache
 from itertools import product
 from typing import TYPE_CHECKING, Annotated, Literal, Self
 
+from dlt.common import json
 from pydantic import BaseModel, Field, ValidationError, field_validator
 
 if TYPE_CHECKING:

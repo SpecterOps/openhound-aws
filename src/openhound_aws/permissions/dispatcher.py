@@ -1,4 +1,3 @@
-import json
 from collections import defaultdict
 from collections.abc import Iterable, Iterator
 from dataclasses import dataclass, replace
@@ -7,6 +6,7 @@ from heapq import merge
 from itertools import chain, groupby
 from typing import TYPE_CHECKING, ClassVar, Protocol
 
+from dlt.common import json
 from openhound.core.asset import EdgeDef
 
 from openhound_aws.graph import Edge
@@ -14,9 +14,6 @@ from openhound_aws.kinds import edges as ek
 from openhound_aws.kinds import nodes as nk
 from openhound_aws.permissions.base import Permissions
 from openhound_aws.permissions.catalog import PERMISSION_DEFINITIONS
-from openhound_aws.permissions.conversion_evaluation import (
-    AccountIdentityPermissionRows,
-)
 from openhound_aws.permissions.definitions import PermissionEvaluationOwner
 from openhound_aws.permissions.ec2_permissions import (
     EC2_PERMISSION_ACTIONS,
@@ -59,6 +56,7 @@ from openhound_aws.permissions.ssm_permissions import (
     SSMParameterPermissions,
 )
 from openhound_aws.permissions.types import (
+    AccountIdentityPermissionRows,
     DirectGrantPermissionRow,
     ProvisionalPermission,
     S3PermissionCandidateRow,
@@ -228,24 +226,18 @@ def account_permission_edge_definitions() -> tuple[EdgeDef, ...]:
 def account_final_permission_edges(
     principal_account_id: str,
     lookup: "AWSLookup",
-    rows: Iterable[tuple] | None = None,
+    rows: Iterable[tuple],
 ) -> Iterator[Edge]:
     """Route one account's finalized permissions to their target models."""
-    if rows is not None:
-        direct_rows = lookup.iter_final_direct_grant_permissions_for_account(
-            principal_account_id,
-            resource_types=ACCOUNT_DIRECT_GRANT_RESOURCE_TYPES,
-        )
-        rows = merge(
-            rows,
-            direct_rows,
-            key=lambda row: (row[0], row[5], row[3], row[2]),
-        )
-    else:
-        rows = lookup.iter_final_permissions_for_account(
-            principal_account_id,
-            direct_resource_types=ACCOUNT_DIRECT_GRANT_RESOURCE_TYPES,
-        )
+    direct_rows = lookup.iter_final_direct_grant_permissions_for_account(
+        principal_account_id,
+        resource_types=ACCOUNT_DIRECT_GRANT_RESOURCE_TYPES,
+    )
+    rows = merge(
+        rows,
+        direct_rows,
+        key=lambda row: (row[0], row[5], row[3], row[2]),
+    )
     yield from _dispatch_final_permissions(
         rows,
         account_final_target_models(),
@@ -255,13 +247,9 @@ def account_final_permission_edges(
 def account_principal_permission_edges(
     principal_account_id: str,
     lookup: "AWSLookup",
-    rows: Iterable[tuple] | None = None,
+    rows: Iterable[tuple],
 ) -> Iterator[Edge]:
     """Generate STS-self and composite edges from one account-scoped stream."""
-    if rows is None:
-        rows = lookup.iter_principal_evaluation_permissions_for_account(
-            principal_account_id
-        )
     for principal_arn, principal_rows in groupby(rows, key=_principal_arn):
         permissions = tuple(
             ProvisionalPermission.from_lookup_row(row) for row in principal_rows
@@ -301,14 +289,10 @@ def account_principal_permission_edges(
 def account_eks_permission_edges(
     principal_account_id: str,
     lookup: "AWSLookup",
-    rows: Iterable[tuple] | None = None,
+    rows: Iterable[tuple],
 ) -> Iterator[Edge]:
     """Compose EKS capabilities from one account-scoped permission stream."""
     trusted_roles: tuple[str, ...] | None = None
-    if rows is None:
-        rows = lookup.iter_eks_composition_permissions_for_account(
-            principal_account_id
-        )
     for principal_arn, principal_rows in groupby(rows, key=_principal_arn):
         permissions = tuple(
             ProvisionalPermission.from_lookup_row(row) for row in principal_rows
@@ -343,28 +327,15 @@ def account_eks_permission_edges(
 def account_role_permission_edges(
     resource_account_id: str,
     lookup: "AWSLookup",
-    rows: Iterable[tuple] | None = None,
+    rows: Iterable[tuple],
 ) -> Iterator[Edge]:
     """Evaluate role trust intersections from one account-scoped role stream."""
-    identity_rows = (
-        (row, False)
-        for row in (
-            rows
-            if rows is not None
-            else lookup.iter_role_resource_model_permissions_for_account(
-                resource_account_id
-            )
-        )
-    )
-    direct_lookup = getattr(
-        lookup,
-        "iter_role_direct_grant_permissions_for_account",
-        None,
-    )
+    identity_rows = ((row, False) for row in rows)
     direct_rows = (
-        ((row, True) for row in direct_lookup(resource_account_id))
-        if callable(direct_lookup)
-        else ()
+        (row, True)
+        for row in lookup.iter_role_direct_grant_permissions_for_account(
+            resource_account_id
+        )
     )
     rows = merge(
         identity_rows,
@@ -407,36 +378,9 @@ def account_role_permission_edges(
 
 
 def account_kms_permission_edges(
-    resource_account_id: str,
-    lookup: "AWSLookup",
-    rows: Iterable[tuple] | None = None,
-    context: AccountKMSContext | None = None,
+    context: AccountKMSContext,
 ) -> Iterator[Edge]:
-    """Evaluate KMS permissions from one account-scoped streaming transport."""
-    if context is None:
-        required_lookups = (
-            "iter_kms_key_managers_for_account",
-            "iter_kms_resource_policy_statements_for_account",
-            "iter_kms_resource_model_permissions_for_account",
-            "iter_kms_direct_grant_permissions_for_account",
-        )
-        if not all(
-            callable(getattr(lookup, method_name, None))
-            for method_name in required_lookups
-        ):
-            return
-        identity_rows = (
-            rows
-            if rows is not None
-            else lookup.iter_kms_resource_model_permissions_for_account(
-                resource_account_id
-            )
-        )
-        context = build_account_kms_context(
-            resource_account_id,
-            lookup,
-            identity_rows,
-        )
+    """Project KMS permissions from the prepared account context."""
     for resource_arn in sorted(context.evaluators_by_arn):
         for candidate in context.evaluators_by_arn[
             resource_arn
@@ -729,17 +673,9 @@ def account_permission_edges(
     lookup: "AWSLookup",
 ) -> Iterator[Edge]:
     """Generate every account permission family from one shared evaluation."""
-    shared_lookup = getattr(lookup, "account_identity_permission_rows", None)
-    shared: AccountIdentityPermissionRows | None = (
-        shared_lookup(account_id) if callable(shared_lookup) else None
+    shared: AccountIdentityPermissionRows = lookup.account_identity_permission_rows(
+        account_id
     )
-    if shared is None:
-        yield from account_final_permission_edges(account_id, lookup)
-        yield from account_principal_permission_edges(account_id, lookup)
-        yield from account_eks_permission_edges(account_id, lookup)
-        yield from account_role_permission_edges(account_id, lookup)
-        yield from account_kms_permission_edges(account_id, lookup)
-        return
 
     yield from account_final_permission_edges(
         account_id,
@@ -767,9 +703,7 @@ def account_permission_edges(
         iter(shared.kms),
     )
     yield from account_kms_permission_edges(
-        account_id,
-        lookup,
-        context=kms_context,
+        kms_context,
     )
     yield from account_lambda_permission_edges(
         account_id,

@@ -18,13 +18,8 @@ from openhound_aws.kinds import edges as ek
 from openhound_aws.kinds import nodes as nk
 from openhound_aws.main import app
 from openhound_aws.permissions.dispatcher import (
-    account_eks_permission_edges,
-    account_final_permission_edges,
-    account_kms_permission_edges,
     account_permission_edge_definitions,
     account_permission_edges,
-    account_principal_permission_edges,
-    account_role_permission_edges,
 )
 from openhound_aws.permissions.edges import finalized_permission_edges
 
@@ -118,31 +113,6 @@ class Account(BaseAsset):
     ) -> Iterator[Edge]:
         """Project finalized permissions targeting an AWS account."""
         yield from finalized_permission_edges(rows, cls.resource_type)
-
-    @property
-    def _final_permission_edges(self) -> Iterator[Edge]:
-        """Dispatch this account's principals' finalized permissions."""
-        yield from account_final_permission_edges(self.account_id, self._lookup)
-
-    @property
-    def _principal_permission_edges(self) -> Iterator[Edge]:
-        """Generate principal-scoped composite and STS-self permissions."""
-        yield from account_principal_permission_edges(self.account_id, self._lookup)
-
-    @property
-    def _eks_permission_edges(self) -> Iterator[Edge]:
-        """Generate account-batched EKS capability edges."""
-        yield from account_eks_permission_edges(self.account_id, self._lookup)
-
-    @property
-    def _role_permission_edges(self) -> Iterator[Edge]:
-        """Generate resource-policy-aware permissions targeting account roles."""
-        yield from account_role_permission_edges(self.account_id, self._lookup)
-
-    @property
-    def _kms_permission_edges(self) -> Iterator[Edge]:
-        """Generate resource-policy-aware permissions targeting account KMS keys."""
-        yield from account_kms_permission_edges(self.account_id, self._lookup)
 
     @property
     def _account_permission_edges(self) -> Iterator[Edge]:

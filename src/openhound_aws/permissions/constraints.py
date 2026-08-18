@@ -1,8 +1,9 @@
-import json
 from collections import defaultdict
 from collections.abc import Iterable, MutableMapping
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Literal
+
+from dlt.common import json
 
 from openhound_aws.permissions.evidence import (
     ConditionEvidence,

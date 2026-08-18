@@ -12,6 +12,15 @@ const ALLOWED: u8 = 1;
 const CONDITIONAL: u8 = 2;
 const NO_PROGRAM: u32 = u32::MAX;
 
+const IDENTITY_EVIDENCE: u8 = 0;
+const BOUNDARY_EVIDENCE: u8 = 1;
+const SCP_EVIDENCE: u8 = 2;
+const RCP_EVIDENCE: u8 = 3;
+
+type EvidenceReference = (u8, u32, bool);
+type ScopeEvidence = (Vec<EvidenceReference>, Vec<EvidenceReference>);
+type ConditionalEvidence = Vec<ScopeEvidence>;
+
 fn deserialize_default_on_null<'de, D, T>(deserializer: D) -> Result<T, D::Error>
 where
     D: serde::Deserializer<'de>,
@@ -43,18 +52,78 @@ impl OneOrMany {
     }
 }
 
+#[derive(Clone)]
+struct ActionMatchers {
+    patterns: Vec<WildMatch>,
+}
+
+impl ActionMatchers {
+    fn matches(&self, value: &str) -> bool {
+        self.patterns.iter().any(|pattern| pattern.matches(value))
+    }
+}
+
+impl<'de> Deserialize<'de> for ActionMatchers {
+    fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
+    where
+        D: serde::Deserializer<'de>,
+    {
+        let selectors = OneOrMany::deserialize(deserializer)?;
+        Ok(Self {
+            patterns: selectors
+                .values()
+                .iter()
+                .map(|selector| WildMatch::new(&selector.to_lowercase()))
+                .collect(),
+        })
+    }
+}
+
+#[derive(Clone)]
+enum ResourceMatcher {
+    Static(WildMatch),
+    Dynamic(String),
+}
+
+#[derive(Clone)]
+struct ResourceMatchers {
+    patterns: Vec<ResourceMatcher>,
+}
+
+impl<'de> Deserialize<'de> for ResourceMatchers {
+    fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
+    where
+        D: serde::Deserializer<'de>,
+    {
+        let selectors = OneOrMany::deserialize(deserializer)?;
+        Ok(Self {
+            patterns: selectors
+                .values()
+                .iter()
+                .map(|selector| {
+                    if selector.contains("${") {
+                        ResourceMatcher::Dynamic(selector.clone())
+                    } else {
+                        ResourceMatcher::Static(WildMatch::new(selector))
+                    }
+                })
+                .collect(),
+        })
+    }
+}
+
 #[derive(Clone, Deserialize)]
 struct Statement {
     #[serde(rename = "Effect")]
     effect: String,
     #[serde(rename = "Action")]
-    action: Option<OneOrMany>,
+    action: Option<ActionMatchers>,
     #[serde(rename = "NotAction")]
-    not_action: Option<OneOrMany>,
+    not_action: Option<ActionMatchers>,
     #[serde(rename = "Resource")]
-    resource: Option<OneOrMany>,
+    resource: Option<ResourceMatchers>,
     #[serde(rename = "NotResource")]
-    not_resource: Option<OneOrMany>,
+    not_resource: Option<ResourceMatchers>,
     #[serde(
         rename = "Condition",
         default,
@@ -86,28 +155,46 @@ struct EvaluationContext {
 }
 
 impl EvaluationContext {
+    fn value(&self, key: &str) -> Option<&[String]> {
+        self.values.get(key).and_then(Option::as_deref)
+    }
+}
+
+struct RequestContext<'a> {
+    principal: &'a EvaluationContext,
+    resource: &'a EvaluationContext,
+}
+
+impl RequestContext<'_> {
     fn get(&self, key: &str) -> Option<&[String]> {
         let normalized = key.to_lowercase();
         if let Some(tag) = normalized.strip_prefix("aws:principaltag/") {
             return self
+                .principal
                 .principal_tags
                 .get(tag)
                 .map(Vec::as_slice)
-                .or_else(|| self.principal_tags_known.then_some(&[]));
+                .or_else(|| self.principal.principal_tags_known.then_some(&[]));
         }
         if let Some(tag) = normalized
             .strip_prefix("aws:resourcetag/")
             .or_else(|| normalized.strip_prefix("ec2:resourcetag/"))
         {
             return self
+                .resource
                 .resource_tags
                 .get(tag)
                 .map(Vec::as_slice)
-                .or_else(|| self.resource_tags_known.then_some(&[]));
+                .or_else(|| self.resource.resource_tags_known.then_some(&[]));
         }
-        self.values
-            .get(&normalized)
-            .and_then(Option::as_deref)
+        if normalized == "ec2:managedresourceoperator" {
+            return self.resource.resource_tags_known.then_some(&[]);
+        }
+        if self.resource.values.contains_key(&normalized) {
+            self.resource.value(&normalized)
+        } else {
+            self.principal.value(&normalized)
+        }
     }
 }
 
@@ -130,13 +217,11 @@ struct OrganizationProgram {
 struct ResourceProgram {
     arn: String,
     context: EvaluationContext,
-    #[serde(default)]
-    resource_policies: Vec<StatementRow>,
 }
 
 struct ScopeDecision {
     allowed: bool,
-    conditional: bool,
+    evidence: Option<ScopeEvidence>,
 }
 
 fn parse_programs<T: for<'de> Deserialize<'de>>(items: Vec<String>) -> PyResult<Vec<T>> {
@@ -151,40 +236,31 @@ fn parse_programs<T: for<'de> Deserialize<'de>>(items: Vec<String>) -> PyResult<
         .collect()
 }
 
-fn wildcard_match(value: &str, selector: &str, ignore_case: bool) -> bool {
-    if ignore_case {
-        WildMatch::new(selector.to_lowercase().as_str()).matches(value.to_lowercase().as_str())
-    } else {
-        WildMatch::new(selector).matches(value)
-    }
+fn wildcard_match(value: &str, selector: &str) -> bool {
+    WildMatch::new(selector).matches(value)
 }
 
-fn selector_result(
+fn action_selector_result(
     value: &str,
-    positive: Option<&OneOrMany>,
-    negative: Option<&OneOrMany>,
-    ignore_case: bool,
+    positive: Option<&ActionMatchers>,
+    negative: Option<&ActionMatchers>,
 ) -> MatchResult {
     if let Some(selectors) = positive {
-        for selector in selectors.values() {
-            if wildcard_match(value, selector, ignore_case) {
-                return MatchResult::True;
-            }
+        if selectors.matches(value) {
+            return MatchResult::True;
         }
         return MatchResult::False;
     }
     if let Some(selectors) = negative {
-        for selector in selectors.values() {
-            if wildcard_match(value, selector, ignore_case) {
-                return MatchResult::False;
-            }
+        if selectors.matches(value) {
+            return MatchResult::False;
         }
         return MatchResult::True;
     }
     MatchResult::True
 }
 
-fn resolve_policy_value(value: &str, context: &EvaluationContext) -> Option<Vec<String>> {
+fn resolve_policy_value(value: &str, context: &RequestContext<'_>) -> Option<Vec<String>> {
     let mut resolved = vec![value.to_owned()];
     loop {
         let Some(start) = resolved.first().and_then(|item| item.find("${")) else {
@@ -241,7 +317,7 @@ fn resolve_policy_value(value: &str, context: &EvaluationContext) -> Option<Vec<
 
 fn resolve_resource_selector(
     selector: &str,
-    context: &EvaluationContext,
+    context: &RequestContext<'_>,
     variables_enabled: bool,
 ) -> Option<Vec<String>> {
     if !variables_enabled || !selector.contains("${") {
@@ -261,36 +337,53 @@ fn resolve_resource_selector(
 
 fn resource_selector_result(
     value: &str,
-    positive: Option<&OneOrMany>,
-    negative: Option<&OneOrMany>,
-    context: &EvaluationContext,
+    positive: Option<&ResourceMatchers>,
+    negative: Option<&ResourceMatchers>,
+    context: &RequestContext<'_>,
     variables_enabled: bool,
 ) -> MatchResult {
-    if let Some(selectors) = positive {
+    fn matches(
+        value: &str,
+        selectors: &ResourceMatchers,
+        context: &RequestContext<'_>,
+        variables_enabled: bool,
+    ) -> MatchResult {
         let mut unknown = false;
-        for selector in selectors.values() {
-            match resolve_resource_selector(selector, context, variables_enabled) {
-                Some(resolved) if resolved.iter().any(|item| wildcard_match(value, item, false)) => {
+        for selector in &selectors.patterns {
+            match selector {
+                ResourceMatcher::Static(pattern) if pattern.matches(value) => {
                     return MatchResult::True;
                 }
-                Some(_) => {}
-                None => unknown = true,
+                ResourceMatcher::Static(_) => {}
+                ResourceMatcher::Dynamic(selector) => {
+                    match resolve_resource_selector(selector, context, variables_enabled) {
+                        Some(resolved)
+                            if resolved.iter().any(|item| wildcard_match(value, item)) =>
+                        {
+                            return MatchResult::True;
+                        }
+                        Some(_) => {}
+                        None => unknown = true,
+                    }
+                }
             }
         }
-        return if unknown { MatchResult::Unknown } else { MatchResult::False };
+        if unknown {
+            MatchResult::Unknown
+        } else {
+            MatchResult::False
+        }
+    }
+
+    if let Some(selectors) = positive {
+        return matches(value, selectors, context, variables_enabled);
     }
     if let Some(selectors) = negative {
-        let mut unknown = false;
-        for selector in selectors.values() {
-            match resolve_resource_selector(selector, context, variables_enabled) {
-                Some(resolved) if resolved.iter().any(|item| wildcard_match(value, item, false)) => {
-                    return MatchResult::False;
-                }
-                Some(_) => {}
-                None => unknown = true,
-            }
-        }
-        return if unknown { MatchResult::Unknown } else { MatchResult::True };
+        return match matches(value, selectors, context, variables_enabled) {
+            MatchResult::True => MatchResult::False,
+            MatchResult::False => MatchResult::True,
+            MatchResult::Unknown => MatchResult::Unknown,
+        };
     }
     MatchResult::True
 }
@@ -326,12 +419,12 @@ fn value_matches(operator: &str, actual: &str, expected: &[String]) -> Option<bo
         "StringLike" | "ArnLike" => Some(
             expected
                 .iter()
-                .any(|pattern| wildcard_match(actual, pattern, false)),
+                .any(|pattern| wildcard_match(actual, pattern)),
         ),
         "StringNotLike" | "ArnNotLike" => Some(
             expected
                 .iter()
-                .all(|pattern| !wildcard_match(actual, pattern, false)),
+                .all(|pattern| !wildcard_match(actual, pattern)),
         ),
         "Bool" => Some(
             expected
@@ -345,7 +438,7 @@ fn value_matches(operator: &str, actual: &str, expected: &[String]) -> Option<bo
 fn evaluate_condition(
     operator_name: &str,
     patterns: &HashMap<String, Value>,
-    context: &EvaluationContext,
+    context: &RequestContext<'_>,
     variables_enabled: bool,
 ) -> MatchResult {
     let (modifier, mut operator) = match operator_name.split_once(':') {
@@ -380,7 +473,7 @@ fn evaluate_condition(
     let mut result = MatchResult::True;
     for (key, raw_expected) in patterns {
         let Some(raw_values) = json_strings(raw_expected) else {
-            return MatchResult::Unknown;
+            return MatchResult::False;
         };
         let expected = if variables_enabled {
             let resolved = raw_values
@@ -431,7 +524,7 @@ fn evaluate_condition(
                 .map(|value| value_matches(operator, value, &expected))
                 .collect::<Option<Vec<_>>>()
             else {
-                return MatchResult::Unknown;
+                return MatchResult::False;
             };
             if modifier == Some("ForAllValues") {
                 values.iter().all(|value| *value)
@@ -448,7 +541,7 @@ fn evaluate_condition(
 
 fn evaluate_conditions(
     statement: &Statement,
-    context: &EvaluationContext,
+    context: &RequestContext<'_>,
     variables_enabled: bool,
 ) -> MatchResult {
     let mut result = MatchResult::True;
@@ -463,25 +556,25 @@ fn evaluate_conditions(
 }
 
 fn evaluate_scope<'a>(
-    rows: impl Iterator<Item = &'a StatementRow>,
+    rows: impl Iterator<Item = (usize, &'a StatementRow)>,
+    evidence_source: u8,
     action: &str,
     resource_arn: &str,
-    context: &EvaluationContext,
+    context: &RequestContext<'_>,
     require_allow: bool,
 ) -> ScopeDecision {
     let mut has_allow = !require_allow;
     let mut has_definite_allow = !require_allow;
-    let mut has_unresolved_deny = false;
-    let mut has_unresolved_allow = false;
+    let mut required_evidence = Vec::new();
+    let mut allow_alternatives = Vec::new();
 
-    for row in rows {
+    for (statement_index, row) in rows {
         let variables_enabled = row.policy_version.as_deref() == Some("2012-10-17");
         let statement = &row.statement;
-        if selector_result(
+        if action_selector_result(
             action,
             statement.action.as_ref(),
             statement.not_action.as_ref(),
-            true,
         ) == MatchResult::False
         {
             continue;
@@ -497,18 +590,24 @@ fn evaluate_scope<'a>(
             continue;
         }
         let mut condition = evaluate_conditions(&statement, context, variables_enabled);
-        if resource == MatchResult::Unknown && condition != MatchResult::False {
+        if resource == MatchResult::Unknown
+            && matches!(condition, MatchResult::True | MatchResult::Unknown)
+        {
             condition = MatchResult::Unknown;
         }
         if statement.effect.eq_ignore_ascii_case("deny") {
             if condition == MatchResult::True {
                 return ScopeDecision {
                     allowed: false,
-                    conditional: false,
+                    evidence: None,
                 };
             }
             if condition == MatchResult::Unknown {
-                has_unresolved_deny = true;
+                required_evidence.push((
+                    evidence_source,
+                    statement_index as u32,
+                    resource == MatchResult::Unknown,
+                ));
             }
         } else if statement.effect.eq_ignore_ascii_case("allow") {
             if condition == MatchResult::True {
@@ -516,15 +615,34 @@ fn evaluate_scope<'a>(
                 has_definite_allow = true;
             } else if condition == MatchResult::Unknown {
                 has_allow = true;
-                has_unresolved_allow = true;
+                allow_alternatives.push((
+                    evidence_source,
+                    statement_index as u32,
+                    resource == MatchResult::Unknown,
+                ));
             }
         }
     }
 
+    let evidence = if !has_allow {
+        None
+    } else if !required_evidence.is_empty()
+        || (require_allow && !has_definite_allow && !allow_alternatives.is_empty())
+    {
+        Some((
+            required_evidence,
+            if require_allow && !has_definite_allow {
+                allow_alternatives
+            } else {
+                Vec::new()
+            },
+        ))
+    } else {
+        None
+    };
     ScopeDecision {
         allowed: has_allow,
-        conditional: has_unresolved_deny
-            || (require_allow && !has_definite_allow && has_unresolved_allow),
+        evidence,
     }
 }
 
@@ -556,7 +674,7 @@ impl NativeEvaluator {
         resource_ids: Vec<u32>,
         scp_program_ids: Vec<u32>,
         rcp_program_ids: Vec<u32>,
-    ) -> PyResult<Vec<u8>> {
+    ) -> PyResult<(Vec<u8>, Vec<(u32, ConditionalEvidence)>)> {
         let resources: Vec<ResourceProgram> = parse_programs(resource_programs)?;
         let length = principal_ids.len();
         if [
@@ -570,21 +688,40 @@ impl NativeEvaluator {
         {
             return Err(PyValueError::new_err("request columns have different lengths"));
         }
-        py.detach(|| {
-            (0..length)
+        const CHUNK_SIZE: usize = 1024;
+        let chunk_starts: Vec<usize> = (0..length).step_by(CHUNK_SIZE).collect();
+        let results = py.detach(|| {
+            chunk_starts
                 .into_par_iter()
-                .map(|index| {
-                    self.evaluate_one(
-                        &resources,
-                        principal_ids[index],
-                        &actions[index],
-                        resource_ids[index],
-                        scp_program_ids[index],
-                        rcp_program_ids[index],
-                    )
+                .map(|start| -> Result<_, PyErr> {
+                    let end = (start + CHUNK_SIZE).min(length);
+                    let mut states = Vec::with_capacity(end - start);
+                    let mut conditional_evidence = Vec::new();
+                    for index in start..end {
+                        let (state, evidence) = self.evaluate_one(
+                            &resources,
+                            principal_ids[index],
+                            &actions[index],
+                            resource_ids[index],
+                            scp_program_ids[index],
+                            rcp_program_ids[index],
+                        )?;
+                        states.push(state);
+                        if state == CONDITIONAL {
+                            conditional_evidence.push((index as u32, evidence));
+                        }
+                    }
+                    Ok((states, conditional_evidence))
                 })
                 .collect::<Result<Vec<_>, _>>()
-        })
+        })?;
+        let mut states = Vec::with_capacity(length);
+        let mut conditional_evidence = Vec::new();
+        for (chunk_states, chunk_evidence) in results {
+            states.extend(chunk_states);
+            conditional_evidence.extend(chunk_evidence);
+        }
+        Ok((states, conditional_evidence))
     }
 }
 
@@ -597,7 +734,7 @@ impl NativeEvaluator {
         resource_id: u32,
         scp_program_id: u32,
         rcp_program_id: u32,
-    ) -> Result<u8, PyErr> {
+    ) -> Result<(u8, ConditionalEvidence), PyErr> {
         let principal = self
             .principals
             .get(principal_id as usize)
@@ -605,36 +742,44 @@ impl NativeEvaluator {
         let resource = resources
             .get(resource_id as usize)
             .ok_or_else(|| PyValueError::new_err("unknown resource ID"))?;
-        let mut context = principal.context.clone();
-        context.values.extend(resource.context.values.clone());
-        context.resource_tags = resource.context.resource_tags.clone();
-        context.resource_tags_known = resource.context.resource_tags_known;
-        let mut conditional = false;
+        let action = action.to_lowercase();
+        let context = RequestContext {
+            principal: &principal.context,
+            resource: &resource.context,
+        };
+        let mut evidence = Vec::new();
 
         for decision in [
             evaluate_scope(
-                principal.identity.iter(),
-                action,
+                principal.identity.iter().enumerate(),
+                IDENTITY_EVIDENCE,
+                &action,
                 &resource.arn,
                 &context,
                 true,
             ),
             evaluate_scope(
-                principal.boundary.iter(),
-                action,
+                principal.boundary.iter().enumerate(),
+                BOUNDARY_EVIDENCE,
+                &action,
                 &resource.arn,
                 &context,
                 principal.has_boundary,
             ),
         ] {
             if !decision.allowed {
-                return Ok(DENIED);
+                return Ok((DENIED, Vec::new()));
             }
-            conditional |= decision.conditional;
+            if let Some(scope_evidence) = decision.evidence {
+                evidence.push(scope_evidence);
+            }
         }
 
         if !principal.principal_arn.contains(":role/aws-service-role/") {
-            for program_id in [scp_program_id, rcp_program_id] {
+            for (program_id, evidence_source) in [
+                (scp_program_id, SCP_EVIDENCE),
+                (rcp_program_id, RCP_EVIDENCE),
+            ] {
                 if program_id == NO_PROGRAM {
                     continue;
                 }
@@ -647,23 +792,29 @@ impl NativeEvaluator {
                         program
                             .statements
                             .iter()
-                            .filter(|row| row.evaluation_scope == scope.as_str()),
-                        action,
+                            .enumerate()
+                            .filter(|(_, row)| row.evaluation_scope == scope.as_str()),
+                        evidence_source,
+                        &action,
                         &resource.arn,
                         &context,
                         true,
                     );
                     if !decision.allowed {
-                        return Ok(DENIED);
+                        return Ok((DENIED, Vec::new()));
                     }
-                    conditional |= decision.conditional;
+                    if let Some(scope_evidence) = decision.evidence {
+                        evidence.push(scope_evidence);
+                    }
                 }
             }
         }
 
-        let state = if conditional { CONDITIONAL } else { ALLOWED };
-        let _resource_policy_count = resource.resource_policies.len();
-        Ok(state)
+        Ok(if evidence.is_empty() {
+            (ALLOWED, evidence)
+        } else {
+            (CONDITIONAL, evidence)
+        })
     }
 }
 
@@ -674,5 +825,9 @@ fn native_policy_evaluator(module: &Bound<'_, PyModule>) -> PyResult<()> {
     module.add("ALLOWED", ALLOWED)?;
     module.add("CONDITIONAL", CONDITIONAL)?;
     module.add("NO_PROGRAM", NO_PROGRAM)?;
+    module.add("IDENTITY_EVIDENCE", IDENTITY_EVIDENCE)?;
+    module.add("BOUNDARY_EVIDENCE", BOUNDARY_EVIDENCE)?;
+    module.add("SCP_EVIDENCE", SCP_EVIDENCE)?;
+    module.add("RCP_EVIDENCE", RCP_EVIDENCE)?;
     Ok(())
 }

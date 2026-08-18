@@ -37,7 +37,6 @@ SQL_TRANSFORMS_FILES = (
     "70_boundary_evaluation.sql",
     "80_scp_evaluation.sql",
     "90_rcp_evaluation.sql",
-    "95_final_permissions.sql",
     "96_direct_grant_permissions.sql",
     "98_service_relationships.sql",
     "99_lookup_tables.sql",
@@ -113,47 +112,6 @@ def _consume_deferred_rcp_candidates(
     if replaced == query:
         raise ValueError("Phase 96 RCP deferral substitutions did not apply")
     return replaced
-
-
-def _use_permission_grain_resource_policy_presence(
-    query: str,
-    *,
-    schema: str,
-) -> str:
-    """Avoid rescanning a deferred RCP view to precompute distinct resources."""
-    statement_start = query.index(
-        "CREATE\nOR REPLACE TEMP TABLE final_permission_triples AS"
-    )
-    evidence_start = query.index(
-        "-- This query retains unresolved Allow conditions/selectors"
-    )
-    permission_grain_statement = f"""CREATE
-OR REPLACE TEMP TABLE final_permission_triples AS
-SELECT
-    permissions.principal_arn,
-    permissions.principal_account_id,
-    permissions.action,
-    permissions.resource_arn,
-    permissions.resource_account_id,
-    permissions.resource_type,
-    EXISTS (
-        SELECT 1
-        FROM {schema}.resource_policy_statements statements
-        WHERE statements.policy_resource_arn = permissions.resource_arn
-           OR starts_with(
-               permissions.resource_arn,
-               statements.policy_resource_arn || '/'
-           )
-    ) AS resource_has_policy
-FROM rcp_effective_candidates permissions
-WHERE permissions.has_identity_path;
-
-"""
-    return (
-        query[:statement_start]
-        + permission_grain_statement
-        + query[evidence_start:]
-    )
 
 
 def _create_direct_grant_identity_placeholders(
@@ -686,24 +644,6 @@ def materialize_identity_candidate_routes(
     )
 
 
-def _drop_legacy_permission_lookup_view(
-    con: duckdb.DuckDBPyConnection,
-    schema: str,
-) -> None:
-    """Allow Phase 99 to replace the prior run's compatibility view."""
-    existing_view = con.execute(
-        """SELECT EXISTS (
-            SELECT 1
-            FROM information_schema.views
-            WHERE table_schema = ?
-              AND table_name = 'principal_permission_edges'
-        )""",
-        [schema],
-    ).fetchone()
-    if existing_view and existing_view[0]:
-        con.execute(f"DROP VIEW {schema}.principal_permission_edges")
-
-
 def transforms(
     con: duckdb.DuckDBPyConnection,
     schema: str = "aws",
@@ -720,9 +660,7 @@ def transforms(
             "__CONSTRAINT_STATEMENT_MATCHER__",
             "match_policy_statements",
         )
-        if filename == "99_lookup_tables.sql":
-            _drop_legacy_permission_lookup_view(con, schema)
-        elif filename == "60_conversion_policy_routes.sql":
+        if filename == "60_conversion_policy_routes.sql":
             _create_direct_grant_identity_placeholders(con)
         elif filename == "80_scp_evaluation.sql":
             has_scp_requirements = con.execute(
@@ -761,13 +699,6 @@ def transforms(
                 query,
                 scp_candidates_deferred=defer_scp_candidates,
             )
-        elif filename == "95_final_permissions.sql" and defer_rcp_candidates:
-            query = _use_permission_grain_resource_policy_presence(
-                query,
-                schema=schema,
-            )
         con.execute(query)
         if filename == "60_conversion_policy_routes.sql":
             materialize_identity_candidate_routes(con, schema)
-        elif filename == "99_lookup_tables.sql":
-            con.execute(f"DROP TABLE {schema}.native_identity_permissions")

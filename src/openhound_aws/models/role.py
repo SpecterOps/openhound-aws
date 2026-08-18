@@ -1,8 +1,8 @@
-import json
 from collections.abc import Iterable, Iterator
 from dataclasses import dataclass
 from typing import ClassVar
 
+from dlt.common import json
 from dlt.common.libs.pydantic import DltConfig
 from openhound.core.asset import BaseAsset, EdgeDef, NodeDef
 from pydantic import BaseModel, ConfigDict, Field
@@ -301,7 +301,7 @@ class Role(BaseAsset):
                 continue
 
             trust_policy_conditions = (
-                json.dumps(statement.condition, separators=(",", ":"), sort_keys=True)
+                json.dumps(statement.condition, sort_keys=True)
                 if statement.condition
                 else ""
             )
