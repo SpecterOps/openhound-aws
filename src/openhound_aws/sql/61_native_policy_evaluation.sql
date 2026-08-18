@@ -264,7 +264,8 @@ GROUP BY resource_id;
 CREATE OR REPLACE TABLE __SCHEMA__.native_resource_programs AS
 SELECT
     targets.target_id AS resource_id,
-    (targets.target_id // 512)::UINTEGER AS partition_id,
+    (targets.target_id // native_resource_partition_size())::UINTEGER
+        AS partition_id,
     to_json(struct_pack(
         arn := targets.arn,
         account_id := targets.owning_account_id,
@@ -372,11 +373,15 @@ SELECT
     actions.action,
     action_routes.dispatch_to_resource_account,
     routes.evaluation_target_id AS resource_id,
-    (routes.evaluation_target_id // 512)::UINTEGER AS partition_id,
-    (routes.evaluation_target_id % 512)::UINTEGER AS partition_resource_id,
-    coalesce(scp.program_id, 4294967295)::UINTEGER AS scp_program_id,
-    coalesce(rcp.program_id, 4294967295)::UINTEGER AS rcp_program_id,
-    4294967295::UINTEGER AS authorization_source_id,
+    (routes.evaluation_target_id // native_resource_partition_size())::UINTEGER
+        AS partition_id,
+    (routes.evaluation_target_id % native_resource_partition_size())::UINTEGER
+        AS partition_resource_id,
+    coalesce(scp.program_id, native_no_program_id())::UINTEGER
+        AS scp_program_id,
+    coalesce(rcp.program_id, native_no_program_id())::UINTEGER
+        AS rcp_program_id,
+    native_no_program_id() AS authorization_source_id,
     output_resources.resource_arn AS output_arn,
     output_resources.resource_account_id AS output_account_id,
     output_resources.resource_type AS output_resource_type,
@@ -444,11 +449,15 @@ SELECT
     requests.action,
     action_routes.dispatch_to_resource_account,
     targets.target_id AS resource_id,
-    (targets.target_id // 512)::UINTEGER AS partition_id,
-    (targets.target_id % 512)::UINTEGER AS partition_resource_id,
-    coalesce(scp.program_id, 4294967295)::UINTEGER AS scp_program_id,
-    coalesce(rcp.program_id, 4294967295)::UINTEGER AS rcp_program_id,
-    coalesce(sources.source_id, 4294967295)::UINTEGER
+    (targets.target_id // native_resource_partition_size())::UINTEGER
+        AS partition_id,
+    (targets.target_id % native_resource_partition_size())::UINTEGER
+        AS partition_resource_id,
+    coalesce(scp.program_id, native_no_program_id())::UINTEGER
+        AS scp_program_id,
+    coalesce(rcp.program_id, native_no_program_id())::UINTEGER
+        AS rcp_program_id,
+    coalesce(sources.source_id, native_no_program_id())::UINTEGER
         AS authorization_source_id,
     requests.resource_arn AS output_arn,
     requests.resource_account_id AS output_account_id,
@@ -566,13 +575,13 @@ CREATE OR REPLACE TEMP TABLE native_account_organization_programs AS
 WITH referenced_programs AS (
     SELECT DISTINCT dispatch_account_id, scp_program_id AS program_id
     FROM native_dispatch_permission_requests
-    WHERE scp_program_id != 4294967295
+    WHERE scp_program_id != native_no_program_id()
 
     UNION
 
     SELECT DISTINCT dispatch_account_id, rcp_program_id
     FROM native_dispatch_permission_requests
-    WHERE rcp_program_id != 4294967295
+    WHERE rcp_program_id != native_no_program_id()
 )
 SELECT
     referenced.dispatch_account_id,
@@ -584,111 +593,3 @@ SELECT
     programs.program
 FROM referenced_programs referenced
 JOIN __SCHEMA__.native_organization_programs programs USING (program_id);
-
-CREATE OR REPLACE TABLE __SCHEMA__.native_conversion_batches AS
-WITH principal_headers AS (
-    SELECT
-        dispatch_account_id,
-        list(program ORDER BY dispatch_principal_id) AS principal_programs
-    FROM native_dispatch_principal_programs
-    GROUP BY dispatch_account_id
-), organization_headers AS (
-    SELECT
-        dispatch_account_id,
-        list(program ORDER BY account_program_id) AS organization_programs
-    FROM native_account_organization_programs
-    GROUP BY dispatch_account_id
-), resource_batches AS (
-    SELECT
-        partition_id,
-        list(program ORDER BY resource_id) AS resource_programs
-    FROM __SCHEMA__.native_resource_programs
-    GROUP BY partition_id
-), request_batches AS (
-    SELECT
-        requests.dispatch_account_id,
-        requests.partition_id,
-        list(struct_pack(
-            principal_id := principals.dispatch_principal_id,
-            action := requests.action,
-            resource_id := requests.partition_resource_id,
-            scp_program_id := coalesce(
-                scp.account_program_id,
-                4294967295
-            )::UINTEGER,
-            rcp_program_id := coalesce(
-                rcp.account_program_id,
-                4294967295
-            )::UINTEGER,
-            authorization_source_id := requests.authorization_source_id,
-            output_arn := requests.output_arn,
-            output_account_id := requests.output_account_id,
-            output_resource_type := requests.output_resource_type,
-            resource_has_policy := requests.resource_has_policy,
-            same_account := requests.same_account,
-            consumer := requests.consumer,
-            require_identity_allow := requests.require_identity_allow,
-            evaluate_resource_policy := requests.evaluate_resource_policy,
-            require_resource_policy_allow := requests.require_resource_policy_allow,
-            require_boundary_allow := requests.require_boundary_allow
-        ) ORDER BY
-            requests.partition_resource_id,
-            requests.principal_id,
-            requests.action,
-            requests.output_arn
-        ) AS requests
-    FROM native_dispatch_permission_requests requests
-    JOIN native_dispatch_principal_programs principals
-      ON principals.dispatch_account_id = requests.dispatch_account_id
-     AND principals.principal_id = requests.principal_id
-    LEFT JOIN native_account_organization_programs scp
-      ON scp.dispatch_account_id = requests.dispatch_account_id
-     AND scp.program_id = requests.scp_program_id
-    LEFT JOIN native_account_organization_programs rcp
-      ON rcp.dispatch_account_id = requests.dispatch_account_id
-     AND rcp.program_id = requests.rcp_program_id
-    GROUP BY requests.dispatch_account_id, requests.partition_id
-), numbered AS (
-    SELECT
-        requests.dispatch_account_id,
-        requests.partition_id,
-        requests.requests,
-        row_number() OVER (
-            PARTITION BY requests.dispatch_account_id
-            ORDER BY requests.partition_id
-        ) AS account_partition_number
-    FROM request_batches requests
-)
-SELECT
-    batches.dispatch_account_id AS account_id,
-    batches.partition_id,
-    CASE WHEN batches.account_partition_number = 1
-         THEN principals.principal_programs ELSE NULL END
-        AS principal_programs,
-    CASE WHEN batches.account_partition_number = 1
-         THEN organizations.organization_programs ELSE NULL END
-        AS organization_programs,
-    resources.resource_programs,
-    batches.requests
-FROM numbered batches
-JOIN principal_headers principals USING (dispatch_account_id)
-LEFT JOIN organization_headers organizations USING (dispatch_account_id)
-JOIN resource_batches resources USING (partition_id)
-ORDER BY account_id, partition_id;
-
-DROP TABLE native_account_organization_programs;
-DROP TABLE native_dispatch_principal_programs;
-DROP TABLE native_dispatch_permission_requests;
-DROP TABLE native_authorization_source_programs;
-DROP TABLE native_authorization_sources;
-DROP TABLE __SCHEMA__.native_principal_programs;
-DROP TABLE __SCHEMA__.native_organization_programs;
-DROP TABLE __SCHEMA__.native_resource_programs;
-DROP TABLE __SCHEMA__.native_permission_requests;
-DROP TABLE native_evaluation_principals;
-DROP TABLE __SCHEMA__.identity_route_principals;
-DROP TABLE __SCHEMA__.identity_route_actions;
-DROP TABLE __SCHEMA__.identity_route_resources;
-DROP TABLE __SCHEMA__.identity_candidate_routes;
-DROP TABLE __SCHEMA__.identity_broad_principal_actions;
-DROP TABLE __SCHEMA__.identity_broad_route_targets;

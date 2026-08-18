@@ -9,7 +9,7 @@
 -- It uses matched statements, normalized principal selectors, and principal context.
 -- Each output row represents one source Allow/principal/action/resource authorization request.
 -- When evaluating access, exact roles require boundary Allow; users and broad selectors use deny-only mode.
--- These rows are used later by direct-grant SQL evaluation.
+-- These rows are packed into bounded S3 conversion partitions.
 CREATE
 OR REPLACE TEMP TABLE s3_policy_principal_candidates AS
 WITH exact_candidates AS (
@@ -166,7 +166,7 @@ FROM wildcard_candidates;
 -- It uses principal-specific S3 candidates and normalized policy selectors.
 -- Each output row represents one source Allow/principal/action/resource authorization request.
 -- When evaluating access, variable selectors use principal and bucket-tag context.
--- These rows are used later by direct-grant SQL evaluation.
+-- These rows are packed into bounded S3 conversion partitions.
 CREATE
 OR REPLACE TEMP TABLE s3_direct_policy_candidates AS
 WITH resolutions AS (
@@ -222,7 +222,7 @@ DROP TABLE s3_policy_principal_candidates;
 -- Each output row represents one principal/action/bucket ACL authorization request.
 -- When evaluating access, disabled ACLs are excluded; generic Denies and ceilings run
 -- in the next SQL phase, while S3 public-access controls remain in Python.
--- These rows are used later by direct-grant SQL evaluation.
+-- These rows are packed into bounded S3 conversion partitions.
 CREATE
 OR REPLACE TEMP TABLE s3_acl_candidates AS
 WITH acl_actions(permission, action, resource_type) AS (

@@ -404,37 +404,130 @@ class AWSLookup(LookupManager):
             self,
             account_id: str,
             *,
-            batch_size: int = 1,
+            batch_size: int = 8192,
     ) -> Iterator[tuple]:
-        """Stream bounded native inputs through one simple, join-free scan."""
+        """Form bounded native batches from account-clustered scalar rows."""
         if batch_size < 1:
             raise ValueError("batch_size must be greater than zero")
-        cursor = self.client.cursor()
+        header_cursor = self.client.cursor()
+        resource_cursor = self.client.cursor()
+        request_cursor = self.client.cursor()
         try:
-            cursor.execute(
+            header = header_cursor.execute(
                 f"""SELECT
-                    account_id,
-                    partition_id,
                     principal_programs,
-                    organization_programs,
-                    resource_programs,
-                    requests
-                FROM {self.schema}.native_conversion_batches
+                    organization_programs
+                FROM {self.schema}.native_conversion_account_headers
+                WHERE account_id = ?""",
+                [account_id],
+            ).fetchone()
+            if header is None:
+                return
+
+            resource_cursor.execute(
+                f"""SELECT partition_id, resource_programs
+                FROM {self.schema}.native_conversion_resource_batches
+                ORDER BY partition_id"""
+            )
+            resource_row = resource_cursor.fetchone()
+            request_cursor.execute(
+                f"""SELECT
+                    partition_id,
+                    principal_id,
+                    action,
+                    resource_id,
+                    scp_program_id,
+                    rcp_program_id,
+                    authorization_source_id,
+                    output_arn,
+                    output_account_id,
+                    output_resource_type,
+                    resource_has_policy,
+                    same_account,
+                    consumer,
+                    require_identity_allow,
+                    evaluate_resource_policy,
+                    require_resource_policy_allow,
+                    require_boundary_allow
+                FROM {self.schema}.native_conversion_requests
                 WHERE account_id = ?
                 ORDER BY partition_id""",
                 [account_id],
             )
-            while rows := cursor.fetchmany(batch_size):
-                yield from rows
+
+            current_partition: int | None = None
+            requests: list[dict[str, object]] = []
+            first_batch = True
+            for rows in iter(lambda: request_cursor.fetchmany(batch_size), []):
+                for row in rows:
+                    partition_id = row[0]
+                    if current_partition is None:
+                        current_partition = partition_id
+                    elif partition_id != current_partition:
+                        while resource_row is not None and resource_row[0] < current_partition:
+                            resource_row = resource_cursor.fetchone()
+                        if resource_row is None or resource_row[0] != current_partition:
+                            raise RuntimeError(
+                                f"native resource batch {current_partition} is missing"
+                            )
+                        yield (
+                            account_id,
+                            current_partition,
+                            header[0] if first_batch else None,
+                            header[1] if first_batch else None,
+                            resource_row[1],
+                            requests,
+                        )
+                        first_batch = False
+                        current_partition = partition_id
+                        requests = []
+                    requests.append(
+                        {
+                            "principal_id": row[1],
+                            "action": row[2],
+                            "resource_id": row[3],
+                            "scp_program_id": row[4],
+                            "rcp_program_id": row[5],
+                            "authorization_source_id": row[6],
+                            "output_arn": row[7],
+                            "output_account_id": row[8],
+                            "output_resource_type": row[9],
+                            "resource_has_policy": row[10],
+                            "same_account": row[11],
+                            "consumer": row[12],
+                            "require_identity_allow": row[13],
+                            "evaluate_resource_policy": row[14],
+                            "require_resource_policy_allow": row[15],
+                            "require_boundary_allow": row[16],
+                        }
+                    )
+
+            if current_partition is not None:
+                while resource_row is not None and resource_row[0] < current_partition:
+                    resource_row = resource_cursor.fetchone()
+                if resource_row is None or resource_row[0] != current_partition:
+                    raise RuntimeError(
+                        f"native resource batch {current_partition} is missing"
+                    )
+                yield (
+                    account_id,
+                    current_partition,
+                    header[0] if first_batch else None,
+                    header[1] if first_batch else None,
+                    resource_row[1],
+                    requests,
+                )
         except duckdb.CatalogException as err:
             raise RuntimeError(
-                "lookup is missing required native conversion batches; "
+                "lookup is missing required native conversion inputs; "
                 "run preprocessing with the current OpenHound AWS version"
             ) from err
         except duckdb.Error as err:
             logger.error("DuckDB lookup query failed: %s", err)
         finally:
-            cursor.close()
+            request_cursor.close()
+            resource_cursor.close()
+            header_cursor.close()
 
     @lru_cache(maxsize=2)
     def account_permission_rows(
