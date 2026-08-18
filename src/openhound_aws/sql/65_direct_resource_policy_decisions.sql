@@ -1,12 +1,11 @@
 -- This phase makes the resource-policy decision for each direct request. A
 -- known-true Deny always removes the request. Resource-policy authorization
--- paths also need at least one possible Allow. S3 ACL and KMS grant paths do not
--- need a resource-policy Allow, but a matching resource-policy Deny still blocks
--- them.
+-- paths also need at least one possible Allow. S3 ACL paths do not need a
+-- resource-policy Allow, but a matching resource-policy Deny still blocks them.
 
 -- This query keeps requests allowed by their resource-policy layer.
 -- When evaluating access, known Deny wins; policy-backed sources require a possible
--- Allow, while ACL and KMS grant sources use the policy only as a Deny filter.
+-- Allow, while ACL sources use the policy only as a Deny filter.
 CREATE
 OR REPLACE TEMP TABLE direct_policy_effective_requests AS
 WITH decisions AS (

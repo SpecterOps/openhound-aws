@@ -238,15 +238,6 @@ class S3PermissionLookup:
             )
         )
 
-    def permissions_for_resource(
-        self, resource_arn: str
-    ) -> tuple[ProvisionalPermission, ...]:
-        return tuple(
-            permission
-            for permission in self.permissions
-            if permission.resource_arn == resource_arn
-        )
-
     def resource_policy_statements(
         self, resource_arn: str
     ) -> tuple[ResourcePolicyStatementRow, ...]:
@@ -356,17 +347,10 @@ class S3PermissionLookup:
 class CountingS3PermissionLookup(S3PermissionLookup):
     def __init__(self, **kwargs) -> None:
         super().__init__(**kwargs)
-        self.resource_permission_requests = 0
         self.candidate_requests = 0
         self.object_request_lookups = 0
         self.object_inventory_lookups = 0
         self.authorization_context_requests = 0
-
-    def permissions_for_resource(
-        self, resource_arn: str
-    ) -> tuple[ProvisionalPermission, ...]:
-        self.resource_permission_requests += 1
-        return super().permissions_for_resource(resource_arn)
 
     def s3_permission_candidates(
         self,
@@ -2580,7 +2564,6 @@ def test_bucket_permission_generation_remains_bounded() -> None:
     elapsed = perf_counter() - started
 
     assert len(edges) == permission_count
-    assert lookup.resource_permission_requests == 0
     assert lookup.candidate_requests == 1
     assert lookup.resource_policy_requests == [BUCKET_ARN]
     assert lookup.authorization_context_requests == 1

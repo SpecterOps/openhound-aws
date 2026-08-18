@@ -1,11 +1,13 @@
 from .types import (
     ActionTargetDefinition,
     PermissionDefinition,
-    PermissionEvaluationOwner,
+    PermissionProjection,
+    ResourcePolicyMode,
 )
 
 __all__ = [
     "ActionTargetDefinition",
     "PermissionDefinition",
-    "PermissionEvaluationOwner",
+    "PermissionProjection",
+    "ResourcePolicyMode",
 ]

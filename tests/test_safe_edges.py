@@ -13,12 +13,12 @@ from openhound_aws.models.role import Role
 from openhound_aws.models.user import User
 from openhound_aws.permissions.evidence import ConditionEvidence
 from openhound_aws.permissions.role_permissions import RolePermissions
+from openhound_aws.permissions.targets import PERMISSION_TARGETS_BY_RESOURCE_TYPE
 from openhound_aws.permissions.types import (
     ConstraintPolicyStatementRow,
     ProvisionalPermission,
     ResourcePolicyStatementRow,
 )
-
 
 ACCOUNT_ID = "123456789012"
 OTHER_ACCOUNT_ID = "210987654321"
@@ -567,7 +567,11 @@ def test_role_emits_management_permission_despite_trust_policy_flags() -> None:
         permission.condition_evidence.to_json(),
     )
 
-    edges = list(Role.identity_final_permission_edges((row,)))
+    edges = list(
+        PERMISSION_TARGETS_BY_RESOURCE_TYPE[Role.resource_type].permission_edges(
+            (row,)
+        )
+    )
 
     assert [edge.kind for edge in edges] == [ek.CAN_ATTACH_ROLE_POLICY]
 

@@ -4,7 +4,7 @@ collect +args='aws /tmp/output/raw/ --progress=log':
     @echo "Collecting data"
     uv run src/main.py collect {{args}}
 
-preprocess +args='aws /tmp/output/raw/aws --progress=log':
+preprocess +args='aws /tmp/output/raw/aws --progress=log': build-native
     @echo "Preprocessing data"
     uv run openhound preprocess {{args}}
 

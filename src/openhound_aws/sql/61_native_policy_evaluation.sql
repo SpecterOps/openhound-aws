@@ -2,6 +2,36 @@
 -- attachments, selectors, concrete targets, and organization-policy scope;
 -- it does not make an authorization decision in this phase.
 
+CREATE OR REPLACE TEMP TABLE native_evaluation_principals AS
+SELECT
+    principal_id,
+    principal_arn,
+    principal_account_id
+FROM __SCHEMA__.identity_route_principals
+
+UNION
+
+SELECT
+    dimensions.principal_id,
+    dimensions.principal_arn,
+    dimensions.principal_account_id
+FROM permission_principal_dimensions dimensions
+SEMI JOIN direct_grant_requests requests
+  ON requests.principal_arn = dimensions.principal_arn
+ AND requests.principal_account_id
+     IS NOT DISTINCT FROM dimensions.principal_account_id
+ AND (
+      (
+          requests.require_policy_allow
+          AND requests.resource_type IN (
+              'iam:role',
+              'kms:key',
+              'lambda:function'
+          )
+      )
+      OR requests.source_evaluation_type IS NOT NULL
+ );
+
 CREATE OR REPLACE TABLE __SCHEMA__.native_principal_programs AS
 WITH statements AS (
     SELECT
@@ -96,7 +126,7 @@ WITH statements AS (
                 []
             )
         ))::VARCHAR AS program
-    FROM __SCHEMA__.identity_route_principals principals
+    FROM native_evaluation_principals principals
     LEFT JOIN __SCHEMA__.principal_condition_context context
       ON context.principal_arn = principals.principal_arn
     LEFT JOIN (
@@ -185,6 +215,52 @@ SELECT
 FROM programs
 ORDER BY program_id;
 
+CREATE OR REPLACE TEMP TABLE native_authorization_sources AS
+WITH sources AS (
+    SELECT DISTINCT
+        targets.target_id AS resource_id,
+        requests.source_evaluation_type AS evaluation_type,
+        requests.policy_resource_arn AS evaluation_scope,
+        requests.source_statement_id AS statement_id,
+        requests.source_condition AS condition
+    FROM direct_grant_requests requests
+    JOIN permission_target_dimensions targets
+      ON targets.arn = requests.evaluation_arn
+     AND targets.resource_type = requests.resource_type
+    WHERE requests.source_evaluation_type IS NOT NULL
+)
+SELECT
+    resource_id,
+    (row_number() OVER (
+        PARTITION BY resource_id
+        ORDER BY evaluation_type, statement_id, condition
+    ) - 1)::UINTEGER AS source_id,
+    evaluation_type,
+    evaluation_scope,
+    statement_id,
+    condition
+FROM sources;
+
+CREATE OR REPLACE TEMP TABLE native_authorization_source_programs AS
+SELECT
+    resource_id,
+    list(struct_pack(
+        statement_id := statement_id,
+        evaluation_type := evaluation_type,
+        evaluation_scope := evaluation_scope,
+        policy_identifier := NULL::VARCHAR,
+        policy_version := NULL::VARCHAR,
+        has_condition := condition IS NOT NULL,
+        statement := json_object(
+            'Effect',
+            'Allow',
+            'Condition',
+            condition
+        )
+    ) ORDER BY source_id) AS authorization_sources
+FROM native_authorization_sources
+GROUP BY resource_id;
+
 CREATE OR REPLACE TABLE __SCHEMA__.native_resource_programs AS
 SELECT
     targets.target_id AS resource_id,
@@ -233,6 +309,10 @@ SELECT
             ) ORDER BY policies.statement_id)
                 FILTER (WHERE policies.statement_id IS NOT NULL),
             []
+        ),
+        authorization_sources := coalesce(
+            source_programs.authorization_sources,
+            []
         )
     ))::VARCHAR AS program
 FROM permission_target_dimensions targets
@@ -243,6 +323,8 @@ LEFT JOIN __SCHEMA__.resource_condition_context resource_context
 LEFT JOIN __SCHEMA__.resource_policy_statements policies
   ON policies.policy_resource_arn = targets.arn
   OR starts_with(targets.arn, policies.policy_resource_arn || '/')
+LEFT JOIN native_authorization_source_programs source_programs
+  ON source_programs.resource_id = targets.target_id
 GROUP BY
     targets.target_id,
     targets.arn,
@@ -251,7 +333,8 @@ GROUP BY
     organizations.org_id,
     organizations.org_path,
     resource_context.resource_tags_known,
-    resource_context.tags
+    resource_context.tags,
+    source_programs.authorization_sources
 ORDER BY resource_id;
 
 CREATE OR REPLACE TABLE __SCHEMA__.native_permission_requests AS
@@ -287,24 +370,37 @@ SELECT
     principal_programs.principal_account_id,
     principal_programs.principal_id,
     actions.action,
-    evaluation_routes.evaluation_owner,
+    action_routes.dispatch_to_resource_account,
     routes.evaluation_target_id AS resource_id,
     (routes.evaluation_target_id // 512)::UINTEGER AS partition_id,
     (routes.evaluation_target_id % 512)::UINTEGER AS partition_resource_id,
     coalesce(scp.program_id, 4294967295)::UINTEGER AS scp_program_id,
     coalesce(rcp.program_id, 4294967295)::UINTEGER AS rcp_program_id,
+    4294967295::UINTEGER AS authorization_source_id,
     output_resources.resource_arn AS output_arn,
     output_resources.resource_account_id AS output_account_id,
     output_resources.resource_type AS output_resource_type,
     routes.resource_has_policy,
-    routes.same_account
+    routes.same_account,
+    'primary'::VARCHAR AS consumer,
+    TRUE AS require_identity_allow,
+    action_routes.resource_policy_mode != 'none'
+        AS evaluate_resource_policy,
+    (
+        action_routes.resource_policy_mode = 'require_allow'
+        OR (
+            action_routes.resource_policy_mode = 'cross_account_allow'
+            AND NOT routes.same_account
+        )
+    ) AS require_resource_policy_allow,
+    FALSE AS require_boundary_allow
 FROM resolved_routes routes
 JOIN __SCHEMA__.native_principal_programs principal_programs
   ON principal_programs.principal_id = routes.principal_id
 JOIN __SCHEMA__.identity_route_actions actions
   ON actions.action_id = routes.action_id
-JOIN __SCHEMA__.action_evaluation_routes evaluation_routes
-  ON evaluation_routes.action = actions.action
+JOIN __SCHEMA__.action_routes action_routes
+  ON action_routes.action = actions.action
 JOIN __SCHEMA__.identity_route_resources output_resources
   ON output_resources.resource_id = routes.output_resource_id
 LEFT JOIN __SCHEMA__.native_organization_programs scp
@@ -314,23 +410,111 @@ LEFT JOIN __SCHEMA__.native_organization_programs rcp
   ON rcp.policy_eval_type = 'rcp'
  AND rcp.target_account_id = routes.evaluation_account_id;
 
+INSERT INTO __SCHEMA__.native_permission_requests
+SELECT
+    requests.principal_account_id,
+    requests.principal_id,
+    requests.action,
+    FALSE AS dispatch_to_resource_account,
+    requests.resource_id,
+    requests.partition_id,
+    requests.partition_resource_id,
+    requests.scp_program_id,
+    requests.rcp_program_id,
+    requests.authorization_source_id,
+    requests.output_arn,
+    requests.output_account_id,
+    requests.output_resource_type,
+    requests.resource_has_policy,
+    requests.same_account,
+    'principal'::VARCHAR AS consumer,
+    TRUE AS require_identity_allow,
+    FALSE AS evaluate_resource_policy,
+    FALSE AS require_resource_policy_allow,
+    FALSE AS require_boundary_allow
+FROM __SCHEMA__.native_permission_requests requests
+SEMI JOIN __SCHEMA__.principal_evaluation_actions actions
+  ON actions.action = requests.action
+WHERE requests.consumer = 'primary';
+
+INSERT INTO __SCHEMA__.native_permission_requests
+SELECT
+    requests.principal_account_id,
+    principals.principal_id,
+    requests.action,
+    action_routes.dispatch_to_resource_account,
+    targets.target_id AS resource_id,
+    (targets.target_id // 512)::UINTEGER AS partition_id,
+    (targets.target_id % 512)::UINTEGER AS partition_resource_id,
+    coalesce(scp.program_id, 4294967295)::UINTEGER AS scp_program_id,
+    coalesce(rcp.program_id, 4294967295)::UINTEGER AS rcp_program_id,
+    coalesce(sources.source_id, 4294967295)::UINTEGER
+        AS authorization_source_id,
+    requests.resource_arn AS output_arn,
+    requests.resource_account_id AS output_account_id,
+    requests.resource_type AS output_resource_type,
+    requests.resource_has_policy,
+    requests.principal_account_id IS NOT DISTINCT FROM requests.resource_account_id,
+    'primary'::VARCHAR AS consumer,
+    FALSE AS require_identity_allow,
+    TRUE AS evaluate_resource_policy,
+    requests.require_policy_allow AS require_resource_policy_allow,
+    requests.boundary_mode = 'require_allow' AS require_boundary_allow
+FROM direct_grant_requests requests
+JOIN __SCHEMA__.native_principal_programs principals
+  ON principals.principal_arn = requests.principal_arn
+ AND principals.principal_account_id
+     IS NOT DISTINCT FROM requests.principal_account_id
+JOIN permission_target_dimensions targets
+  ON targets.arn = requests.evaluation_arn
+ AND targets.resource_type = requests.resource_type
+JOIN __SCHEMA__.action_routes action_routes
+  ON action_routes.action = requests.action
+LEFT JOIN __SCHEMA__.native_organization_programs scp
+  ON scp.policy_eval_type = 'scp'
+ AND scp.target_account_id = requests.principal_account_id
+LEFT JOIN __SCHEMA__.native_organization_programs rcp
+  ON rcp.policy_eval_type = 'rcp'
+ AND rcp.target_account_id = requests.resource_account_id
+LEFT JOIN native_authorization_sources sources
+  ON sources.resource_id = targets.target_id
+ AND sources.evaluation_type
+     IS NOT DISTINCT FROM requests.source_evaluation_type
+ AND sources.evaluation_scope
+     IS NOT DISTINCT FROM requests.policy_resource_arn
+ AND sources.statement_id
+     IS NOT DISTINCT FROM requests.source_statement_id
+ AND sources.condition
+     IS NOT DISTINCT FROM requests.source_condition
+WHERE (
+    requests.require_policy_allow
+    AND requests.resource_type IN ('iam:role', 'kms:key', 'lambda:function')
+  )
+  OR requests.source_evaluation_type IS NOT NULL;
+
 CREATE OR REPLACE TEMP TABLE native_dispatch_permission_requests AS
 SELECT
     principal_account_id AS dispatch_account_id,
     principal_account_id,
     principal_id,
     action,
-    evaluation_owner,
+    dispatch_to_resource_account,
     resource_id,
     partition_id,
     partition_resource_id,
     scp_program_id,
     rcp_program_id,
+    authorization_source_id,
     output_arn,
     output_account_id,
     output_resource_type,
     resource_has_policy,
-    same_account
+    same_account,
+    consumer,
+    require_identity_allow,
+    evaluate_resource_policy,
+    require_resource_policy_allow,
+    require_boundary_allow
 FROM __SCHEMA__.native_permission_requests requests
 
 UNION ALL
@@ -340,19 +524,25 @@ SELECT
     principal_account_id,
     principal_id,
     action,
-    evaluation_owner,
+    dispatch_to_resource_account,
     resource_id,
     partition_id,
     partition_resource_id,
     scp_program_id,
     rcp_program_id,
+    authorization_source_id,
     output_arn,
     output_account_id,
     output_resource_type,
     resource_has_policy,
-    same_account
+    same_account,
+    consumer,
+    require_identity_allow,
+    evaluate_resource_policy,
+    require_resource_policy_allow,
+    require_boundary_allow
 FROM __SCHEMA__.native_permission_requests requests
-WHERE evaluation_owner = 'resource_model'
+WHERE dispatch_to_resource_account
   AND output_account_id IS NOT NULL
   AND output_account_id != principal_account_id;
 
@@ -430,11 +620,17 @@ WITH principal_headers AS (
                 rcp.account_program_id,
                 4294967295
             )::UINTEGER,
+            authorization_source_id := requests.authorization_source_id,
             output_arn := requests.output_arn,
             output_account_id := requests.output_account_id,
             output_resource_type := requests.output_resource_type,
             resource_has_policy := requests.resource_has_policy,
-            same_account := requests.same_account
+            same_account := requests.same_account,
+            consumer := requests.consumer,
+            require_identity_allow := requests.require_identity_allow,
+            evaluate_resource_policy := requests.evaluate_resource_policy,
+            require_resource_policy_allow := requests.require_resource_policy_allow,
+            require_boundary_allow := requests.require_boundary_allow
         ) ORDER BY
             requests.partition_resource_id,
             requests.principal_id,
@@ -483,10 +679,13 @@ ORDER BY account_id, partition_id;
 DROP TABLE native_account_organization_programs;
 DROP TABLE native_dispatch_principal_programs;
 DROP TABLE native_dispatch_permission_requests;
+DROP TABLE native_authorization_source_programs;
+DROP TABLE native_authorization_sources;
 DROP TABLE __SCHEMA__.native_principal_programs;
 DROP TABLE __SCHEMA__.native_organization_programs;
 DROP TABLE __SCHEMA__.native_resource_programs;
 DROP TABLE __SCHEMA__.native_permission_requests;
+DROP TABLE native_evaluation_principals;
 DROP TABLE __SCHEMA__.identity_route_principals;
 DROP TABLE __SCHEMA__.identity_route_actions;
 DROP TABLE __SCHEMA__.identity_route_resources;

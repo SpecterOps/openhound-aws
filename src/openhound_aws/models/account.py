@@ -1,4 +1,4 @@
-from collections.abc import Iterable, Iterator
+from collections.abc import Iterator
 from dataclasses import dataclass
 from typing import ClassVar
 
@@ -21,7 +21,6 @@ from openhound_aws.permissions.dispatcher import (
     account_permission_edge_definitions,
     account_permission_edges,
 )
-from openhound_aws.permissions.edges import finalized_permission_edges
 
 
 @dataclass
@@ -105,14 +104,6 @@ class Account(BaseAsset):
                 start=start,
                 end=EdgePath(value=account_node_id(trusted_account_id), match_by="id"),
             )
-
-    @classmethod
-    def identity_final_permission_edges(
-        cls,
-        rows: Iterable[tuple],
-    ) -> Iterator[Edge]:
-        """Project finalized permissions targeting an AWS account."""
-        yield from finalized_permission_edges(rows, cls.resource_type)
 
     @property
     def _account_permission_edges(self) -> Iterator[Edge]:

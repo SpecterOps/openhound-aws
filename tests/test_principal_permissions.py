@@ -81,14 +81,6 @@ class PrincipalLookup:
         self.boundaries = boundaries
         self.trusted_services = trusted_services or {}
 
-    def managed_policy_principals(self, policy_arn: str) -> frozenset[str]:
-        return self.attachments.get(policy_arn, frozenset())
-
-    def permission_boundary(self, principal_arn: str) -> str | None:
-        if principal_arn in self.boundaries:
-            return f"arn:aws:iam::{ACCOUNT_ID}:policy/boundary"
-        return None
-
     def principal_policy_relationships(
         self,
         account_id: str,
@@ -168,13 +160,6 @@ class BatchedPolicyRelationshipLookup(PrincipalLookup):
         account_id: str,
     ) -> tuple[tuple[str, str, str], ...]:
         return self._cached_relationships(account_id)
-
-    def managed_policy_principals(self, policy_arn: str) -> frozenset[str]:
-        raise AssertionError("per-policy lookup should not be used")
-
-    def permission_boundary(self, principal_arn: str) -> str | None:
-        raise AssertionError("per-principal boundary lookup should not be used")
-
 
 def _permission(
     action: str,

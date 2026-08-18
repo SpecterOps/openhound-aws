@@ -1,7 +1,6 @@
 from openhound_aws.kinds import edges as ek
 
-from .types import PermissionDefinition, PermissionEvaluationOwner
-
+from .types import PermissionDefinition, PermissionProjection
 
 CLOUDFORMATION_PERMISSION_DEFINITIONS = (
     PermissionDefinition(
@@ -18,7 +17,7 @@ CLOUDFORMATION_PERMISSION_DEFINITIONS = (
         "cloudformation:CreateStackInstances",
         None,
         frozenset({"aws:account"}),
-        evaluation_owner=PermissionEvaluationOwner.PRINCIPAL_MODEL,
+        projection=PermissionProjection.PRINCIPAL,
     ),
     PermissionDefinition(
         "cloudformation:CreateStackSet",

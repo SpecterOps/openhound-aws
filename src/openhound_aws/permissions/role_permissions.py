@@ -35,6 +35,7 @@ class RolePermissions(ResourcePolicyPermissions):
         lookup: "AWSLookup",
         permission_rows: Iterable[tuple | ProvisionalPermission] = (),
         statement_rows: Iterable[tuple | ResourcePolicyStatementRow] = (),
+        resource_policy_evaluated: bool = False,
     ) -> None:
         """Initialize role evaluation with optional account-streamed rows."""
         super().__init__(
@@ -44,6 +45,7 @@ class RolePermissions(ResourcePolicyPermissions):
             lookup,
             permission_rows=permission_rows,
             statement_rows=statement_rows,
+            resource_policy_evaluated=resource_policy_evaluated,
         )
 
     def _evaluation_context(
@@ -84,6 +86,8 @@ class RolePermissions(ResourcePolicyPermissions):
         permission: ProvisionalPermission,
     ) -> EvaluatedPermission | None:
         """Require the target role trust policy to allow an IAM-approved caller."""
+        if self.resource_policy_evaluated:
+            return EvaluatedPermission.from_provisional(permission)
         request = self._request(
             permission.principal_arn,
             permission.principal_account_id,
@@ -94,13 +98,9 @@ class RolePermissions(ResourcePolicyPermissions):
             require_allow=True,
             statements=self._assume_role_statements,
             statements_match_action_resource=not any(
-                (
-                    statement is not None
-                    and statement.has_resource_policy_variables
-                )
+                (statement is not None and statement.has_resource_policy_variables)
                 for statement in (
-                    self._parsed_statement(row)
-                    for row in self._assume_role_statements
+                    self._parsed_statement(row) for row in self._assume_role_statements
                 )
             ),
         )

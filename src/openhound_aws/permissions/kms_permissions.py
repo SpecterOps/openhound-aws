@@ -6,7 +6,6 @@ from openhound_aws.kinds import edges as ek
 from openhound_aws.permissions.base import ResourcePolicyPermissions
 from openhound_aws.permissions.catalog import actions_for_resource_type
 from openhound_aws.permissions.types import (
-    DirectGrantPermissionRow,
     EvaluatedPermission,
     PermissionEdgeCandidate,
     ProvisionalPermission,
@@ -40,13 +39,11 @@ class KMSPermissions(ResourcePolicyPermissions):
         key_manager: str | None,
         lookup: "AWSLookup",
         permission_rows: Iterable[tuple | ProvisionalPermission] | None = None,
-        direct_permission_rows: Iterable[
-            tuple | DirectGrantPermissionRow
-        ] | None = None,
         statement_rows: Iterable[
             tuple | ResourcePolicyStatementRow
         ] | None = None,
         key_state: str | None = None,
+        resource_policy_evaluated: bool = False,
     ) -> None:
         """Bind key-policy and grant evaluation to one KMS key."""
         super().__init__(
@@ -56,14 +53,10 @@ class KMSPermissions(ResourcePolicyPermissions):
             lookup,
             statement_rows=statement_rows or (),
             permission_rows=permission_rows or (),
-            direct_permission_rows=direct_permission_rows or (),
+            resource_policy_evaluated=resource_policy_evaluated,
         )
         self.key_manager = key_manager
         self.key_state = key_state
-        self._direct_permissions = tuple(
-            DirectGrantPermissionRow.from_lookup_row(row)
-            for row in direct_permission_rows or ()
-        )
 
     def supports_action(self, action: str) -> bool:
         """Return whether this key type supports the mapped KMS action."""
@@ -81,6 +74,8 @@ class KMSPermissions(ResourcePolicyPermissions):
         """Intersect one IAM-approved action with this key's policy."""
         if not self.supports_action(permission.action):
             return None
+        if self.resource_policy_evaluated and context is None:
+            return EvaluatedPermission.from_provisional(permission)
         if context is not None and not permission.condition_evidence.allows(
             context,
             permission.resource_arn,
@@ -123,7 +118,9 @@ class KMSPermissions(ResourcePolicyPermissions):
             for action in sorted(KMS_PERMISSION_ACTIONS)
             if self.supports_action(action)
         )
-        selected = {action: [] for action in actions}
+        selected: dict[str, list[ResourcePolicyStatementRow]] = {
+            action: [] for action in actions
+        }
 
         for row in self.statements:
             statement = self._parsed_statement(row)
@@ -167,6 +164,11 @@ class KMSPermissions(ResourcePolicyPermissions):
         action = row[2]
         if not self.supports_action(action):
             return None
+
+        if self.resource_policy_evaluated:
+            return EvaluatedPermission.from_provisional(
+                self._materialize_permission(row)
+            )
 
         statements = self._applicable_statements_by_action.get(action, ())
         decision = self.evaluate_resource_policy(
@@ -235,17 +237,9 @@ class KMSPermissions(ResourcePolicyPermissions):
             if evaluated is not None:
                 yield evaluated
 
-    def _sql_direct_permissions(self) -> Iterator[EvaluatedPermission]:
-        """Consume SQL-final key-policy and KMS grant requests."""
-        for row in self._direct_permissions:
-            permission = self.evaluate_direct_grant_row(row)
-            if permission is not None and self.supports_action(permission.action):
-                yield permission
-
     def _evaluate_permissions(self) -> Iterator[EvaluatedPermission]:
-        """Combine IAM/key-policy intersections, direct policy grants, and grants."""
+        """Project native-evaluated KMS identity, key-policy, and grant paths."""
         yield from self._identity_permissions()
-        yield from self._sql_direct_permissions()
 
     def _edge_candidates(
         self,

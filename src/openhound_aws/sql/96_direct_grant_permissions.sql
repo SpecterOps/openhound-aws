@@ -240,19 +240,6 @@ WITH evidence AS (
           )
       )
 
-    UNION ALL
-
-    SELECT
-        requests.request_id,
-        requests.source_evaluation_type,
-        requests.policy_resource_arn,
-        'source'::VARCHAR,
-        requests.source_statement_id,
-        NULL::VARCHAR,
-        requests.source_condition,
-        'Allow'::VARCHAR
-    FROM direct_ceiling_effective_requests requests
-    WHERE requests.source_condition IS NOT NULL
 ), scope_evidence AS (
     SELECT
         request_id,
@@ -292,7 +279,7 @@ GROUP BY request_id;
 
 -- This query materializes generic SQL-final direct grants for conversion.
 -- Each output row represents one request-grain direct permission with serialized evidence.
--- These rows are used later by service-specific model evaluators and S3 candidate compaction.
+-- These rows are used later by S3 candidate compaction.
 CREATE
 OR REPLACE TEMP TABLE direct_grant_permissions_unordered AS
 SELECT

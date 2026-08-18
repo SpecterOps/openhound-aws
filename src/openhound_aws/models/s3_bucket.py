@@ -1,4 +1,4 @@
-from collections.abc import Iterable, Iterator
+from collections.abc import Iterator
 from dataclasses import dataclass
 from datetime import datetime
 from typing import Any, ClassVar
@@ -19,14 +19,6 @@ from openhound_aws.kinds import edges as ek
 from openhound_aws.kinds import nodes as nk
 from openhound_aws.main import app
 from openhound_aws.models.iam import ResourcePolicy
-from openhound_aws.permissions.edges import (
-    finalized_permission_edges,
-    permission_edge_definitions,
-)
-from openhound_aws.permissions.s3_permissions import (
-    S3_BUCKET_PERMISSION_ACTIONS,
-    S3_OBJECT_PERMISSION_ACTIONS,
-)
 
 
 class S3BucketData(BaseModel):
@@ -79,14 +71,6 @@ class BucketTags(BaseModel):
             end=nk.S3_BUCKET,
             kind=ek.CONTAINS,
             description="AWS account contains S3 bucket",
-        ),
-        *permission_edge_definitions(
-            "s3:bucket",
-            S3_BUCKET_PERMISSION_ACTIONS,
-        ),
-        *permission_edge_definitions(
-            "s3:object",
-            S3_OBJECT_PERMISSION_ACTIONS,
         ),
     ],
 )
@@ -157,14 +141,6 @@ class S3Bucket(BaseAsset):
     @property
     def _containment_edges(self) -> Iterator[Edge]:
         yield account_contains(self.as_node)
-
-    @classmethod
-    def identity_final_permission_edges(
-        cls,
-        rows: Iterable[tuple],
-    ) -> Iterator[Edge]:
-        """Project SQL-final permissions targeting an S3 bucket."""
-        yield from finalized_permission_edges(rows, cls.resource_type)
 
     @property
     def edges(self) -> Iterator[Edge]:

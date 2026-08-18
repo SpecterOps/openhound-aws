@@ -29,6 +29,8 @@ class LambdaPermissions(ResourcePolicyPermissions):
         permission: ProvisionalPermission,
     ) -> EvaluatedPermission | None:
         """Apply the function policy to an IAM-approved invocation request."""
+        if self.resource_policy_evaluated:
+            return EvaluatedPermission.from_provisional(permission)
         request = self._request(
             permission.principal_arn,
             permission.principal_account_id,
@@ -56,13 +58,9 @@ class LambdaPermissions(ResourcePolicyPermissions):
                 yield evaluated
 
     def _evaluate_permissions(self) -> Iterator[EvaluatedPermission]:
-        """Combine Lambda management and all supported invocation grant paths."""
+        """Project native-evaluated Lambda management and invocation paths."""
         yield from self._management_permissions()
         yield from self._identity_invoke_permissions()
-        yield from self.direct_grant_permissions(
-            actions={LAMBDA_INVOKE_PERMISSION_ACTION},
-            python_evaluation_only=True,
-        )
 
     @property
     def permission_candidates(self) -> Iterator[PermissionEdgeCandidate]:

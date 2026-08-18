@@ -12,7 +12,7 @@ from openhound_aws.permissions.principal_evaluation import (
 
 SQL_TRANSFORMS_PATH = Path(__file__).parent / "sql"
 
-SQL_TRANSFORMS_FILES = (
+POLICY_NORMALIZATION_TRANSFORMS = (
     "00_catalogs_and_resources.sql",
     "10_policy_macros.sql",
     "20_policy_inputs.sql",
@@ -20,12 +20,16 @@ SQL_TRANSFORMS_FILES = (
     "45_s3_authorization_context.sql",
     "40_condition_evaluation.sql",
     "47_s3_cross_account_identity_targets.sql",
+)
+
+PERMISSION_REQUEST_TRANSFORMS = (
     "49_permission_dimensions.sql",
     "50_policy_selector_patterns.sql",
     "55_s3_direct_grant_candidates.sql",
     "56_direct_grant_requests.sql",
     "60_conversion_policy_routes.sql",
     "61_native_policy_evaluation.sql",
+    "62_specialized_direct_grant_handoff.sql",
     "65_direct_resource_policy_matching.sql",
     "65_direct_resource_policy_condition_contexts.sql",
     "65_direct_resource_policy_condition_evaluation.sql",
@@ -38,13 +42,32 @@ SQL_TRANSFORMS_FILES = (
     "80_scp_evaluation.sql",
     "90_rcp_evaluation.sql",
     "96_direct_grant_permissions.sql",
+)
+
+SERVICE_INPUT_TRANSFORMS = (
     "98_service_relationships.sql",
     "99_lookup_tables.sql",
     "99_conversion_resource_contexts.sql",
     "105_service_permission_candidates.sql",
     "106_s3_object_permission_requests.sql",
     "106_conversion_s3_partitions.sql",
+)
+
+LOOKUP_FINALIZATION_TRANSFORMS = (
     "110_lookup_indexes.sql",
+)
+
+SQL_TRANSFORM_STAGES = (
+    ("policy normalization", POLICY_NORMALIZATION_TRANSFORMS),
+    ("permission requests", PERMISSION_REQUEST_TRANSFORMS),
+    ("service conversion inputs", SERVICE_INPUT_TRANSFORMS),
+    ("lookup finalization", LOOKUP_FINALIZATION_TRANSFORMS),
+)
+
+SQL_TRANSFORMS_FILES = tuple(
+    filename
+    for _, stage_files in SQL_TRANSFORM_STAGES
+    for filename in stage_files
 )
 
 
@@ -174,9 +197,12 @@ def create_permission_catalogs(
             action VARCHAR,
             resource_type VARCHAR
         );
-        CREATE OR REPLACE TABLE {schema}.action_evaluation_routes (
+        CREATE OR REPLACE TABLE {schema}.action_routes (
             action VARCHAR,
-            evaluation_owner VARCHAR
+            projection VARCHAR,
+            dispatch_to_resource_account BOOLEAN,
+            accepts_resource_policy BOOLEAN,
+            resource_policy_mode VARCHAR
         );
         CREATE OR REPLACE TABLE {schema}.action_target_rules (
             action VARCHAR,
@@ -205,11 +231,14 @@ def create_permission_catalogs(
         ),
     )
     con.executemany(
-        f"INSERT INTO {schema}.action_evaluation_routes VALUES (?, ?)",
+        f"INSERT INTO {schema}.action_routes VALUES (?, ?, ?, ?, ?)",
         tuple(
             (
                 definition.action,
-                definition.evaluation_owner.value,
+                definition.projection.value,
+                definition.projection.dispatch_to_resource_account,
+                definition.accepts_resource_policy,
+                definition.resource_policy_mode.value,
             )
             for definition in PERMISSION_DEFINITIONS
         ),
@@ -341,7 +370,7 @@ def materialize_identity_candidate_routes(
             action_id USMALLINT,
             evaluation_target_id UINTEGER,
             output_resource_id UINTEGER,
-            evaluation_owner VARCHAR,
+            dispatch_to_resource_account BOOLEAN,
             evaluation_arn VARCHAR,
             evaluation_account_id VARCHAR,
             evaluation_resource_type VARCHAR,
@@ -372,7 +401,7 @@ def materialize_identity_candidate_routes(
             SELECT DISTINCT
                 actions.action_id,
                 evaluation_targets.target_id AS evaluation_target_id,
-                targets.evaluation_owner,
+                targets.dispatch_to_resource_account,
                 targets.evaluation_arn,
                 targets.evaluation_account_id,
                 targets.evaluation_resource_type,
@@ -411,7 +440,7 @@ def materialize_identity_candidate_routes(
             routed.action_id,
             routed.evaluation_target_id,
             output_resources.resource_id AS output_resource_id,
-            routed.evaluation_owner,
+            routed.dispatch_to_resource_account,
             routed.evaluation_arn,
             routed.evaluation_account_id,
             routed.evaluation_resource_type,
@@ -465,7 +494,7 @@ def materialize_identity_candidate_routes(
                     principals.principal_account_id,
                     actions.action_id,
                     evaluation_targets.target_id AS evaluation_target_id,
-                    targets.evaluation_owner,
+                    targets.dispatch_to_resource_account,
                     targets.evaluation_arn,
                     targets.evaluation_account_id,
                     targets.evaluation_resource_type,
@@ -545,7 +574,7 @@ def materialize_identity_candidate_routes(
                     principals.principal_account_id,
                     actions.action_id,
                     evaluation_targets.target_id AS evaluation_target_id,
-                    targets.evaluation_owner,
+                    targets.dispatch_to_resource_account,
                     targets.evaluation_arn,
                     targets.evaluation_account_id,
                     targets.evaluation_resource_type,
@@ -597,7 +626,7 @@ def materialize_identity_candidate_routes(
                 routes.action_id,
                 routes.evaluation_target_id,
                 output_resources.resource_id AS output_resource_id,
-                routes.evaluation_owner,
+                routes.dispatch_to_resource_account,
                 routes.evaluation_arn,
                 routes.evaluation_account_id,
                 routes.evaluation_resource_type,
@@ -644,16 +673,16 @@ def materialize_identity_candidate_routes(
     )
 
 
-def transforms(
+def _run_sql_transforms(
     con: duckdb.DuckDBPyConnection,
-    schema: str = "aws",
+    schema: str,
+    filenames: tuple[str, ...],
 ) -> None:
-    """Create the permission catalog, then execute SQL transforms in phase order."""
-    create_permission_catalogs(con, schema)
+    """Execute one ordered SQL stage with its existing conditional behavior."""
     defer_scp_candidates = False
     defer_rcp_candidates = False
 
-    for filename in SQL_TRANSFORMS_FILES:
+    for filename in filenames:
         print(f"Transforming {filename}")
         query = SQL_TRANSFORMS_PATH.joinpath(filename).read_text(encoding="utf-8")
         query = query.replace("__SCHEMA__", schema).replace(
@@ -702,3 +731,70 @@ def transforms(
         con.execute(query)
         if filename == "60_conversion_policy_routes.sql":
             materialize_identity_candidate_routes(con, schema)
+
+
+def normalize_policies(
+    con: duckdb.DuckDBPyConnection,
+    schema: str,
+) -> None:
+    """Normalize policies for every later evaluation path.
+
+    Durable outputs include normalized identity, boundary, organization, and
+    resource-policy statements plus principal/resource condition contexts.
+    They are consumed by permission request construction and condition lookups.
+    """
+    _run_sql_transforms(con, schema, POLICY_NORMALIZATION_TRANSFORMS)
+
+
+def build_permission_requests(
+    con: duckdb.DuckDBPyConnection,
+    schema: str,
+) -> None:
+    """Build native authorization and specialized direct-source inputs.
+
+    `native_conversion_batches` is streamed to the Rust evaluator during
+    conversion. `direct_grant_permissions` contains only SQL-final S3 inputs
+    that have not moved to native evaluation yet.
+    """
+    _run_sql_transforms(con, schema, PERMISSION_REQUEST_TRANSFORMS)
+
+
+def build_service_inputs(
+    con: duckdb.DuckDBPyConnection,
+    schema: str,
+) -> None:
+    """Build service-specific conversion data after authorization inputs.
+
+    Outputs include role/EKS relationships, principal constraint inputs,
+    resource contexts, and bounded S3 bucket/object conversion partitions.
+    Lookup methods read these tables directly during conversion.
+    """
+    _run_sql_transforms(con, schema, SERVICE_INPUT_TRANSFORMS)
+
+
+def finalize_conversion_lookups(
+    con: duckdb.DuckDBPyConnection,
+    schema: str,
+) -> None:
+    """Create indexes used by selective conversion-time lookups."""
+    _run_sql_transforms(con, schema, LOOKUP_FINALIZATION_TRANSFORMS)
+
+
+def transforms(
+    con: duckdb.DuckDBPyConnection,
+    schema: str = "aws",
+) -> None:
+    """Build conversion lookup data through four explicit preprocessing stages."""
+    create_permission_catalogs(con, schema)
+
+    print("Transform stage: policy normalization")
+    normalize_policies(con, schema)
+
+    print("Transform stage: permission requests")
+    build_permission_requests(con, schema)
+
+    print("Transform stage: service conversion inputs")
+    build_service_inputs(con, schema)
+
+    print("Transform stage: lookup finalization")
+    finalize_conversion_lookups(con, schema)

@@ -15,6 +15,10 @@ SYNTHETIC_DESCRIPTION_LABEL = re.compile(
 )
 
 PHASE_4_TEMP_TABLES = {
+    "61_native_policy_evaluation.sql": {
+        "native_authorization_sources",
+        "native_authorization_source_programs",
+    },
     "55_s3_direct_grant_candidates.sql": {
         "s3_direct_policy_candidates",
         "s3_acl_candidates",
@@ -26,6 +30,7 @@ PHASE_4_TEMP_TABLES = {
         "direct_grant_requests",
         "direct_resource_policy_request_sources",
     },
+    "62_specialized_direct_grant_handoff.sql": set(),
     "65_direct_resource_policy_matching.sql": {
         "direct_resource_policy_deny_request_targets",
         "direct_resource_policy_deny_statements",

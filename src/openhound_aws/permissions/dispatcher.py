@@ -2,9 +2,8 @@ from collections import defaultdict
 from collections.abc import Iterable, Iterator
 from dataclasses import dataclass, replace
 from functools import cache
-from heapq import merge
 from itertools import chain, groupby
-from typing import TYPE_CHECKING, ClassVar, Protocol
+from typing import TYPE_CHECKING
 
 from dlt.common import json
 from openhound.core.asset import EdgeDef
@@ -14,7 +13,7 @@ from openhound_aws.kinds import edges as ek
 from openhound_aws.kinds import nodes as nk
 from openhound_aws.permissions.base import Permissions
 from openhound_aws.permissions.catalog import PERMISSION_DEFINITIONS
-from openhound_aws.permissions.definitions import PermissionEvaluationOwner
+from openhound_aws.permissions.definitions import PermissionProjection
 from openhound_aws.permissions.ec2_permissions import (
     EC2_PERMISSION_ACTIONS,
     EC2InstancePermissions,
@@ -34,7 +33,10 @@ from openhound_aws.permissions.kms_permissions import (
     KMS_PERMISSION_ACTIONS,
     KMSPermissions,
 )
-from openhound_aws.permissions.lambda_permissions import LambdaPermissions
+from openhound_aws.permissions.lambda_permissions import (
+    LAMBDA_PERMISSION_ACTIONS,
+    LambdaPermissions,
+)
 from openhound_aws.permissions.principal_compositions import (
     PrincipalCompositions,
     principal_composite_edge_definitions,
@@ -55,9 +57,13 @@ from openhound_aws.permissions.ssm_permissions import (
     SSM_PARAMETER_PERMISSION_ACTIONS,
     SSMParameterPermissions,
 )
+from openhound_aws.permissions.targets import (
+    PERMISSION_TARGETS,
+    PERMISSION_TARGETS_BY_RESOURCE_TYPE,
+    PermissionTarget,
+)
 from openhound_aws.permissions.types import (
-    AccountIdentityPermissionRows,
-    DirectGrantPermissionRow,
+    AccountPermissionRows,
     ProvisionalPermission,
     S3PermissionCandidateRow,
 )
@@ -65,8 +71,11 @@ from openhound_aws.permissions.types import (
 if TYPE_CHECKING:
     from openhound_aws.lookup import AWSLookup
 
-ACCOUNT_DIRECT_GRANT_RESOURCE_TYPES = ("lambda:function",)
-ACCOUNT_S3_FAST_RESOURCE_TYPES = ("s3:bucket",)
+ACCOUNT_S3_FAST_RESOURCE_TYPES = tuple(
+    target.resource_type
+    for target in PERMISSION_TARGETS
+    if target.receives_s3_fast_path
+)
 
 
 @dataclass(slots=True)
@@ -77,69 +86,11 @@ class AccountKMSContext:
     evaluators_by_identifier: dict[str, KMSPermissions]
 
 
-class IdentityFinalTargetModel(Protocol):
-    resource_type: ClassVar[str]
-
-    @classmethod
-    def identity_final_permission_edges(
-        cls,
-        rows: Iterable[tuple],
-    ) -> Iterator[Edge]: ...
-
-
-@cache
-def identity_final_target_models() -> dict[str, type[IdentityFinalTargetModel]]:
-    """Return target models supported by account-owned permission transport."""
-    from openhound_aws.models.account import Account
-    from openhound_aws.models.cloudformation import (
-        CloudFormationStack,
-        CloudFormationStackSet,
-    )
-    from openhound_aws.models.ec2_instance import EC2Instance
-    from openhound_aws.models.group import Group
-    from openhound_aws.models.lambda_function import LambdaFunction
-    from openhound_aws.models.oidc_provider import OIDCProvider
-    from openhound_aws.models.policy import Policy
-    from openhound_aws.models.role import Role
-    from openhound_aws.models.saml_provider import SAMLProvider
-    from openhound_aws.models.ssm import SSMParameter
-    from openhound_aws.models.user import User
-
-    models: tuple[type[IdentityFinalTargetModel], ...] = (
-        Account,
-        CloudFormationStack,
-        CloudFormationStackSet,
-        EC2Instance,
-        Group,
-        LambdaFunction,
-        OIDCProvider,
-        Policy,
-        Role,
-        SAMLProvider,
-        SSMParameter,
-        User,
-    )
-    return {model.resource_type: model for model in models}
-
-
-@cache
-def account_final_target_models() -> dict[str, type[IdentityFinalTargetModel]]:
-    """Return every target model supported by account-owned transport."""
-    from openhound_aws.models.s3_bucket import S3Bucket
-
-    models = dict(identity_final_target_models())
-    models[S3Bucket.resource_type] = S3Bucket
-    return models
-
-
 @cache
 def account_final_permission_edge_definitions() -> tuple[EdgeDef, ...]:
     """Declare every permission edge transported by the Account asset."""
     actions_by_resource_type: dict[str, set[str]] = {}
-    account_transport_resource_types = {
-        *ACCOUNT_DIRECT_GRANT_RESOURCE_TYPES,
-        *ACCOUNT_S3_FAST_RESOURCE_TYPES,
-    }
+    account_transport_resource_types = set(ACCOUNT_S3_FAST_RESOURCE_TYPES)
     for definition in PERMISSION_DEFINITIONS:
         if definition.edge_kind is None:
             continue
@@ -152,7 +103,7 @@ def account_final_permission_edge_definitions() -> tuple[EdgeDef, ...]:
             graph_resource_types.add(definition.target.parent_resource_type)
         for resource_type in graph_resource_types:
             if (
-                definition.evaluation_owner != PermissionEvaluationOwner.IDENTITY_FINAL
+                definition.projection != PermissionProjection.STANDARD
                 and resource_type not in account_transport_resource_types
             ):
                 continue
@@ -174,6 +125,10 @@ def account_permission_edge_definitions() -> tuple[EdgeDef, ...]:
         *account_final_permission_edge_definitions(),
         *permission_edge_definitions("iam:role", ROLE_PERMISSION_ACTIONS),
         *permission_edge_definitions("kms:key", KMS_PERMISSION_ACTIONS),
+        *permission_edge_definitions(
+            "lambda:function",
+            LAMBDA_PERMISSION_ACTIONS,
+        ),
         *permission_edge_definitions("ec2:instance", EC2_PERMISSION_ACTIONS),
         *permission_edge_definitions(
             "ssm:parameter",
@@ -229,18 +184,9 @@ def account_final_permission_edges(
     rows: Iterable[tuple],
 ) -> Iterator[Edge]:
     """Route one account's finalized permissions to their target models."""
-    direct_rows = lookup.iter_final_direct_grant_permissions_for_account(
-        principal_account_id,
-        resource_types=ACCOUNT_DIRECT_GRANT_RESOURCE_TYPES,
-    )
-    rows = merge(
-        rows,
-        direct_rows,
-        key=lambda row: (row[0], row[5], row[3], row[2]),
-    )
     yield from _dispatch_final_permissions(
         rows,
-        account_final_target_models(),
+        PERMISSION_TARGETS_BY_RESOURCE_TYPE,
     )
 
 
@@ -329,58 +275,27 @@ def account_role_permission_edges(
     lookup: "AWSLookup",
     rows: Iterable[tuple],
 ) -> Iterator[Edge]:
-    """Evaluate role trust intersections from one account-scoped role stream."""
-    identity_rows = ((row, False) for row in rows)
-    direct_rows = (
-        (row, True)
-        for row in lookup.iter_role_direct_grant_permissions_for_account(
-            resource_account_id
-        )
-    )
+    """Project native-evaluated role permissions by target role."""
     statements_by_role: dict[str, list[tuple]] = defaultdict(list)
     for statement in lookup.iter_resource_policy_statements_for_account(
         resource_account_id,
         resource_types=("iam:role",),
     ):
         statements_by_role[statement[2]].append(statement)
-    rows = merge(
-        identity_rows,
-        direct_rows,
-        key=lambda item: (
-            _resource_arn(item[0]),
-            item[0][2] if isinstance(item[0], tuple) else item[0].action,
-            _principal_arn(item[0]),
-        ),
-    )
-    for resource_arn, tagged_rows in groupby(
+    for resource_arn, permission_rows in groupby(
         rows,
-        key=lambda item: _resource_arn(item[0]),
+        key=_resource_arn,
     ):
-        permission_rows: list[tuple | ProvisionalPermission] = []
-        direct_permission_rows: list[tuple | DirectGrantPermissionRow] = []
-        for row, is_direct in tagged_rows:
-            if is_direct:
-                direct_permission_rows.append(row)
-            else:
-                permission_rows.append(row)
-
         permissions = RolePermissions(
             resource_arn,
             resource_account_id,
             "iam:role",
             lookup,
-            permission_rows,
+            tuple(permission_rows),
             statement_rows=statements_by_role.get(resource_arn, ()),
+            resource_policy_evaluated=True,
         )
-        direct_permissions = (
-            permission
-            for row in direct_permission_rows
-            if (permission := permissions.evaluate_direct_grant_row(row)) is not None
-        )
-        evaluated_permissions = chain(
-            permissions._evaluate_permissions(), direct_permissions
-        )
-        for candidate in permissions.project(evaluated_permissions):
+        for candidate in permissions.permission_candidates:
             yield permission_edge(candidate)
 
 
@@ -404,11 +319,6 @@ def build_account_kms_context(
     identity_by_key: dict[str, list[tuple]] = defaultdict(list)
     for row in identity_rows:
         identity_by_key[_resource_arn(row)].append(row)
-    direct_by_key: dict[str, list[tuple]] = defaultdict(list)
-    for row in lookup.iter_kms_direct_grant_permissions_for_account(
-        resource_account_id
-    ):
-        direct_by_key[_resource_arn(row)].append(row)
     statements_by_key: dict[str, list[tuple]] = defaultdict(list)
     for row in lookup.iter_kms_resource_policy_statements_for_account(
         resource_account_id
@@ -422,7 +332,7 @@ def build_account_kms_context(
     known_key_arns = {row[0] for row in key_contexts}
     key_contexts = (*key_contexts, *(
         (key_arn, None, None, "[]", None)
-        for key_arn in sorted({*identity_by_key, *direct_by_key} - known_key_arns)
+        for key_arn in sorted(set(identity_by_key) - known_key_arns)
     ))
 
     evaluators_by_arn: dict[str, KMSPermissions] = {}
@@ -435,9 +345,9 @@ def build_account_kms_context(
             key_manager,
             lookup,
             permission_rows=identity_by_key.get(key_arn, ()),
-            direct_permission_rows=direct_by_key.get(key_arn, ()),
             statement_rows=statements_by_key.get(key_arn, ()),
             key_state=key_state,
+            resource_policy_evaluated=True,
         )
         evaluators_by_arn[key_arn] = evaluator
         evaluators_by_identifier[key_arn] = evaluator
@@ -469,18 +379,10 @@ def account_lambda_permission_edges(
         resource_types=("lambda:function",),
     ):
         statements_by_function[row[2]].append(row)
-    direct_by_function: dict[str, list[tuple]] = defaultdict(list)
-    for row in lookup.iter_direct_grant_permissions_for_account(
-        resource_account_id,
-        resource_types=("lambda:function",),
-    ):
-        direct_by_function[row[3]].append(row)
-
     resource_arns = sorted(
         {
             *identity_by_function,
             *statements_by_function,
-            *direct_by_function,
         }
     )
     for resource_arn in resource_arns:
@@ -491,7 +393,7 @@ def account_lambda_permission_edges(
             lookup,
             statement_rows=statements_by_function.get(resource_arn, ()),
             permission_rows=identity_by_function.get(resource_arn, ()),
-            direct_permission_rows=direct_by_function.get(resource_arn, ()),
+            resource_policy_evaluated=True,
         )
         for candidate in permissions.permission_candidates:
             yield permission_edge(candidate)
@@ -637,14 +539,12 @@ def account_permission_edges(
     lookup: "AWSLookup",
 ) -> Iterator[Edge]:
     """Generate every account permission family from one shared evaluation."""
-    shared: AccountIdentityPermissionRows = lookup.account_identity_permission_rows(
-        account_id
-    )
+    shared: AccountPermissionRows = lookup.account_permission_rows(account_id)
 
     yield from account_final_permission_edges(
         account_id,
         lookup,
-        iter(shared.identity_final),
+        iter(shared.standard),
     )
     yield from account_principal_permission_edges(
         account_id,
@@ -706,16 +606,16 @@ def _permission_endpoint(row: tuple) -> tuple[str, str, str]:
 
 def _dispatch_final_permissions(
     rows: Iterable[tuple],
-    models: dict[str, type[IdentityFinalTargetModel]],
+    targets: dict[str, PermissionTarget],
 ) -> Iterator[Edge]:
     """Group finalized facts by principal and graph target before projection."""
     for (_, resource_type, _), endpoint_rows in groupby(
         rows,
         key=_permission_endpoint,
     ):
-        model = models.get(resource_type)
-        if model is None:
+        target = targets.get(resource_type)
+        if target is None:
             raise ValueError(
-                f"No account-final target model registered for '{resource_type}'"
+                f"No account-final permission target registered for '{resource_type}'"
             )
-        yield from model.identity_final_permission_edges(endpoint_rows)
+        yield from target.permission_edges(endpoint_rows)

@@ -30,9 +30,9 @@ WHERE targets.resource_type IN (
   )
   AND EXISTS (
       SELECT 1
-      FROM __SCHEMA__.action_evaluation_routes routes
+      FROM __SCHEMA__.action_routes routes
       WHERE routes.action = actions.action
-        AND routes.evaluation_owner = 'resource_model'
+        AND routes.accepts_resource_policy
   );
 
 -- This query pairs resource-policy Allows with compatible direct-grant targets.

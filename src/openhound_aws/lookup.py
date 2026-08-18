@@ -9,7 +9,7 @@ from openhound_aws.permissions.native_evaluation import (
     evaluate_native_account_batches,
 )
 from openhound_aws.permissions.types import (
-    AccountIdentityPermissionRows,
+    AccountPermissionRows,
     ConstraintPolicyStatementRow,
     PrincipalConstraintInput,
     S3ConversionPartition,
@@ -437,107 +437,15 @@ class AWSLookup(LookupManager):
             cursor.close()
 
     @lru_cache(maxsize=2)
-    def account_identity_permission_rows(
+    def account_permission_rows(
             self,
             account_id: str,
-    ) -> AccountIdentityPermissionRows:
-        """Return one shared identity evaluation for all account dispatchers."""
+    ) -> AccountPermissionRows:
+        """Return one shared native evaluation for all projection handlers."""
         return evaluate_native_account_batches(
             account_id,
             self.iter_native_conversion_batches_for_account(account_id),
         )
-
-    def iter_final_direct_grant_permissions_for_account(
-            self,
-            principal_account_id: str,
-            *,
-            resource_types: Collection[str],
-            batch_size: int = 2048,
-    ) -> Iterator[tuple]:
-        """Stream SQL-final direct grants added to identity-final account rows."""
-        if batch_size < 1:
-            raise ValueError("batch_size must be greater than zero")
-        selected_resource_types = tuple(resource_types)
-        if not selected_resource_types:
-            return
-
-        cursor = self.client.cursor()
-        try:
-            cursor.execute(
-                f"""SELECT
-                    principal_arn,
-                    principal_account_id,
-                    action,
-                    resource_arn,
-                    resource_account_id,
-                    resource_type,
-                    resource_has_policy,
-                    conditions
-                FROM {self.schema}.direct_grant_permissions
-                WHERE principal_account_id = ?
-                  AND resource_type IN ?
-                  AND NOT contains_policy_variables
-                ORDER BY
-                    principal_arn,
-                    resource_type,
-                    resource_arn,
-                    action""",
-                [principal_account_id, list(selected_resource_types)],
-            )
-            while rows := cursor.fetchmany(batch_size):
-                yield from rows
-        except duckdb.CatalogException as err:
-            logger.error("DuckDB lookup failed, missing table: %s", err)
-        except duckdb.Error as err:
-            logger.error("DuckDB lookup query failed: %s", err)
-        finally:
-            cursor.close()
-
-    def iter_direct_grant_permissions_for_account(
-            self,
-            account_id: str,
-            *,
-            resource_types: Collection[str],
-            batch_size: int = 2048,
-    ) -> Iterator[tuple]:
-        """Stream direct grants once for selected account resource families."""
-        if batch_size < 1:
-            raise ValueError("batch_size must be greater than zero")
-        selected_resource_types = tuple(resource_types)
-        if not selected_resource_types:
-            return
-        cursor = self.client.cursor()
-        try:
-            cursor.execute(
-                f"""SELECT
-                    principal_arn,
-                    principal_account_id,
-                    action,
-                    resource_arn,
-                    resource_account_id,
-                    resource_type,
-                    authorization_source,
-                    boundary_mode,
-                    conditions,
-                    evaluation_arn,
-                    policy_resource_arn,
-                    resource_has_policy,
-                    requires_python_evaluation,
-                    contains_policy_variables
-                FROM {self.schema}.direct_grant_permissions
-                WHERE resource_account_id = ?
-                  AND resource_type IN ?
-                ORDER BY resource_arn, action, principal_arn""",
-                [account_id, list(selected_resource_types)],
-            )
-            while rows := cursor.fetchmany(batch_size):
-                yield from rows
-        except duckdb.CatalogException as err:
-            logger.error("DuckDB lookup failed, missing table: %s", err)
-        except duckdb.Error as err:
-            logger.error("DuckDB lookup query failed: %s", err)
-        finally:
-            cursor.close()
 
     def iter_resource_policy_statements_for_account(
             self,
@@ -615,98 +523,6 @@ class AWSLookup(LookupManager):
                   AND resource_type IN ?
                 ORDER BY resource_type, resource_arn""",
                 [account_id, list(selected_resource_types)],
-            )
-            while rows := cursor.fetchmany(batch_size):
-                yield from rows
-        except duckdb.CatalogException as err:
-            logger.error("DuckDB lookup failed, missing table: %s", err)
-        except duckdb.Error as err:
-            logger.error("DuckDB lookup query failed: %s", err)
-        finally:
-            cursor.close()
-
-    def iter_role_direct_grant_permissions_for_account(
-            self,
-            account_id: str,
-            *,
-            batch_size: int = 2048,
-    ) -> Iterator[tuple]:
-        """Stream SQL-final direct grants grouped by their target role."""
-        if batch_size < 1:
-            raise ValueError("batch_size must be greater than zero")
-
-        cursor = self.client.cursor()
-        try:
-            cursor.execute(
-                f"""SELECT
-                    principal_arn,
-                    principal_account_id,
-                    action,
-                    resource_arn,
-                    resource_account_id,
-                    resource_type,
-                    authorization_source,
-                    boundary_mode,
-                    conditions,
-                    evaluation_arn,
-                    policy_resource_arn,
-                    resource_has_policy,
-                    requires_python_evaluation,
-                    contains_policy_variables
-                FROM {self.schema}.direct_grant_permissions
-                WHERE resource_account_id = ?
-                  AND resource_type = 'iam:role'
-                ORDER BY
-                    resource_arn,
-                    action,
-                    principal_arn""",
-                [account_id],
-            )
-            while rows := cursor.fetchmany(batch_size):
-                yield from rows
-        except duckdb.CatalogException as err:
-            logger.error("DuckDB lookup failed, missing table: %s", err)
-        except duckdb.Error as err:
-            logger.error("DuckDB lookup query failed: %s", err)
-        finally:
-            cursor.close()
-
-    def iter_kms_direct_grant_permissions_for_account(
-            self,
-            account_id: str,
-            *,
-            batch_size: int = 2048,
-    ) -> Iterator[tuple]:
-        """Stream SQL-final KMS grants grouped by their target key."""
-        if batch_size < 1:
-            raise ValueError("batch_size must be greater than zero")
-
-        cursor = self.client.cursor()
-        try:
-            cursor.execute(
-                f"""SELECT
-                    principal_arn,
-                    principal_account_id,
-                    action,
-                    resource_arn,
-                    resource_account_id,
-                    resource_type,
-                    authorization_source,
-                    boundary_mode,
-                    conditions,
-                    evaluation_arn,
-                    policy_resource_arn,
-                    resource_has_policy,
-                    requires_python_evaluation,
-                    contains_policy_variables
-                FROM {self.schema}.direct_grant_permissions
-                WHERE resource_account_id = ?
-                  AND resource_type = 'kms:key'
-                ORDER BY
-                    resource_arn,
-                    action,
-                    principal_arn""",
-                [account_id],
             )
             while rows := cursor.fetchmany(batch_size):
                 yield from rows

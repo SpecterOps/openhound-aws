@@ -1,7 +1,6 @@
 from openhound_aws.kinds import edges as ek
 
-from .types import PermissionDefinition
-
+from .types import PermissionDefinition, PermissionProjection
 
 EC2_PERMISSION_DEFINITIONS = (
     PermissionDefinition(
@@ -10,7 +9,10 @@ EC2_PERMISSION_DEFINITIONS = (
         frozenset({"ec2:instance"}),
     ),
     PermissionDefinition(
-        "ec2:AttachVolume", ek.CAN_ATTACH_VOLUME, frozenset({"ec2:instance"})
+        "ec2:AttachVolume",
+        ek.CAN_ATTACH_VOLUME,
+        frozenset({"ec2:instance"}),
+        projection=PermissionProjection.EC2,
     ),
     PermissionDefinition(
         "ec2:CreateImage", ek.CAN_CREATE_IMAGE, frozenset({"ec2:instance"})
@@ -19,7 +21,10 @@ EC2_PERMISSION_DEFINITIONS = (
         "ec2:CreateSnapshot", ek.CAN_CREATE_SNAPSHOT, frozenset({"ec2:instance"})
     ),
     PermissionDefinition(
-        "ec2:DetachVolume", ek.CAN_DETACH_VOLUME, frozenset({"ec2:instance"})
+        "ec2:DetachVolume",
+        ek.CAN_DETACH_VOLUME,
+        frozenset({"ec2:instance"}),
+        projection=PermissionProjection.EC2,
     ),
     PermissionDefinition(
         "ec2:DisassociateIamInstanceProfile",
@@ -48,10 +53,16 @@ EC2_PERMISSION_DEFINITIONS = (
         "ec2:RunInstances", ek.CAN_RUN_INSTANCES, frozenset({"aws:account"})
     ),
     PermissionDefinition(
-        "ec2:StartInstances", ek.CAN_START_INSTANCE, frozenset({"ec2:instance"})
+        "ec2:StartInstances",
+        ek.CAN_START_INSTANCE,
+        frozenset({"ec2:instance"}),
+        projection=PermissionProjection.EC2,
     ),
     PermissionDefinition(
-        "ec2:StopInstances", ek.CAN_STOP_INSTANCE, frozenset({"ec2:instance"})
+        "ec2:StopInstances",
+        ek.CAN_STOP_INSTANCE,
+        frozenset({"ec2:instance"}),
+        projection=PermissionProjection.EC2,
     ),
     PermissionDefinition(
         "ec2:TerminateInstances",

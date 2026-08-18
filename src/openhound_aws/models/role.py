@@ -1,4 +1,4 @@
-from collections.abc import Iterable, Iterator
+from collections.abc import Iterator
 from dataclasses import dataclass
 from typing import ClassVar
 
@@ -24,7 +24,6 @@ from openhound_aws.models.iam import (
     InstanceProfileReference,
     RoleLastUsed,
 )
-from openhound_aws.permissions.edges import finalized_permission_edges
 
 
 class RoleTags(BaseModel):
@@ -350,14 +349,6 @@ class Role(BaseAsset):
                         end=role_path,
                         properties=assumption_properties,
                     )
-
-    @classmethod
-    def identity_final_permission_edges(
-        cls,
-        rows: Iterable[tuple],
-    ) -> Iterator[Edge]:
-        """Project finalized permissions targeting an IAM role."""
-        yield from finalized_permission_edges(rows, cls.resource_type)
 
     @property
     def edges(self) -> Iterator[Edge]:

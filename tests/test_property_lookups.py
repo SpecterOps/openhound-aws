@@ -2,7 +2,6 @@ import duckdb
 import pytest
 
 from openhound_aws.lookup import AWSLookup
-from openhound_aws.permissions.ec2_permissions import EC2_VOLUME_SWAP_ACTIONS
 from openhound_aws.statements import EvaluationContext
 
 

@@ -16,11 +16,13 @@ from openhound_aws.native_policy_evaluator import (  # type: ignore[import-untyp
     IDENTITY_EVIDENCE,
     NO_PROGRAM,
     RCP_EVIDENCE,
+    RESOURCE_EVIDENCE,
     SCP_EVIDENCE,
+    SOURCE_EVIDENCE,
     NativeEvaluator,
 )
-from openhound_aws.permissions.catalog import ACTION_TO_EVALUATION_OWNER
-from openhound_aws.permissions.ec2_permissions import EC2_VOLUME_SWAP_ACTIONS
+from openhound_aws.permissions.catalog import ACTION_TO_PROJECTION
+from openhound_aws.permissions.definitions import PermissionProjection
 from openhound_aws.permissions.eks_compositions import EKS_COMPOSITION_ACTIONS
 from openhound_aws.permissions.evidence import (
     ConditionEvidence,
@@ -28,11 +30,8 @@ from openhound_aws.permissions.evidence import (
     empty_condition_evidence,
     require_condition_evidence,
 )
-from openhound_aws.permissions.principal_evaluation import (
-    PRINCIPAL_EVALUATION_ACTIONS,
-)
 from openhound_aws.permissions.types import (
-    AccountIdentityPermissionRows,
+    AccountPermissionRows,
     EvaluatedIdentityRoute,
     S3PermissionCandidateRow,
 )
@@ -56,6 +55,8 @@ class _ResourceProgram:
     arn: str
     account_id: str | None
     resource_type: str
+    resource_policies: tuple[dict[str, Any], ...]
+    authorization_sources: tuple[dict[str, Any], ...]
 
 
 @dataclass(slots=True)
@@ -100,6 +101,10 @@ def _resource_program(program: str) -> _ResourceProgram:
         arn=payload["arn"],
         account_id=payload.get("account_id"),
         resource_type=payload["resource_type"],
+        resource_policies=tuple(payload.get("resource_policies") or ()),
+        authorization_sources=tuple(
+            payload.get("authorization_sources") or ()
+        ),
     )
 
 
@@ -139,10 +144,21 @@ def _evidence_statement(
         payload = organization_programs[rcp_program_id].statement_payloads[
             statement_index
         ]
+    elif source == RESOURCE_EVIDENCE:
+        payload = resource.resource_policies[statement_index]
+    elif source == SOURCE_EVIDENCE:
+        payload = resource.authorization_sources[statement_index]
     else:
         raise RuntimeError(f"invalid native evidence source {source}")
 
     statement = payload["statement"]
+    policy_identifier = payload["policy_identifier"]
+    policy_version = payload.get("policy_version")
+    if source == RESOURCE_EVIDENCE:
+        # Match the established direct-grant evidence contract. The native
+        # evaluator still uses the policy version internally for variables.
+        policy_identifier = payload["statement_id"]
+        policy_version = None
     effect: Literal["Allow", "Deny"] = (
         "Deny"
         if str(statement.get("Effect", "")).casefold() == "deny"
@@ -152,14 +168,14 @@ def _evidence_statement(
         evaluation_type=payload["evaluation_type"],
         evaluation_scope=payload["evaluation_scope"],
         statement_id=payload["statement_id"],
-        policy_identifier=payload["policy_identifier"],
+        policy_identifier=policy_identifier,
         condition=statement.get("Condition") or None,
         resource=statement.get("Resource") if selector_unknown else None,
         not_resource=(
             statement.get("NotResource") if selector_unknown else None
         ),
         evaluation_resource_arn=resource.arn if selector_unknown else None,
-        policy_version=payload.get("policy_version"),
+        policy_version=policy_version,
         effect=effect,
     )
 
@@ -207,9 +223,9 @@ def _native_condition_evidence(
     return evidence
 
 
-def _empty_account_rows() -> AccountIdentityPermissionRows:
-    return AccountIdentityPermissionRows(
-        identity_final=(),
+def _empty_account_rows() -> AccountPermissionRows:
+    return AccountPermissionRows(
+        standard=(),
         principal=(),
         eks=(),
         role=(),
@@ -228,9 +244,15 @@ class _AccountRouteAccumulator:
     def __init__(self, account_id: str) -> None:
         self.account_id = account_id
         self.permissions: dict[tuple, _ConsolidatedPermission] = {}
+        self.principal_permissions: dict[tuple, _ConsolidatedPermission] = {}
         self.s3_permissions: dict[tuple, _S3Permission] = {}
 
-    def add(self, route: EvaluatedIdentityRoute) -> None:
+    def add(
+        self,
+        route: EvaluatedIdentityRoute,
+        *,
+        consumer: str = "primary",
+    ) -> None:
         key = (
             route.principal_arn,
             route.principal_account_id,
@@ -239,9 +261,14 @@ class _AccountRouteAccumulator:
             route.output_account_id,
             route.output_resource_type,
         )
-        existing = self.permissions.get(key)
+        permissions = (
+            self.principal_permissions
+            if consumer == "principal"
+            else self.permissions
+        )
+        existing = permissions.get(key)
         if existing is None:
-            self.permissions[key] = _ConsolidatedPermission(
+            permissions[key] = _ConsolidatedPermission(
                 resource_has_policy=route.resource_has_policy,
                 evidence=route.condition_evidence,
                 evidence_keys=(
@@ -263,12 +290,14 @@ class _AccountRouteAccumulator:
                     )
                     existing.evidence_keys.add(evidence_key)
 
-        owner = ACTION_TO_EVALUATION_OWNER.get(route.action)
+        if consumer != "primary":
+            return
+
+        projection = ACTION_TO_PROJECTION.get(route.action)
         if (
             route.output_account_id != self.account_id
             or route.output_resource_type != "s3:bucket"
-            or owner is None
-            or owner.value != "resource_model"
+            or projection != PermissionProjection.S3
         ):
             return
         s3_key = (*key, route.evaluation_arn)
@@ -284,10 +313,14 @@ class _AccountRouteAccumulator:
                 route.condition_evidence
             )
 
-    def permission_rows(self) -> list[tuple]:
+    def permission_rows(
+        self,
+        permissions: dict[tuple, _ConsolidatedPermission] | None = None,
+    ) -> list[tuple]:
+        selected = self.permissions if permissions is None else permissions
         return [
             (*key, value.resource_has_policy, value.evidence.to_json())
-            for key, value in self.permissions.items()
+            for key, value in selected.items()
         ]
 
     def s3_rows(self) -> tuple[S3PermissionCandidateRow, ...]:
@@ -332,11 +365,11 @@ class _AccountRouteAccumulator:
 def _account_rows(
     account_id: str,
     accumulator: _AccountRouteAccumulator,
-) -> AccountIdentityPermissionRows:
-    identity_final_actions = frozenset(
+) -> AccountPermissionRows:
+    standard_actions = frozenset(
         action
-        for action, owner in ACTION_TO_EVALUATION_OWNER.items()
-        if owner.value == "identity_final"
+        for action, projection in ACTION_TO_PROJECTION.items()
+        if projection == PermissionProjection.STANDARD
     )
 
     def by_principal(row: tuple) -> tuple:
@@ -345,24 +378,29 @@ def _account_rows(
     def by_resource(row: tuple) -> tuple:
         return row[3], row[2], row[0]
 
-    def is_resource_model(row: tuple) -> bool:
-        owner = ACTION_TO_EVALUATION_OWNER.get(row[2])
-        return owner is not None and owner.value == "resource_model"
+    def has_projection(row: tuple, projection: PermissionProjection) -> bool:
+        return ACTION_TO_PROJECTION.get(row[2]) == projection
 
     all_rows = tuple(sorted(accumulator.permission_rows(), key=by_principal))
+    principal_rows = tuple(
+        sorted(
+            accumulator.permission_rows(accumulator.principal_permissions),
+            key=by_principal,
+        )
+    )
 
-    return AccountIdentityPermissionRows(
-        identity_final=tuple(
+    return AccountPermissionRows(
+        standard=tuple(
             row
             for row in all_rows
             if row[1] == account_id
-            and row[2] in identity_final_actions
+            and row[2] in standard_actions
             and (row[4] is None or row[1] == row[4])
         ),
         principal=tuple(
             row
-            for row in all_rows
-            if row[1] == account_id and row[2] in PRINCIPAL_EVALUATION_ACTIONS
+            for row in principal_rows
+            if row[1] == account_id
         ),
         eks=tuple(
             sorted(
@@ -381,7 +419,7 @@ def _account_rows(
                     for row in all_rows
                     if row[4] == account_id
                     and row[5] == "iam:role"
-                    and is_resource_model(row)
+                    and has_projection(row, PermissionProjection.ROLE)
                 ),
                 key=by_resource,
             )
@@ -393,7 +431,7 @@ def _account_rows(
                     for row in all_rows
                     if row[4] == account_id
                     and row[5] == "kms:key"
-                    and is_resource_model(row)
+                    and has_projection(row, PermissionProjection.KMS)
                 ),
                 key=by_resource,
             )
@@ -405,7 +443,10 @@ def _account_rows(
                     for row in all_rows
                     if row[4] == account_id
                     and row[5] == "lambda:function"
-                    and is_resource_model(row)
+                    and (
+                        has_projection(row, PermissionProjection.LAMBDA)
+                        or has_projection(row, PermissionProjection.STANDARD)
+                    )
                 ),
                 key=by_resource,
             )
@@ -417,10 +458,7 @@ def _account_rows(
                     for row in all_rows
                     if row[4] == account_id
                     and row[5] == "ec2:instance"
-                    and (
-                        row[2] in EC2_VOLUME_SWAP_ACTIONS
-                        or is_resource_model(row)
-                    )
+                    and has_projection(row, PermissionProjection.EC2)
                 ),
                 key=by_resource,
             )
@@ -432,7 +470,7 @@ def _account_rows(
                     for row in all_rows
                     if row[4] == account_id
                     and row[5] == "ssm:parameter"
-                    and is_resource_model(row)
+                    and has_projection(row, PermissionProjection.SSM)
                 ),
                 key=by_resource,
             )
@@ -445,7 +483,7 @@ def _account_rows(
 def evaluate_native_account_batches(
     account_id: str,
     batch_rows: Iterable[tuple[Any, ...]],
-) -> AccountIdentityPermissionRows:
+) -> AccountPermissionRows:
     """Evaluate one account from one join-free scan of bounded batch rows."""
     rows = iter(batch_rows)
     first = next(rows, None)
@@ -475,6 +513,21 @@ def evaluate_native_account_batches(
         resource_ids = [request["resource_id"] for request in requests]
         scp_ids = [request["scp_program_id"] for request in requests]
         rcp_ids = [request["rcp_program_id"] for request in requests]
+        authorization_source_ids = [
+            request["authorization_source_id"] for request in requests
+        ]
+        require_identity_allow = [
+            request["require_identity_allow"] for request in requests
+        ]
+        evaluate_resource_policy = [
+            request["evaluate_resource_policy"] for request in requests
+        ]
+        require_resource_policy_allow = [
+            request["require_resource_policy_allow"] for request in requests
+        ]
+        require_boundary_allow = [
+            request["require_boundary_allow"] for request in requests
+        ]
         states, conditional_evidence = evaluator.evaluate_resource_batch_actions(
             resource_json,
             principal_ids,
@@ -482,6 +535,11 @@ def evaluate_native_account_batches(
             resource_ids,
             scp_ids,
             rcp_ids,
+            authorization_source_ids,
+            require_identity_allow,
+            evaluate_resource_policy,
+            require_resource_policy_allow,
+            require_boundary_allow,
         )
         evidence_by_request = dict(conditional_evidence)
         for request_index, (request, state) in enumerate(
@@ -515,6 +573,7 @@ def evaluate_native_account_batches(
                 evidence = cached_evidence
             if (
                 request["action"] == "sts:AssumeRole"
+                and request["require_identity_allow"]
                 and principal.principal_arn == request["output_arn"]
             ):
                 continue
@@ -531,6 +590,7 @@ def evaluate_native_account_batches(
                     output_resource_type=request["output_resource_type"],
                     resource_has_policy=request["resource_has_policy"],
                     condition_evidence=evidence,
-                )
+                ),
+                consumer=request["consumer"],
             )
     return _account_rows(account_id, accumulator)

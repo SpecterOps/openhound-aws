@@ -1,7 +1,6 @@
 from openhound_aws.kinds import edges as ek
 
-from .types import PermissionDefinition, PermissionEvaluationOwner
-
+from .types import PermissionDefinition, PermissionProjection
 
 SSM_PERMISSION_DEFINITIONS = (
     PermissionDefinition(
@@ -19,19 +18,19 @@ SSM_PERMISSION_DEFINITIONS = (
         "ssm:GetParameter",
         ek.CAN_GET_PARAMETER,
         frozenset({"ssm:parameter"}),
-        evaluation_owner=PermissionEvaluationOwner.RESOURCE_MODEL,
+        projection=PermissionProjection.SSM,
     ),
     PermissionDefinition(
         "ssm:PutParameter",
         ek.CAN_PUT_PARAMETER,
         frozenset({"ssm:parameter"}),
-        evaluation_owner=PermissionEvaluationOwner.RESOURCE_MODEL,
+        projection=PermissionProjection.SSM,
     ),
     PermissionDefinition(
         "ssm:SendCommand",
         ek.SSM_CAN_SEND_COMMAND,
         frozenset({"ec2:instance"}),
-        evaluation_owner=PermissionEvaluationOwner.RESOURCE_MODEL,
+        projection=PermissionProjection.EC2,
     ),
     PermissionDefinition(
         "ssm:StartAutomationExecution",
@@ -42,6 +41,6 @@ SSM_PERMISSION_DEFINITIONS = (
         "ssm:StartSession",
         ek.SSM_CAN_START_SESSION,
         frozenset({"ec2:instance"}),
-        evaluation_owner=PermissionEvaluationOwner.RESOURCE_MODEL,
+        projection=PermissionProjection.EC2,
     ),
 )

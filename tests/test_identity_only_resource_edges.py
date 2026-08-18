@@ -14,7 +14,7 @@ from openhound_aws.models.role import Role
 from openhound_aws.models.saml_provider import SAMLProvider
 from openhound_aws.models.ssm import SSMParameter
 from openhound_aws.models.user import User
-
+from openhound_aws.permissions.targets import PERMISSION_TARGETS_BY_RESOURCE_TYPE
 
 ACCOUNT_ID = "123456789012"
 PRINCIPAL_ARN = f"arn:aws:iam::{ACCOUNT_ID}:role/operator"
@@ -39,6 +39,12 @@ def finalized_permission_target_row(
         False,
         "",
     )
+
+
+def project_finalized(model, rows: tuple) -> list:
+    target = PERMISSION_TARGETS_BY_RESOURCE_TYPE[model.resource_type]
+    return list(target.permission_edges(rows))
+
 
 @pytest.mark.parametrize(
     ("asset", "action", "edge_kind"),
@@ -105,10 +111,9 @@ def test_identity_only_iam_target_model_projects_permission_edge(
     action: str,
     edge_kind: str,
 ) -> None:
-    edges = list(
-        type(asset).identity_final_permission_edges(
-            (finalized_permission_row(asset, action),)
-        )
+    edges = project_finalized(
+        type(asset),
+        (finalized_permission_row(asset, action),),
     )
 
     assert [edge.kind for edge in edges] == [edge_kind]
@@ -139,16 +144,15 @@ def test_concrete_iam_principal_target_projects_permission_edge(
     resource_arn: str,
     edge_kind: str,
 ) -> None:
-    edges = list(
-        model.identity_final_permission_edges(
-            (
-                finalized_permission_target_row(
-                    action,
-                    resource_arn,
-                    model.resource_type,
-                ),
-            )
-        )
+    edges = project_finalized(
+        model,
+        (
+            finalized_permission_target_row(
+                action,
+                resource_arn,
+                model.resource_type,
+            ),
+        ),
     )
 
     assert [edge.kind for edge in edges] == [edge_kind]
@@ -185,16 +189,15 @@ def test_lookup_only_iam_principal_wildcard_does_not_project_permission_edge(
     action: str,
     resource_arn: str,
 ) -> None:
-    edges = list(
-        model.identity_final_permission_edges(
-            (
-                finalized_permission_target_row(
-                    action,
-                    resource_arn,
-                    model.resource_type,
-                ),
-            )
-        )
+    edges = project_finalized(
+        model,
+        (
+            finalized_permission_target_row(
+                action,
+                resource_arn,
+                model.resource_type,
+            ),
+        ),
     )
 
     assert edges == []
@@ -223,7 +226,7 @@ def test_service_linked_role_mutations_do_not_project_permission_edges() -> None
         )
     )
 
-    assert list(Role.identity_final_permission_edges(rows)) == []
+    assert project_finalized(Role, rows) == []
 
 
 @pytest.mark.parametrize(
@@ -282,10 +285,9 @@ def test_identity_only_service_target_projects_permission_edge(
     action: str,
     edge_kind: str,
 ) -> None:
-    edges = list(
-        type(asset).identity_final_permission_edges(
-            (finalized_permission_row(asset, action),)
-        )
+    edges = project_finalized(
+        type(asset),
+        (finalized_permission_row(asset, action),),
     )
     permission_edges = [edge for edge in edges if edge.kind == edge_kind]
 
@@ -294,7 +296,7 @@ def test_identity_only_service_target_projects_permission_edge(
     assert permission_edges[0].end.value == asset.arn
 
 
-def test_ssm_parameter_projects_identity_final_delete_edge() -> None:
+def test_ssm_parameter_projects_standard_delete_edge() -> None:
     parameter = SSMParameter.model_validate(
         {
             "AccountId": ACCOUNT_ID,
@@ -308,10 +310,9 @@ def test_ssm_parameter_projects_identity_final_delete_edge() -> None:
         }
     )
 
-    edges = list(
-        SSMParameter.identity_final_permission_edges(
-            (finalized_permission_row(parameter, "ssm:DeleteParameter"),)
-        )
+    edges = project_finalized(
+        SSMParameter,
+        (finalized_permission_row(parameter, "ssm:DeleteParameter"),),
     )
 
     assert [edge.kind for edge in edges] == [ek.CAN_DELETE_PARAMETER]
@@ -333,23 +334,21 @@ def test_cloudformation_change_set_requires_both_actions() -> None:
             },
         }
     )
-    create_only_edges = list(
-        type(stack).identity_final_permission_edges(
-            (finalized_permission_row(stack, "cloudformation:CreateChangeSet"),)
-        )
+    create_only_edges = project_finalized(
+        type(stack),
+        (finalized_permission_row(stack, "cloudformation:CreateChangeSet"),),
     )
     create_only_kinds = {edge.kind for edge in create_only_edges}
     assert ek.CAN_CREATE_CLOUD_FORMATION_CHANGE_SET in create_only_kinds
     assert ek.CAN_EXECUTE_EXISTING_CLOUD_FORMATION_CHANGE_SET not in create_only_kinds
     assert ek.CAN_EXECUTE_CLOUD_FORMATION_CHANGE_SET not in create_only_kinds
 
-    edges = list(
-        type(stack).identity_final_permission_edges(
-            (
-                finalized_permission_row(stack, "cloudformation:CreateChangeSet"),
-                finalized_permission_row(stack, "cloudformation:ExecuteChangeSet"),
-            )
-        )
+    edges = project_finalized(
+        type(stack),
+        (
+            finalized_permission_row(stack, "cloudformation:CreateChangeSet"),
+            finalized_permission_row(stack, "cloudformation:ExecuteChangeSet"),
+        ),
     )
     composite = next(
         edge

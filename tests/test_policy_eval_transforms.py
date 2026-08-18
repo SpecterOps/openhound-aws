@@ -74,7 +74,7 @@ def _permissions_for(
     con: duckdb.DuckDBPyConnection, principal_arn: str, resource_arn: str
 ) -> list[str]:
     account_id = principal_arn.split(":", 5)[4]
-    native_rows = AWSLookup(con).account_identity_permission_rows(account_id)
+    native_rows = AWSLookup(con).account_permission_rows(account_id)
     return sorted(
         row[2]
         for row in native_rows.all
@@ -90,7 +90,7 @@ def _native_rows(
     resource_arn: str | None = None,
     resource_type: str | None = None,
 ) -> list[tuple]:
-    rows = AWSLookup(con).account_identity_permission_rows(account_id).all
+    rows = AWSLookup(con).account_permission_rows(account_id).all
     return [
         row
         for row in rows
@@ -649,7 +649,7 @@ def test_principal_composites_receive_shared_primitive_prerequisites() -> None:
 
     transforms(con)
     lookup = AWSLookup(con)
-    rows = lookup.account_identity_permission_rows(ACCOUNT_ID)
+    rows = lookup.account_permission_rows(ACCOUNT_ID)
     edges = list(account_principal_permission_edges(ACCOUNT_ID, lookup, rows.principal))
     kinds = {edge.kind for edge in edges if edge.start.value == USER_ARN}
 
@@ -859,7 +859,7 @@ def test_eks_compositions_use_collected_cluster_authorization_targets() -> None:
     transforms(con)
 
     lookup = AWSLookup(con)
-    shared = lookup.account_identity_permission_rows(ACCOUNT_ID)
+    shared = lookup.account_permission_rows(ACCOUNT_ID)
     permission_rows = sorted(
         (row[2], row[3], row[5])
         for row in shared.eks
@@ -949,7 +949,95 @@ def test_conversion_emits_exact_resource_policy_grant_without_provisional_row() 
 
     transforms(con)
 
+    sql_rows = con.execute(
+        """SELECT
+            principal_arn,
+            principal_account_id,
+            action,
+            resource_arn,
+            resource_account_id,
+            resource_type,
+            resource_has_policy,
+            conditions
+        FROM aws.direct_grant_permissions
+        WHERE principal_arn = ?
+          AND resource_arn = ?""",
+        [USER_ARN, LAMBDA_ARN],
+    ).fetchall()
+    native_rows = _native_rows(
+        con,
+        principal_arn=USER_ARN,
+        resource_arn=LAMBDA_ARN,
+    )
+    assert sql_rows == []
+    assert len(native_rows) == 1
+    assert native_rows[0][0:6] == (
+        USER_ARN,
+        ACCOUNT_ID,
+        "lambda:InvokeFunction",
+        LAMBDA_ARN,
+        ACCOUNT_ID,
+        "lambda:function",
+    )
+    assert not ConditionEvidence.from_json(native_rows[0][7])
     assert _lambda_permission_edge_kinds(con) == [ek.CAN_INVOKE_LAMBDA_FUNCTION]
+
+
+def test_native_resource_policy_evidence_survives_sql_handoff() -> None:
+    con = _setup_connection()
+    con.execute(
+        """
+        INSERT INTO aws.resource_policies VALUES
+            (?, 'lambda:function', json(?))
+        """,
+        [
+            LAMBDA_ARN,
+            _json(
+                {
+                    "Version": "2012-10-17",
+                    "Statement": {
+                        "Effect": "Allow",
+                        "Principal": {"AWS": USER_ARN},
+                        "Action": "lambda:InvokeFunction",
+                        "Resource": LAMBDA_ARN,
+                        "Condition": {
+                            "StringEquals": {"aws:SourceIp": "192.0.2.1"}
+                        },
+                    },
+                }
+            ),
+        ],
+    )
+
+    transforms(con)
+
+    sql_rows = con.execute(
+        """SELECT
+            principal_arn,
+            principal_account_id,
+            action,
+            resource_arn,
+            resource_account_id,
+            resource_type,
+            resource_has_policy,
+            conditions
+        FROM aws.direct_grant_permissions
+        WHERE principal_arn = ?
+          AND resource_arn = ?""",
+        [USER_ARN, LAMBDA_ARN],
+    ).fetchall()
+    native_rows = _native_rows(
+        con,
+        principal_arn=USER_ARN,
+        resource_arn=LAMBDA_ARN,
+    )
+    assert sql_rows == []
+    assert len(native_rows) == 1
+    evidence = ConditionEvidence.from_json(native_rows[0][7])
+    assert evidence
+    assert evidence.any_of[0].all_of[0].alternatives[0].condition == {
+        "StringEquals": {"aws:SourceIp": "192.0.2.1"}
+    }
 
 
 def test_conversion_resource_policy_deny_suppresses_provisional_permission() -> None:
@@ -997,14 +1085,12 @@ def test_conversion_resource_policy_deny_suppresses_provisional_permission() -> 
 
     transforms(con)
 
-    shared = AWSLookup(con).account_identity_permission_rows(ACCOUNT_ID)
+    shared = AWSLookup(con).account_permission_rows(ACCOUNT_ID)
     assert shared is not None
     permissions = tuple(
         ProvisionalPermission.from_lookup_row(row) for row in shared.lambda_
     )
-    assert [permission.action for permission in permissions] == [
-        "lambda:InvokeFunction"
-    ]
+    assert permissions == ()
     assert _lambda_permission_edge_kinds(con) == []
 
 
@@ -1047,7 +1133,7 @@ def test_conversion_identity_routes_are_pre_resolved_and_join_free() -> None:
     assert not _table_exists(con, "native_permission_requests")
     assert not _table_exists(con, "identity_candidate_routes")
 
-    rows = AWSLookup(con).account_identity_permission_rows(ACCOUNT_ID)
+    rows = AWSLookup(con).account_permission_rows(ACCOUNT_ID)
     assert rows is not None
     assert rows.lambda_[0][:6] == (
         USER_ARN,
@@ -1085,7 +1171,7 @@ def test_native_conversion_treats_null_condition_as_absent() -> None:
 
     transforms(con)
 
-    rows = AWSLookup(con).account_identity_permission_rows(ACCOUNT_ID)
+    rows = AWSLookup(con).account_permission_rows(ACCOUNT_ID)
     assert rows is not None
     assert [row[2] for row in rows.lambda_] == ["lambda:InvokeFunction"]
 
@@ -1196,7 +1282,7 @@ def _insert_other_account_user(con: duckdb.DuckDBPyConnection) -> None:
     )
 
 
-def test_direct_resource_grants_are_materialized_once_at_request_grain() -> None:
+def test_native_resource_grants_are_materialized_once_at_request_grain() -> None:
     con = _setup_connection()
     con.execute(
         """
@@ -1239,7 +1325,14 @@ def test_direct_resource_grants_are_materialized_once_at_request_grain() -> None
           AND resource_arn = ?
         """,
         [USER_ARN, LAMBDA_ARN],
-    ).fetchall() == [("lambda:InvokeFunction", "resource_policy_exact", "")]
+    ).fetchall() == []
+    assert len(
+        _native_rows(
+            con,
+            principal_arn=USER_ARN,
+            resource_arn=LAMBDA_ARN,
+        )
+    ) == 1
     assert _lambda_permission_edge_kinds(con) == [ek.CAN_INVOKE_LAMBDA_FUNCTION]
 
 
@@ -1384,7 +1477,7 @@ def test_account_principal_deny_applies_without_becoming_a_direct_allow() -> Non
     ).fetchone() == (0,)
 
 
-def test_direct_resource_policy_evaluation_does_not_reexpand_source_allows() -> None:
+def test_native_resource_policy_ignores_unmodeled_source_allows() -> None:
     con = _setup_connection()
     con.executemany(
         """
@@ -1463,19 +1556,16 @@ def test_direct_resource_policy_evaluation_does_not_reexpand_source_allows() -> 
         """,
         [LAMBDA_ARN],
     ).fetchone() == (65,)
-    assert con.execute(
-        """
-        SELECT count(*)
-        FROM aws.direct_grant_permissions
-        WHERE principal_arn = ?
-          AND action = 'lambda:InvokeFunction'
-          AND resource_arn = ?
-        """,
-        [USER_ARN, LAMBDA_ARN],
-    ).fetchone() == (1,)
+    assert len(
+        _native_rows(
+            con,
+            principal_arn=USER_ARN,
+            resource_arn=LAMBDA_ARN,
+        )
+    ) == 1
 
 
-def test_direct_resource_policy_conditions_are_reused_across_actions() -> None:
+def test_native_resource_policy_conditions_are_reused_across_actions() -> None:
     con = _setup_connection()
     _insert_kms_key(
         con,
@@ -1502,10 +1592,14 @@ def test_direct_resource_policy_conditions_are_reused_across_actions() -> None:
         ORDER BY action
         """,
         [USER_ARN, DIRECT_KEY_ARN],
-    ).fetchall() == [
-        ("kms:Decrypt", True),
-        ("kms:Encrypt", True),
-    ]
+    ).fetchall() == []
+    native_rows = _native_rows(
+        con,
+        principal_arn=USER_ARN,
+        resource_arn=DIRECT_KEY_ARN,
+    )
+    assert {row[2] for row in native_rows} == {"kms:Decrypt", "kms:Encrypt"}
+    assert all(ConditionEvidence.from_json(row[7]) for row in native_rows)
 
 
 def test_direct_resource_policy_conditions_do_not_fan_out_to_object_inventory() -> None:
@@ -1561,7 +1655,7 @@ def test_direct_resource_policy_conditions_do_not_fan_out_to_object_inventory() 
     ).fetchone() == (0,)
 
 
-def test_direct_identity_deny_evidence_is_reused_across_requests() -> None:
+def test_native_direct_identity_deny_evidence_is_consolidated() -> None:
     con = _setup_connection()
     con.execute(
         """
@@ -1614,31 +1708,24 @@ def test_direct_identity_deny_evidence_is_reused_across_requests() -> None:
 
     transforms(con)
 
-    conditions = con.execute(
-        """
-        SELECT conditions
-        FROM aws.direct_grant_permissions
-        WHERE principal_arn = ?
-          AND resource_arn = ?
-        """,
-        [USER_ARN, LAMBDA_ARN],
-    ).fetchall()
-    evidence = [json.loads(row[0]) for row in conditions]
-    assert len(evidence) == 2
-    assert all(
-        sum(len(scope["alternatives"]) for scope in request_evidence) == 1
-        for request_evidence in evidence
+    native_rows = _native_rows(
+        con,
+        principal_arn=USER_ARN,
+        resource_arn=LAMBDA_ARN,
     )
-    assert len(
-        {
-            scope["alternatives"][0]["statement_id"]
-            for request_evidence in evidence
-            for scope in request_evidence
-        }
-    ) == 1
+    assert len(native_rows) == 1
+    evidence = ConditionEvidence.from_json(native_rows[0][7])
+    assert len(evidence.any_of) == 1
+    deny_scopes = [
+        scope
+        for scope in evidence.any_of[0].all_of
+        if scope.evaluation_type == "identity"
+    ]
+    assert len(deny_scopes) == 1
+    assert len(deny_scopes[0].alternatives) == 1
 
 
-def test_constraint_keys_merge_identity_and_direct_authorization_paths() -> None:
+def test_native_accumulator_merges_identity_and_direct_authorization_paths() -> None:
     con = _setup_connection()
     con.execute(
         """
@@ -1693,10 +1780,10 @@ def test_constraint_keys_merge_identity_and_direct_authorization_paths() -> None
           AND resource_arn = ?
         """,
         [USER_ARN, LAMBDA_ARN],
-    ).fetchone() == (1,)
+    ).fetchone() == (0,)
 
 
-def test_boundary_effective_keys_prune_paths_independently() -> None:
+def test_native_boundary_prunes_identity_and_direct_paths_independently() -> None:
     con = _setup_connection()
     con.execute(
         """
@@ -1762,10 +1849,13 @@ def test_boundary_effective_keys_prune_paths_independently() -> None:
           AND resource_arn = ?
         """,
         key,
-    ).fetchone() == (1,)
+    ).fetchone() == (0,)
+    assert _permissions_for(con, USER_ARN, LAMBDA_ARN) == [
+        "lambda:InvokeFunction"
+    ]
 
 
-def test_direct_role_trust_and_kms_grants_use_materialized_ceilings() -> None:
+def test_native_role_trust_and_kms_grants_use_their_owned_paths() -> None:
     con = _setup_connection()
     trusted_role_arn = f"arn:aws:iam::{ACCOUNT_ID}:role/direct-trust"
     con.execute(
@@ -1821,11 +1911,60 @@ def test_direct_role_trust_and_kms_grants_use_materialized_ceilings() -> None:
         """,
         [USER_ARN],
     ).fetchall()
-    assert [(row[0], row[1], row[2]) for row in rows] == [
-        ("kms:Decrypt", GRANTED_KEY_ARN, "kms_grant"),
-        ("sts:AssumeRole", trusted_role_arn, "resource_policy_exact"),
-    ]
-    assert json.loads(rows[0][3])[0]["evaluation_type"] == "kms_grant"
+    assert rows == []
+    native_rows = _native_rows(con, principal_arn=USER_ARN)
+    assert {(row[2], row[3]) for row in native_rows} == {
+        ("kms:Decrypt", GRANTED_KEY_ARN),
+        ("sts:AssumeRole", trusted_role_arn),
+    }
+    kms_row = next(row for row in native_rows if row[3] == GRANTED_KEY_ARN)
+    evidence = ConditionEvidence.from_json(kms_row[7])
+    assert evidence.any_of[0].all_of[0].evaluation_type == "kms_grant"
+    assert [
+        edge.kind
+        for edge in account_permission_edges(ACCOUNT_ID, AWSLookup(con))
+        if edge.start.value == USER_ARN
+        and edge.end.value == GRANTED_KEY_ARN
+    ] == [ek.CAN_DECRYPT_KMS_KEY]
+
+
+def test_direct_role_self_trust_is_not_removed_as_an_identity_self_route() -> None:
+    con = _setup_connection()
+    role_arn = f"arn:aws:iam::{ACCOUNT_ID}:role/self-trust"
+    con.execute(
+        """
+        INSERT INTO aws.roles VALUES
+            (?, ?, now(), 'self-trust', 'AROASELFTRUST', json(?),
+             'r-self', 'l1', json('[]'))
+        """,
+        [
+            role_arn,
+            ACCOUNT_ID,
+            _json(
+                {
+                    "Statement": {
+                        "Effect": "Allow",
+                        "Principal": {"AWS": role_arn},
+                        "Action": "sts:AssumeRole",
+                    }
+                }
+            ),
+        ],
+    )
+    con.execute(
+        """
+        INSERT INTO aws.resources_with_identities VALUES
+            (?, ?, 'global', 'iam:role', 'iam')
+        """,
+        [role_arn, ACCOUNT_ID],
+    )
+
+    transforms(con)
+
+    assert {
+        (row[0], row[2], row[3])
+        for row in _native_rows(con, principal_arn=role_arn)
+    } == {(role_arn, "sts:AssumeRole", role_arn)}
 
 
 def test_direct_role_grant_requires_a_boundary_allow_in_duckdb() -> None:
@@ -1934,7 +2073,7 @@ def test_identity_grant_resolves_boundary_resource_variable() -> None:
     ]
 
 
-def test_direct_role_grant_preserves_unknown_boundary_evidence() -> None:
+def test_native_role_grant_preserves_unknown_boundary_evidence() -> None:
     con = _setup_connection()
     role_arn = f"arn:aws:iam::{ACCOUNT_ID}:role/conditional-caller"
     con.execute(
@@ -1980,19 +2119,21 @@ def test_direct_role_grant_preserves_unknown_boundary_evidence() -> None:
 
     transforms(con)
 
-    conditions = con.execute(
-        """
-        SELECT conditions
-        FROM aws.direct_grant_permissions
-        WHERE principal_arn = ?
-          AND resource_arn = ?
-        """,
-        [role_arn, LAMBDA_ARN],
-    ).fetchone()[0]
-    assert json.loads(conditions)[0]["evaluation_type"] == "permissions_boundary"
+    native_rows = _native_rows(
+        con,
+        principal_arn=role_arn,
+        resource_arn=LAMBDA_ARN,
+    )
+    assert len(native_rows) == 1
+    evidence = ConditionEvidence.from_json(native_rows[0][7])
+    assert any(
+        scope.evaluation_type == "permissions_boundary"
+        for path in evidence.any_of
+        for scope in path.all_of
+    )
 
 
-def test_direct_user_grant_uses_deny_only_boundary_behavior() -> None:
+def test_native_direct_user_grant_uses_deny_only_boundary_behavior() -> None:
     resource_policy = {
         "Statement": {
             "Effect": "Allow",
@@ -2050,10 +2191,17 @@ def test_direct_user_grant_uses_deny_only_boundary_behavior() -> None:
               AND resource_arn = ?
             """,
             [USER_ARN, LAMBDA_ARN],
-        ).fetchone() == (expected_count,)
+        ).fetchone() == (0,)
+        assert len(
+            _native_rows(
+                con,
+                principal_arn=USER_ARN,
+                resource_arn=LAMBDA_ARN,
+            )
+        ) == expected_count
 
 
-def test_direct_grant_expands_wildcard_and_not_principal_selectors() -> None:
+def test_native_direct_grant_expands_wildcard_and_not_principal_selectors() -> None:
     policy_cases = (
         ({"Principal": "*"}, 1),
         ({"NotPrincipal": {"AWS": OTHER_USER_ARN}}, 1),
@@ -2092,7 +2240,78 @@ def test_direct_grant_expands_wildcard_and_not_principal_selectors() -> None:
               AND resource_arn = ?
             """,
             [USER_ARN, LAMBDA_ARN],
-        ).fetchone() == (expected_count,)
+        ).fetchone() == (0,)
+
+        assert len(
+            _native_rows(
+                con,
+                principal_arn=USER_ARN,
+                resource_arn=LAMBDA_ARN,
+            )
+        ) == expected_count
+
+
+def test_native_lambda_function_url_public_allow_preserves_direct_grant() -> None:
+    con = _setup_connection()
+    role_arn = f"arn:aws:iam::{ACCOUNT_ID}:role/function-url-caller"
+    con.execute(
+        """
+        INSERT INTO aws.roles VALUES
+            (?, ?, now(), 'function-url-caller', 'AROAFUNCTIONURL',
+             json('{"Statement": []}'), 'r-function-url', 'l1', json('[]'))
+        """,
+        [role_arn, ACCOUNT_ID],
+    )
+    con.execute(
+        """
+        INSERT INTO aws.resource_policies VALUES
+            (?, 'lambda:function', json(?))
+        """,
+        [
+            LAMBDA_ARN,
+            _json(
+                {
+                    "Version": "2012-10-17",
+                    "Statement": {
+                        "Effect": "Allow",
+                        "Principal": "*",
+                        "Action": "lambda:InvokeFunction",
+                        "Resource": LAMBDA_ARN,
+                        "Condition": {
+                            "Bool": {"lambda:InvokedViaFunctionUrl": "true"}
+                        },
+                    },
+                }
+            ),
+        ],
+    )
+
+    transforms(con)
+
+    sql_rows = con.execute(
+        """SELECT principal_arn, action, resource_arn, conditions
+        FROM aws.direct_grant_permissions
+        WHERE principal_arn = ?
+          AND resource_arn = ?""",
+        [role_arn, LAMBDA_ARN],
+    ).fetchall()
+    native_rows = _native_rows(
+        con,
+        principal_arn=role_arn,
+        resource_arn=LAMBDA_ARN,
+    )
+    assert sql_rows == []
+    assert len(native_rows) == 1
+    evidence = ConditionEvidence.from_json(native_rows[0][7])
+    assert evidence
+    assert evidence.any_of[0].all_of[0].alternatives[0].condition == {
+        "Bool": {"lambda:InvokedViaFunctionUrl": "true"}
+    }
+    assert [
+        edge.kind
+        for edge in account_permission_edges(ACCOUNT_ID, AWSLookup(con))
+        if edge.start.value == role_arn and edge.end.value == LAMBDA_ARN
+    ] == [ek.CAN_INVOKE_LAMBDA_FUNCTION]
 
 
 def test_account_and_cross_account_principals_remain_delegation() -> None:
@@ -2137,7 +2356,7 @@ def test_account_and_cross_account_principals_remain_delegation() -> None:
         ).fetchone() == (0,)
 
 
-def test_service_linked_role_direct_grant_bypasses_control_policies() -> None:
+def test_native_service_linked_role_direct_grant_bypasses_control_policies() -> None:
     con = _setup_connection()
     con.execute(
         """
@@ -2210,7 +2429,14 @@ def test_service_linked_role_direct_grant_bypasses_control_policies() -> None:
           AND resource_arn = ?
         """,
         [SERVICE_LINKED_ROLE_ARN, LAMBDA_ARN],
-    ).fetchone() == (1,)
+    ).fetchone() == (0,)
+    assert len(
+        _native_rows(
+            con,
+            principal_arn=SERVICE_LINKED_ROLE_ARN,
+            resource_arn=LAMBDA_ARN,
+        )
+    ) == 1
 
 
 def test_organization_policies_constrain_materialized_direct_grants() -> None:
@@ -2937,7 +3163,11 @@ def test_wildcard_iam_targets_pass_through_effective_policy_phases() -> None:
         "iam:AttachRolePolicy",
         "iam:CreateRole",
         "iam:PassRole",
-        "sts:AssumeRole",
+    ]
+    assert "sts:AssumeRole" in [
+        row[2]
+        for row in AWSLookup(con).account_permission_rows(ACCOUNT_ID).principal
+        if row[0] == USER_ARN and row[3] == wildcard_role_arn
     ]
     assert sorted(
         (row[3], row[5])
@@ -3208,7 +3438,7 @@ def test_s3_cross_account_object_actions_keep_parent_evaluation_target() -> None
 
     transforms(con)
 
-    shared = AWSLookup(con).account_identity_permission_rows(OTHER_ACCOUNT_ID)
+    shared = AWSLookup(con).account_permission_rows(OTHER_ACCOUNT_ID)
     assert shared is not None
     candidates = [
         row
@@ -4692,7 +4922,7 @@ def test_s3_object_parent_targets_normalize_namespace_scope_to_bucket(
         [f"{BUCKET_ARN}/*", BUCKET_ARN, actions],
     ).fetchall() == [(action, 1) for action in actions]
     assert _permissions_for(con, USER_ARN, BUCKET_ARN) == actions
-    shared = AWSLookup(con).account_identity_permission_rows(ACCOUNT_ID)
+    shared = AWSLookup(con).account_permission_rows(ACCOUNT_ID)
     assert shared is not None
     rows = [
         row
@@ -5229,7 +5459,7 @@ def test_s3_permission_candidates_expand_sources_in_duckdb() -> None:
 
     lookup = AWSLookup(con)
     preprocessed_bucket_rows = _s3_candidate_rows(con, BUCKET_ARN)
-    shared = lookup.account_identity_permission_rows(ACCOUNT_ID)
+    shared = lookup.account_permission_rows(ACCOUNT_ID)
     assert shared is not None
     bucket_rows = tuple(
         sorted(
@@ -5370,7 +5600,7 @@ def test_s3_acl_routes_only_its_action_to_resource_evaluation() -> None:
     transforms(con)
 
     lookup = AWSLookup(con)
-    shared = lookup.account_identity_permission_rows(ACCOUNT_ID)
+    shared = lookup.account_permission_rows(ACCOUNT_ID)
     assert shared is not None
     assert [
         (row.action, row.resource_arn)
@@ -5861,7 +6091,7 @@ def test_s3_variable_identity_selectors_use_exceptional_namespace_path() -> None
         for edge in account_final_permission_edges(
             ACCOUNT_ID,
             lookup,
-            iter(lookup.account_identity_permission_rows(ACCOUNT_ID).identity_final),
+            iter(lookup.account_permission_rows(ACCOUNT_ID).standard),
         )
         if edge.start.value == USER_ARN
         if edge.end.value == BUCKET_ARN
@@ -5915,7 +6145,7 @@ def test_policy_free_s3_identity_permissions_use_principal_fast_path() -> None:
     transforms(con)
 
     lookup = AWSLookup(con)
-    shared = lookup.account_identity_permission_rows(ACCOUNT_ID)
+    shared = lookup.account_permission_rows(ACCOUNT_ID)
     assert shared is not None
     assert [
         row.action for row in shared.s3 if row.principal_arn == USER_ARN
@@ -6066,7 +6296,7 @@ def test_conversion_tables_survive_reopening_without_phase_4_staging(
     con.close()
 
     reopened = duckdb.connect(str(database), read_only=True)
-    shared = AWSLookup(reopened).account_identity_permission_rows(ACCOUNT_ID)
+    shared = AWSLookup(reopened).account_permission_rows(ACCOUNT_ID)
     assert shared is not None
     assert [row.action for row in shared.s3] == ["s3:ListBucket"]
     assert reopened.execute(

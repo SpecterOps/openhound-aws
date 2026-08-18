@@ -90,7 +90,7 @@ class EvaluatedPermission:
         )
 
     @classmethod
-    def from_identity_final_lookup_row(
+    def from_finalized_lookup_row(
         cls,
         row: Self | tuple[Any, ...],
     ) -> Self:
@@ -180,10 +180,10 @@ class EvaluatedIdentityRoute:
 
 
 @dataclass(frozen=True, slots=True)
-class AccountIdentityPermissionRows:
-    """Consolidated native identity rows shared by one account's edge families."""
+class AccountPermissionRows:
+    """Consolidated native rows shared by one account's projection handlers."""
 
-    identity_final: tuple[tuple, ...]
+    standard: tuple[tuple, ...]
     principal: tuple[tuple, ...]
     eks: tuple[tuple, ...]
     role: tuple[tuple, ...]
@@ -253,43 +253,6 @@ class S3ConversionPartition:
                 for request in row[11] or ()
             ),
             object_arns=tuple(row[12] or ()),
-        )
-
-
-@dataclass(frozen=True, slots=True)
-class DirectGrantPermissionRow:
-    """Direct authorization request finalized by the DuckDB policy ceilings."""
-
-    principal_arn: str
-    principal_account_id: str
-    action: str
-    resource_arn: str
-    resource_account_id: str
-    resource_type: str
-    authorization_source: str
-    boundary_mode: str
-    conditions: str
-    evaluation_arn: str
-    policy_resource_arn: str
-    resource_has_policy: bool
-    requires_python_evaluation: bool = False
-    contains_policy_variables: bool = False
-
-    @classmethod
-    def from_lookup_row(cls, row: Self | tuple[Any, ...]) -> Self:
-        """Deserialize a SQL-final direct-grant lookup row."""
-        return cls(*row) if isinstance(row, tuple) else row
-
-    def as_evaluated_permission(self) -> EvaluatedPermission:
-        """Project the SQL-final request to its graph-facing permission fact."""
-        return EvaluatedPermission(
-            principal_arn=self.principal_arn,
-            principal_account_id=self.principal_account_id,
-            action=self.action,
-            resource_arn=self.resource_arn,
-            resource_account_id=self.resource_account_id,
-            resource_type=self.resource_type,
-            condition_evidence=ConditionEvidence.from_json(self.conditions),
         )
 
 

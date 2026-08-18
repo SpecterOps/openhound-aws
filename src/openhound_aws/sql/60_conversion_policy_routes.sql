@@ -163,7 +163,7 @@ CREATE OR REPLACE TABLE __SCHEMA__.identity_action_target_routes AS
 WITH primary_routes AS (
     SELECT
         routes.action,
-        evaluation_routes.evaluation_owner,
+        action_routes.dispatch_to_resource_account,
         routes.evaluation_arn,
         routes.evaluation_account_id,
         routes.evaluation_resource_type,
@@ -186,7 +186,7 @@ WITH primary_routes AS (
         routes.account_local,
         FALSE AS preserved_evaluation_target
     FROM conversion_action_target_routes routes
-    JOIN __SCHEMA__.action_evaluation_routes evaluation_routes USING (action)
+    JOIN __SCHEMA__.action_routes action_routes USING (action)
     LEFT JOIN __SCHEMA__.action_target_rules target_rules USING (action)
     LEFT JOIN evaluation_policy_resources evaluation
       ON evaluation.arn = routes.evaluation_arn
@@ -194,7 +194,7 @@ WITH primary_routes AS (
 ), preserved_routes AS (
     SELECT
         routes.action,
-        evaluation_routes.evaluation_owner,
+        action_routes.dispatch_to_resource_account,
         routes.evaluation_arn,
         routes.evaluation_account_id,
         routes.evaluation_resource_type,
@@ -205,14 +205,14 @@ WITH primary_routes AS (
         routes.account_local,
         TRUE AS preserved_evaluation_target
     FROM conversion_action_target_routes routes
-    JOIN __SCHEMA__.action_evaluation_routes evaluation_routes USING (action)
+    JOIN __SCHEMA__.action_routes action_routes USING (action)
     JOIN evaluation_policy_resources evaluation
       ON evaluation.arn = routes.evaluation_arn
      AND evaluation.preserve_action = routes.action
 )
 SELECT
     routed.action,
-    routed.evaluation_owner,
+    routed.dispatch_to_resource_account,
     routed.evaluation_arn,
     routed.evaluation_account_id,
     routed.evaluation_resource_type,
@@ -234,7 +234,7 @@ SELECT
 FROM (
     SELECT
         action,
-        evaluation_owner,
+        dispatch_to_resource_account,
         evaluation_arn,
         evaluation_account_id,
         evaluation_resource_type,
@@ -248,7 +248,7 @@ FROM (
     UNION ALL
     SELECT
         action,
-        evaluation_owner,
+        dispatch_to_resource_account,
         evaluation_arn,
         evaluation_account_id,
         evaluation_resource_type,

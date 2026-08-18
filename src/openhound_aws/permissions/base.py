@@ -20,7 +20,6 @@ from openhound_aws.permissions.evidence import (
 from openhound_aws.permissions.types import (
     AuthorizationDecision,
     BoundaryMode,
-    DirectGrantPermissionRow,
     EvaluatedPermission,
     PermissionEdgeCandidate,
     PermissionRequest,
@@ -290,9 +289,7 @@ class ResourcePolicyPermissions(Permissions):
         lookup: "AWSLookup",
         statement_rows: Iterable[tuple | ResourcePolicyStatementRow] = (),
         permission_rows: Iterable[tuple | ProvisionalPermission] = (),
-        direct_permission_rows: Iterable[
-            tuple | DirectGrantPermissionRow
-        ] = (),
+        resource_policy_evaluated: bool = False,
     ) -> None:
         """Initialize the evaluator with the target resource and lookup context."""
         super().__init__(
@@ -304,83 +301,12 @@ class ResourcePolicyPermissions(Permissions):
         # Store the resource metadata required to build requests and evaluated permissions.
         self.resource_account_id = resource_account_id
         self.resource_type = resource_type
+        self.resource_policy_evaluated = resource_policy_evaluated
         self._parsed_statements: dict[str, Statement | None] = {}
         self._statement_rows = tuple(
             ResourcePolicyStatementRow.from_lookup_row(row)
             for row in statement_rows
         )
-        self._direct_permission_rows = tuple(direct_permission_rows)
-
-    def direct_grant_permissions(
-        self,
-        *,
-        actions: Collection[str] | None = None,
-        authorization_sources: Collection[str] | None = None,
-        python_evaluation_only: bool = False,
-    ) -> Iterator[EvaluatedPermission]:
-        """Yield SQL-final direct grants owned by this resource evaluator."""
-        for raw_row in self._direct_permission_rows:
-            row = DirectGrantPermissionRow.from_lookup_row(raw_row)
-            if python_evaluation_only and not row.contains_policy_variables:
-                continue
-            if actions is not None and row.action not in actions:
-                continue
-            if (
-                authorization_sources is not None
-                and row.authorization_source not in authorization_sources
-            ):
-                continue
-            permission = self.evaluate_direct_grant_row(row)
-            if permission is not None:
-                yield permission
-
-    def evaluate_direct_grant_row(
-        self,
-        row: DirectGrantPermissionRow | tuple,
-    ) -> EvaluatedPermission | None:
-        """Resolve only SQL-final rows explicitly marked for Python evaluation."""
-        row = DirectGrantPermissionRow.from_lookup_row(row)
-        if not row.contains_policy_variables:
-            return row.as_evaluated_permission()
-
-        request = PermissionRequest(
-            principal_arn=row.principal_arn,
-            principal_account_id=row.principal_account_id,
-            action=row.action,
-            resource_arn=row.evaluation_arn,
-            resource_account_id=row.resource_account_id,
-        )
-        if row.requires_python_evaluation:
-            decision = self.evaluate_direct_grant(
-                request,
-                BoundaryMode(row.boundary_mode),
-                require_policy_allow=row.authorization_source
-                in {
-                    "resource_policy_exact",
-                    "resource_policy_wildcard",
-                },
-            )
-            if not decision.allowed:
-                return None
-            condition_evidence = decision.condition_evidence
-        else:
-            condition_evidence = ConditionEvidence.from_json(row.conditions)
-            if not condition_evidence.allows(
-                self._evaluation_context(request),
-                request.resource_arn,
-            ):
-                return None
-
-        return EvaluatedPermission(
-            principal_arn=row.principal_arn,
-            principal_account_id=row.principal_account_id,
-            action=row.action,
-            resource_arn=row.resource_arn,
-            resource_account_id=row.resource_account_id,
-            resource_type=row.resource_type,
-            condition_evidence=condition_evidence,
-        )
-
     def principal_account_id(self, principal_arn: str) -> str | None:
         """Resolve the owning account ID for a collected IAM principal."""
 
@@ -647,7 +573,7 @@ class ResourcePolicyPermissions(Permissions):
                 "dict[str, Any] | str | None",
                 json.loads(row.condition) if row.condition else None,
             )
-        except json.JSONDecodeError:
+        except ValueError:
             condition = row.condition
 
         # Scope the evidence to the resource policy and contributing statement.

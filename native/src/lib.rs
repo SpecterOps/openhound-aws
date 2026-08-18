@@ -16,6 +16,8 @@ const IDENTITY_EVIDENCE: u8 = 0;
 const BOUNDARY_EVIDENCE: u8 = 1;
 const SCP_EVIDENCE: u8 = 2;
 const RCP_EVIDENCE: u8 = 3;
+const RESOURCE_EVIDENCE: u8 = 4;
+const SOURCE_EVIDENCE: u8 = 5;
 
 type EvidenceReference = (u8, u32, bool);
 type ScopeEvidence = (Vec<EvidenceReference>, Vec<EvidenceReference>);
@@ -41,6 +43,22 @@ enum MatchResult {
 enum OneOrMany {
     One(String),
     Many(Vec<String>),
+}
+
+#[derive(Clone, Deserialize)]
+#[serde(untagged)]
+enum PrincipalBlock {
+    All(String),
+    Typed(HashMap<String, OneOrMany>),
+}
+
+impl PrincipalBlock {
+    fn aws_values(&self) -> &[String] {
+        match self {
+            Self::All(value) => std::slice::from_ref(value),
+            Self::Typed(values) => values.get("AWS").map_or(&[], OneOrMany::values),
+        }
+    }
 }
 
 impl OneOrMany {
@@ -124,6 +142,10 @@ struct Statement {
     resource: Option<ResourceMatchers>,
     #[serde(rename = "NotResource")]
     not_resource: Option<ResourceMatchers>,
+    #[serde(rename = "Principal")]
+    principal: Option<PrincipalBlock>,
+    #[serde(rename = "NotPrincipal")]
+    not_principal: Option<PrincipalBlock>,
     #[serde(
         rename = "Condition",
         default,
@@ -214,9 +236,19 @@ struct OrganizationProgram {
 }
 
 #[derive(Clone, Deserialize)]
+struct AuthorizationSource {
+    #[serde(default)]
+    has_condition: bool,
+}
+
+#[derive(Clone, Deserialize)]
 struct ResourceProgram {
     arn: String,
     context: EvaluationContext,
+    #[serde(default, deserialize_with = "deserialize_default_on_null")]
+    resource_policies: Vec<StatementRow>,
+    #[serde(default, deserialize_with = "deserialize_default_on_null")]
+    authorization_sources: Vec<AuthorizationSource>,
 }
 
 struct ScopeDecision {
@@ -258,6 +290,55 @@ fn action_selector_result(
         return MatchResult::True;
     }
     MatchResult::True
+}
+
+fn principal_account_id(principal_arn: &str) -> Option<&str> {
+    let mut parts = principal_arn.split(':');
+    (parts.next() == Some("arn"))
+        .then(|| parts.nth(3))
+        .flatten()
+        .filter(|account_id| !account_id.is_empty())
+}
+
+fn principal_selector_matches(principal_arn: &str, selector: &str) -> bool {
+    if selector == "*" || selector == principal_arn {
+        return true;
+    }
+    let account_id = principal_account_id(principal_arn);
+    if selector.len() == 12 && selector.bytes().all(|value| value.is_ascii_digit()) {
+        return account_id == Some(selector);
+    }
+    selector.ends_with(":root") && principal_account_id(selector) == account_id
+}
+
+fn principal_selector_result(
+    principal_arn: &str,
+    positive: Option<&PrincipalBlock>,
+    negative: Option<&PrincipalBlock>,
+) -> MatchResult {
+    if let Some(selectors) = positive {
+        return if selectors
+            .aws_values()
+            .iter()
+            .any(|selector| principal_selector_matches(principal_arn, selector))
+        {
+            MatchResult::True
+        } else {
+            MatchResult::False
+        };
+    }
+    if let Some(selectors) = negative {
+        return if selectors
+            .aws_values()
+            .iter()
+            .any(|selector| principal_selector_matches(principal_arn, selector))
+        {
+            MatchResult::False
+        } else {
+            MatchResult::True
+        };
+    }
+    MatchResult::False
 }
 
 fn resolve_policy_value(value: &str, context: &RequestContext<'_>) -> Option<Vec<String>> {
@@ -560,8 +641,10 @@ fn evaluate_scope<'a>(
     evidence_source: u8,
     action: &str,
     resource_arn: &str,
+    principal_arn: &str,
     context: &RequestContext<'_>,
     require_allow: bool,
+    match_principal: bool,
 ) -> ScopeDecision {
     let mut has_allow = !require_allow;
     let mut has_definite_allow = !require_allow;
@@ -571,6 +654,15 @@ fn evaluate_scope<'a>(
     for (statement_index, row) in rows {
         let variables_enabled = row.policy_version.as_deref() == Some("2012-10-17");
         let statement = &row.statement;
+        if match_principal
+            && principal_selector_result(
+                principal_arn,
+                statement.principal.as_ref(),
+                statement.not_principal.as_ref(),
+            ) == MatchResult::False
+        {
+            continue;
+        }
         if action_selector_result(
             action,
             statement.action.as_ref(),
@@ -674,6 +766,11 @@ impl NativeEvaluator {
         resource_ids: Vec<u32>,
         scp_program_ids: Vec<u32>,
         rcp_program_ids: Vec<u32>,
+        authorization_source_ids: Vec<u32>,
+        require_identity_allow: Vec<bool>,
+        evaluate_resource_policy: Vec<bool>,
+        require_resource_policy_allow: Vec<bool>,
+        require_boundary_allow: Vec<bool>,
     ) -> PyResult<(Vec<u8>, Vec<(u32, ConditionalEvidence)>)> {
         let resources: Vec<ResourceProgram> = parse_programs(resource_programs)?;
         let length = principal_ids.len();
@@ -682,6 +779,11 @@ impl NativeEvaluator {
             resource_ids.len(),
             scp_program_ids.len(),
             rcp_program_ids.len(),
+            authorization_source_ids.len(),
+            require_identity_allow.len(),
+            evaluate_resource_policy.len(),
+            require_resource_policy_allow.len(),
+            require_boundary_allow.len(),
         ]
         .iter()
         .any(|item| *item != length)
@@ -705,6 +807,11 @@ impl NativeEvaluator {
                             resource_ids[index],
                             scp_program_ids[index],
                             rcp_program_ids[index],
+                            authorization_source_ids[index],
+                            require_identity_allow[index],
+                            evaluate_resource_policy[index],
+                            require_resource_policy_allow[index],
+                            require_boundary_allow[index],
                         )?;
                         states.push(state);
                         if state == CONDITIONAL {
@@ -734,6 +841,11 @@ impl NativeEvaluator {
         resource_id: u32,
         scp_program_id: u32,
         rcp_program_id: u32,
+        authorization_source_id: u32,
+        require_identity_allow: bool,
+        evaluate_resource_policy: bool,
+        require_resource_policy_allow: bool,
+        require_boundary_allow: bool,
     ) -> Result<(u8, ConditionalEvidence), PyErr> {
         let principal = self
             .principals
@@ -755,16 +867,21 @@ impl NativeEvaluator {
                 IDENTITY_EVIDENCE,
                 &action,
                 &resource.arn,
+                &principal.principal_arn,
                 &context,
-                true,
+                require_identity_allow,
+                false,
             ),
             evaluate_scope(
                 principal.boundary.iter().enumerate(),
                 BOUNDARY_EVIDENCE,
                 &action,
                 &resource.arn,
+                &principal.principal_arn,
                 &context,
-                principal.has_boundary,
+                principal.has_boundary
+                    && (require_boundary_allow || require_identity_allow),
+                false,
             ),
         ] {
             if !decision.allowed {
@@ -797,8 +914,10 @@ impl NativeEvaluator {
                         evidence_source,
                         &action,
                         &resource.arn,
+                        &principal.principal_arn,
                         &context,
                         true,
+                        false,
                     );
                     if !decision.allowed {
                         return Ok((DENIED, Vec::new()));
@@ -807,6 +926,38 @@ impl NativeEvaluator {
                         evidence.push(scope_evidence);
                     }
                 }
+            }
+        }
+
+        if evaluate_resource_policy {
+            let decision = evaluate_scope(
+                resource.resource_policies.iter().enumerate(),
+                RESOURCE_EVIDENCE,
+                &action,
+                &resource.arn,
+                &principal.principal_arn,
+                &context,
+                require_resource_policy_allow,
+                true,
+            );
+            if !decision.allowed {
+                return Ok((DENIED, Vec::new()));
+            }
+            if let Some(scope_evidence) = decision.evidence {
+                evidence.push(scope_evidence);
+            }
+        }
+
+        if authorization_source_id != NO_PROGRAM {
+            let source = resource
+                .authorization_sources
+                .get(authorization_source_id as usize)
+                .ok_or_else(|| PyValueError::new_err("unknown authorization source ID"))?;
+            if source.has_condition {
+                evidence.push((
+                    vec![(SOURCE_EVIDENCE, authorization_source_id, false)],
+                    Vec::new(),
+                ));
             }
         }
 
@@ -829,5 +980,7 @@ fn native_policy_evaluator(module: &Bound<'_, PyModule>) -> PyResult<()> {
     module.add("BOUNDARY_EVIDENCE", BOUNDARY_EVIDENCE)?;
     module.add("SCP_EVIDENCE", SCP_EVIDENCE)?;
     module.add("RCP_EVIDENCE", RCP_EVIDENCE)?;
+    module.add("RESOURCE_EVIDENCE", RESOURCE_EVIDENCE)?;
+    module.add("SOURCE_EVIDENCE", SOURCE_EVIDENCE)?;
     Ok(())
 }

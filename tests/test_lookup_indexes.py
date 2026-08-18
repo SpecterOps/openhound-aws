@@ -2,6 +2,11 @@ import duckdb
 import pytest
 
 from openhound_aws.transforms import (
+    LOOKUP_FINALIZATION_TRANSFORMS,
+    PERMISSION_REQUEST_TRANSFORMS,
+    POLICY_NORMALIZATION_TRANSFORMS,
+    SERVICE_INPUT_TRANSFORMS,
+    SQL_TRANSFORM_STAGES,
     SQL_TRANSFORMS_FILES,
     SQL_TRANSFORMS_PATH,
 )
@@ -65,6 +70,21 @@ def test_lookup_indexes_run_after_lookup_tables() -> None:
         "106_conversion_s3_partitions.sql",
         "110_lookup_indexes.sql",
     )
+
+
+def test_sql_transform_stages_preserve_the_complete_phase_order() -> None:
+    assert SQL_TRANSFORM_STAGES == (
+        ("policy normalization", POLICY_NORMALIZATION_TRANSFORMS),
+        ("permission requests", PERMISSION_REQUEST_TRANSFORMS),
+        ("service conversion inputs", SERVICE_INPUT_TRANSFORMS),
+        ("lookup finalization", LOOKUP_FINALIZATION_TRANSFORMS),
+    )
+    assert SQL_TRANSFORMS_FILES == tuple(
+        filename
+        for _, stage_files in SQL_TRANSFORM_STAGES
+        for filename in stage_files
+    )
+    assert len(SQL_TRANSFORMS_FILES) == 33
 
 
 def test_s3_cross_account_gate_notebook_has_independent_sections() -> None:

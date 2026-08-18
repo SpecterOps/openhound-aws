@@ -1,4 +1,12 @@
 AWSHound
+graphify-out
+graphs
+notebooks
+experiments
+*.md
+benchmark_*
+scripts/*
+!scripts/compare_graph_counts.py
 
 # Custom
 ## IDE

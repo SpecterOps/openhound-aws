@@ -1,4 +1,4 @@
-from collections.abc import Iterable, Iterator
+from collections.abc import Iterator
 from dataclasses import dataclass
 from datetime import datetime
 from typing import ClassVar
@@ -17,13 +17,6 @@ from openhound_aws.graph import (
 from openhound_aws.kinds import edges as ek
 from openhound_aws.kinds import nodes as nk
 from openhound_aws.main import app
-from openhound_aws.permissions.edges import (
-    finalized_permission_edges,
-    permission_edge_definitions,
-)
-from openhound_aws.permissions.ssm_permissions import (
-    SSM_PARAMETER_PERMISSION_ACTIONS,
-)
 
 
 class SSMParameterMetadata(BaseModel):
@@ -92,10 +85,6 @@ class SSMParameterProperties(NodeProperties):
             kind=ek.CONTAINS,
             description="AWS account contains SSM parameter",
         ),
-        *permission_edge_definitions(
-            "ssm:parameter",
-            SSM_PARAMETER_PERMISSION_ACTIONS,
-        ),
     ],
 )
 class SSMParameter(BaseAsset):
@@ -152,14 +141,6 @@ class SSMParameter(BaseAsset):
     @property
     def _containment_edges(self) -> Iterator[Edge]:
         yield account_contains(self.as_node)
-
-    @classmethod
-    def identity_final_permission_edges(
-        cls,
-        rows: Iterable[tuple],
-    ) -> Iterator[Edge]:
-        """Project finalized permissions targeting an SSM parameter."""
-        yield from finalized_permission_edges(rows, cls.resource_type)
 
     @property
     def edges(self) -> Iterator[Edge]:

@@ -4,13 +4,14 @@ from openhound_aws.kinds import edges as ek
 from openhound_aws.models.lambda_function import LambdaFunction
 from openhound_aws.permissions import base as permission_base
 from openhound_aws.permissions.edges import permission_edge
+from openhound_aws.permissions.evidence import ConditionEvidence
 from openhound_aws.permissions.lambda_permissions import LambdaPermissions
+from openhound_aws.permissions.targets import PERMISSION_TARGETS_BY_RESOURCE_TYPE
 from openhound_aws.permissions.types import (
     ConstraintPolicyStatementRow,
     ProvisionalPermission,
     ResourcePolicyStatementRow,
 )
-from openhound_aws.permissions.evidence import ConditionEvidence
 
 ACCOUNT_ID = "123456789012"
 OTHER_ACCOUNT_ID = "210987654321"
@@ -220,9 +221,9 @@ def test_lambda_management_permission_is_emitted_by_principal_dispatch() -> None
 
     assert _permission_edges(function) == []
     edges = list(
-        LambdaFunction.identity_final_permission_edges(
-            (_finalized_row(permission),)
-        )
+        PERMISSION_TARGETS_BY_RESOURCE_TYPE[
+            LambdaFunction.resource_type
+        ].permission_edges((_finalized_row(permission),))
     )
     assert [edge.kind for edge in edges] == [
         ek.CAN_UPDATE_LAMBDA_CODE
@@ -257,7 +258,9 @@ def test_lambda_management_and_invoke_paths_form_meta_edge_once() -> None:
 
     resource_edges = _permission_edges(function)
     management_edges = list(
-        LambdaFunction.identity_final_permission_edges(
+        PERMISSION_TARGETS_BY_RESOURCE_TYPE[
+            LambdaFunction.resource_type
+        ].permission_edges(
             tuple(_finalized_row(permission) for permission in permissions[:2])
         )
     )
