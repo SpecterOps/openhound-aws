@@ -4,6 +4,8 @@
 .agents
 .idea
 .vscode
+.config
+.local
 .DS_Store
 
 # Local configuration and credentials
