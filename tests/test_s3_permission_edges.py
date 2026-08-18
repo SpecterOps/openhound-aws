@@ -1,7 +1,4 @@
 import json
-import subprocess
-import sys
-from pathlib import Path
 from time import perf_counter
 
 import pytest
@@ -11,18 +8,21 @@ from openhound_aws.kinds import edges as ek
 from openhound_aws.models.s3_bucket import S3Bucket
 from openhound_aws.models.s3_objects import S3Object
 from openhound_aws.permissions.edges import permission_edge
-from openhound_aws.permissions.s3_permissions import (
-    S3_ACL_PERMISSION_ACTIONS,
-    S3_BUCKET_PERMISSION_ACTIONS,
-    S3_OBJECT_PERMISSION_ACTIONS,
-    S3_OBJECT_PERMISSION_EDGE_KINDS,
-    S3Permissions,
-)
 from openhound_aws.permissions.evidence import (
     ConditionAlternative,
     ConditionEvidence,
     ConditionPath,
     ConditionScope,
+)
+from openhound_aws.permissions.s3_permissions import (
+    S3_ACL_PERMISSION_ACTIONS,
+    S3_BUCKET_PERMISSION_ACTIONS,
+    S3_OBJECT_PERMISSION_ACTIONS,
+    S3_OBJECT_PERMISSION_EDGE_KINDS,
+    S3AuthorizationContext,
+)
+from openhound_aws.permissions.s3_permissions import (
+    S3Permissions as ProductionS3Permissions,
 )
 from openhound_aws.permissions.types import (
     BoundaryMode,
@@ -235,15 +235,6 @@ class S3PermissionLookup:
             )
         )
 
-    def permissions_for_resource(
-        self, resource_arn: str
-    ) -> tuple[ProvisionalPermission, ...]:
-        return tuple(
-            permission
-            for permission in self.permissions
-            if permission.resource_arn == resource_arn
-        )
-
     def resource_policy_statements(
         self, resource_arn: str
     ) -> tuple[ResourcePolicyStatementRow, ...]:
@@ -353,17 +344,10 @@ class S3PermissionLookup:
 class CountingS3PermissionLookup(S3PermissionLookup):
     def __init__(self, **kwargs) -> None:
         super().__init__(**kwargs)
-        self.resource_permission_requests = 0
         self.candidate_requests = 0
         self.object_request_lookups = 0
         self.object_inventory_lookups = 0
         self.authorization_context_requests = 0
-
-    def permissions_for_resource(
-        self, resource_arn: str
-    ) -> tuple[ProvisionalPermission, ...]:
-        self.resource_permission_requests += 1
-        return super().permissions_for_resource(resource_arn)
 
     def s3_permission_candidates(
         self,
@@ -388,6 +372,50 @@ class CountingS3PermissionLookup(S3PermissionLookup):
     ) -> tuple[str | None, bool, bool] | tuple[str | None, bool, bool, str, bool]:
         self.authorization_context_requests += 1
         return super().s3_bucket_authorization_context(bucket_arn, account_id)
+
+
+class S3Permissions(ProductionS3Permissions):
+    """Adapt unit fixtures to the production evaluator's preloaded-row contract."""
+
+    def __init__(
+        self,
+        resource_arn: str,
+        resource_account_id: str,
+        resource_type: str,
+        lookup: S3PermissionLookup,
+        **kwargs,
+    ) -> None:
+        bucket_arn = resource_arn.split("/", 1)[0]
+        context = lookup.s3_bucket_authorization_context(
+            bucket_arn,
+            resource_account_id,
+        )
+        if len(context) == 3:
+            context = (*context, "[]", True)
+        kwargs.setdefault(
+            "candidate_rows",
+            lookup.s3_permission_candidates(resource_arn),
+        )
+        kwargs.setdefault(
+            "statement_rows",
+            lookup.resource_policy_statements(bucket_arn),
+        )
+        kwargs.setdefault(
+            "authorization_context",
+            S3AuthorizationContext(*context),
+        )
+        kwargs.setdefault(
+            "object_request_rows",
+            lookup.s3_object_permission_requests(bucket_arn),
+        )
+        kwargs.setdefault("iam_principals", lookup.iam_principals())
+        super().__init__(
+            resource_arn,
+            resource_account_id,
+            resource_type,
+            lookup,
+            **kwargs,
+        )
 
 
 def _bucket(
@@ -551,12 +579,14 @@ def _namespace_identity_permissions(
                 ),
             )
 
+    lookup = NamespaceIdentityLookup()
     return list(
         S3Permissions(
             BUCKET_ARN,
             ACCOUNT_ID,
             "s3:bucket",
-            NamespaceIdentityLookup(),
+            lookup,
+            candidate_rows=lookup.s3_permission_candidates(BUCKET_ARN),
         )._evaluate_permissions()
     )
 
@@ -564,19 +594,21 @@ def _namespace_identity_permissions(
 def _permission_edges(resource: S3Bucket | S3Object) -> list:
     if isinstance(resource._lookup, S3PermissionLookup):
         resource._lookup.bind_s3_acl(getattr(resource, "acl", None))
-    if isinstance(resource, S3Object):
-        permissions = S3Permissions(
-            resource.arn,
-            resource.account_id,
-            resource.resource_type,
-            resource._lookup,
-            policy_is_public=resource.policy_is_public,
+    lookup = resource._lookup
+    bucket_arn = resource.bucket_arn if isinstance(resource, S3Object) else resource.arn
+    evaluator = S3Permissions(
+        resource.arn,
+        resource.account_id,
+        resource.resource_type,
+        lookup,
+        policy_is_public=resource.policy_is_public,
+    )
+    candidates = list(evaluator.permission_candidates)
+    if isinstance(resource, S3Bucket):
+        candidates.extend(
+            evaluator.object_permission_candidates(lookup.s3_object_arns(bucket_arn))
         )
-        return [
-            permission_edge(candidate)
-            for candidate in permissions.permission_candidates
-        ]
-    return [edge for edge in resource.edges if edge.kind != ek.CONTAINS]
+    return [permission_edge(candidate) for candidate in candidates]
 
 
 def test_s3_object_asset_emits_only_inventory_containment() -> None:
@@ -1222,7 +1254,7 @@ def test_policy_free_private_object_checks_bounded_identity_requests() -> None:
 
     assert _permission_edges(obj) == []
     assert lookup.object_request_lookups == 1
-    assert lookup.candidate_requests == 0
+    assert lookup.candidate_requests == 1
 
 
 def test_policy_free_bucket_checks_for_deferred_identity_conditions() -> None:
@@ -1478,31 +1510,6 @@ def test_bucket_namespace_prunes_unsupported_alternatives_path_aware() -> None:
     assert remaining_paths[0].all_of[0].alternatives == (ordinary_condition,)
 
 
-def _profile_s3_permissions(
-    resource_count: int,
-    principal_count: int,
-    *stages: str,
-) -> dict[str, dict[str, int | float]]:
-    script = Path(__file__).parents[1] / "scripts" / "profile_s3_permissions.py"
-    completed = subprocess.run(
-        [
-            sys.executable,
-            str(script),
-            "--resources",
-            str(resource_count),
-            "--principals",
-            str(principal_count),
-            "--stages",
-            *stages,
-            "--json",
-        ],
-        check=True,
-        capture_output=True,
-        text=True,
-    )
-    return json.loads(completed.stdout)
-
-
 def test_same_account_identity_permission_needs_no_bucket_policy_allow() -> None:
     obj = _object()
     obj._lookup = CountingS3PermissionLookup(
@@ -1532,8 +1539,8 @@ def test_same_account_identity_without_policy_skips_statement_evaluation() -> No
 
     assert target is not None
     assert permissions.identity_permission(permission, target) is not None
-    assert lookup.resource_policy_requests == []
-    assert lookup.authorization_context_requests == 0
+    assert lookup.resource_policy_requests == [BUCKET_ARN]
+    assert lookup.authorization_context_requests == 1
 
 
 def test_object_permission_generation_skips_generic_candidate_lookup() -> None:
@@ -1550,7 +1557,7 @@ def test_object_permission_generation_skips_generic_candidate_lookup() -> None:
     )
 
     assert [edge.kind for edge in _permission_edges(obj)] == [ek.CAN_GET_OBJECT]
-    assert obj._lookup.candidate_requests == 0
+    assert obj._lookup.candidate_requests == 1
     assert obj._lookup.object_request_lookups == 1
     assert obj._lookup.authorization_context_requests == 1
 
@@ -2529,64 +2536,9 @@ def test_bucket_permission_generation_remains_bounded() -> None:
     elapsed = perf_counter() - started
 
     assert len(edges) == permission_count
-    assert lookup.resource_permission_requests == 0
     assert lookup.candidate_requests == 1
     assert lookup.resource_policy_requests == [BUCKET_ARN]
-    assert lookup.authorization_context_requests == 0
+    assert lookup.authorization_context_requests == 1
     assert elapsed < 5.0, (
         f"generated {permission_count} S3 permission edges in {elapsed:.2f}s"
-    )
-
-
-def test_s3_permission_stage_counts_identify_candidate_expansion() -> None:
-    resource_count = 2
-    principal_count = 3
-    action_count = len(S3_BUCKET_PERMISSION_ACTIONS)
-    results = _profile_s3_permissions(
-        resource_count,
-        principal_count,
-        "identity",
-        "direct_policy",
-        "wildcard_policy",
-        "acl",
-        "evaluation",
-        "final_candidates",
-    )
-
-    assert results["identity"]["emitted"] == (
-        resource_count * principal_count * action_count
-    )
-    assert results["direct_policy"]["emitted"] == resource_count * action_count
-    assert (
-        results["wildcard_policy"]["emitted"]
-        == resource_count * principal_count * action_count
-    )
-    assert results["acl"]["emitted"] == resource_count * principal_count * 4
-    assert results["evaluation"]["emitted"] == (
-        results["identity"]["emitted"]
-        + results["direct_policy"]["emitted"]
-        + results["wildcard_policy"]["emitted"]
-        + results["acl"]["emitted"]
-    )
-    assert results["final_candidates"]["emitted"] == (
-        resource_count * principal_count * (action_count + 3)
-    )
-
-
-def test_streamed_s3_projection_does_not_retain_completed_resources() -> None:
-    principal_count = 50
-    one_resource = _profile_s3_permissions(
-        1,
-        principal_count,
-        "streamed_projection",
-    )["streamed_projection"]
-    many_resources = _profile_s3_permissions(
-        10,
-        principal_count,
-        "streamed_projection",
-    )["streamed_projection"]
-
-    assert many_resources["emitted"] == one_resource["emitted"] * 10
-    assert many_resources["traced_peak_bytes"] <= (
-        one_resource["traced_peak_bytes"] * 2 + 1_000_000
     )

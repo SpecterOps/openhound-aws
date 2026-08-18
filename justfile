@@ -4,11 +4,15 @@ collect +args='aws /tmp/output/raw/ --progress=log':
     @echo "Collecting data"
     uv run src/main.py collect {{args}}
 
-preprocess +args='aws /tmp/output/raw/aws --progress=log':
+preprocess +args='aws /tmp/output/raw/aws --progress=log': build-native
     @echo "Preprocessing data"
     uv run openhound preprocess {{args}}
 
-convert +args='aws /tmp/output/raw/aws /tmp/output/graph/aws --progress=log':
+build-native:
+    @echo "Building native policy evaluator"
+    uv run --with maturin maturin develop
+
+convert +args='aws /tmp/output/raw/aws /tmp/output/graph/aws --progress=log': build-native
     @echo "Converting data"
     uv run openhound convert {{args}}
 

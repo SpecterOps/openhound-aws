@@ -1,6 +1,8 @@
 FROM ghcr.io/astral-sh/uv:python3.13-bookworm-slim AS builder
 
-RUN apt-get update && apt-get install -y --no-install-recommends git \
+RUN apt-get update && apt-get install -y --no-install-recommends \
+    build-essential \
+    git \
  && rm -rf /var/lib/apt/lists/*
 
 ENV UV_COMPILE_BYTECODE=1 UV_LINK_MODE=copy
@@ -16,7 +18,11 @@ ENV UV_NO_DEV=1
 ENV UV_PYTHON_DOWNLOADS=0
 
 WORKDIR /app
-COPY . /app
+COPY Cargo.lock Cargo.toml LICENSE.md README.md extension.yaml pyproject.toml uv.lock /app/
+COPY descriptions /app/descriptions
+COPY extension /app/extension
+COPY native /app/native
+COPY src /app/src
 RUN --mount=type=cache,target=/root/.cache/uv \
     uv sync --dev --frozen
 

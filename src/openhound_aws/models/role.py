@@ -1,8 +1,8 @@
-import json
-from collections.abc import Iterable, Iterator
+from collections.abc import Iterator
 from dataclasses import dataclass
 from typing import ClassVar
 
+from dlt.common import json
 from dlt.common.libs.pydantic import DltConfig
 from openhound.core.asset import BaseAsset, EdgeDef, NodeDef
 from pydantic import BaseModel, ConfigDict, Field
@@ -24,7 +24,6 @@ from openhound_aws.models.iam import (
     InstanceProfileReference,
     RoleLastUsed,
 )
-from openhound_aws.permissions.edges import finalized_permission_edges
 
 
 class RoleTags(BaseModel):
@@ -301,7 +300,7 @@ class Role(BaseAsset):
                 continue
 
             trust_policy_conditions = (
-                json.dumps(statement.condition, separators=(",", ":"), sort_keys=True)
+                json.dumps(statement.condition, sort_keys=True)
                 if statement.condition
                 else ""
             )
@@ -350,14 +349,6 @@ class Role(BaseAsset):
                         end=role_path,
                         properties=assumption_properties,
                     )
-
-    @classmethod
-    def identity_final_permission_edges(
-        cls,
-        rows: Iterable[tuple],
-    ) -> Iterator[Edge]:
-        """Project finalized permissions targeting an IAM role."""
-        yield from finalized_permission_edges(rows, cls.resource_type)
 
     @property
     def edges(self) -> Iterator[Edge]:

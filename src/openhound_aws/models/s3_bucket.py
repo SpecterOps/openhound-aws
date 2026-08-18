@@ -1,9 +1,9 @@
-import json
-from collections.abc import Iterable, Iterator
+from collections.abc import Iterator
 from dataclasses import dataclass
 from datetime import datetime
 from typing import Any, ClassVar
 
+from dlt.common import json
 from dlt.common.libs.pydantic import DltConfig
 from openhound.core.asset import BaseAsset, EdgeDef, NodeDef
 from pydantic import BaseModel, ConfigDict, Field
@@ -19,19 +19,6 @@ from openhound_aws.kinds import edges as ek
 from openhound_aws.kinds import nodes as nk
 from openhound_aws.main import app
 from openhound_aws.models.iam import ResourcePolicy
-from openhound_aws.permissions.edges import (
-    finalized_permission_edges,
-    permission_edge,
-    permission_edge_definitions,
-)
-from openhound_aws.permissions.s3_permissions import (
-    S3_BUCKET_PERMISSION_ACTIONS,
-    S3_OBJECT_PERMISSION_ACTIONS,
-    S3_OBJECT_PERMISSION_EDGE_KINDS,
-    S3Permissions,
-)
-
-S3_COLLECTED_OBJECT_REPLAY_EDGE_KINDS = S3_OBJECT_PERMISSION_EDGE_KINDS
 
 
 class S3BucketData(BaseModel):
@@ -84,14 +71,6 @@ class BucketTags(BaseModel):
             end=nk.S3_BUCKET,
             kind=ek.CONTAINS,
             description="AWS account contains S3 bucket",
-        ),
-        *permission_edge_definitions(
-            "s3:bucket",
-            S3_BUCKET_PERMISSION_ACTIONS,
-        ),
-        *permission_edge_definitions(
-            "s3:object",
-            S3_OBJECT_PERMISSION_ACTIONS,
         ),
     ],
 )
@@ -163,47 +142,9 @@ class S3Bucket(BaseAsset):
     def _containment_edges(self) -> Iterator[Edge]:
         yield account_contains(self.as_node)
 
-    @classmethod
-    def identity_final_permission_edges(
-        cls,
-        rows: Iterable[tuple],
-    ) -> Iterator[Edge]:
-        """Project SQL-final permissions targeting an S3 bucket."""
-        yield from finalized_permission_edges(rows, cls.resource_type)
-
-    @property
-    def _permission_edges(self) -> Iterator[Edge]:
-        permissions = S3Permissions(
-            self.arn,
-            self.account_id,
-            self.resource_type,
-            self._lookup,
-            policy_is_public=self.policy_is_public,
-        )
-        covered_namespace_capabilities: set[tuple[str, str]] = set()
-        for candidate in permissions.permission_candidates:
-            if (
-                candidate.resource_type == self.resource_type
-                and candidate.kind in S3_OBJECT_PERMISSION_EDGE_KINDS
-                and not candidate.condition_evidence
-                and candidate.kind not in S3_COLLECTED_OBJECT_REPLAY_EDGE_KINDS
-            ):
-                covered_namespace_capabilities.add(
-                    (candidate.principal_arn, candidate.kind)
-                )
-            yield permission_edge(candidate)
-
-        object_arns = self._lookup.s3_object_arns(self.arn)
-        for candidate in permissions.object_permission_candidates(
-            object_arns,
-            covered_namespace_capabilities=covered_namespace_capabilities,
-        ):
-            yield permission_edge(candidate)
-
     @property
     def edges(self) -> Iterator[Edge]:
         yield from self._containment_edges
-        yield from self._permission_edges
 
 
 @app.asset(description="AWS S3 account public access block support asset.")

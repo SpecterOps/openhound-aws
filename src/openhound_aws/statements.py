@@ -1,6 +1,5 @@
 """Typed AWS policy statement and condition evaluation contracts."""
 
-import json
 import re
 from enum import StrEnum
 from fnmatch import fnmatchcase
@@ -8,6 +7,7 @@ from functools import lru_cache
 from itertools import product
 from typing import TYPE_CHECKING, Annotated, Literal, Self
 
+from dlt.common import json
 from pydantic import BaseModel, Field, ValidationError, field_validator
 
 if TYPE_CHECKING:
@@ -345,25 +345,6 @@ class EvaluationContext(BaseModel):
         if resource_values is None:
             return None
         return [":".join((*parts[:5], value)) for value in resource_values]
-
-    def resolve_resource_values(
-        self,
-        selectors: list[str],
-        *,
-        variables_enabled: bool = True,
-    ) -> list[str] | None:
-        """Resolve variables only in the resource component of ARN selectors."""
-        resolved: list[str] = []
-        for selector in selectors:
-            selector_values = self.resolve_resource_selector(
-                selector,
-                variables_enabled=variables_enabled,
-            )
-            if selector_values is None:
-                return None
-            resolved.extend(selector_values)
-        return resolved
-
 
 class ConditionModifier(StrEnum):
     FOR_ALL_VALUES = "ForAllValues"
@@ -766,10 +747,6 @@ class Statement(BaseModel):
     @property
     def aws_principals(self) -> tuple[str, ...]:
         return tuple(self._principal_values(self.principal))
-
-    @property
-    def service_principals(self) -> tuple[str, ...]:
-        return tuple(self._principal_values(self.principal, "Service"))
 
     @property
     def has_resource_policy_variables(self) -> bool:

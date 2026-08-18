@@ -1,7 +1,7 @@
 import fnmatch
-import json
 from datetime import datetime
 
+from dlt.common import json
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 type StringOrList = str | list[str]

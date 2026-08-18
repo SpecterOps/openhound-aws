@@ -1,7 +1,6 @@
 import json
 
 from openhound_aws.graph import account_node_id
-from openhound_aws.kinds import edges as ek
 from openhound_aws.models.account import Account
 from openhound_aws.models.cloudformation import (
     CloudFormationStack,
@@ -23,7 +22,6 @@ from openhound_aws.models.s3_objects import S3Object
 from openhound_aws.models.saml_provider import SAMLProvider
 from openhound_aws.models.ssm import SSMParameter
 from openhound_aws.models.user import User
-from openhound_aws.permissions.evidence import ConditionEvidence
 
 
 ACCOUNT_ID = "123456789012"
@@ -46,45 +44,6 @@ class PropertyLookup:
     def external_role_trust_accounts(self, account_id: str) -> list[str]:
         assert account_id == ACCOUNT_ID
         return [OTHER_ACCOUNT_ID]
-
-    def iter_final_permissions_for_account(
-        self,
-        account_id: str,
-        *,
-        direct_resource_types: tuple[str, ...],
-    ):
-        assert account_id == ACCOUNT_ID
-        assert direct_resource_types
-        return iter(())
-
-    def iter_principal_evaluation_permissions_for_account(
-        self,
-        account_id: str,
-    ):
-        assert account_id == ACCOUNT_ID
-        return iter(())
-
-    def iter_eks_composition_permissions_for_account(
-        self,
-        account_id: str,
-    ):
-        assert account_id == ACCOUNT_ID
-        return iter(())
-
-    def role_trusted_services(
-        self,
-        account_id: str,
-    ) -> tuple[tuple[str, str], ...]:
-        assert account_id == ACCOUNT_ID
-        return ()
-
-    def iter_role_resource_model_permissions_for_account(
-        self,
-        account_id: str,
-    ):
-        assert account_id == ACCOUNT_ID
-        return iter(())
-
 
 def test_iam_gaad_models_retain_node_metadata() -> None:
     user = AADUser.model_validate(
@@ -270,86 +229,6 @@ def test_account_node_emits_organization_context() -> None:
     assert node.properties.org_id == "o-example"
     assert node.properties.org_path == "o-example/r-root/ou-apps/"
     assert node.properties.management_account_id == "111111111111"
-
-
-def test_account_emits_aggregated_external_role_trust_edges() -> None:
-    account = Account.model_validate({"AccountId": ACCOUNT_ID})
-    account._lookup = PropertyLookup()
-
-    edges = list(account.edges)
-
-    assert [edge.kind for edge in edges] == [ek.HAS_EXTERNAL_ROLE_TRUST]
-    assert edges[0].start.value == account.as_node.id
-    assert edges[0].end.value == account_node_id(OTHER_ACCOUNT_ID)
-
-
-def test_account_emits_final_permission_edges() -> None:
-    class PermissionLookup(PropertyLookup):
-        def iter_final_permissions_for_account(
-            self,
-            account_id: str,
-            *,
-            direct_resource_types: tuple[str, ...],
-        ):
-            assert account_id == ACCOUNT_ID
-            assert direct_resource_types
-            account_arn = account_node_id(account_id)
-            return iter(
-                (
-                    (
-                        f"arn:aws:iam::{ACCOUNT_ID}:role/app",
-                        ACCOUNT_ID,
-                        "lambda:CreateFunction",
-                        account_arn,
-                        ACCOUNT_ID,
-                        "aws:account",
-                        False,
-                        "",
-                    ),
-                    (
-                        f"arn:aws:iam::{ACCOUNT_ID}:user/alice",
-                        ACCOUNT_ID,
-                        "iam:CreateUser",
-                        account_arn,
-                        ACCOUNT_ID,
-                        "aws:account",
-                        True,
-                        "",
-                    ),
-                    (
-                        f"arn:aws:iam::{ACCOUNT_ID}:user/alice",
-                        ACCOUNT_ID,
-                        "kms:ListKeys",
-                        account_arn,
-                        ACCOUNT_ID,
-                        "aws:account",
-                        False,
-                        '[{"source":"identity"}]',
-                    ),
-                ),
-            )
-
-    account = Account.model_validate({"AccountId": ACCOUNT_ID})
-    account._lookup = PermissionLookup()
-
-    edges = list(account.edges)
-
-    permission_edges = [
-        edge for edge in edges if edge.kind != ek.HAS_EXTERNAL_ROLE_TRUST
-    ]
-    assert {edge.kind for edge in permission_edges} == {
-        ek.CAN_LIST_KMS_KEYS,
-        ek.CAN_CREATE_LAMBDA_FUNCTION,
-        ek.CAN_CREATE_USER,
-    }
-    assert all(
-        edge.end.value == account_node_id(ACCOUNT_ID) for edge in permission_edges
-    )
-    kms_edge = next(
-        edge for edge in permission_edges if edge.kind == ek.CAN_LIST_KMS_KEYS
-    )
-    assert kms_edge.properties.has_conditions is True
-    assert ConditionEvidence.from_json(kms_edge.properties.conditions)
 
 
 def test_iam_group_and_organization_emit_compatible_names() -> None:

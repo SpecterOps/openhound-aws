@@ -1,15 +1,15 @@
 -- S3 access can originate from a bucket policy or a public ACL even when an
 -- identity policy does not grant the action. This phase expands those direct
 -- S3 authorization sources to concrete collected principals and buckets. The
--- output is not final access: later phases still apply matching Denies,
--- permissions boundaries, SCPs, RCPs, S3 public-access controls, and unresolved
--- conditions.
+-- output is not final access: the bounded S3 converter still applies matching
+-- Denies, permissions boundaries, SCPs, RCPs, public-access controls, and
+-- unresolved conditions.
 
 -- This query expands direct and wildcard S3 resource-policy grants over collected principals.
 -- It uses matched statements, normalized principal selectors, and principal context.
 -- Each output row represents one source Allow/principal/action/resource authorization request.
 -- When evaluating access, exact roles require boundary Allow; users and broad selectors use deny-only mode.
--- These rows are used later by direct-grant SQL evaluation.
+-- These rows are packed into bounded S3 conversion partitions.
 CREATE
 OR REPLACE TEMP TABLE s3_policy_principal_candidates AS
 WITH exact_candidates AS (
@@ -166,9 +166,9 @@ FROM wildcard_candidates;
 -- It uses principal-specific S3 candidates and normalized policy selectors.
 -- Each output row represents one source Allow/principal/action/resource authorization request.
 -- When evaluating access, variable selectors use principal and bucket-tag context.
--- These rows are used later by direct-grant SQL evaluation.
+-- These rows are packed into bounded S3 conversion partitions.
 CREATE
-OR REPLACE TABLE s3_direct_policy_candidates AS
+OR REPLACE TEMP TABLE s3_direct_policy_candidates AS
 WITH resolutions AS (
     SELECT
         candidates.principal_arn,
@@ -215,14 +215,16 @@ SELECT
 FROM resolutions
 WHERE resource_selector_result IS NOT FALSE;
 
+DROP TABLE s3_policy_principal_candidates;
+
 -- This query expands public S3 ACL grants over collected principals and modeled actions.
 -- It uses bucket ACLs, S3 authorization context, resource policies, and principal context.
 -- Each output row represents one principal/action/bucket ACL authorization request.
--- When evaluating access, disabled ACLs are excluded; generic Denies and ceilings run
--- in the next SQL phase, while S3 public-access controls remain in Python.
--- These rows are used later by direct-grant SQL evaluation.
+-- When evaluating access, disabled ACLs are excluded here; generic Denies,
+-- ceilings, and S3 public-access controls remain in Python.
+-- These rows are packed into bounded S3 conversion partitions.
 CREATE
-OR REPLACE TABLE s3_acl_candidates AS
+OR REPLACE TEMP TABLE s3_acl_candidates AS
 WITH acl_actions(permission, action, resource_type) AS (
     VALUES
         ('READ', 's3:ListBucket', 's3:bucket'),

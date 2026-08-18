@@ -214,7 +214,7 @@ FROM eks_access_entry_evaluation_policy_resources;
 -- It uses collected resources, collected accounts, and synthetic evaluation resources.
 -- Each output row represents one collected or deliberately synthesized policy target.
 -- When evaluating access, resource wildcards are bounded by this modeled universe.
--- These rows are used later by identity statement matching in 50_permission_candidates.sql.
+-- These rows are used later to resolve native identity evaluation routes.
 CREATE
 OR REPLACE TABLE policy_resources AS
 SELECT

@@ -17,12 +17,12 @@
 CREATE
 OR REPLACE TEMP TABLE s3_object_identity_actions AS
 SELECT DISTINCT
-    actions.principal_arn,
-    actions.principal_account_id,
+    statements.principal_arn,
+    split_part(statements.principal_arn, ':', 5) AS principal_account_id,
     actions.action,
     CASE
-        WHEN actions.has_not_resource
-          OR NOT actions.has_resource
+        WHEN statements.has_not_resource
+          OR NOT statements.has_resource
           OR patterns.resource_pattern IS NULL
           OR contains(
               split_part(patterns.resource_pattern, '/', 1),
@@ -31,17 +31,24 @@ SELECT DISTINCT
             THEN NULL::VARCHAR
         ELSE split_part(patterns.resource_pattern, '/', 1)
     END AS bucket_pattern
-FROM matched_action_contexts actions
+FROM __SCHEMA__.policy_statements statements
+CROSS JOIN (
+    SELECT DISTINCT action
+    FROM __SCHEMA__.action_resource_types
+    WHERE resource_type = 's3:object'
+) actions
 LEFT JOIN resource_patterns patterns
-  ON patterns.statement_id = actions.statement_id
- AND patterns.policy_eval_type = actions.policy_eval_type
- AND patterns.effect = actions.effect
-WHERE actions.effect = 'Allow'
-  AND EXISTS (
-      SELECT 1
-      FROM __SCHEMA__.action_resource_types types
-      WHERE types.action = actions.action
-        AND types.resource_type = 's3:object'
+  ON patterns.statement_id = statements.statement_id
+ AND patterns.policy_eval_type = statements.policy_eval_type
+ AND patterns.effect = statements.effect
+WHERE statements.effect = 'Allow'
+  AND policy_action_selectors_match(
+      statements.statement_id,
+      actions.action,
+      statements.has_action,
+      statements.has_not_action,
+      'action_patterns',
+      'not_action_patterns'
   );
 
 -- __OPENHOUND_TRANSFORM_SECTION__:policy_principal_routes
@@ -285,6 +292,13 @@ SELECT
     action
 FROM not_principal_requests;
 
+DROP TABLE action_patterns;
+DROP TABLE IF EXISTS action_patterns;
+DROP TABLE not_action_patterns;
+DROP TABLE IF EXISTS not_action_patterns;
+DROP TABLE resource_patterns;
+DROP TABLE IF EXISTS resource_patterns;
+
 -- __OPENHOUND_TRANSFORM_SECTION__:object_inventory
 -- This query materializes the bounded object endpoints used by bucket conversion.
 -- It uses optional collected S3 object inventory.
@@ -313,3 +327,16 @@ SELECT DISTINCT
 FROM query(getvariable('s3_object_inventory_input_query')) objects
 WHERE objects.bucket_arn IS NOT NULL
   AND json_extract_string(objects.object_json, '$.Key') IS NOT NULL;
+
+INSERT INTO __SCHEMA__.s3_object_inventory
+SELECT DISTINCT
+    split_part(resources.arn, '/', 1) AS bucket_arn,
+    resources.arn AS object_arn
+FROM __SCHEMA__.resources_with_identities resources
+WHERE resources.resource_type = 's3:object'
+  AND contains(resources.arn, '/')
+  AND NOT EXISTS (
+      SELECT 1
+      FROM __SCHEMA__.s3_object_inventory inventory
+      WHERE inventory.object_arn = resources.arn
+  );

@@ -3,7 +3,7 @@ from openhound_aws.kinds import edges as ek
 from .types import (
     ActionTargetDefinition,
     PermissionDefinition,
-    PermissionEvaluationOwner,
+    PermissionProjection,
 )
 
 SYNTHETIC_IAM_PRINCIPAL_TARGET_SUFFIXES = (":role/*", ":user/*")
@@ -203,7 +203,7 @@ IAM_PERMISSION_DEFINITIONS = (
         "iam:PassRole",
         ek.CAN_PASS_ROLE_TO_SERVICE,
         frozenset({"iam:role"}),
-        evaluation_owner=PermissionEvaluationOwner.PRINCIPAL_MODEL,
+        projection=PermissionProjection.PRINCIPAL,
     ),
     PermissionDefinition(
         "iam:PutGroupPolicy", ek.CAN_PUT_GROUP_POLICY, frozenset({"iam:group"})

@@ -1,8 +1,8 @@
-import json
 from collections.abc import Iterator
 from dataclasses import dataclass
 from typing import ClassVar
 
+from dlt.common import json
 from dlt.common.libs.pydantic import DltConfig
 from openhound.core.asset import BaseAsset, EdgeDef, NodeDef
 from pydantic import BaseModel, ConfigDict, Field
@@ -195,7 +195,7 @@ class ResourceControlPolicy(BaseAsset):
             policy_name=self.name,
             policy_description=self.description,
             content=(
-                json.dumps(self.content, sort_keys=True, separators=(",", ":"))
+                json.dumps(self.content, sort_keys=True)
                 if self.content is not None
                 else None
             ),

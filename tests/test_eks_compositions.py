@@ -39,13 +39,6 @@ class Lookup:
     def __init__(self, rows: tuple[tuple, ...]) -> None:
         self.rows = rows
 
-    def iter_eks_composition_permissions_for_account(
-        self,
-        account_id: str,
-    ):
-        assert account_id == ACCOUNT_ID
-        return iter(self.rows)
-
     def role_trusted_services(
         self,
         account_id: str,
@@ -97,7 +90,7 @@ def test_access_entry_requires_both_actions_on_the_same_cluster() -> None:
         permission_row("eks:CreateAccessEntry", CLUSTER_B_ARN),
     )
 
-    edges = list(account_eks_permission_edges(ACCOUNT_ID, Lookup(rows)))
+    edges = list(account_eks_permission_edges(ACCOUNT_ID, Lookup(rows), rows))
 
     assert [(edge.kind, edge.end.value) for edge in edges] == [
         (ek.CAN_CREATE_AND_ASSOCIATE_EKS_ACCESS_ENTRY, CLUSTER_A_ARN),
@@ -124,7 +117,7 @@ def test_access_entry_preserves_required_condition_paths() -> None:
         ),
     )
 
-    edge = next(iter(account_eks_permission_edges(ACCOUNT_ID, Lookup(rows))))
+    edge = next(iter(account_eks_permission_edges(ACCOUNT_ID, Lookup(rows), rows)))
     evidence = ConditionEvidence.from_json(edge.properties.conditions)
     statement_ids = {
         alternative.statement_id
@@ -146,7 +139,7 @@ def test_pod_identity_targets_only_roles_trusting_the_pod_service() -> None:
         ),
     )
 
-    edges = list(account_eks_permission_edges(ACCOUNT_ID, Lookup(rows)))
+    edges = list(account_eks_permission_edges(ACCOUNT_ID, Lookup(rows), rows))
 
     assert [(edge.kind, edge.end.value) for edge in edges] == [
         (ek.CAN_CREATE_EKS_POD_IDENTITY_ASSOCIATION, POD_ROLE_ARN),
@@ -176,7 +169,9 @@ def test_pod_identity_deduplicates_wildcard_and_service_trust() -> None:
         ),
     )
 
-    edges = list(account_eks_permission_edges(ACCOUNT_ID, WildcardLookup(rows)))
+    edges = list(
+        account_eks_permission_edges(ACCOUNT_ID, WildcardLookup(rows), rows)
+    )
 
     assert [(edge.kind, edge.end.value) for edge in edges] == [
         (ek.CAN_CREATE_EKS_POD_IDENTITY_ASSOCIATION, POD_ROLE_ARN),
@@ -192,7 +187,7 @@ def test_pod_identity_excludes_the_source_role_as_a_target() -> None:
         ),
     )
 
-    assert list(account_eks_permission_edges(ACCOUNT_ID, Lookup(rows))) == []
+    assert list(account_eks_permission_edges(ACCOUNT_ID, Lookup(rows), rows)) == []
 
 
 def test_eks_compositions_ignore_non_user_and_non_role_principals() -> None:
@@ -205,7 +200,7 @@ def test_eks_compositions_ignore_non_user_and_non_role_principals() -> None:
         ),
     )
 
-    assert list(account_eks_permission_edges(ACCOUNT_ID, Lookup(rows))) == []
+    assert list(account_eks_permission_edges(ACCOUNT_ID, Lookup(rows), rows)) == []
 
 
 def test_nodegroup_collapses_cluster_alternatives_to_one_account_edge() -> None:
@@ -222,7 +217,7 @@ def test_nodegroup_collapses_cluster_alternatives_to_one_account_edge() -> None:
         ),
     )
 
-    edges = list(account_eks_permission_edges(ACCOUNT_ID, Lookup(rows)))
+    edges = list(account_eks_permission_edges(ACCOUNT_ID, Lookup(rows), rows))
 
     assert [(edge.kind, edge.end.value) for edge in edges] == [
         (ek.CAN_CREATE_EKS_NODEGROUP, account_node_id(ACCOUNT_ID)),
@@ -235,4 +230,4 @@ def test_nodegroup_collapses_cluster_alternatives_to_one_account_edge() -> None:
 
 
 def test_nodegroup_emits_nothing_without_an_authorized_collected_cluster() -> None:
-    assert list(account_eks_permission_edges(ACCOUNT_ID, Lookup(()))) == []
+    assert list(account_eks_permission_edges(ACCOUNT_ID, Lookup(()), ())) == []
