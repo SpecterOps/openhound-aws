@@ -5,7 +5,6 @@ from typing import TYPE_CHECKING
 from openhound_aws.permissions.base import ResourcePolicyPermissions
 from openhound_aws.permissions.catalog import actions_for_resource_type
 from openhound_aws.permissions.types import (
-    BoundaryMode,
     EvaluatedPermission,
     PermissionRequest,
     ProvisionalPermission,
@@ -34,7 +33,8 @@ class RolePermissions(ResourcePolicyPermissions):
         resource_account_id: str,
         resource_type: str,
         lookup: "AWSLookup",
-        permission_rows: Iterable[tuple | ProvisionalPermission] | None = None,
+        permission_rows: Iterable[tuple | ProvisionalPermission] = (),
+        statement_rows: Iterable[tuple | ResourcePolicyStatementRow] = (),
     ) -> None:
         """Initialize role evaluation with optional account-streamed rows."""
         super().__init__(
@@ -42,23 +42,9 @@ class RolePermissions(ResourcePolicyPermissions):
             resource_account_id,
             resource_type,
             lookup,
+            permission_rows=permission_rows,
+            statement_rows=statement_rows,
         )
-        self._provided_permission_rows = (
-            tuple(
-                ProvisionalPermission.from_lookup_row(row)
-                for row in permission_rows
-            )
-            if permission_rows is not None
-            else None
-        )
-
-    def _lookup_permissions(
-        self,
-    ) -> list[tuple] | tuple[ProvisionalPermission, ...]:
-        """Use account-streamed rows when supplied by the Account asset."""
-        if self._provided_permission_rows is not None:
-            return self._provided_permission_rows
-        return super()._lookup_permissions()
 
     def _evaluation_context(
         self,
@@ -133,37 +119,6 @@ class RolePermissions(ResourcePolicyPermissions):
             if evaluated is not None:
                 yield evaluated
 
-    def _direct_assume_role_permissions(
-        self,
-    ) -> Iterator[EvaluatedPermission]:
-        """Evaluate exact same-account principals granted directly by trust."""
-        for principal_arn in self.exact_principals(ROLE_ASSUME_PERMISSION_ACTION):
-            principal_account_id = self.principal_account_id(principal_arn)
-            if (
-                principal_account_id is None
-                or principal_account_id != self.resource_account_id
-            ):
-                continue
-            request = self._request(
-                principal_arn,
-                principal_account_id,
-                ROLE_ASSUME_PERMISSION_ACTION,
-            )
-            decision = self.evaluate_direct_grant(
-                request,
-                BoundaryMode.REQUIRE_ALLOW,
-            )
-            if decision.allowed:
-                yield self._evaluated_permission(request, decision.condition_evidence)
-
     def _evaluate_permissions(self) -> Iterator[EvaluatedPermission]:
         """Combine identity-derived and direct role-assumption trust paths."""
         yield from self._identity_assume_role_permissions()
-        if self.account_direct_grants_available:
-            return
-        if self.sql_direct_grants_available:
-            yield from self.direct_grant_permissions(
-                actions={ROLE_ASSUME_PERMISSION_ACTION}
-            )
-            return
-        yield from self._direct_assume_role_permissions()

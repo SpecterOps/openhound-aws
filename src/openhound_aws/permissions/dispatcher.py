@@ -337,6 +337,12 @@ def account_role_permission_edges(
             resource_account_id
         )
     )
+    statements_by_role: dict[str, list[tuple]] = defaultdict(list)
+    for statement in lookup.iter_resource_policy_statements_for_account(
+        resource_account_id,
+        resource_types=("iam:role",),
+    ):
+        statements_by_role[statement[2]].append(statement)
     rows = merge(
         identity_rows,
         direct_rows,
@@ -364,6 +370,7 @@ def account_role_permission_edges(
             "iam:role",
             lookup,
             permission_rows,
+            statement_rows=statements_by_role.get(resource_arn, ()),
         )
         direct_permissions = (
             permission
@@ -408,30 +415,9 @@ def build_account_kms_context(
     ):
         statements_by_key[row[2]].append(row)
 
-    evaluation_context_lookup = getattr(
-        lookup,
-        "iter_kms_evaluation_contexts_for_account",
-        None,
+    key_contexts = tuple(
+        lookup.iter_kms_evaluation_contexts_for_account(resource_account_id)
     )
-    if callable(evaluation_context_lookup):
-        key_contexts = tuple(evaluation_context_lookup(resource_account_id))
-    else:
-        resolution_context_lookup = getattr(
-            lookup,
-            "iter_kms_resolution_contexts_for_account",
-            None,
-        )
-        if callable(resolution_context_lookup):
-            key_contexts = tuple(
-                (*row, None) for row in resolution_context_lookup(resource_account_id)
-            )
-        else:
-            key_contexts = tuple(
-                (resource_arn, None, key_manager, "[]", None)
-                for resource_arn, key_manager in (
-                    lookup.iter_kms_key_managers_for_account(resource_account_id)
-                )
-            )
 
     known_key_arns = {row[0] for row in key_contexts}
     key_contexts = (*key_contexts, *(
@@ -447,7 +433,6 @@ def build_account_kms_context(
             resource_account_id,
             "kms:key",
             key_manager,
-            [],
             lookup,
             permission_rows=identity_by_key.get(key_arn, ()),
             direct_permission_rows=direct_by_key.get(key_arn, ()),
@@ -595,39 +580,18 @@ def account_s3_permission_edges(
     identity_rows: Iterable[S3PermissionCandidateRow],
 ) -> Iterator[Edge]:
     """Evaluate bucket and bounded object permissions from one account scan."""
-    partition_lookup = getattr(
-        lookup,
-        "iter_s3_conversion_partitions_for_account",
-        None,
-    )
-    if not callable(partition_lookup):
-        return
-
     identity_by_bucket: dict[str, list[S3PermissionCandidateRow]] = defaultdict(list)
     for row in identity_rows:
         identity_by_bucket[row.resource_arn].append(row)
 
-    preload_constraints = getattr(
-        lookup,
-        "preload_s3_principal_constraint_inputs",
-        None,
-    )
-    if callable(preload_constraints):
-        preload_constraints(resource_account_id)
-    account_principals = getattr(lookup, "iam_principals_for_account", None)
-    iam_principals = tuple(
-        account_principals(resource_account_id)
-        if callable(account_principals)
-        else (
-            principal
-            for principal in lookup.iam_principals()
-            if principal[1] == resource_account_id
-        )
-    )
+    lookup.preload_s3_principal_constraint_inputs(resource_account_id)
+    iam_principals = tuple(lookup.iam_principals_for_account(resource_account_id))
     current_bucket: str | None = None
     evaluator: S3Permissions | None = None
     covered_namespace_capabilities: set[tuple[str, str]] = set()
-    for partition in partition_lookup(resource_account_id):
+    for partition in lookup.iter_s3_conversion_partitions_for_account(
+        resource_account_id
+    ):
         if partition.bucket_arn != current_bucket:
             if partition.partition_id != 0:
                 raise RuntimeError(

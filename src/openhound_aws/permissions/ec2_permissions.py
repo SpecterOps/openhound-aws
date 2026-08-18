@@ -51,34 +51,19 @@ class EC2InstancePermissions(Permissions):
         instance_id: str,
         has_ebs_root_volume: bool,
         lookup: "AWSLookup",
-        permission_rows: tuple[tuple | ProvisionalPermission, ...] | None = None,
-        is_ssm_managed: bool | None = None,
+        permission_rows: tuple[tuple | ProvisionalPermission, ...] = (),
+        is_ssm_managed: bool = False,
     ) -> None:
-        super().__init__(resource_arn, lookup)
+        super().__init__(resource_arn, lookup, permission_rows=permission_rows)
         self.resource_account_id = resource_account_id
         self.region = region
         self.instance_id = instance_id
         self.has_ebs_root_volume = has_ebs_root_volume
-        self._provided_permission_rows = permission_rows
-        self._provided_is_ssm_managed = is_ssm_managed
-
-    def _lookup_permissions(self) -> list[tuple] | tuple[ProvisionalPermission, ...]:
-        """Fetch state-dependent actions finalized by the EC2 instance model."""
-        if self._provided_permission_rows is not None:
-            return self._provided_permission_rows
-        return self.lookup.resource_model_permissions_for_resource(
-            self.resource_arn,
-            EC2_VOLUME_SWAP_ACTIONS,
-        )
+        self._is_ssm_managed = is_ssm_managed
 
     @property
     def is_ssm_managed(self) -> bool:
-        if self._provided_is_ssm_managed is not None:
-            return self._provided_is_ssm_managed
-        row = self.lookup.is_ssm_managed_instance(
-            self.resource_account_id, self.region, self.instance_id
-        )
-        return bool(row[0] if isinstance(row, tuple) else row)
+        return self._is_ssm_managed
 
     @property
     def ssm_permissions(self) -> Iterator[EvaluatedPermission]:

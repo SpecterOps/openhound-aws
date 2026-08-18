@@ -189,6 +189,8 @@ class Permissions(PermissionProjector):
         resource_arn: str,
         lookup: "AWSLookup",
         actions: Collection[str] | None = None,
+        *,
+        permission_rows: Iterable[tuple | ProvisionalPermission] = (),
     ) -> None:
         """Initializes a shared Permissions class that takes the (re)source ARN and the AWSLookup as input, together with the actions that are in scope for the service. These are
         defined in the permissions/catalog.py file. This class contains all the methods required to evaluate identity-based permissions, but does not evaluate resource-specific permissions. These
@@ -198,20 +200,14 @@ class Permissions(PermissionProjector):
         self.resource_arn = resource_arn
         self.lookup = lookup
         self.actions = actions
-
-    def _lookup_permissions(self) -> list[tuple] | tuple[ProvisionalPermission, ...]:
-        """Fetch the generic AWS policy result targeting this resource ARN. The data contains:
-        a principal arn, action allowed, resource in scope and if the evaluation has a condition.
-        This can be overwritten by a custom permission class."""
-
-        return self.lookup.permissions_for_resource(self.resource_arn)
+        self._permission_rows = tuple(permission_rows)
 
     @cached_property
     def permissions(self) -> tuple[ProvisionalPermission, ...]:
         """Return permissions already allowed by IAM, boundaries, SCPs, and RCPs."""
         return tuple(
             ProvisionalPermission.from_lookup_row(row)
-            for row in self._lookup_permissions()
+            for row in self._permission_rows
         )
 
     def identity_permissions(
@@ -283,29 +279,6 @@ class Permissions(PermissionProjector):
         yield from self.project(evaluated_permissions)
 
 
-class PrincipalPermissionScope(Permissions):
-    """Evaluate the bounded permission subset looked up by principal ARN."""
-
-    def _lookup_permissions(self) -> list[tuple] | tuple[ProvisionalPermission, ...]:
-        """Fetch only actions required by principal-owned evaluators."""
-        return self.lookup.principal_evaluation_permissions(self.resource_arn)
-
-
-class AccountPermissions(Permissions):
-    def __init__(
-        self,
-        resource_arn: str,
-        account_id: str,
-        lookup: "AWSLookup",
-        actions: Collection[str] | None = None,
-    ) -> None:
-        super().__init__(resource_arn, lookup, actions)
-        self.account_id = account_id
-
-    def _lookup_permissions(self) -> list[tuple] | tuple[ProvisionalPermission, ...]:
-        return self.lookup.permissions_for_account(self.account_id)
-
-
 class ResourcePolicyPermissions(Permissions):
     """Evaluate resource-owned policies and direct grants for one AWS resource."""
 
@@ -315,64 +288,28 @@ class ResourcePolicyPermissions(Permissions):
         resource_account_id: str,
         resource_type: str,
         lookup: "AWSLookup",
-        statement_rows: Iterable[tuple | ResourcePolicyStatementRow] | None = None,
-        permission_rows: Iterable[tuple | ProvisionalPermission] | None = None,
+        statement_rows: Iterable[tuple | ResourcePolicyStatementRow] = (),
+        permission_rows: Iterable[tuple | ProvisionalPermission] = (),
         direct_permission_rows: Iterable[
             tuple | DirectGrantPermissionRow
-        ] | None = None,
+        ] = (),
     ) -> None:
         """Initialize the evaluator with the target resource and lookup context."""
-        super().__init__(resource_arn, lookup)
+        super().__init__(
+            resource_arn,
+            lookup,
+            permission_rows=permission_rows,
+        )
 
         # Store the resource metadata required to build requests and evaluated permissions.
         self.resource_account_id = resource_account_id
         self.resource_type = resource_type
         self._parsed_statements: dict[str, Statement | None] = {}
-        self._provided_statement_rows = (
-            tuple(
-                ResourcePolicyStatementRow.from_lookup_row(row)
-                for row in statement_rows
-            )
-            if statement_rows is not None
-            else None
+        self._statement_rows = tuple(
+            ResourcePolicyStatementRow.from_lookup_row(row)
+            for row in statement_rows
         )
-        self._provided_permission_rows = (
-            tuple(
-                ProvisionalPermission.from_lookup_row(row)
-                for row in permission_rows
-            )
-            if permission_rows is not None
-            else None
-        )
-        self._provided_direct_permission_rows = (
-            tuple(direct_permission_rows)
-            if direct_permission_rows is not None
-            else None
-        )
-
-    def _lookup_permissions(self) -> list[tuple] | tuple[ProvisionalPermission, ...]:
-        """Fetch only permissions that require finalization by this resource."""
-        if self._provided_permission_rows is not None:
-            return self._provided_permission_rows
-        return self.lookup.resource_model_permissions_for_resource(self.resource_arn)
-
-    @property
-    def sql_direct_grants_available(self) -> bool:
-        """Return whether lookup exposes materialized direct-grant decisions."""
-        return self._provided_direct_permission_rows is not None or callable(
-            getattr(self.lookup, "iter_direct_grant_permissions_for_resource", None)
-        )
-
-    @property
-    def account_direct_grants_available(self) -> bool:
-        """Return whether direct grants use account-origin conversion transport."""
-        return self._provided_direct_permission_rows is not None or any(
-            callable(getattr(self.lookup, method_name, None))
-            for method_name in (
-                "iter_final_permissions_for_account",
-                "iter_role_direct_grant_permissions_for_account",
-            )
-        )
+        self._direct_permission_rows = tuple(direct_permission_rows)
 
     def direct_grant_permissions(
         self,
@@ -382,19 +319,7 @@ class ResourcePolicyPermissions(Permissions):
         python_evaluation_only: bool = False,
     ) -> Iterator[EvaluatedPermission]:
         """Yield SQL-final direct grants owned by this resource evaluator."""
-        if self._provided_direct_permission_rows is not None:
-            rows = self._provided_direct_permission_rows
-        else:
-            lookup = getattr(
-                self.lookup,
-                "iter_direct_grant_permissions_for_resource",
-                None,
-            )
-            if not callable(lookup):
-                return
-            rows = lookup(self.resource_arn)
-
-        for raw_row in rows:
+        for raw_row in self._direct_permission_rows:
             row = DirectGrantPermissionRow.from_lookup_row(raw_row)
             if python_evaluation_only and not row.contains_policy_variables:
                 continue
@@ -527,16 +452,7 @@ class ResourcePolicyPermissions(Permissions):
     def statements(self) -> tuple[ResourcePolicyStatementRow, ...]:
         """Load and cache the normalized policy statements governing the resource."""
 
-        if self._provided_statement_rows is not None:
-            return self._provided_statement_rows
-
-        # Descendant resources can override statement_resource_arn to use a parent policy.
-        return tuple(
-            ResourcePolicyStatementRow.from_lookup_row(row)
-            for row in self.lookup.resource_policy_statements(
-                self.statement_resource_arn
-            )
-        )
+        return self._statement_rows
 
     def _parsed_statement(
         self,

@@ -4,12 +4,12 @@ import pytest
 
 from openhound_aws.kinds import edges as ek
 from openhound_aws.kinds import nodes as nk
-from openhound_aws.models.account import Account
 from openhound_aws.models.group import Group
 from openhound_aws.permissions.catalog import (
     ACTION_TO_EDGE_KIND,
     PERMISSION_DEFINITIONS,
 )
+from openhound_aws.permissions.definitions import PermissionEvaluationOwner
 from openhound_aws.permissions.dispatcher import (
     ACCOUNT_DIRECT_GRANT_RESOURCE_TYPES,
     account_final_permission_edge_definitions,
@@ -18,9 +18,9 @@ from openhound_aws.permissions.dispatcher import (
     account_kms_permission_edges,
     account_principal_permission_edges,
     account_role_permission_edges,
+    build_account_kms_context,
     identity_final_target_models,
 )
-from openhound_aws.permissions.definitions import PermissionEvaluationOwner
 from openhound_aws.permissions.role_permissions import RolePermissions
 from openhound_aws.permissions.s3_permissions import S3_OBJECT_PERMISSION_ACTIONS
 from openhound_aws.permissions.types import (
@@ -74,35 +74,6 @@ def direct_grant_row(
         policy_resource_arn=resource_arn,
         resource_has_policy=True,
     )
-
-
-def test_account_model_owns_final_permission_dispatch() -> None:
-    principal_arn = f"arn:aws:iam::{ACCOUNT_ID}:user/alice"
-    requested: list[tuple[str, tuple[str, ...]]] = []
-
-    class Lookup:
-        def iter_final_permissions_for_account(
-            self,
-            requested_account_id: str,
-            *,
-            direct_resource_types: tuple[str, ...],
-        ):
-            requested.append((requested_account_id, direct_resource_types))
-            yield permission_row(
-                principal_arn,
-                "s3:ListAllMyBuckets",
-                f"arn:aws:iam::{ACCOUNT_ID}:root",
-                "aws:account",
-            )
-
-    account = Account.model_construct(account_id=ACCOUNT_ID)
-    account._lookup = Lookup()
-
-    edges = list(account._final_permission_edges)
-
-    assert requested == [(ACCOUNT_ID, ACCOUNT_DIRECT_GRANT_RESOURCE_TYPES)]
-    assert [edge.kind for edge in edges] == [ek.CAN_LIST_ALL_MY_BUCKETS]
-    assert edges[0].start.value == principal_arn
 
 
 def test_identity_final_target_mapping_uses_model_classmethods() -> None:
@@ -162,23 +133,31 @@ def test_dispatcher_rejects_an_unregistered_identity_final_target() -> None:
     principal_arn = f"arn:aws:iam::{ACCOUNT_ID}:user/alice"
 
     class Lookup:
-        def iter_final_permissions_for_account(
+        def iter_final_direct_grant_permissions_for_account(
             self,
             principal_account_id: str,
             *,
-            direct_resource_types: tuple[str, ...],
+            resource_types: tuple[str, ...],
         ):
             assert principal_account_id == ACCOUNT_ID
-            assert direct_resource_types == ACCOUNT_DIRECT_GRANT_RESOURCE_TYPES
-            yield permission_row(
-                principal_arn,
-                "iam:DeleteGroup",
-                "arn:aws:service::123456789012:unknown/example",
-                "service:unknown",
-            )
+            assert resource_types == ACCOUNT_DIRECT_GRANT_RESOURCE_TYPES
+            return iter(())
 
     with pytest.raises(ValueError, match="No account-final target model"):
-        list(account_final_permission_edges(ACCOUNT_ID, Lookup()))
+        list(
+            account_final_permission_edges(
+                ACCOUNT_ID,
+                Lookup(),
+                (
+                    permission_row(
+                        principal_arn,
+                        "iam:DeleteGroup",
+                        "arn:aws:service::123456789012:unknown/example",
+                        "service:unknown",
+                    ),
+                ),
+            )
+        )
 
 
 def test_dispatcher_keeps_a_complete_target_group_for_meta_edges() -> None:
@@ -188,26 +167,29 @@ def test_dispatcher_keeps_a_complete_target_group_for_meta_edges() -> None:
     )
 
     class Lookup:
-        def iter_final_permissions_for_account(
+        def iter_final_direct_grant_permissions_for_account(
             self,
             principal_account_id: str,
             *,
-            direct_resource_types: tuple[str, ...],
+            resource_types: tuple[str, ...],
         ):
             assert principal_account_id == ACCOUNT_ID
-            assert direct_resource_types == ACCOUNT_DIRECT_GRANT_RESOURCE_TYPES
-            for action in (
-                "cloudformation:CreateChangeSet",
-                "cloudformation:ExecuteChangeSet",
-            ):
-                yield permission_row(
-                    principal_arn,
-                    action,
-                    stack_arn,
-                    "cloudformation:stack",
-                )
+            assert resource_types == ACCOUNT_DIRECT_GRANT_RESOURCE_TYPES
+            return iter(())
 
-    edges = list(account_final_permission_edges(ACCOUNT_ID, Lookup()))
+    rows = tuple(
+        permission_row(
+            principal_arn,
+            action,
+            stack_arn,
+            "cloudformation:stack",
+        )
+        for action in (
+            "cloudformation:CreateChangeSet",
+            "cloudformation:ExecuteChangeSet",
+        )
+    )
+    edges = list(account_final_permission_edges(ACCOUNT_ID, Lookup(), rows))
 
     assert {edge.kind for edge in edges} == {
         ek.CAN_CREATE_CLOUD_FORMATION_CHANGE_SET,
@@ -220,28 +202,31 @@ def test_account_final_dispatch_does_not_emit_lookup_only_principal_targets() ->
     principal_arn = f"arn:aws:iam::{ACCOUNT_ID}:user/alice"
 
     class Lookup:
-        def iter_final_permissions_for_account(
+        def iter_final_direct_grant_permissions_for_account(
             self,
             principal_account_id: str,
             *,
-            direct_resource_types: tuple[str, ...],
+            resource_types: tuple[str, ...],
         ):
             assert principal_account_id == ACCOUNT_ID
-            assert direct_resource_types == ACCOUNT_DIRECT_GRANT_RESOURCE_TYPES
-            yield permission_row(
-                principal_arn,
-                "iam:AttachRolePolicy",
-                f"arn:aws:iam::{ACCOUNT_ID}:role/*",
-                "iam:role",
-            )
-            yield permission_row(
-                principal_arn,
-                "iam:CreateAccessKey",
-                f"arn:aws:iam::{ACCOUNT_ID}:user/*",
-                "iam:user",
-            )
+            assert resource_types == ACCOUNT_DIRECT_GRANT_RESOURCE_TYPES
+            return iter(())
 
-    assert list(account_final_permission_edges(ACCOUNT_ID, Lookup())) == []
+    rows = (
+        permission_row(
+            principal_arn,
+            "iam:AttachRolePolicy",
+            f"arn:aws:iam::{ACCOUNT_ID}:role/*",
+            "iam:role",
+        ),
+        permission_row(
+            principal_arn,
+            "iam:CreateAccessKey",
+            f"arn:aws:iam::{ACCOUNT_ID}:user/*",
+            "iam:user",
+        ),
+    )
+    assert list(account_final_permission_edges(ACCOUNT_ID, Lookup(), rows)) == []
 
 
 def test_account_dispatch_combines_identity_and_direct_rows_for_meta_edges() -> None:
@@ -250,32 +235,34 @@ def test_account_dispatch_combines_identity_and_direct_rows_for_meta_edges() -> 
     requested: list[tuple[str, tuple[str, ...]]] = []
 
     class Lookup:
-        def iter_final_permissions_for_account(
+        def iter_final_direct_grant_permissions_for_account(
             self,
             principal_account_id: str,
             *,
-            direct_resource_types: tuple[str, ...],
+            resource_types: tuple[str, ...],
         ):
-            requested.append((principal_account_id, direct_resource_types))
+            requested.append((principal_account_id, resource_types))
             yield permission_row(
                 role_arn,
                 "lambda:InvokeFunction",
                 FUNCTION_ARN,
                 "lambda:function",
             )
-            for action in (
-                "lambda:InvokeFunction",
-                "lambda:UpdateFunctionCode",
-                "lambda:UpdateFunctionConfiguration",
-            ):
-                yield permission_row(
-                    principal_arn,
-                    action,
-                    FUNCTION_ARN,
-                    "lambda:function",
-                )
 
-    edges = list(account_final_permission_edges(ACCOUNT_ID, Lookup()))
+    rows = tuple(
+        permission_row(
+            principal_arn,
+            action,
+            FUNCTION_ARN,
+            "lambda:function",
+        )
+        for action in (
+            "lambda:InvokeFunction",
+            "lambda:UpdateFunctionCode",
+            "lambda:UpdateFunctionConfiguration",
+        )
+    )
+    edges = list(account_final_permission_edges(ACCOUNT_ID, Lookup(), rows))
 
     assert requested == [(ACCOUNT_ID, ACCOUNT_DIRECT_GRANT_RESOURCE_TYPES)]
     assert {edge.kind for edge in edges} == {
@@ -297,36 +284,6 @@ def test_account_principal_dispatch_groups_rows_for_self_and_composite_edges() -
     role_wildcard = f"arn:aws:iam::{ACCOUNT_ID}:role/*"
 
     class Lookup:
-        def iter_principal_evaluation_permissions_for_account(
-            self,
-            principal_account_id: str,
-        ):
-            assert principal_account_id == ACCOUNT_ID
-            yield permission_row(
-                principal_arn,
-                "iam:AttachRolePolicy",
-                role_wildcard,
-                "iam:role",
-            )
-            yield permission_row(
-                principal_arn,
-                "iam:CreateRole",
-                role_wildcard,
-                "iam:role",
-            )
-            yield permission_row(
-                principal_arn,
-                "sts:AssumeRole",
-                role_wildcard,
-                "iam:role",
-            )
-            yield permission_row(
-                principal_arn,
-                "sts:GetSessionToken",
-                f"arn:aws:sts::{ACCOUNT_ID}:session-token/*",
-                "sts:session-token",
-            )
-
         def principal_policy_relationships(
             self,
             account_id: str,
@@ -338,7 +295,18 @@ def test_account_principal_dispatch_groups_rows_for_self_and_composite_edges() -
             assert account_id == ACCOUNT_ID
             return ()
 
-    edges = list(account_principal_permission_edges(ACCOUNT_ID, Lookup()))
+    rows = (
+        permission_row(principal_arn, "iam:AttachRolePolicy", role_wildcard, "iam:role"),
+        permission_row(principal_arn, "iam:CreateRole", role_wildcard, "iam:role"),
+        permission_row(principal_arn, "sts:AssumeRole", role_wildcard, "iam:role"),
+        permission_row(
+            principal_arn,
+            "sts:GetSessionToken",
+            f"arn:aws:sts::{ACCOUNT_ID}:session-token/*",
+            "sts:session-token",
+        ),
+    )
+    edges = list(account_principal_permission_edges(ACCOUNT_ID, Lookup(), rows))
 
     assert {edge.kind for edge in edges} == {
         ek.CAN_ATTACH_ROLE_POLICY_WILDCARD,
@@ -361,12 +329,15 @@ def test_account_role_dispatch_consolidates_identity_and_direct_paths(
     )
 
     class Lookup:
-        def iter_role_resource_model_permissions_for_account(
+        def iter_resource_policy_statements_for_account(
             self,
             account_id: str,
+            *,
+            resource_types: tuple[str, ...],
         ):
             assert account_id == ACCOUNT_ID
-            yield row
+            assert resource_types == ("iam:role",)
+            return iter(())
 
         def iter_role_direct_grant_permissions_for_account(
             self,
@@ -390,7 +361,7 @@ def test_account_role_dispatch_consolidates_identity_and_direct_paths(
         evaluate_permissions,
     )
 
-    edges = list(account_role_permission_edges(ACCOUNT_ID, Lookup()))
+    edges = list(account_role_permission_edges(ACCOUNT_ID, Lookup(), (row,)))
 
     assert [edge.kind for edge in edges] == [ek.CAN_ASSUME_ROLE]
     assert edges[0].start.value == principal_arn
@@ -413,9 +384,9 @@ def test_account_kms_dispatch_consolidates_identity_and_direct_paths() -> None:
     }
 
     class Lookup:
-        def iter_kms_key_managers_for_account(self, account_id: str):
+        def iter_kms_evaluation_contexts_for_account(self, account_id: str):
             assert account_id == ACCOUNT_ID
-            yield KEY_ARN, "CUSTOMER"
+            yield KEY_ARN, None, "CUSTOMER", "[]", None
 
         def iter_kms_resource_policy_statements_for_account(
             self,
@@ -438,13 +409,6 @@ def test_account_kms_dispatch_consolidates_identity_and_direct_paths() -> None:
                 False,
             )
 
-        def iter_kms_resource_model_permissions_for_account(
-            self,
-            account_id: str,
-        ):
-            assert account_id == ACCOUNT_ID
-            yield row
-
         def iter_kms_direct_grant_permissions_for_account(
             self,
             account_id: str,
@@ -457,7 +421,8 @@ def test_account_kms_dispatch_consolidates_identity_and_direct_paths() -> None:
                 "kms:key",
             )
 
-    edges = list(account_kms_permission_edges(ACCOUNT_ID, Lookup()))
+    context = build_account_kms_context(ACCOUNT_ID, Lookup(), (row,))
+    edges = list(account_kms_permission_edges(context))
 
     assert [edge.kind for edge in edges] == [ek.CAN_DECRYPT_KMS_KEY]
     assert edges[0].start.value == principal_arn

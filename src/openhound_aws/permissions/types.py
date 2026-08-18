@@ -163,6 +163,39 @@ class S3PermissionCandidateRow:
 
 
 @dataclass(frozen=True, slots=True)
+class EvaluatedIdentityRoute:
+    """One allowed native identity route before graph-target consolidation."""
+
+    principal_arn: str
+    principal_account_id: str
+    action: str
+    evaluation_arn: str
+    evaluation_account_id: str | None
+    evaluation_resource_type: str
+    output_arn: str
+    output_account_id: str | None
+    output_resource_type: str
+    resource_has_policy: bool
+    condition_evidence: ConditionEvidence
+
+
+@dataclass(frozen=True, slots=True)
+class AccountIdentityPermissionRows:
+    """Consolidated native identity rows shared by one account's edge families."""
+
+    identity_final: tuple[tuple, ...]
+    principal: tuple[tuple, ...]
+    eks: tuple[tuple, ...]
+    role: tuple[tuple, ...]
+    kms: tuple[tuple, ...]
+    lambda_: tuple[tuple, ...]
+    ec2: tuple[tuple, ...]
+    ssm: tuple[tuple, ...]
+    s3: tuple[S3PermissionCandidateRow, ...]
+    all: tuple[tuple, ...] = ()
+
+
+@dataclass(frozen=True, slots=True)
 class S3ObjectPermissionRequestRow:
     """Principal/action request routed to one bucket's bounded object inventory."""
 

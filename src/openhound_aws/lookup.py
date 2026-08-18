@@ -5,13 +5,8 @@ import duckdb
 from duckdb import DuckDBPyConnection
 from openhound.core.lookup import LookupManager, logger
 
-from openhound_aws.permissions.catalog import PERMISSION_DEFINITIONS
-from openhound_aws.permissions.definitions import PermissionEvaluationOwner
 from openhound_aws.permissions.native_evaluation import (
     evaluate_native_account_batches,
-)
-from openhound_aws.permissions.principal_evaluation import (
-    PRINCIPAL_EVALUATION_ACTIONS,
 )
 from openhound_aws.permissions.types import (
     AccountIdentityPermissionRows,
@@ -19,11 +14,6 @@ from openhound_aws.permissions.types import (
     PrincipalConstraintInput,
     S3ConversionPartition,
 )
-
-_EVALUATION_OWNER_BY_ACTION = {
-    definition.action: definition.evaluation_owner
-    for definition in PERMISSION_DEFINITIONS
-}
 
 
 class AWSLookup(LookupManager):
@@ -225,90 +215,6 @@ class AWSLookup(LookupManager):
                 WHERE principal_arn = ?
             );""",
             [principal_arn],
-        )
-
-    @lru_cache
-    def is_ssm_managed_instance(
-            self,
-            account_id: str,
-            region: str,
-            instance_id: str,
-    ) -> tuple[bool] | None:
-        """Return whether SSM reports the EC2 instance as managed."""
-        return self._find_single_row(
-            f"""SELECT EXISTS (
-                SELECT 1
-                FROM {self.schema}.ssm_managed_instances
-                WHERE account_id = ?
-                  AND region = ?
-                  AND json_extract_string(
-                      instance_information,
-                      '$.InstanceId'
-                  ) = ?
-            );
-            """,
-            [account_id, region, instance_id],
-        )
-
-    @lru_cache(maxsize=256)
-    def s3_bucket_authorization_context(
-            self,
-            bucket_arn: str,
-            account_id: str,
-    ) -> tuple[str | None, bool, bool, str, bool] | None:
-        """Return effective ownership and public-access controls for a bucket."""
-        return self._find_single_row(
-            f"""SELECT
-                object_ownership,
-                ignore_public_acls,
-                restrict_public_buckets,
-                coalesce(
-                    json_extract(to_json(context), '$.resource_tags'),
-                    json('[]')
-                )::VARCHAR,
-                coalesce(
-                    try_cast(
-                        json_extract_string(
-                            to_json(context),
-                            '$.resource_tags_known'
-                        ) AS BOOLEAN
-                    ),
-                    FALSE
-                )
-            FROM {self.schema}.s3_bucket_authorization_context context
-            WHERE bucket_arn = ?
-              AND account_id = ?;
-            """,
-            [bucket_arn, account_id],
-        )
-
-    def s3_object_permission_requests(
-            self,
-            bucket_arn: str,
-    ) -> list[tuple[str, str, str]]:
-        """Return compact identity requests for a bucket's collected objects."""
-        return self._find_all_objects(
-            f"""SELECT
-                principal_arn,
-                principal_account_id,
-                action
-            FROM {self.schema}.s3_object_permission_requests
-            WHERE bucket_arn = ?
-            ORDER BY principal_arn, action""",
-            [bucket_arn],
-        )
-
-    def s3_object_arns(self, bucket_arn: str) -> tuple[str, ...]:
-        """Return the bounded object inventory owned by one collected bucket."""
-        return tuple(
-            row[0]
-            for row in self._find_all_objects(
-                f"""SELECT object_arn
-                FROM {self.schema}.s3_object_inventory
-                WHERE bucket_arn = ?
-                ORDER BY object_arn""",
-                [bucket_arn],
-            )
         )
 
     def iter_s3_conversion_partitions_for_account(
@@ -530,28 +436,6 @@ class AWSLookup(LookupManager):
             WHERE policy_arn = ?
             """,
             [policy_arn],
-        )
-
-    def _permission_rows(
-            self,
-            where_clause: str,
-            parameters: list[object],
-            table_name: str = "principal_permission_edges",
-    ) -> list[tuple]:
-        """Return normalized permission query rows without modifying them."""
-        return self._find_all_objects(
-            f"""SELECT
-                principal_arn,
-                principal_account_id,
-                action,
-                resource_arn,
-                resource_account_id,
-                resource_type,
-                resource_has_policy,
-                conditions
-            FROM {self.schema}.{table_name}
-            WHERE {where_clause}""",
-            parameters,
         )
 
     def iter_native_conversion_batches_for_account(
@@ -779,65 +663,6 @@ class AWSLookup(LookupManager):
         finally:
             cursor.close()
 
-    # Permission tuples can be large. Callers only need the current asset's
-    # results to be reused across its edge generators.
-    @lru_cache(maxsize=2)
-    def principal_permissions(
-            self, principal_arn: str
-    ) -> list[tuple]:
-        """Return every normalized permission owned by one principal."""
-        arn_parts = principal_arn.split(":", 5)
-        account_id = arn_parts[4] if len(arn_parts) == 6 else ""
-        if not account_id:
-            return []
-        return [
-            row
-            for row in self.account_identity_permission_rows(account_id).all
-            if row[0] == principal_arn
-        ]
-
-    @lru_cache(maxsize=2)
-    def principal_evaluation_permissions(
-            self,
-            principal_arn: str,
-    ) -> list[tuple]:
-        """Return one principal's fixed action subset for principal evaluation."""
-        return [
-            row
-            for row in self.principal_permissions(principal_arn)
-            if row[2] in PRINCIPAL_EVALUATION_ACTIONS
-        ]
-
-    @lru_cache(maxsize=2)
-    def permissions_for_resource(
-            self, resource_arn: str
-    ) -> list[tuple]:
-        """Return every normalized permission targeting one graph resource."""
-        arn_parts = resource_arn.split(":", 5)
-        account_id = arn_parts[4] if len(arn_parts) == 6 else ""
-        if account_id:
-            return [
-                row
-                for row in self.account_identity_permission_rows(account_id).all
-                if row[3] == resource_arn
-            ]
-        return []
-
-    @lru_cache(maxsize=2)
-    def resource_model_permissions_for_resource(
-            self,
-            resource_arn: str,
-            additional_actions: frozenset[str] = frozenset(),
-    ) -> list[tuple]:
-        """Return resource-owned permissions plus explicit model prerequisites."""
-        return [
-            row
-            for row in self.permissions_for_resource(resource_arn)
-            if _EVALUATION_OWNER_BY_ACTION.get(row[2])
-            == PermissionEvaluationOwner.RESOURCE_MODEL
-            or row[2] in additional_actions
-        ]
-
     def iter_role_direct_grant_permissions_for_account(
             self,
             account_id: str,
@@ -930,57 +755,6 @@ class AWSLookup(LookupManager):
         finally:
             cursor.close()
 
-    def iter_kms_key_managers_for_account(
-            self,
-            account_id: str,
-    ) -> Iterator[tuple[str, str | None]]:
-        """Return the small key-manager inventory needed by account evaluation."""
-        yield from self._find_all_objects(
-            f"""SELECT
-                json_extract_string(key_metadata, '$.Arn') AS resource_arn,
-                json_extract_string(key_metadata, '$.KeyManager') AS key_manager
-            FROM {self.schema}.kms_keys
-            WHERE account_id = ?
-              AND json_extract_string(key_metadata, '$.Arn') IS NOT NULL
-            ORDER BY resource_arn""",
-            [account_id],
-        )
-
-    def iter_kms_key_contexts_for_account(
-            self,
-            account_id: str,
-    ) -> Iterator[tuple[str, str | None, str | None]]:
-        """Return the manager and lifecycle state for each collected KMS key."""
-        yield from self._find_all_objects(
-            f"""SELECT
-                json_extract_string(key_metadata, '$.Arn') AS resource_arn,
-                json_extract_string(key_metadata, '$.KeyManager') AS key_manager,
-                json_extract_string(key_metadata, '$.KeyState') AS key_state
-            FROM {self.schema}.kms_keys
-            WHERE account_id = ?
-              AND json_extract_string(key_metadata, '$.Arn') IS NOT NULL
-            ORDER BY resource_arn""",
-            [account_id],
-        )
-
-    def iter_kms_resolution_contexts_for_account(
-            self,
-            account_id: str,
-    ) -> Iterator[tuple[str, str | None, str | None, str]]:
-        """Return key identifiers and aliases for account-batched composition."""
-        yield from self._find_all_objects(
-            f"""SELECT
-                json_extract_string(key_metadata, '$.Arn') AS resource_arn,
-                json_extract_string(key_metadata, '$.KeyId') AS key_id,
-                json_extract_string(key_metadata, '$.KeyManager') AS key_manager,
-                aliases::VARCHAR
-            FROM {self.schema}.kms_keys
-            WHERE account_id = ?
-              AND json_extract_string(key_metadata, '$.Arn') IS NOT NULL
-            ORDER BY resource_arn""",
-            [account_id],
-        )
-
     def iter_kms_evaluation_contexts_for_account(
             self,
             account_id: str,
@@ -1029,192 +803,6 @@ class AWSLookup(LookupManager):
               AND resource_type = 'kms:key'
             ORDER BY policy_resource_arn, statement_id""",
             [account_id],
-        )
-
-    @lru_cache(maxsize=2)
-    def s3_permission_candidates(
-            self,
-            resource_arn: str,
-    ) -> list[tuple]:
-        """Return pre-expanded S3 authorization sources for one graph target."""
-        return self._find_all_objects(
-            f"""SELECT
-                principal_arn,
-                principal_account_id,
-                action,
-                resource_arn,
-                resource_account_id,
-                resource_type,
-                authorization_source,
-                statement_id,
-                condition::VARCHAR,
-                boundary_mode,
-                conditions,
-                evaluation_arn,
-                policy_resource_arn,
-                resource_has_policy,
-                evaluation_complete,
-                contains_policy_variables,
-                requires_resource_context,
-                requires_condition_evaluation
-            FROM {self.schema}.s3_permission_candidates
-            WHERE resource_arn = ?""",
-            [resource_arn],
-        )
-
-    def iter_s3_permission_candidates(
-            self,
-            resource_arn: str,
-            *,
-            batch_size: int = 2048,
-    ) -> Iterator[tuple]:
-        """Stream compact S3 requests without materializing a second typed copy."""
-        if batch_size < 1:
-            raise ValueError("batch_size must be greater than zero")
-        cursor = self.client.cursor()
-        try:
-            cursor.execute(
-                f"""SELECT
-                    principal_arn,
-                    principal_account_id,
-                    action,
-                    resource_arn,
-                    resource_account_id,
-                    resource_type,
-                    authorization_source,
-                    statement_id,
-                    condition::VARCHAR,
-                    boundary_mode,
-                    conditions,
-                    evaluation_arn,
-                    policy_resource_arn,
-                    resource_has_policy,
-                    evaluation_complete,
-                    contains_policy_variables,
-                    requires_resource_context,
-                    requires_condition_evaluation
-                FROM {self.schema}.s3_permission_candidates
-                WHERE resource_arn = ?""",
-                [resource_arn],
-            )
-            while rows := cursor.fetchmany(batch_size):
-                yield from rows
-        except duckdb.CatalogException as err:
-            logger.error("DuckDB lookup failed, missing table: %s", err)
-        except duckdb.Error as err:
-            logger.error("DuckDB lookup query failed: %s", err)
-        finally:
-            cursor.close()
-
-    def iter_direct_grant_permissions_for_resource(
-            self,
-            resource_arn: str,
-            *,
-            batch_size: int = 2048,
-    ) -> Iterator[tuple]:
-        """Stream SQL-final direct grants targeting one graph resource."""
-        if batch_size < 1:
-            raise ValueError("batch_size must be greater than zero")
-
-        cursor = self.client.cursor()
-        try:
-            cursor.execute(
-                f"""SELECT
-                    principal_arn,
-                    principal_account_id,
-                    action,
-                    resource_arn,
-                    resource_account_id,
-                    resource_type,
-                    authorization_source,
-                    boundary_mode,
-                    conditions,
-                    evaluation_arn,
-                    policy_resource_arn,
-                    resource_has_policy,
-                    requires_python_evaluation,
-                    contains_policy_variables
-                FROM {self.schema}.direct_grant_permissions
-                WHERE resource_arn = ?""",
-                [resource_arn],
-            )
-            while rows := cursor.fetchmany(batch_size):
-                yield from rows
-        except duckdb.CatalogException as err:
-            logger.error("DuckDB lookup failed, missing table: %s", err)
-        except duckdb.Error as err:
-            logger.error("DuckDB lookup query failed: %s", err)
-        finally:
-            cursor.close()
-
-    @lru_cache(maxsize=2)
-    def permissions_for_account(
-            self, account_id: str
-    ) -> list[tuple]:
-        """Return account-targeted permissions for one resource account."""
-        return [
-            row
-            for row in self.account_identity_permission_rows(account_id).all
-            if row[4] == account_id and row[5] == "aws:account"
-        ]
-
-    @lru_cache
-    def kms_key(
-            self,
-            key_id: str,
-            account_id: str,
-            region: str,
-    ) -> tuple[str, str | None] | None:
-        """Resolve a KMS key ARN and manager from an ID, ARN, or alias."""
-        return self._find_single_row(
-            f"""SELECT
-                json_extract_string(key_metadata, '$.Arn'),
-                json_extract_string(key_metadata, '$.KeyManager')
-            FROM {self.schema}.kms_keys keys
-            WHERE account_id = ?
-              AND region = ?
-              AND (
-                  json_extract_string(key_metadata, '$.Arn') = ?
-                  OR json_extract_string(key_metadata, '$.KeyId') = ?
-                  OR EXISTS (
-                      SELECT 1
-                      FROM json_each(keys.aliases) aliases
-                      WHERE json_extract_string(aliases.value, '$.AliasName') = ?
-                         OR json_extract_string(aliases.value, '$.AliasArn') = ?
-                  )
-              )
-            LIMIT 1;""",
-            [account_id, region, key_id, key_id, key_id, key_id],
-        )
-
-    @lru_cache(maxsize=256)
-    def resource_policy_statements(
-            self, resource_arn: str
-    ) -> list[tuple]:
-        """Return policy statements owned by a resource or its path ancestor."""
-        return self._find_all_objects(
-            f"""SELECT
-                statement_id,
-                policy_eval_type,
-                policy_resource_arn,
-                resource_type,
-                resource_account_id,
-                statement_json::VARCHAR,
-                effect,
-                principal_json::VARCHAR,
-                condition::VARCHAR,
-                has_action,
-                has_not_action,
-                has_resource,
-                has_not_resource,
-                json_extract_string(
-                    to_json(statements),
-                    '$.policy_version'
-                ) AS policy_version
-            FROM {self.schema}.resource_policy_statements statements
-            WHERE policy_resource_arn = ?
-               OR starts_with(?, policy_resource_arn || '/')""",
-            [resource_arn, resource_arn],
         )
 
     @lru_cache(maxsize=256)

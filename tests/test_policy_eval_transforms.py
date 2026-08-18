@@ -570,7 +570,9 @@ def test_principal_composites_receive_shared_primitive_prerequisites() -> None:
     )
 
     transforms(con)
-    edges = list(account_principal_permission_edges(ACCOUNT_ID, AWSLookup(con)))
+    lookup = AWSLookup(con)
+    rows = lookup.account_identity_permission_rows(ACCOUNT_ID)
+    edges = list(account_principal_permission_edges(ACCOUNT_ID, lookup, rows.principal))
     kinds = {edge.kind for edge in edges if edge.start.value == USER_ARN}
 
     assert {
@@ -778,9 +780,12 @@ def test_eks_compositions_use_collected_cluster_authorization_targets() -> None:
 
     transforms(con)
 
+    lookup = AWSLookup(con)
+    shared = lookup.account_identity_permission_rows(ACCOUNT_ID)
     permission_rows = sorted(
         (row[2], row[3], row[5])
-        for row in AWSLookup(con).principal_evaluation_permissions(USER_ARN)
+        for row in shared.eks
+        if row[0] == USER_ARN
         if row[2].startswith("eks:")
     )
     assert permission_rows == [
@@ -796,7 +801,7 @@ def test_eks_compositions_use_collected_cluster_authorization_targets() -> None:
         ("eks:CreatePodIdentityAssociation", cluster_c, "eks:cluster"),
     ]
 
-    edges = list(account_eks_permission_edges(ACCOUNT_ID, AWSLookup(con)))
+    edges = list(account_eks_permission_edges(ACCOUNT_ID, lookup, shared.eks))
     assert {(edge.kind, edge.start.value, edge.end.value) for edge in edges} == {
         (
             ek.CAN_CREATE_AND_ASSOCIATE_EKS_ACCESS_ENTRY,
@@ -834,7 +839,7 @@ def _lambda_permission_edge_kinds(
     resource_edges = [edge.kind for edge in function.edges if edge.kind != ek.CONTAINS]
     account_edges = [
         edge.kind
-        for edge in account_final_permission_edges(ACCOUNT_ID, lookup)
+        for edge in account_permission_edges(ACCOUNT_ID, lookup)
         if edge.start.value == USER_ARN
         if edge.end.value == LAMBDA_ARN
     ]
