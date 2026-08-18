@@ -1,20 +1,11 @@
 from collections.abc import Iterable, Iterator
 from functools import cached_property
-from typing import TYPE_CHECKING
 
 from openhound_aws.kinds import edges as ek
-from openhound_aws.permissions.base import Permissions
+from openhound_aws.permissions.base import PermissionProjector
 from openhound_aws.permissions.catalog import actions_for_resource_type
-from openhound_aws.permissions.types import (
-    EvaluatedPermission,
-    PermissionEdgeCandidate,
-    ProvisionalPermission,
-)
+from openhound_aws.permissions.types import EvaluatedPermission, PermissionEdgeCandidate
 from openhound_aws.statements import EvaluationContext
-
-if TYPE_CHECKING:
-    from openhound_aws.lookup import AWSLookup
-
 
 KMS_PERMISSION_ACTIONS = actions_for_resource_type("kms:key")
 KMS_CUSTOMER_MANAGED_ACTIONS = frozenset(
@@ -29,20 +20,17 @@ KMS_UNUSABLE_KEY_STATES = frozenset(
 )
 
 
-class KMSPermissions(Permissions):
+class KMSPermissionProjector(PermissionProjector):
     def __init__(
         self,
-        resource_arn: str,
         key_manager: str | None,
-        lookup: "AWSLookup",
-        permission_rows: Iterable[tuple | ProvisionalPermission] | None = None,
+        permission_rows: Iterable[tuple | EvaluatedPermission] = (),
         key_state: str | None = None,
     ) -> None:
         """Bind native-finalized KMS permissions to one key's runtime state."""
-        super().__init__(
-            resource_arn,
-            lookup,
-            permission_rows=permission_rows or (),
+        self.permissions = tuple(
+            EvaluatedPermission.from_finalized_lookup_row(row)
+            for row in permission_rows
         )
         self.key_manager = key_manager
         self.key_state = key_state
@@ -55,9 +43,9 @@ class KMSPermissions(Permissions):
             return False
         return self.key_state not in KMS_UNUSABLE_KEY_STATES
 
-    def _evaluate_identity_permission(
+    def _permission_for_context(
         self,
-        permission: ProvisionalPermission,
+        permission: EvaluatedPermission,
         context: EvaluationContext | None = None,
     ) -> EvaluatedPermission | None:
         """Apply runtime context to one native-finalized key permission."""
@@ -68,26 +56,14 @@ class KMSPermissions(Permissions):
             permission.resource_arn,
         ):
             return None
-        return EvaluatedPermission.from_provisional(permission)
-
-    def _evaluate_identity_row(
-        self,
-        row: tuple | ProvisionalPermission,
-    ) -> EvaluatedPermission | None:
-        """Materialize and project one native-finalized identity row."""
-        permission = (
-            row
-            if isinstance(row, ProvisionalPermission)
-            else ProvisionalPermission.from_lookup_row(row)
-        )
-        return self._evaluate_identity_permission(permission)
+        return permission
 
     @cached_property
-    def _identity_permissions_by_principal_action(
+    def _permissions_by_principal_action(
         self,
-    ) -> dict[tuple[str, str], tuple[ProvisionalPermission, ...]]:
-        """Index IAM-approved key actions for service prerequisite checks."""
-        grouped: dict[tuple[str, str], list[ProvisionalPermission]] = {}
+    ) -> dict[tuple[str, str], tuple[EvaluatedPermission, ...]]:
+        """Index finalized key actions for service prerequisite checks."""
+        grouped: dict[tuple[str, str], list[EvaluatedPermission]] = {}
         for permission in self.permissions:
             grouped.setdefault(
                 (permission.principal_arn, permission.action),
@@ -95,7 +71,7 @@ class KMSPermissions(Permissions):
             ).append(permission)
         return {key: tuple(values) for key, values in grouped.items()}
 
-    def identity_permission(
+    def effective_permission(
         self,
         principal_arn: str,
         action: str,
@@ -104,11 +80,11 @@ class KMSPermissions(Permissions):
         """Return the best effective key permission for a principal and action."""
         accepted = tuple(
             evaluated
-            for permission in self._identity_permissions_by_principal_action.get(
+            for permission in self._permissions_by_principal_action.get(
                 (principal_arn, action),
                 (),
             )
-            if (evaluated := self._evaluate_identity_permission(permission, context))
+            if (evaluated := self._permission_for_context(permission, context))
             is not None
         )
         if not accepted:
@@ -118,16 +94,17 @@ class KMSPermissions(Permissions):
             key=lambda permission: bool(permission.condition_evidence),
         )
 
-    def _identity_permissions(self) -> Iterator[EvaluatedPermission]:
+    def _supported_permissions(self) -> Iterator[EvaluatedPermission]:
         """Apply key state and type support to native-finalized permissions."""
-        for row in self._permission_rows:
-            evaluated = self._evaluate_identity_row(row)
+        for permission in self.permissions:
+            evaluated = self._permission_for_context(permission)
             if evaluated is not None:
                 yield evaluated
 
-    def _evaluate_permissions(self) -> Iterator[EvaluatedPermission]:
-        """Project native-evaluated KMS identity, key-policy, and grant paths."""
-        yield from self._identity_permissions()
+    @property
+    def permission_candidates(self) -> Iterator[PermissionEdgeCandidate]:
+        """Project key-state-filtered native decisions into graph candidates."""
+        yield from self.project(self._supported_permissions())
 
     def _edge_candidates(
         self,

@@ -12,13 +12,17 @@ from openhound_aws.graph import Edge
 from openhound_aws.kinds import edges as ek
 from openhound_aws.kinds import nodes as nk
 from openhound_aws.permissions.base import Permissions
-from openhound_aws.permissions.catalog import PERMISSION_DEFINITIONS
+from openhound_aws.permissions.catalog import (
+    PERMISSION_DEFINITIONS,
+    actions_for_resource_type,
+)
 from openhound_aws.permissions.definitions import PermissionProjection
 from openhound_aws.permissions.ec2_permissions import (
     EC2_PERMISSION_ACTIONS,
     EC2InstancePermissions,
 )
 from openhound_aws.permissions.edges import (
+    finalized_permission_edges,
     permission_edge,
     permission_edge_definitions,
 )
@@ -31,11 +35,11 @@ from openhound_aws.permissions.eks_compositions import (
 )
 from openhound_aws.permissions.kms_permissions import (
     KMS_PERMISSION_ACTIONS,
-    KMSPermissions,
+    KMSPermissionProjector,
 )
 from openhound_aws.permissions.lambda_permissions import (
     LAMBDA_PERMISSION_ACTIONS,
-    LambdaPermissions,
+    LambdaPermissionProjector,
 )
 from openhound_aws.permissions.principal_compositions import (
     PrincipalCompositions,
@@ -44,10 +48,6 @@ from openhound_aws.permissions.principal_compositions import (
 from openhound_aws.permissions.principal_evaluation import (
     ROLE_SELF_PERMISSION_ACTIONS,
     USER_SELF_PERMISSION_ACTIONS,
-)
-from openhound_aws.permissions.role_permissions import (
-    ROLE_PERMISSION_ACTIONS,
-    RolePermissions,
 )
 from openhound_aws.permissions.s3_permissions import (
     S3AuthorizationContext,
@@ -76,14 +76,18 @@ ACCOUNT_S3_FAST_RESOURCE_TYPES = tuple(
     for target in PERMISSION_TARGETS
     if target.receives_s3_fast_path
 )
+ROLE_PERMISSION_ACTIONS = actions_for_resource_type("iam:role") - {
+    "iam:CreateRole",
+    "iam:PassRole",
+}
 
 
 @dataclass(slots=True)
 class AccountKMSContext:
     """KMS evaluators and identifier aliases shared within one account pass."""
 
-    evaluators_by_arn: dict[str, KMSPermissions]
-    evaluators_by_identifier: dict[str, KMSPermissions]
+    evaluators_by_arn: dict[str, KMSPermissionProjector]
+    evaluators_by_identifier: dict[str, KMSPermissionProjector]
 
 
 @cache
@@ -276,17 +280,8 @@ def account_role_permission_edges(
     rows: Iterable[tuple],
 ) -> Iterator[Edge]:
     """Project native-evaluated role permissions by target role."""
-    for resource_arn, permission_rows in groupby(
-        rows,
-        key=_resource_arn,
-    ):
-        permissions = RolePermissions(
-            resource_arn,
-            lookup,
-            tuple(permission_rows),
-        )
-        for candidate in permissions.permission_candidates:
-            yield permission_edge(candidate)
+    finalized_rows = (row for row in rows if row[2] == "sts:AssumeRole")
+    yield from finalized_permission_edges(finalized_rows, "iam:role")
 
 
 def account_kms_permission_edges(
@@ -319,13 +314,11 @@ def build_account_kms_context(
         for key_arn in sorted(set(permissions_by_key) - known_key_arns)
     ))
 
-    evaluators_by_arn: dict[str, KMSPermissions] = {}
-    evaluators_by_identifier: dict[str, KMSPermissions] = {}
+    evaluators_by_arn: dict[str, KMSPermissionProjector] = {}
+    evaluators_by_identifier: dict[str, KMSPermissionProjector] = {}
     for key_arn, key_id, key_manager, aliases_json, key_state in key_contexts:
-        evaluator = KMSPermissions(
-            key_arn,
+        evaluator = KMSPermissionProjector(
             key_manager,
-            lookup,
             permission_rows=permissions_by_key.get(key_arn, ()),
             key_state=key_state,
         )
@@ -354,10 +347,8 @@ def account_lambda_permission_edges(
     for row in rows:
         permissions_by_function[_resource_arn(row)].append(row)
     for resource_arn in sorted(permissions_by_function):
-        permissions = LambdaPermissions(
-            resource_arn,
-            lookup,
-            permission_rows=permissions_by_function.get(resource_arn, ()),
+        permissions = LambdaPermissionProjector(
+            iter(permissions_by_function.get(resource_arn, ())),
         )
         for candidate in permissions.permission_candidates:
             yield permission_edge(candidate)
