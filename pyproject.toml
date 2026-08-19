@@ -3,7 +3,7 @@ name = "openhound-aws"
 dynamic = ["version"]
 description = "OpenGraph collector for AWS using OpenHound"
 readme = "README.md"
-requires-python = ">=3.13"
+requires-python = ">=3.14"
 dependencies = [
     "boto3==1.43.68",
     "boto3-stubs==1.43.68",
@@ -32,15 +32,18 @@ module-name = "openhound_aws.native_policy_evaluator"
 python-source = "src"
 include = ["extension.yaml"]
 
+
 [dependency-groups]
 dev = [
-    "openhound>=0.2.12",
+    "openhound==0.2.12",
     "pre-commit>=4.6.0",
     "pytest>=9.0.3",
     "ruff>=0.15.5",
     "mypy>=1.19.1",
     "httpx2>=2.7.0",
+    "openhound-test",
 ]
+
 
 [project.entry-points."openhound.sources"]
 aws = "openhound_aws.main:app"
@@ -59,3 +62,6 @@ enable_mypy = true
 enabled = false
 enable_pylint = false
 enable_pydocstyle = false
+
+[tool.uv.sources]
+openhound-test = { git = "ssh://git@github.com/SpecterOps/opengraph-testing.git" }
