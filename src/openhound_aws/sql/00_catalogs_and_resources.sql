@@ -1,8 +1,6 @@
 -- Queries that build synthetic policy-evaluation resources.
 
-SET threads=16;
 SET preserve_insertion_order=false;
-SET memory_limit='32GB';
 SET temp_directory = '/tmp/duckdb.tmp/';
 
 -- This query synthesizes global, account-scoped resources required for policy evaluation.
