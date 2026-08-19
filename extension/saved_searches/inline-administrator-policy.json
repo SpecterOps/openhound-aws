@@ -1,0 +1,5 @@
+{
+  "name": "AWS: Inline Administrator Policy",
+  "query": "MATCH p=(n:Tag_Tier_Zero)-[r]->(:AWS_Account)\nWHERE (n:AWS_Role OR n:AWS_User)\nAND NOT (n)-[:AWS_HasPolicy]->()\nAND r.is_traversable = true\nRETURN p\nLIMIT 1000",
+  "description": "Tier Zero roles and users with a traversable edge into an AWS_Account (account takeover) that have no AWS_HasPolicy edge — the principal reaches account control without any attached managed/inline policy backing it. Useful for spotting Tier Zero principals whose account-level power comes from something other than an attached policy."
+}

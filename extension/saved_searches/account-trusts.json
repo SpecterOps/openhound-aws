@@ -1,0 +1,5 @@
+{
+  "name": "AWS: Account Trusts",
+  "query": "MATCH p=(a:AWS_Account)-[:AWS_HasExternalRoleTrust]->(b:AWS_Account)\nRETURN p\nLIMIT 1000",
+  "description": "A map of all cross-account role trusts between accounts — each edge is an account whose roles trust principals in another account. Surfaces the inter-account trust surface of the organization."
+}

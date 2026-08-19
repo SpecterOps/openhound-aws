@@ -266,9 +266,11 @@ def finalize_conversion_lookups(
     _run_sql_transforms(con, schema, LOOKUP_FINALIZATION_TRANSFORMS)
 
 
-def transforms(
+def populate_identity_selector_target_maps(
     con: duckdb.DuckDBPyConnection,
-    schema: str = "aws",
+    schema: str,
+    *,
+    batch_targets: int = 500,
 ) -> None:
     """Build conversion lookup data through four explicit preprocessing stages."""
     create_permission_catalogs(con, schema)
