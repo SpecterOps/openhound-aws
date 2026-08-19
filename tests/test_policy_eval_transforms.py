@@ -22,6 +22,14 @@ from openhound_aws.permissions.s3_permissions import (
 from openhound_aws.permissions.types import S3PermissionCandidateRow
 from openhound_aws.transforms import transforms
 
+resource_model_evaluation = pytest.mark.skip(
+    reason=(
+        "legacy generic-finalization assertion; active direct-grant coverage "
+        "uses direct_grant_permissions and transform-to-conversion tests"
+    )
+)
+
+
 ACCOUNT_ID = "123456789012"
 OTHER_ACCOUNT_ID = "210987654321"
 USER_ARN = f"arn:aws:iam::{ACCOUNT_ID}:user/alice"
