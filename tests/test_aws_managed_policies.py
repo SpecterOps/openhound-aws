@@ -16,9 +16,6 @@ class PolicyLookup:
     def collection_environment_account(self) -> str:
         return MANAGEMENT_ACCOUNT_ID
 
-    def permissions_for_resource(self, resource_arn: str) -> tuple:
-        return ()
-
 
 def test_aws_managed_policy_is_canonicalized() -> None:
     policy_arn = "arn:aws:iam::aws:policy/AdministratorAccess"

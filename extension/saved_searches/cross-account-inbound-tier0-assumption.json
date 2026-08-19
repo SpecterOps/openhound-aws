@@ -1,0 +1,5 @@
+{
+  "name": "AWS: Cross-Account Inbound Role Assumption to Tier Zero",
+  "query": "MATCH p=(a:AWS_Role)-[:AWS_CanAssumeRole]->(b:AWS_Role:Tag_Tier_Zero)\nWHERE a.account_id <> b.account_id\nAND NOT a:Tag_Tier_Zero\nRETURN p\nLIMIT 1000",
+  "description": "Non-Tier-Zero roles in one account that can assume a Tier Zero role in a different account — cross-account escalation paths into Tier Zero. Tier Zero membership comes from BloodHound's Tag_Tier_Zero label; the cross-account condition (a.account_id <> b.account_id) restricts results to assumption paths that cross an account boundary."
+}

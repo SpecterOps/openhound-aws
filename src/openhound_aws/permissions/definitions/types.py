@@ -3,12 +3,38 @@ from enum import StrEnum
 from typing import Literal
 
 
-class PermissionEvaluationOwner(StrEnum):
-    """Python component that finalizes or consumes a permission decision."""
+class PermissionProjection(StrEnum):
+    """Primary graph projection that consumes an allowed action."""
 
-    IDENTITY_FINAL = "identity_final"
-    RESOURCE_MODEL = "resource_model"
-    PRINCIPAL_MODEL = "principal_model"
+    STANDARD = "standard"
+    PRINCIPAL = "principal"
+    ROLE = "role"
+    KMS = "kms"
+    LAMBDA = "lambda"
+    EC2 = "ec2"
+    SSM = "ssm"
+    S3 = "s3"
+
+    @property
+    def dispatch_to_resource_account(self) -> bool:
+        """Return whether conversion needs the target account's service context."""
+        return self in {
+            PermissionProjection.ROLE,
+            PermissionProjection.KMS,
+            PermissionProjection.LAMBDA,
+            PermissionProjection.EC2,
+            PermissionProjection.SSM,
+            PermissionProjection.S3,
+        }
+
+
+class ResourcePolicyMode(StrEnum):
+    """How an identity-derived request interacts with a resource policy."""
+
+    NONE = "none"
+    DENY_ONLY = "deny_only"
+    CROSS_ACCOUNT_ALLOW = "cross_account_allow"
+    REQUIRE_ALLOW = "require_allow"
 
 
 @dataclass(frozen=True, slots=True)
@@ -28,7 +54,7 @@ class PermissionDefinition:
     action: str
     edge_kind: str | None
     resource_types: frozenset[str]
-    evaluation_owner: PermissionEvaluationOwner = (
-        PermissionEvaluationOwner.IDENTITY_FINAL
-    )
+    projection: PermissionProjection = PermissionProjection.STANDARD
+    accepts_resource_policy: bool = False
+    resource_policy_mode: ResourcePolicyMode = ResourcePolicyMode.NONE
     target: ActionTargetDefinition | None = None

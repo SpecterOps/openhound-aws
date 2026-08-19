@@ -1,4 +1,4 @@
-from collections.abc import Iterable, Iterator
+from collections.abc import Iterator
 from dataclasses import dataclass
 from datetime import datetime
 from typing import ClassVar
@@ -18,7 +18,6 @@ from openhound_aws.graph import (
 from openhound_aws.kinds import edges as ek
 from openhound_aws.kinds import nodes as nk
 from openhound_aws.main import app
-from openhound_aws.permissions.edges import finalized_permission_edges
 
 
 @dataclass
@@ -149,14 +148,6 @@ class User(BaseAsset):
                 group_path = EdgePath(value=group_arn, match_by="id")
                 yield Edge(kind=ek.MEMBER_OF, start=user_path, end=group_path)
                 yield Edge(kind=ek.HAS_MEMBER, start=group_path, end=user_path)
-
-    @classmethod
-    def identity_final_permission_edges(
-        cls,
-        rows: Iterable[tuple],
-    ) -> Iterator[Edge]:
-        """Project finalized permissions targeting an IAM user."""
-        yield from finalized_permission_edges(rows, cls.resource_type)
 
     @property
     def edges(self) -> Iterator[Edge]:

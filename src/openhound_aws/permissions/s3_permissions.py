@@ -5,7 +5,6 @@ from heapq import merge
 from itertools import groupby
 from typing import TYPE_CHECKING
 
-from openhound_aws.permissions.base import ResourcePolicyPermissions
 from openhound_aws.permissions.catalog import (
     ACTION_TO_EDGE_KIND,
     actions_for_resource_type,
@@ -18,12 +17,14 @@ from openhound_aws.permissions.constraints import (
     prepare_principal_constraints,
 )
 from openhound_aws.permissions.evidence import ConditionEvidence
+from openhound_aws.permissions.s3_policy_evaluation import (
+    S3ResourcePolicyEvaluator,
+)
 from openhound_aws.permissions.types import (
     BoundaryMode,
     EvaluatedPermission,
     PermissionEdgeCandidate,
     PermissionRequest,
-    PrincipalConstraintInput,
     ProvisionalPermission,
     ResourcePolicyStatementRow,
     S3ObjectPermissionRequestRow,
@@ -55,25 +56,6 @@ S3_ACL_PERMISSION_ACTIONS = {
         }
     ),
 }
-
-
-def has_modeled_public_acl(acl: dict | None) -> bool:
-    """Return whether a collected ACL can produce one of the modeled grants."""
-    if not isinstance(acl, dict):
-        return False
-
-    for grant in acl.get("Grants", ()):
-        grantee = grant.get("Grantee", {})
-        if grantee.get("Type") != "Group":
-            continue
-        if grantee.get("URI", "").rsplit("/", 1)[-1] not in {
-            "AllUsers",
-            "AuthenticatedUsers",
-        }:
-            continue
-        if grant.get("Permission") in S3_ACL_PERMISSION_ACTIONS:
-            return True
-    return False
 
 
 @dataclass(frozen=True, slots=True)
@@ -138,7 +120,7 @@ class S3ObjectPolicyRoute:
     selectors_preselected: bool
 
 
-class S3Permissions(ResourcePolicyPermissions):
+class S3Permissions(S3ResourcePolicyEvaluator):
     def __init__(
         self,
         resource_arn: str,
@@ -147,10 +129,35 @@ class S3Permissions(ResourcePolicyPermissions):
         lookup: "AWSLookup",
         *,
         policy_is_public: bool | None = None,
+        candidate_rows: Iterable[S3PermissionCandidateRow | tuple] = (),
+        statement_rows: Iterable[ResourcePolicyStatementRow | tuple] = (),
+        authorization_context: S3AuthorizationContext | None = None,
+        object_request_rows: Iterable[
+            S3ObjectPermissionRequestRow | tuple
+        ] = (),
+        iam_principals: Iterable[tuple[str, str, str]] = (),
     ) -> None:
         """Bind S3 policy and ACL evaluation to one bucket or object."""
-        super().__init__(resource_arn, resource_account_id, resource_type, lookup)
+        super().__init__(
+            resource_arn,
+            resource_account_id,
+            resource_type,
+            lookup,
+            statement_rows=statement_rows,
+        )
         self.policy_is_public = policy_is_public
+        self._candidate_rows = tuple(
+            S3PermissionCandidateRow.from_lookup_row(row)
+            for row in candidate_rows
+        )
+        self._authorization_context = (
+            authorization_context or S3AuthorizationContext()
+        )
+        self._object_request_rows = tuple(
+            S3ObjectPermissionRequestRow.from_lookup_row(row)
+            for row in object_request_rows
+        )
+        self._iam_principals = tuple(iam_principals)
         self._target_statement_rows: dict[
             tuple[str, str],
             tuple[ResourcePolicyStatementRow, ...],
@@ -168,14 +175,7 @@ class S3Permissions(ResourcePolicyPermissions):
     @property
     def candidate_rows(self) -> Iterator[S3PermissionCandidateRow]:
         """Stream request-grain S3 authorization sources expanded by DuckDB."""
-        iterator = getattr(self.lookup, "iter_s3_permission_candidates", None)
-        rows = (
-            iterator(self.resource_arn)
-            if callable(iterator)
-            else self.lookup.s3_permission_candidates(self.resource_arn)
-        )
-        for row in rows:
-            yield S3PermissionCandidateRow.from_lookup_row(row)
+        yield from self._candidate_rows
 
     @property
     def _bucket_arn(self) -> str:
@@ -190,15 +190,7 @@ class S3Permissions(ResourcePolicyPermissions):
     @cached_property
     def auth_context(self) -> S3AuthorizationContext:
         """Return effective ownership and public-access controls for the bucket."""
-        values = self.lookup.s3_bucket_authorization_context(
-            self._bucket_arn,
-            self.resource_account_id,
-        )
-        return (
-            S3AuthorizationContext(*values)
-            if values is not None
-            else S3AuthorizationContext()
-        )
+        return self._authorization_context
 
     @cached_property
     def is_public(self) -> bool:
@@ -304,10 +296,12 @@ class S3Permissions(ResourcePolicyPermissions):
             statement = self._parsed_statement(row)
             if statement is None:
                 continue
-            if statement.is_deny:
-                selected.append(row)
-            elif statement.is_allow and (
-                "*" in statement.aws_principals or statement.not_principal is not None
+            if statement.is_deny or (
+                statement.is_allow
+                and (
+                    "*" in statement.aws_principals
+                    or statement.not_principal is not None
+                )
             ):
                 selected.append(row)
         result = tuple(selected)
@@ -573,30 +567,6 @@ class S3Permissions(ResourcePolicyPermissions):
             self._object_request_contexts[principal_arn] = context
         return context
 
-    def _principal_constraint_inputs(
-        self,
-        principal_arns: tuple[str, ...],
-    ) -> tuple[PrincipalConstraintInput, ...]:
-        """Load one bucket batch, with a fallback for lightweight test lookups."""
-        batch_loader = getattr(self.lookup, "principal_constraint_inputs", None)
-        if callable(batch_loader):
-            return batch_loader(principal_arns)
-        return tuple(
-            PrincipalConstraintInput(
-                principal_arn=principal_arn,
-                condition_values=self.lookup.principal_condition_values(
-                    principal_arn
-                ),
-                has_boundary=(
-                    self.lookup.permission_boundary(principal_arn) is not None
-                ),
-                statements=self.lookup.principal_constraint_statements(
-                    principal_arn
-                ),
-            )
-            for principal_arn in principal_arns
-        )
-
     def _prepare_object_constraint_programs(
         self,
         request_rows: tuple[S3ObjectPermissionRequestRow, ...],
@@ -615,7 +585,7 @@ class S3Permissions(ResourcePolicyPermissions):
         )
         inputs = {
             constraint_input.principal_arn: constraint_input
-            for constraint_input in self._principal_constraint_inputs(
+            for constraint_input in self.lookup.principal_constraint_inputs(
                 principal_arns
             )
         }
@@ -780,10 +750,7 @@ class S3Permissions(ResourcePolicyPermissions):
         request_rows = tuple(
             sorted(
                 dict.fromkeys(
-                    S3ObjectPermissionRequestRow.from_lookup_row(raw_row)
-                    for raw_row in self.lookup.s3_object_permission_requests(
-                        self._bucket_arn
-                    )
+                    self._object_request_rows
                 ),
                 key=lambda row: (row.principal_arn, row.action),
             )
@@ -883,11 +850,12 @@ class S3Permissions(ResourcePolicyPermissions):
                 for principal_arn in route.exact_principals
             }
         }
+        principal_inventory = self._iam_principals
         wildcard_principals = (
             tuple(
                 (principal_arn, principal_account_id)
                 for principal_arn, principal_account_id, _ in dict.fromkeys(
-                    self.lookup.iam_principals()
+                    principal_inventory
                 )
                 if principal_account_id == self.resource_account_id
             )

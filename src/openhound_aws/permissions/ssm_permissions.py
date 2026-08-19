@@ -1,11 +1,11 @@
-from collections.abc import Iterator
+from collections.abc import Iterable, Iterator, Mapping
 from dataclasses import replace
 from typing import TYPE_CHECKING
 
-from openhound_aws.permissions.base import Permissions
+from openhound_aws.permissions.base import PermissionProjector
 from openhound_aws.permissions.catalog import actions_for_resource_type
-from openhound_aws.permissions.kms_permissions import KMSPermissions
-from openhound_aws.permissions.types import EvaluatedPermission, ProvisionalPermission
+from openhound_aws.permissions.kms_permissions import KMSPermissionProjector
+from openhound_aws.permissions.types import EvaluatedPermission, PermissionEdgeCandidate
 from openhound_aws.statements import EvaluationContext
 
 if TYPE_CHECKING:
@@ -21,28 +21,28 @@ SSM_KMS_ACTIONS = {
 }
 
 
-class SSMParameterPermissions(Permissions):
+class SSMParameterPermissionProjector(PermissionProjector):
     def __init__(
         self,
-        resource_arn: str,
         resource_account_id: str,
-        resource_type: str,
         region: str,
         parameter_type: str | None,
         key_id: str | None,
         lookup: "AWSLookup",
+        permission_rows: Iterable[tuple | EvaluatedPermission] = (),
+        kms_permissions: Mapping[str, KMSPermissionProjector] | None = None,
     ) -> None:
         """Bind SSM parameter and optional KMS prerequisite evaluation."""
-        super().__init__(resource_arn, lookup)
+        self.permissions = tuple(
+            EvaluatedPermission.from_finalized_lookup_row(row)
+            for row in permission_rows
+        )
         self.resource_account_id = resource_account_id
-        self.resource_type = resource_type
         self.region = region
         self.parameter_type = parameter_type
         self.key_id = key_id
-
-    def _lookup_permissions(self) -> list[tuple] | tuple[ProvisionalPermission, ...]:
-        """Fetch only SSM data actions finalized by the parameter model."""
-        return self.lookup.resource_model_permissions_for_resource(self.resource_arn)
+        self.lookup = lookup
+        self._kms_permissions = kms_permissions or {}
 
     @property
     def requires_kms_permission(self) -> bool:
@@ -55,8 +55,11 @@ class SSMParameterPermissions(Permissions):
 
     def _plain_data_permissions(self) -> Iterator[EvaluatedPermission]:
         """Return data actions that need no separate customer-key permission."""
-        yield from self.identity_permissions(
-            SSM_PARAMETER_DATA_ACTIONS,
+        yield from (
+            permission
+            for permission in self.permissions
+            if permission.action in SSM_PARAMETER_DATA_ACTIONS
+            and permission.principal_account_id == permission.resource_account_id
         )
 
     def _customer_key_data_permissions(
@@ -65,38 +68,18 @@ class SSMParameterPermissions(Permissions):
         """Require the matching KMS action for customer-key SecureString access."""
         if self.key_id is None:
             return
-        key = self.lookup.kms_key(
-            self.key_id,
-            self.resource_account_id,
-            self.region,
-        )
-        if key is None:
+        kms_permissions = self._kms_permissions.get(self.key_id)
+        if kms_permissions is None:
             return
-        key_arn, key_manager = key
-        if key_manager == "AWS":
+        if kms_permissions.key_manager == "AWS":
             yield from self._plain_data_permissions()
             return
-
-        kms_permissions = KMSPermissions(
-            key_arn,
-            self.resource_account_id,
-            "kms:key",
-            key_manager,
-            [],
-            self.lookup,
-        )
 
         for permission in self.permissions:
             required_kms_action = SSM_KMS_ACTIONS.get(permission.action)
             if required_kms_action is None:
                 continue
-            ssm_permission = next(
-                self.identity_permissions(
-                    SSM_PARAMETER_DATA_ACTIONS, permissions=(permission,)
-                ),
-                None,
-            )
-            if ssm_permission is None:
+            if permission.principal_account_id != permission.resource_account_id:
                 continue
             context = (
                 EvaluationContext.from_principal(
@@ -114,7 +97,7 @@ class SSMParameterPermissions(Permissions):
                     }
                 )
             )
-            kms_permission = kms_permissions.identity_permission(
+            kms_permission = kms_permissions.effective_permission(
                 permission.principal_arn,
                 required_kms_action,
                 context,
@@ -122,8 +105,8 @@ class SSMParameterPermissions(Permissions):
             if kms_permission is None:
                 continue
             yield replace(
-                ssm_permission,
-                condition_evidence=ssm_permission.condition_evidence.require(
+                permission,
+                condition_evidence=permission.condition_evidence.require(
                     kms_permission.condition_evidence,
                 ),
                 composed=True,
@@ -135,3 +118,8 @@ class SSMParameterPermissions(Permissions):
             yield from self._customer_key_data_permissions()
         else:
             yield from self._plain_data_permissions()
+
+    @property
+    def permission_candidates(self) -> Iterator[PermissionEdgeCandidate]:
+        """Project parameter and KMS-composed decisions into graph candidates."""
+        yield from self.project(self._evaluate_permissions())

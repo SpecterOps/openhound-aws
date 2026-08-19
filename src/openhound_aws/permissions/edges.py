@@ -54,7 +54,7 @@ def finalized_permission_edges(
 
     def supported_permissions() -> Iterator[EvaluatedPermission]:
         for row in rows:
-            permission = EvaluatedPermission.from_identity_final_lookup_row(row)
+            permission = EvaluatedPermission.from_finalized_lookup_row(row)
             if permission.resource_type != resource_type:
                 raise ValueError(
                     f"Permission for '{permission.resource_type}' was dispatched to "

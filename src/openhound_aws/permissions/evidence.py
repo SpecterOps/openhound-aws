@@ -1,10 +1,11 @@
-import json
 from collections.abc import Iterable
 from typing import Any, Literal, Self
 
+from dlt.common import json
 from pydantic import BaseModel, ConfigDict, ValidationError
 
 from openhound_aws.statements import ConditionResult, EvaluationContext, Statement
+
 
 class ConditionAlternative(BaseModel):
     """One unresolved policy statement that may satisfy a policy scope."""
@@ -29,7 +30,7 @@ class ConditionAlternative(BaseModel):
             return value
         try:
             return json.loads(value)
-        except json.JSONDecodeError:
+        except ValueError:
             return value
 
     @property

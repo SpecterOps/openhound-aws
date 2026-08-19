@@ -2,7 +2,7 @@ name: Build and push image to ECR
 on:
   workflow_dispatch:
   push:
-    branches: [ main, BED-8886-deSOLv2 ]
+    branches: [ main ]
 
 permissions:
   id-token: write   # This is required for requesting the JWT
@@ -55,7 +55,7 @@ jobs:
       #            docker tag $REGISTRY/$REPOSITORY:$IMAGE_TAG $REGISTRY/$REPOSITORY:latest
       #            docker push $REGISTRY/$REPOSITORY:latest
       #          fi
-      #
+      #             ${{ steps.login-ecr.outputs.registry }}/${{ vars.ECR_REPOSITORY }}:${{ github.ref_name }}
 
       - name: Build and push multi-arch image
         id: push
@@ -69,7 +69,6 @@ jobs:
           sbom: true
           tags: |
             ${{ steps.login-ecr.outputs.registry }}/${{ vars.ECR_REPOSITORY }}:${{ github.sha }}
-            ${{ steps.login-ecr.outputs.registry }}/${{ vars.ECR_REPOSITORY }}:${{ github.ref_name }}
             ${{ github.ref_name == 'main' && format('{0}/{1}:latest', steps.login-ecr.outputs.registry, vars.ECR_REPOSITORY) || '' }}
           build-args: |
             OPENHOUND_VERSION=0.99.9

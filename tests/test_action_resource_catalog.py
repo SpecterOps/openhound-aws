@@ -6,9 +6,9 @@ from openhound_aws.kinds import nodes as nk
 from openhound_aws.kinds.mapping import SERVICE_TO_NODE_KIND
 from openhound_aws.permissions.catalog import (
     ACTION_TO_EDGE_KIND,
-    ACTION_TO_EVALUATION_OWNER,
+    ACTION_TO_PROJECTION,
     PERMISSION_DEFINITIONS,
-    PermissionEvaluationOwner,
+    PermissionProjection,
     actions_for_resource_type,
 )
 from openhound_aws.permissions.ec2_permissions import (
@@ -25,10 +25,6 @@ from openhound_aws.permissions.lambda_permissions import (
     LAMBDA_MANAGEMENT_PERMISSION_ACTIONS,
     LAMBDA_PERMISSION_ACTIONS,
 )
-from openhound_aws.permissions.role_permissions import (
-    ROLE_MANAGEMENT_PERMISSION_ACTIONS,
-    ROLE_PERMISSION_ACTIONS,
-)
 from openhound_aws.permissions.principal_evaluation import (
     PRINCIPAL_EVALUATION_ACTIONS,
 )
@@ -44,54 +40,67 @@ from openhound_aws.permissions.ssm_permissions import (
 )
 from openhound_aws.transforms import create_permission_catalogs
 
-
 DEFERRED_STS_ACTIONS = {
     "sts:AssumeRoleWithSAML",
     "sts:AssumeRoleWithWebIdentity",
 }
 
-RESOURCE_MODEL_ACTIONS = {
-    "kms:CreateGrant",
-    "kms:Decrypt",
-    "kms:DisableKey",
-    "kms:Encrypt",
-    "kms:GenerateDataKey",
-    "kms:PutKeyPolicy",
-    "kms:ScheduleKeyDeletion",
-    "lambda:InvokeFunction",
-    "s3:DeleteBucket",
-    "s3:DeleteBucketPolicy",
-    "s3:DeleteObject",
-    "s3:GetBucketAcl",
-    "s3:GetBucketPolicy",
-    "s3:GetObject",
-    "s3:GetObjectAcl",
-    "s3:ListBucket",
-    "s3:PutBucketAcl",
-    "s3:PutBucketOwnershipControls",
-    "s3:PutBucketPolicy",
-    "s3:PutBucketPublicAccessBlock",
-    "s3:PutObject",
-    "s3:PutObjectAcl",
-    "ssm:GetParameter",
-    "ssm:PutParameter",
-    "ssm:SendCommand",
-    "ssm:StartSession",
-    "sts:AssumeRole",
-    "sts:AssumeRoleWithSAML",
-    "sts:AssumeRoleWithWebIdentity",
+EXPECTED_PROJECTION_ACTIONS = {
+    PermissionProjection.PRINCIPAL: {
+        "cloudformation:CreateStackInstances",
+        "eks:AssociateAccessPolicy",
+        "eks:CreateAccessEntry",
+        "eks:CreateNodegroup",
+        "eks:CreatePodIdentityAssociation",
+        "iam:PassRole",
+        "sts:GetFederationToken",
+        "sts:GetSessionToken",
+    },
+    PermissionProjection.ROLE: {
+        "sts:AssumeRole",
+        "sts:AssumeRoleWithSAML",
+        "sts:AssumeRoleWithWebIdentity",
+    },
+    PermissionProjection.KMS: {
+        "kms:CreateGrant",
+        "kms:Decrypt",
+        "kms:DisableKey",
+        "kms:Encrypt",
+        "kms:GenerateDataKey",
+        "kms:PutKeyPolicy",
+        "kms:ScheduleKeyDeletion",
+    },
+    PermissionProjection.LAMBDA: {"lambda:InvokeFunction"},
+    PermissionProjection.EC2: {
+        "ec2:AttachVolume",
+        "ec2:DetachVolume",
+        "ec2:StartInstances",
+        "ec2:StopInstances",
+        "ssm:SendCommand",
+        "ssm:StartSession",
+    },
+    PermissionProjection.SSM: {"ssm:GetParameter", "ssm:PutParameter"},
+    PermissionProjection.S3: {
+        "s3:DeleteBucket",
+        "s3:DeleteBucketPolicy",
+        "s3:DeleteObject",
+        "s3:GetBucketAcl",
+        "s3:GetBucketPolicy",
+        "s3:GetObject",
+        "s3:GetObjectAcl",
+        "s3:ListBucket",
+        "s3:PutBucketAcl",
+        "s3:PutBucketOwnershipControls",
+        "s3:PutBucketPolicy",
+        "s3:PutBucketPublicAccessBlock",
+        "s3:PutObject",
+        "s3:PutObjectAcl",
+    },
 }
 
-PRINCIPAL_MODEL_ACTIONS = {
-    "cloudformation:CreateStackInstances",
-    "eks:AssociateAccessPolicy",
-    "eks:CreateAccessEntry",
-    "eks:CreateNodegroup",
-    "eks:CreatePodIdentityAssociation",
-    "iam:PassRole",
-    "sts:GetFederationToken",
-    "sts:GetSessionToken",
-}
+PRINCIPAL_MODEL_ACTIONS = EXPECTED_PROJECTION_ACTIONS[
+    PermissionProjection.PRINCIPAL
+]
 
 
 def test_generic_edge_actions_have_resource_types() -> None:
@@ -120,20 +129,16 @@ def test_permission_definitions_are_unique() -> None:
     assert len(actions) == len(set(actions))
 
 
-def test_permission_evaluation_owners_are_explicit() -> None:
-    assert set(ACTION_TO_EVALUATION_OWNER) == {
+def test_permission_projections_are_explicit() -> None:
+    assert set(ACTION_TO_PROJECTION) == {
         definition.action for definition in PERMISSION_DEFINITIONS
     }
-    assert {
-        action
-        for action, owner in ACTION_TO_EVALUATION_OWNER.items()
-        if owner == PermissionEvaluationOwner.RESOURCE_MODEL
-    } == RESOURCE_MODEL_ACTIONS
-    assert {
-        action
-        for action, owner in ACTION_TO_EVALUATION_OWNER.items()
-        if owner == PermissionEvaluationOwner.PRINCIPAL_MODEL
-    } == PRINCIPAL_MODEL_ACTIONS
+    for projection, expected_actions in EXPECTED_PROJECTION_ACTIONS.items():
+        assert {
+            action
+            for action, actual_projection in ACTION_TO_PROJECTION.items()
+            if actual_projection == projection
+        } == expected_actions
 
 
 def test_permission_definition_exceptions_are_explicit() -> None:
@@ -157,9 +162,14 @@ def test_permission_definition_exceptions_are_explicit() -> None:
 
 
 def test_semantic_action_subsets_are_catalogued() -> None:
+    role_permission_actions = actions_for_resource_type("iam:role") - {
+        "iam:CreateRole",
+        "iam:PassRole",
+    }
+    role_management_actions = role_permission_actions - {"sts:AssumeRole"}
     assert KMS_CUSTOMER_MANAGED_ACTIONS <= KMS_PERMISSION_ACTIONS
     assert LAMBDA_MANAGEMENT_PERMISSION_ACTIONS <= LAMBDA_PERMISSION_ACTIONS
-    assert ROLE_MANAGEMENT_PERMISSION_ACTIONS <= ROLE_PERMISSION_ACTIONS
+    assert role_management_actions <= role_permission_actions
     assert SSM_PARAMETER_DELETE_ACTIONS | SSM_PARAMETER_DATA_ACTIONS == (
         SSM_PARAMETER_PERMISSION_ACTIONS
     )
@@ -191,17 +201,29 @@ def test_python_action_resource_types_seed_duckdb() -> None:
     assert set(rows) == expected_rows
 
 
-def test_python_action_evaluation_routes_seed_duckdb() -> None:
+def test_python_action_routes_seed_duckdb() -> None:
     con = duckdb.connect()
     con.execute("CREATE SCHEMA aws")
 
     create_permission_catalogs(con, "aws")
 
     rows = con.execute(
-        "SELECT action, evaluation_owner FROM aws.action_evaluation_routes"
+        """SELECT
+            action,
+            projection,
+            dispatch_to_resource_account,
+            accepts_resource_policy,
+            resource_policy_mode
+        FROM aws.action_routes"""
     ).fetchall()
     assert set(rows) == {
-        (definition.action, definition.evaluation_owner.value)
+        (
+            definition.action,
+            definition.projection.value,
+            definition.projection.dispatch_to_resource_account,
+            definition.accepts_resource_policy,
+            definition.resource_policy_mode.value,
+        )
         for definition in PERMISSION_DEFINITIONS
     }
 
@@ -283,18 +305,6 @@ def test_python_action_target_rules_seed_duckdb() -> None:
         and resource_type in definitions[action].resource_types
         for action, service, resource_type in rows
     )
-
-
-def test_notebook_uses_modeled_action_catalogs() -> None:
-    notebook_path = Path(__file__).parents[1] / "notebooks" / "lookup.py"
-    notebook_source = notebook_path.read_text(encoding="utf-8")
-
-    assert "aws.action_catalog" not in notebook_source
-    assert "aws.action_resource_types" in notebook_source
-    assert "from openhound_aws.permissions.catalog import (" in notebook_source
-    assert "PERMISSION_DEFINITIONS," in notebook_source
-    assert "action_target_rule_rows," in notebook_source
-    assert "aws_action_targets.json" not in notebook_source
 
 
 def test_preprocessing_does_not_reference_the_legacy_full_action_catalog() -> None:

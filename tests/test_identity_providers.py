@@ -19,8 +19,7 @@ OIDC_ARN = (
 
 
 class EmptyPermissionLookup:
-    def permissions_for_resource(self, resource_arn: str) -> tuple:
-        return ()
+    pass
 
 
 def _client_error(code: str = "AccessDenied") -> ClientError:

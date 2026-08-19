@@ -11,6 +11,33 @@ from openhound_aws.transforms import transforms
 
 app = OpenHound("aws", source_kind="AWS", help="OpenGraph collector for AWS")
 
+PREPROC_RESOURCES = {
+    "accounts": "accounts",
+    "users": "users",
+    "groups": "groups",
+    "roles": "roles",
+    "policies": "policies",
+    "ec2_instances": "ec2_instances",
+    "eks_clusters": "eks",
+    "s3_buckets": "s3_buckets",
+    "s3_objects": "s3_objects",
+    "s3_account_public_access_blocks": "s3_account_public_access_blocks",
+    "ssm_parameters": "ssm_parameters",
+    "ssm_managed_instances": "ssm_managed_instances",
+    "lambda_functions": "lambda_functions",
+    "kms_keys": "kms_keys",
+    "cloudformation_stacks": "cloudformation_stacks",
+    "resources_with_identities": "resources_with_identities",
+    "resource_policies": "resource_policies",
+    "inline_policies": "inline_policies",
+    "policy_attachments": "policy_attachments",
+    "permission_boundaries": "permission_boundaries",
+    "organizations": "organizations",
+    "organization_relationships": "organization_relationships",
+    "service_control_policies": "service_control_policies",
+    "resource_control_policies": "resource_control_policies",
+}
+
 
 @app.collect()
 def collect(ctx: CollectContext):
@@ -40,32 +67,7 @@ def preproc(ctx: PreProcContext):
     # tables even if resources were not collected
     materialize_empty_resource_schemas(ctx.pipeline, app.dlt_resources)
 
-    return {
-        "accounts": "accounts",
-        "users": "users",
-        "groups": "groups",
-        "roles": "roles",
-        "policies": "policies",
-        "ec2_instances": "ec2_instances",
-        "eks_clusters": "eks",
-        "s3_buckets": "s3_buckets",
-        "s3_objects": "s3_objects",
-        "s3_account_public_access_blocks": "s3_account_public_access_blocks",
-        "ssm_parameters": "ssm_parameters",
-        "ssm_managed_instances": "ssm_managed_instances",
-        "lambda_functions": "lambda_functions",
-        "kms_keys": "kms_keys",
-        "cloudformation_stacks": "cloudformation_stacks",
-        "resources_with_identities": "resources_with_identities",
-        "resource_policies": "resource_policies",
-        "inline_policies": "inline_policies",
-        "policy_attachments": "policy_attachments",
-        "permission_boundaries": "permission_boundaries",
-        "organizations": "organizations",
-        "organization_relationships": "organization_relationships",
-        "service_control_policies": "service_control_policies",
-        "resource_control_policies": "resource_control_policies",
-    }
+    return PREPROC_RESOURCES
 
 
 @app.convert(lookup=AWSLookup)

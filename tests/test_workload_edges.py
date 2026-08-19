@@ -1,0 +1,170 @@
+from datetime import datetime
+
+from openhound_aws.graph import account_node_id
+from openhound_aws.kinds import edges as ek
+from openhound_aws.models.cloudformation import CloudFormationStackSet
+from openhound_aws.models.ec2_instance import EC2Instance
+from openhound_aws.models.eks import EKSCluster
+from openhound_aws.models.gaad import AADRole
+from openhound_aws.models.pod_identity import EKSPodIdentity
+
+
+ACCOUNT_ID = "123456789012"
+INSTANCE_PROFILE_ARN = f"arn:aws:iam::{ACCOUNT_ID}:instance-profile/application-server"
+ROLE_ARN = f"arn:aws:iam::{ACCOUNT_ID}:role/application-server"
+CLUSTER_ARN = f"arn:aws:eks:us-east-1:{ACCOUNT_ID}:cluster/application"
+
+
+class InstanceProfileLookup:
+    def instance_profile_role(
+        self, account_id: str, instance_profile_arn: str
+    ) -> str | None:
+        assert account_id == ACCOUNT_ID
+        assert instance_profile_arn == INSTANCE_PROFILE_ARN
+        return ROLE_ARN
+
+
+class EKSRuntimeLookup:
+    def eks_irsa_roles(self, cluster_arn: str) -> list[tuple[str, str]]:
+        assert cluster_arn == CLUSTER_ARN
+        return [(ROLE_ARN, '{"StringEquals":{"issuer:aud":"sts.amazonaws.com"}}')]
+
+
+class EmptyResourcePermissionLookup:
+    pass
+
+
+def test_authorization_details_role_preserves_instance_profile_arns() -> None:
+    role = AADRole.model_validate(
+        {
+            "RoleName": "application-server",
+            "RoleId": "AROAAPPLICATION",
+            "Arn": ROLE_ARN,
+            "Path": "/",
+            "CreateDate": datetime(2024, 1, 1),
+            "InstanceProfileList": [{"Arn": INSTANCE_PROFILE_ARN}],
+        }
+    )
+
+    assert role.instance_profile_list[0].arn == INSTANCE_PROFILE_ARN
+    assert role.model_dump(by_alias=True)["InstanceProfileList"] == [
+        {"Arn": INSTANCE_PROFILE_ARN}
+    ]
+
+
+def test_ec2_instance_emits_runs_as_for_resolved_instance_profile() -> None:
+    instance = EC2Instance.model_validate(
+        {
+            "AccountId": ACCOUNT_ID,
+            "Region": "us-east-1",
+            "Arn": f"arn:aws:ec2:us-east-1:{ACCOUNT_ID}:instance/i-1234567890",
+            "Instance": {
+                "InstanceId": "i-1234567890",
+                "IamInstanceProfile": {"Arn": INSTANCE_PROFILE_ARN},
+            },
+        }
+    )
+    instance._lookup = InstanceProfileLookup()
+
+    edges = list(instance.edges)
+
+    assert [edge.kind for edge in edges] == [ek.CONTAINS, ek.RUNS_AS]
+    assert edges[1].start.value == instance.as_node.id
+    assert edges[1].end.value == ROLE_ARN
+
+
+def test_ec2_instance_preserves_root_device_name() -> None:
+    instance = EC2Instance.model_validate(
+        {
+            "AccountId": ACCOUNT_ID,
+            "Region": "us-east-1",
+            "Arn": f"arn:aws:ec2:us-east-1:{ACCOUNT_ID}:instance/i-ebs",
+            "Instance": {
+                "InstanceId": "i-ebs",
+                "RootDeviceName": "/dev/xvda",
+                "BlockDeviceMappings": [
+                    {"DeviceName": "/dev/xvda", "Ebs": {"VolumeId": "vol-1"}}
+                ],
+            },
+        }
+    )
+
+    assert instance.instance.root_device_name == "/dev/xvda"
+    assert instance.model_dump(by_alias=True)["Instance"]["RootDeviceName"] == (
+        "/dev/xvda"
+    )
+
+
+def test_cloudformation_stack_set_emits_account_containment() -> None:
+    stack_set = CloudFormationStackSet.model_validate(
+        {
+            "AccountId": ACCOUNT_ID,
+            "Region": "us-east-1",
+            "StackSet": {
+                "StackSetName": "application",
+                "StackSetARN": (
+                    f"arn:aws:cloudformation:us-east-1:{ACCOUNT_ID}:"
+                    "stackset/application:12345678"
+                ),
+            },
+        }
+    )
+    stack_set._lookup = EmptyResourcePermissionLookup()
+
+    edges = list(stack_set.edges)
+
+    assert len(edges) == 1
+    assert edges[0].kind == ek.CONTAINS
+    assert edges[0].start.value == account_node_id(ACCOUNT_ID)
+    assert edges[0].end.value == stack_set.as_node.id
+
+
+def test_eks_cluster_emits_irsa_role_edge() -> None:
+    cluster = EKSCluster.model_validate(
+        {
+            "name": "application",
+            "arn": CLUSTER_ARN,
+            "accountId": ACCOUNT_ID,
+            "region": "us-east-1",
+            "identity": {
+                "oidc": {
+                    "issuer": "https://oidc.eks.us-east-1.amazonaws.com/id/EXAMPLE"
+                }
+            },
+        }
+    )
+    cluster._lookup = EKSRuntimeLookup()
+
+    edges = list(cluster.edges)
+
+    irsa = next(edge for edge in edges if edge.kind == ek.CAN_ASSUME_ROLE_VIA_IRSA)
+    assert irsa.start.value == cluster.as_node.id
+    assert irsa.end.value == ROLE_ARN
+    assert irsa.properties.is_traversable is True
+    assert irsa.properties.has_conditions is False
+    assert irsa.properties.has_trust_policy_conditions is True
+    assert irsa.properties.trust_policy_conditions != ""
+
+
+def test_pod_identity_emits_cluster_to_role_assumption_edge() -> None:
+    association = EKSPodIdentity.model_validate(
+        {
+            "clusterName": "application",
+            "clusterArn": CLUSTER_ARN,
+            "associationArn": (
+                f"arn:aws:eks:us-east-1:{ACCOUNT_ID}:podidentityassociation/"
+                "application/a-123"
+            ),
+            "associationId": "a-123",
+            "roleArn": ROLE_ARN,
+            "serviceAccount": "workload",
+            "namespace": "default",
+        }
+    )
+
+    edges = list(association.edges)
+
+    assert [edge.kind for edge in edges] == [ek.CAN_ASSUME_ROLE_VIA_POD_IDENTITY]
+    assert edges[0].start.value == CLUSTER_ARN
+    assert edges[0].end.value == ROLE_ARN
+    assert edges[0].properties.is_traversable is True

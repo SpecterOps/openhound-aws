@@ -33,12 +33,6 @@ def _account_id(account: Account | dict) -> str:
     return account.account_id
 
 
-def yield_with_hints(row: dict, columns: Callable, table: str):
-    yield dlt.mark.with_hints(
-        row, dlt.mark.make_hints(columns=columns, table_name=table)
-    )
-
-
 @app.transformer(
     name=lambda args: (
         f"{args['resource_type'].replace(':', '_')}_resource_identity"

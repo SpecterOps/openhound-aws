@@ -1,28 +1,19 @@
-import json
 from dataclasses import asdict, replace
 
 from openhound_aws.kinds import edges as ek
 from openhound_aws.kinds import nodes as nk
 from openhound_aws.kinds.meta import META_EDGE_DEFINITIONS, S3_BUCKET_ALL
-from openhound_aws.permissions.base import (
-    AccountPermissions,
-    Permissions,
-    PrincipalPermissionScope,
-)
+from openhound_aws.permissions.base import Permissions
 from openhound_aws.permissions.edges import (
     permission_edge,
     permission_edge_definitions,
 )
 from openhound_aws.permissions.evidence import ConditionEvidence
-from openhound_aws.permissions.role_permissions import RolePermissions
 from openhound_aws.permissions.types import (
     EvaluatedPermission,
     PermissionEdgeCandidate,
     ProvisionalPermission,
-    ResourcePolicyStatementRow,
 )
-from openhound_aws.statements import EvaluationContext
-
 
 PRINCIPAL_ARN = "arn:aws:iam::123456789012:user/alice"
 ACCOUNT_ID = "123456789012"
@@ -31,46 +22,11 @@ KEY_ARN = "arn:aws:kms:us-east-1:123456789012:key/example"
 
 
 class PermissionLookup:
-    def __init__(
-        self,
-        *,
-        resource_permissions: tuple[ProvisionalPermission, ...] = (),
-        principal_permissions: tuple[ProvisionalPermission, ...] = (),
-        account_permissions: tuple[ProvisionalPermission, ...] = (),
-    ) -> None:
-        self.resource_permissions = resource_permissions
-        self.principal_permissions = principal_permissions
-        self.account_permissions = account_permissions
-        self.resource_requests: list[str] = []
-        self.principal_requests: list[str] = []
-        self.account_requests: list[str] = []
-
-    def permissions_for_resource(
-        self,
-        resource_arn: str,
-    ) -> tuple[ProvisionalPermission, ...]:
-        self.resource_requests.append(resource_arn)
-        return self.resource_permissions
-
-    def principal_evaluation_permissions(
-        self,
-        principal_arn: str,
-    ) -> tuple[ProvisionalPermission, ...]:
-        self.principal_requests.append(principal_arn)
-        return self.principal_permissions
-
     def principal_policy_relationships(
         self,
         account_id: str,
     ) -> tuple[tuple[str, str, str], ...]:
         return ()
-
-    def permissions_for_account(
-        self,
-        account_id: str,
-    ) -> tuple[ProvisionalPermission, ...]:
-        self.account_requests.append(account_id)
-        return self.account_permissions
 
     def principal_condition_values(self, principal_arn: str) -> tuple:
         return (
@@ -279,7 +235,7 @@ def test_identity_permissions_resolve_deferred_resource_selectors() -> None:
     )
 
 
-def test_permissions_owns_the_resource_permission_source() -> None:
+def test_permissions_uses_supplied_native_rows() -> None:
     permission = ProvisionalPermission(
         principal_arn=PRINCIPAL_ARN,
         principal_account_id="123456789012",
@@ -289,362 +245,13 @@ def test_permissions_owns_the_resource_permission_source() -> None:
         resource_type="s3:bucket",
         resource_has_policy=False,
     )
-    lookup = PermissionLookup(resource_permissions=(permission,))
-    permissions = Permissions(BUCKET_ARN, lookup)
+    lookup = PermissionLookup()
+    permissions = Permissions(BUCKET_ARN, lookup, permission_rows=(permission,))
 
     assert tuple(permissions.permission_candidates) == (
         _candidate(ek.CAN_GET_BUCKET_POLICY),
     )
     assert permissions.permissions == (permission,)
-    assert lookup.resource_requests == [BUCKET_ARN]
-    assert lookup.principal_requests == []
-
-
-def test_principal_permissions_owns_the_principal_permission_source() -> None:
-    permission = ProvisionalPermission(
-        principal_arn=PRINCIPAL_ARN,
-        principal_account_id="123456789012",
-        action="s3:GetBucketPolicy",
-        resource_arn=BUCKET_ARN,
-        resource_account_id="123456789012",
-        resource_type="s3:bucket",
-        resource_has_policy=False,
-    )
-    lookup = PermissionLookup(principal_permissions=(permission,))
-    permissions = PrincipalPermissionScope(PRINCIPAL_ARN, lookup)
-
-    assert tuple(permissions.permission_candidates) == (
-        _candidate(ek.CAN_GET_BUCKET_POLICY),
-    )
-    assert lookup.resource_requests == []
-    assert lookup.principal_requests == [PRINCIPAL_ARN]
-
-
-def test_account_permissions_owns_the_account_permission_source() -> None:
-    permission = ProvisionalPermission(
-        principal_arn=PRINCIPAL_ARN,
-        principal_account_id="123456789012",
-        action="s3:ListAllMyBuckets",
-        resource_arn="arn:aws:iam::123456789012:root",
-        resource_account_id="123456789012",
-        resource_type="aws:account",
-        resource_has_policy=False,
-    )
-    lookup = PermissionLookup(account_permissions=(permission,))
-    permissions = AccountPermissions(
-        permission.resource_arn,
-        "123456789012",
-        lookup,
-        {"s3:ListAllMyBuckets"},
-    )
-
-    assert tuple(permissions.permission_candidates) == (
-        PermissionEdgeCandidate(
-            principal_arn=PRINCIPAL_ARN,
-            resource_arn=permission.resource_arn,
-            resource_type="aws:account",
-            kind=ek.CAN_LIST_ALL_MY_BUCKETS,
-        ),
-    )
-    assert lookup.resource_requests == []
-    assert lookup.account_requests == ["123456789012"]
-
-
-def test_role_permissions_accept_account_streamed_rows() -> None:
-    role_arns = (
-        f"arn:aws:iam::{ACCOUNT_ID}:role/app",
-        f"arn:aws:iam::{ACCOUNT_ID}:role/worker",
-    )
-    raw_rows = [
-        (
-            PRINCIPAL_ARN,
-            ACCOUNT_ID,
-            "sts:AssumeRole",
-            role_arn,
-            ACCOUNT_ID,
-            "iam:role",
-            True,
-            "",
-        )
-        for role_arn in role_arns
-    ]
-
-    class BatchedRoleLookup:
-        def resource_model_permissions_for_resource(
-            self,
-            resource_arn: str,
-            additional_actions: frozenset[str] = frozenset(),
-        ):
-            raise AssertionError(f"unexpected per-role lookup for {resource_arn}")
-
-    lookup = BatchedRoleLookup()
-    permissions_by_role = {
-        role_arn: RolePermissions(
-            role_arn,
-            ACCOUNT_ID,
-            "iam:role",
-            lookup,
-            (row for row in raw_rows if row[3] == role_arn),
-        ).permissions
-        for role_arn in role_arns
-    }
-
-    assert {
-        role_arn: tuple(permission.resource_arn for permission in permissions)
-        for role_arn, permissions in permissions_by_role.items()
-    } == {
-        role_arns[0]: (role_arns[0],),
-        role_arns[1]: (role_arns[1],),
-    }
-
-
-def _role_trust_statement(
-    role_arn: str,
-    statement: dict,
-) -> ResourcePolicyStatementRow:
-    condition = statement.get("Condition")
-    return ResourcePolicyStatementRow(
-        statement_id="role-trust:0",
-        policy_eval_type="role_trust",
-        policy_resource_arn=role_arn,
-        resource_type="iam:role",
-        resource_account_id=ACCOUNT_ID,
-        statement_json=json.dumps(statement),
-        effect=statement["Effect"],
-        principal_json=json.dumps(statement.get("Principal")),
-        condition=json.dumps(condition) if condition is not None else None,
-        has_action="Action" in statement,
-        has_not_action="NotAction" in statement,
-        has_resource="Resource" in statement,
-        has_not_resource="NotResource" in statement,
-        policy_version="2012-10-17",
-    )
-
-
-def test_role_permissions_skip_context_and_preserve_each_identity_path() -> None:
-    role_arn = f"arn:aws:iam::{ACCOUNT_ID}:role/target"
-    identity_evidence = tuple(
-        ConditionEvidence.from_scope(
-            evaluation_type="Identity",
-            evaluation_scope=PRINCIPAL_ARN,
-            statement_id=f"identity-{index}",
-            condition={"StringEquals": {"aws:username": f"alice-{index}"}},
-        )
-        for index in range(2)
-    )
-    permission_rows = tuple(
-        ProvisionalPermission(
-            principal_arn=PRINCIPAL_ARN,
-            principal_account_id=ACCOUNT_ID,
-            action="sts:AssumeRole",
-            resource_arn=role_arn,
-            resource_account_id=ACCOUNT_ID,
-            resource_type="iam:role",
-            resource_has_policy=True,
-            condition_evidence=evidence,
-        )
-        for evidence in identity_evidence
-    )
-    statements = (
-        _role_trust_statement(
-            role_arn,
-            {
-                "Effect": "Allow",
-                "Principal": {"AWS": PRINCIPAL_ARN},
-                "Action": "sts:AssumeRole",
-            },
-        ),
-    )
-
-    class Lookup:
-        def resource_policy_statements(self, resource_arn: str):
-            assert resource_arn == role_arn
-            return statements
-
-    class InstrumentedRolePermissions(RolePermissions):
-        context_builds = 0
-
-        def _evaluation_context(self, request):
-            self.context_builds += 1
-            return EvaluationContext(
-                principal_arn=request.principal_arn,
-                principal_account_id=request.principal_account_id,
-                resource_account_id=request.resource_account_id,
-            )
-
-    permissions = InstrumentedRolePermissions(
-        role_arn,
-        ACCOUNT_ID,
-        "iam:role",
-        Lookup(),
-        permission_rows,
-    )
-
-    evaluated = list(permissions._identity_assume_role_permissions())
-
-    assert permissions.context_builds == 0
-    assert [_statement_ids(row.condition_evidence) for row in evaluated] == [
-        {"identity-0"},
-        {"identity-1"},
-    ]
-
-
-def test_role_permissions_build_context_only_for_matching_conditions() -> None:
-    role_arn = f"arn:aws:iam::{ACCOUNT_ID}:role/target"
-    permission = ProvisionalPermission(
-        principal_arn=PRINCIPAL_ARN,
-        principal_account_id=ACCOUNT_ID,
-        action="sts:AssumeRole",
-        resource_arn=role_arn,
-        resource_account_id=ACCOUNT_ID,
-        resource_type="iam:role",
-        resource_has_policy=True,
-    )
-    statements = (
-        _role_trust_statement(
-            role_arn,
-            {
-                "Effect": "Allow",
-                "Principal": {"AWS": PRINCIPAL_ARN},
-                "Action": "sts:AssumeRole",
-                "Condition": {
-                    "StringEquals": {"aws:PrincipalArn": PRINCIPAL_ARN}
-                },
-            },
-        ),
-    )
-
-    class Lookup:
-        def resource_policy_statements(self, resource_arn: str):
-            assert resource_arn == role_arn
-            return statements
-
-    class InstrumentedRolePermissions(RolePermissions):
-        context_builds = 0
-
-        def _evaluation_context(self, request):
-            self.context_builds += 1
-            return EvaluationContext(
-                principal_arn=request.principal_arn,
-                principal_account_id=request.principal_account_id,
-                resource_account_id=request.resource_account_id,
-            )
-
-    permissions = InstrumentedRolePermissions(
-        role_arn,
-        ACCOUNT_ID,
-        "iam:role",
-        Lookup(),
-        (permission,),
-    )
-
-    assert len(list(permissions._identity_assume_role_permissions())) == 1
-    assert permissions.context_builds == 1
-
-
-def test_role_permissions_reject_static_principal_without_context() -> None:
-    role_arn = f"arn:aws:iam::{ACCOUNT_ID}:role/target"
-    permission = ProvisionalPermission(
-        principal_arn=PRINCIPAL_ARN,
-        principal_account_id=ACCOUNT_ID,
-        action="sts:AssumeRole",
-        resource_arn=role_arn,
-        resource_account_id=ACCOUNT_ID,
-        resource_type="iam:role",
-        resource_has_policy=True,
-    )
-    statements = (
-        _role_trust_statement(
-            role_arn,
-            {
-                "Effect": "Allow",
-                "Principal": {
-                    "AWS": f"arn:aws:iam::{ACCOUNT_ID}:user/someone-else"
-                },
-                "Action": "sts:AssumeRole",
-                "Condition": {
-                    "StringEquals": {"aws:PrincipalArn": PRINCIPAL_ARN}
-                },
-            },
-        ),
-    )
-
-    class Lookup:
-        def resource_policy_statements(self, resource_arn: str):
-            assert resource_arn == role_arn
-            return statements
-
-    class InstrumentedRolePermissions(RolePermissions):
-        context_builds = 0
-
-        def _evaluation_context(self, request):
-            self.context_builds += 1
-            return EvaluationContext()
-
-    permissions = InstrumentedRolePermissions(
-        role_arn,
-        ACCOUNT_ID,
-        "iam:role",
-        Lookup(),
-        (permission,),
-    )
-
-    assert list(permissions._identity_assume_role_permissions()) == []
-    assert permissions.context_builds == 0
-
-
-def test_role_permissions_preserve_unresolved_resource_selector_evidence() -> None:
-    role_arn = f"arn:aws:iam::{ACCOUNT_ID}:role/target"
-    permission = ProvisionalPermission(
-        principal_arn=PRINCIPAL_ARN,
-        principal_account_id=ACCOUNT_ID,
-        action="sts:AssumeRole",
-        resource_arn=role_arn,
-        resource_account_id=ACCOUNT_ID,
-        resource_type="iam:role",
-        resource_has_policy=True,
-    )
-    statements = (
-        _role_trust_statement(
-            role_arn,
-            {
-                "Effect": "Allow",
-                "Principal": {"AWS": PRINCIPAL_ARN},
-                "Action": "sts:AssumeRole",
-                "Resource": (
-                    f"arn:aws:iam::{ACCOUNT_ID}:role/"
-                    "${aws:ResourceTag/Name}"
-                ),
-            },
-        ),
-    )
-
-    class Lookup:
-        def resource_policy_statements(self, resource_arn: str):
-            assert resource_arn == role_arn
-            return statements
-
-    class InstrumentedRolePermissions(RolePermissions):
-        def _evaluation_context(self, request):
-            return EvaluationContext(
-                principal_arn=request.principal_arn,
-                principal_account_id=request.principal_account_id,
-                resource_account_id=request.resource_account_id,
-                resource_tags=None,
-            )
-
-    permissions = InstrumentedRolePermissions(
-        role_arn,
-        ACCOUNT_ID,
-        "iam:role",
-        Lookup(),
-        (permission,),
-    )
-
-    evaluated = list(permissions._identity_assume_role_permissions())
-
-    assert len(evaluated) == 1
-    assert evaluated[0].condition_evidence
 
 
 def test_meta_definitions_require_multiple_primitive_permissions() -> None:

@@ -1,8 +1,0 @@
-{
-  "name": "AWS: Tier Zero Groups (AdministratorAccess)",
-  "description": "IAM groups with the AWS-managed AdministratorAccess policy attached confer full administrative control on every member. The group is Tier Zero.",
-  "cypher": "MATCH (n:AWS_Group)-[:AWS_HasPolicy]->(:AWS_Policy {arn: \"arn:aws:iam::aws:policy/AdministratorAccess\"})\nRETURN n",
-  "enabled": true,
-  "zone": "Tier Zero",
-  "allow_disable": true
-}

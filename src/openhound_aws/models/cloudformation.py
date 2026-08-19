@@ -1,4 +1,4 @@
-from collections.abc import Iterable, Iterator
+from collections.abc import Iterator
 from dataclasses import dataclass
 from datetime import datetime
 from typing import Any, ClassVar
@@ -18,24 +18,6 @@ from openhound_aws.graph import (
 from openhound_aws.kinds import edges as ek
 from openhound_aws.kinds import nodes as nk
 from openhound_aws.main import app
-from openhound_aws.permissions.catalog import actions_for_resource_type
-from openhound_aws.permissions.edges import (
-    finalized_permission_edges,
-    permission_edge_definitions,
-)
-
-CLOUDFORMATION_CHANGE_SET_ACTIONS = frozenset(
-    {
-        "cloudformation:CreateChangeSet",
-        "cloudformation:ExecuteChangeSet",
-    }
-)
-CLOUDFORMATION_STACK_PERMISSION_ACTIONS = actions_for_resource_type(
-    "cloudformation:stack"
-) - CLOUDFORMATION_CHANGE_SET_ACTIONS
-CLOUDFORMATION_STACK_SET_PERMISSION_ACTIONS = actions_for_resource_type(
-    "cloudformation:stackset"
-)
 
 
 class CloudFormationStackSetData(BaseModel):
@@ -136,11 +118,6 @@ class CloudFormationStackProperties(NodeProperties):
             kind=ek.RUNS_AS,
             description="CloudFormation stack executes as IAM role",
         ),
-        *permission_edge_definitions(
-            "cloudformation:stack",
-            CLOUDFORMATION_STACK_PERMISSION_ACTIONS
-            | CLOUDFORMATION_CHANGE_SET_ACTIONS,
-        ),
     ],
 )
 class CloudFormationStack(BaseAsset):
@@ -204,14 +181,6 @@ class CloudFormationStack(BaseAsset):
                 end=EdgePath(value=self.stack.role_arn, match_by="id"),
             )
 
-    @classmethod
-    def identity_final_permission_edges(
-        cls,
-        rows: Iterable[tuple],
-    ) -> Iterator[Edge]:
-        """Project finalized permissions targeting a CloudFormation stack."""
-        yield from finalized_permission_edges(rows, cls.resource_type)
-
     @property
     def edges(self) -> Iterator[Edge]:
         yield from self._containment_edges
@@ -233,10 +202,6 @@ class CloudFormationStack(BaseAsset):
             end=nk.CLOUDFORMATION_STACK_SET,
             kind=ek.CONTAINS,
             description="AWS account contains CloudFormation StackSet",
-        ),
-        *permission_edge_definitions(
-            "cloudformation:stackset",
-            CLOUDFORMATION_STACK_SET_PERMISSION_ACTIONS,
         ),
     ],
 )
@@ -273,14 +238,6 @@ class CloudFormationStackSet(BaseAsset):
     @property
     def _containment_edges(self) -> Iterator[Edge]:
         yield account_contains(self.as_node)
-
-    @classmethod
-    def identity_final_permission_edges(
-        cls,
-        rows: Iterable[tuple],
-    ) -> Iterator[Edge]:
-        """Project finalized permissions targeting a CloudFormation StackSet."""
-        yield from finalized_permission_edges(rows, cls.resource_type)
 
     @property
     def edges(self) -> Iterator[Edge]:

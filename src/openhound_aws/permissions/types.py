@@ -90,7 +90,7 @@ class EvaluatedPermission:
         )
 
     @classmethod
-    def from_identity_final_lookup_row(
+    def from_finalized_lookup_row(
         cls,
         row: Self | tuple[Any, ...],
     ) -> Self:
@@ -163,6 +163,39 @@ class S3PermissionCandidateRow:
 
 
 @dataclass(frozen=True, slots=True)
+class EvaluatedIdentityRoute:
+    """One allowed native identity route before graph-target consolidation."""
+
+    principal_arn: str
+    principal_account_id: str
+    action: str
+    evaluation_arn: str
+    evaluation_account_id: str | None
+    evaluation_resource_type: str
+    output_arn: str
+    output_account_id: str | None
+    output_resource_type: str
+    resource_has_policy: bool
+    condition_evidence: ConditionEvidence
+
+
+@dataclass(frozen=True, slots=True)
+class AccountPermissionRows:
+    """Consolidated native rows shared by one account's projection handlers."""
+
+    standard: tuple[tuple, ...]
+    principal: tuple[tuple, ...]
+    eks: tuple[tuple, ...]
+    role: tuple[tuple, ...]
+    kms: tuple[tuple, ...]
+    lambda_: tuple[tuple, ...]
+    ec2: tuple[tuple, ...]
+    ssm: tuple[tuple, ...]
+    s3: tuple[S3PermissionCandidateRow, ...]
+    all: tuple[tuple, ...] = ()
+
+
+@dataclass(frozen=True, slots=True)
 class S3ObjectPermissionRequestRow:
     """Principal/action request routed to one bucket's bounded object inventory."""
 
@@ -177,39 +210,49 @@ class S3ObjectPermissionRequestRow:
 
 
 @dataclass(frozen=True, slots=True)
-class DirectGrantPermissionRow:
-    """Direct authorization request finalized by the DuckDB policy ceilings."""
+class S3ConversionPartition:
+    """One bounded bucket partition loaded by account during conversion."""
 
-    principal_arn: str
-    principal_account_id: str
-    action: str
-    resource_arn: str
-    resource_account_id: str
-    resource_type: str
-    authorization_source: str
-    boundary_mode: str
-    conditions: str
-    evaluation_arn: str
-    policy_resource_arn: str
-    resource_has_policy: bool
-    requires_python_evaluation: bool = False
-    contains_policy_variables: bool = False
+    account_id: str
+    bucket_arn: str
+    partition_id: int
+    object_ownership: str | None
+    ignore_public_acls: bool
+    restrict_public_buckets: bool
+    resource_tags: str
+    resource_tags_known: bool
+    policy_is_public: bool | None
+    candidates: tuple[S3PermissionCandidateRow, ...]
+    statements: tuple[ResourcePolicyStatementRow, ...]
+    object_requests: tuple[S3ObjectPermissionRequestRow, ...]
+    object_arns: tuple[str, ...]
 
     @classmethod
-    def from_lookup_row(cls, row: Self | tuple[Any, ...]) -> Self:
-        """Deserialize a SQL-final direct-grant lookup row."""
-        return cls(*row) if isinstance(row, tuple) else row
-
-    def as_evaluated_permission(self) -> EvaluatedPermission:
-        """Project the SQL-final request to its graph-facing permission fact."""
-        return EvaluatedPermission(
-            principal_arn=self.principal_arn,
-            principal_account_id=self.principal_account_id,
-            action=self.action,
-            resource_arn=self.resource_arn,
-            resource_account_id=self.resource_account_id,
-            resource_type=self.resource_type,
-            condition_evidence=ConditionEvidence.from_json(self.conditions),
+    def from_lookup_row(cls, row: tuple[Any, ...]) -> Self:
+        """Deserialize nested DuckDB structs without retaining Arrow objects."""
+        return cls(
+            account_id=row[0],
+            bucket_arn=row[1],
+            partition_id=row[2],
+            object_ownership=row[3],
+            ignore_public_acls=row[4],
+            restrict_public_buckets=row[5],
+            resource_tags=row[6],
+            resource_tags_known=row[7],
+            policy_is_public=row[8],
+            candidates=tuple(
+                S3PermissionCandidateRow(**candidate)
+                for candidate in row[9] or ()
+            ),
+            statements=tuple(
+                ResourcePolicyStatementRow(**statement)
+                for statement in row[10] or ()
+            ),
+            object_requests=tuple(
+                S3ObjectPermissionRequestRow(**request)
+                for request in row[11] or ()
+            ),
+            object_arns=tuple(row[12] or ()),
         )
 
 

@@ -1,18 +1,9 @@
-from collections.abc import Iterator
+from collections.abc import Iterable, Iterator
 from dataclasses import replace
-from typing import TYPE_CHECKING
 
 from openhound_aws.kinds import edges as ek
-from openhound_aws.permissions.base import Permissions
-from openhound_aws.permissions.types import (
-    EvaluatedPermission,
-    PermissionEdgeCandidate,
-    ProvisionalPermission,
-)
-
-if TYPE_CHECKING:
-    from openhound_aws.lookup import AWSLookup
-
+from openhound_aws.permissions.base import PermissionProjector
+from openhound_aws.permissions.types import EvaluatedPermission, PermissionEdgeCandidate
 
 EC2_INSTANCE_PERMISSION_ACTIONS = frozenset(
     {
@@ -42,59 +33,59 @@ EC2_PERMISSION_ACTIONS = (
 )
 
 
-class EC2InstancePermissions(Permissions):
+class EC2InstancePermissionProjector(PermissionProjector):
     def __init__(
         self,
-        resource_arn: str,
-        resource_account_id: str,
-        region: str,
-        instance_id: str,
         has_ebs_root_volume: bool,
-        lookup: "AWSLookup",
+        permission_rows: Iterable[tuple | EvaluatedPermission] = (),
+        is_ssm_managed: bool = False,
     ) -> None:
-        super().__init__(resource_arn, lookup)
-        self.resource_account_id = resource_account_id
-        self.region = region
-        self.instance_id = instance_id
+        """Bind finalized EC2 decisions to collected instance state."""
+        self.permissions = tuple(
+            EvaluatedPermission.from_finalized_lookup_row(row)
+            for row in permission_rows
+        )
         self.has_ebs_root_volume = has_ebs_root_volume
+        self._is_ssm_managed = is_ssm_managed
 
-    def _lookup_permissions(self) -> list[tuple] | tuple[ProvisionalPermission, ...]:
-        """Fetch state-dependent actions finalized by the EC2 instance model."""
-        return self.lookup.resource_model_permissions_for_resource(
-            self.resource_arn,
-            EC2_VOLUME_SWAP_ACTIONS,
+    def _same_account_permissions(
+        self,
+        actions: frozenset[str],
+    ) -> Iterator[EvaluatedPermission]:
+        """Return finalized actions valid for the owning account."""
+        yield from (
+            permission
+            for permission in self.permissions
+            if permission.action in actions
+            and permission.principal_account_id == permission.resource_account_id
         )
 
     @property
     def is_ssm_managed(self) -> bool:
-        row = self.lookup.is_ssm_managed_instance(
-            self.resource_account_id, self.region, self.instance_id
-        )
-        return bool(row[0] if isinstance(row, tuple) else row)
+        return self._is_ssm_managed
 
     @property
     def ssm_permissions(self) -> Iterator[EvaluatedPermission]:
-        permissions = tuple(
-            permission
-            for permission in self.permissions
-            if permission.action in SSM_MANAGED_INSTANCE_ACTIONS
-        )
-        if not permissions or not self.is_ssm_managed:
+        if not self.is_ssm_managed:
             return
 
-        for permission in self.identity_permissions(
-            SSM_MANAGED_INSTANCE_ACTIONS,
-            permissions=permissions,
+        for permission in self._same_account_permissions(
+            SSM_MANAGED_INSTANCE_ACTIONS
         ):
             yield replace(permission, traversable=True)
 
     @property
     def volume_swap_permissions(self) -> Iterator[EvaluatedPermission]:
-        yield from self.identity_permissions(EC2_VOLUME_SWAP_ACTIONS)
+        yield from self._same_account_permissions(EC2_VOLUME_SWAP_ACTIONS)
 
     def _evaluate_permissions(self) -> Iterator[EvaluatedPermission]:
         yield from self.ssm_permissions
         yield from self.volume_swap_permissions
+
+    @property
+    def permission_candidates(self) -> Iterator[PermissionEdgeCandidate]:
+        """Project state-filtered EC2 permissions into graph candidates."""
+        yield from self.project(self._evaluate_permissions())
 
     def _meta_candidates(
         self,

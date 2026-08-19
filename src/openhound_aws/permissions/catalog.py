@@ -1,7 +1,8 @@
 from openhound_aws.permissions.definitions import (
     ActionTargetDefinition,
     PermissionDefinition,
-    PermissionEvaluationOwner,
+    PermissionProjection,
+    ResourcePolicyMode,
 )
 from openhound_aws.permissions.definitions.cloudformation import (
     CLOUDFORMATION_PERMISSION_DEFINITIONS,
@@ -17,11 +18,12 @@ from openhound_aws.permissions.definitions.sts import STS_PERMISSION_DEFINITIONS
 
 __all__ = [
     "ACTION_TO_EDGE_KIND",
-    "ACTION_TO_EVALUATION_OWNER",
-    "ActionTargetDefinition",
+    "ACTION_TO_PROJECTION",
     "PERMISSION_DEFINITIONS",
+    "ActionTargetDefinition",
     "PermissionDefinition",
-    "PermissionEvaluationOwner",
+    "PermissionProjection",
+    "ResourcePolicyMode",
     "action_target_rule_rows",
     "actions_for_resource_type",
 ]
@@ -52,8 +54,8 @@ ACTION_TO_EDGE_KIND = {
     if definition.edge_kind is not None
 }
 
-ACTION_TO_EVALUATION_OWNER = {
-    definition.action: definition.evaluation_owner
+ACTION_TO_PROJECTION = {
+    definition.action: definition.projection
     for definition in PERMISSION_DEFINITIONS
 }
 

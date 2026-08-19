@@ -1,4 +1,8 @@
+import logging
+from collections.abc import Iterable, Sequence
 from pathlib import Path
+from time import perf_counter
+from typing import Any
 
 import duckdb
 
@@ -10,9 +14,11 @@ from openhound_aws.permissions.principal_evaluation import (
     PRINCIPAL_EVALUATION_ACTIONS,
 )
 
+logger = logging.getLogger(__name__)
+
 SQL_TRANSFORMS_PATH = Path(__file__).parent / "sql"
 
-SQL_TRANSFORMS_FILES = (
+POLICY_NORMALIZATION_TRANSFORMS = (
     "00_catalogs_and_resources.sql",
     "10_policy_macros.sql",
     "20_policy_inputs.sql",
@@ -20,105 +26,263 @@ SQL_TRANSFORMS_FILES = (
     "45_s3_authorization_context.sql",
     "40_condition_evaluation.sql",
     "47_s3_cross_account_identity_targets.sql",
-    "50_permission_candidates.sql",
+)
+
+PERMISSION_REQUEST_TRANSFORMS = (
+    "49_permission_dimensions.sql",
+    "50_policy_selector_patterns.sql",
     "55_s3_direct_grant_candidates.sql",
-    "56_direct_grant_requests.sql",
-    "60_identity_evaluation.sql",
-    "65_direct_resource_policy_matching.sql",
-    "65_direct_resource_policy_condition_contexts.sql",
-    "65_direct_resource_policy_condition_evaluation.sql",
-    "65_direct_resource_policy_condition_projection.sql",
-    "65_direct_resource_policy_decisions.sql",
-    "66_direct_identity_deny_evaluation.sql",
-    "67_constraint_candidate_keys.sql",
-    "68_organization_scope_metadata.sql",
-    "70_boundary_evaluation.sql",
-    "80_scp_evaluation.sql",
-    "90_rcp_evaluation.sql",
-    "95_final_permissions.sql",
-    "96_direct_grant_permissions.sql",
+    "56_native_independent_permission_requests.sql",
+    "60_conversion_policy_routes.sql",
+    "61_native_policy_evaluation.sql",
+    "62_native_conversion_handoff.sql",
+)
+
+SERVICE_INPUT_TRANSFORMS = (
     "98_service_relationships.sql",
     "99_lookup_tables.sql",
+    "99_conversion_resource_contexts.sql",
     "105_service_permission_candidates.sql",
     "106_s3_object_permission_requests.sql",
+    "106_conversion_s3_partitions.sql",
+)
+
+LOOKUP_FINALIZATION_TRANSFORMS = (
     "110_lookup_indexes.sql",
 )
 
+SQL_TRANSFORM_STAGES = (
+    ("policy normalization", POLICY_NORMALIZATION_TRANSFORMS),
+    ("permission requests", PERMISSION_REQUEST_TRANSFORMS),
+    ("service conversion inputs", SERVICE_INPUT_TRANSFORMS),
+    ("lookup finalization", LOOKUP_FINALIZATION_TRANSFORMS),
+)
+
+SQL_TRANSFORMS_FILES = tuple(
+    filename
+    for _, stage_files in SQL_TRANSFORM_STAGES
+    for filename in stage_files
+)
+
+
+def _read_sql(filename: str, schema: str) -> str:
+    """Load static SQL and resolve its trusted schema placeholder."""
+    return (
+        SQL_TRANSFORMS_PATH.joinpath(filename)
+        .read_text(encoding="utf-8")
+        .replace("__SCHEMA__", schema)
+    )
+
+
+def _execute_sql(
+    con: duckdb.DuckDBPyConnection,
+    schema: str,
+    filename: str,
+    parameters: Sequence[Any] | None = None,
+) -> duckdb.DuckDBPyConnection:
+    """Execute one static SQL file with optional bound values."""
+    query = _read_sql(filename, schema)
+    if parameters is None:
+        return con.execute(query)
+    return con.execute(query, parameters)
+
+
+def _executemany_sql(
+    con: duckdb.DuckDBPyConnection,
+    schema: str,
+    filename: str,
+    parameters: Iterable[Sequence[Any]],
+) -> duckdb.DuckDBPyConnection:
+    """Execute one static parameterized statement for Python-owned rows."""
+    return con.executemany(_read_sql(filename, schema), parameters)
+
 
 def create_permission_catalogs(
-        con: duckdb.DuckDBPyConnection,
-        schema: str,
+    con: duckdb.DuckDBPyConnection,
+    schema: str,
 ) -> None:
     """Materialize the modeled actions used by preprocessing and conversion."""
-    con.execute(
-        f"""
-        CREATE OR REPLACE TABLE {schema}.action_resource_types (
-            action VARCHAR,
-            resource_type VARCHAR
-        );
-        CREATE OR REPLACE TABLE {schema}.action_evaluation_routes (
-            action VARCHAR,
-            evaluation_owner VARCHAR
-        );
-        CREATE OR REPLACE TABLE {schema}.action_target_rules (
-            action VARCHAR,
-            target_mode VARCHAR,
-            evaluation_service VARCHAR,
-            evaluation_resource_path VARCHAR,
-            evaluation_resource_type VARCHAR,
-            evaluation_action_scope VARCHAR,
-            evaluation_region_scope VARCHAR,
-            preserve_evaluation_target BOOLEAN,
-            account_local BOOLEAN,
-            evaluation_parent_resource_type VARCHAR,
-            evaluation_resource_suffix VARCHAR
-        );
-        CREATE OR REPLACE TABLE {schema}.principal_evaluation_actions (
-            action VARCHAR
-        );
-        """
-    )
-    con.executemany(
-        f"INSERT INTO {schema}.action_resource_types VALUES (?, ?)",
-        tuple(
+    _execute_sql(con, schema, "00_permission_catalog_tables.sql")
+    _executemany_sql(
+        con,
+        schema,
+        "00_insert_action_resource_type.sql",
+        (
             (definition.action, resource_type)
             for definition in PERMISSION_DEFINITIONS
             for resource_type in sorted(definition.resource_types)
         ),
     )
-    con.executemany(
-        f"INSERT INTO {schema}.action_evaluation_routes VALUES (?, ?)",
-        tuple(
+    _executemany_sql(
+        con,
+        schema,
+        "00_insert_action_route.sql",
+        (
             (
                 definition.action,
-                definition.evaluation_owner.value,
+                definition.projection.value,
+                definition.projection.dispatch_to_resource_account,
+                definition.accepts_resource_policy,
+                definition.resource_policy_mode.value,
             )
             for definition in PERMISSION_DEFINITIONS
         ),
     )
-    con.executemany(
-        f"INSERT INTO {schema}.action_target_rules VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+    _executemany_sql(
+        con,
+        schema,
+        "00_insert_action_target_rule.sql",
         action_target_rule_rows(),
     )
-    con.executemany(
-        f"INSERT INTO {schema}.principal_evaluation_actions VALUES (?)",
-        tuple((action,) for action in sorted(PRINCIPAL_EVALUATION_ACTIONS)),
+    _executemany_sql(
+        con,
+        schema,
+        "00_insert_principal_evaluation_action.sql",
+        ((action,) for action in sorted(PRINCIPAL_EVALUATION_ACTIONS)),
     )
 
 
-def transforms(
+def _identity_target_count(
     con: duckdb.DuckDBPyConnection,
-    schema: str = "aws",
+    schema: str,
+) -> int:
+    row = _execute_sql(
+        con,
+        schema,
+        "60_identity_route_target_count.sql",
+    ).fetchone()
+    return int(row[0]) if row else 0
+
+
+def populate_identity_selector_target_maps(
+    con: duckdb.DuckDBPyConnection,
+    schema: str,
+    *,
+    batch_targets: int = 500,
+) -> int:
+    """Resolve each shared static resource selector once per target shard."""
+    if batch_targets < 1:
+        raise ValueError("batch_targets must be greater than zero")
+
+    target_count = _identity_target_count(con, schema)
+    for target_start in range(0, target_count, batch_targets):
+        target_end = min(target_count, target_start + batch_targets)
+        _execute_sql(
+            con,
+            schema,
+            "60_identity_selector_target_map_batch.sql",
+            [target_start, batch_targets, target_start, target_end],
+        )
+
+    _execute_sql(
+        con,
+        schema,
+        "60_identity_selector_target_map_metadata.sql",
+        [batch_targets, target_count],
+    )
+    return target_count
+
+
+def materialize_identity_candidate_routes(
+    con: duckdb.DuckDBPyConnection,
+    schema: str,
+    *,
+    batch_targets: int = 500,
 ) -> None:
-    """Create the permission catalog, then execute SQL transforms in phase order."""
+    """Persist resolved identity routes in bounded target batches."""
+    target_count = populate_identity_selector_target_maps(
+        con,
+        schema,
+        batch_targets=batch_targets,
+    )
+    _execute_sql(con, schema, "60_identity_route_setup.sql")
+
+    for target_start in range(0, target_count, batch_targets):
+        target_end = min(target_count, target_start + batch_targets)
+        _execute_sql(
+            con,
+            schema,
+            "60_identity_candidate_route_batch.sql",
+            [
+                target_start // batch_targets,
+                target_start,
+                target_end,
+                target_start,
+                target_end,
+            ],
+        )
+
+    _execute_sql(con, schema, "60_identity_route_cleanup.sql")
+
+
+def _run_sql_transforms(
+    con: duckdb.DuckDBPyConnection,
+    schema: str,
+    filenames: tuple[str, ...],
+) -> None:
+    """Execute one ordered SQL stage with its existing conditional behavior."""
+    for filename in filenames:
+        logger.info("Transforming %s", filename)
+        started_at = perf_counter()
+        _execute_sql(con, schema, filename)
+        if filename == "60_conversion_policy_routes.sql":
+            materialize_identity_candidate_routes(con, schema)
+        logger.info(
+            "Transformed %s in %.2fs",
+            filename,
+            perf_counter() - started_at,
+        )
+
+
+def normalize_policies(
+    con: duckdb.DuckDBPyConnection,
+    schema: str,
+) -> None:
+    """Normalize policies for every later evaluation path."""
+    _run_sql_transforms(con, schema, POLICY_NORMALIZATION_TRANSFORMS)
+
+
+def build_permission_requests(
+    con: duckdb.DuckDBPyConnection,
+    schema: str,
+) -> None:
+    """Build native authorization and specialized direct-source inputs."""
+    _run_sql_transforms(con, schema, PERMISSION_REQUEST_TRANSFORMS)
+
+
+def build_service_inputs(
+    con: duckdb.DuckDBPyConnection,
+    schema: str,
+) -> None:
+    """Build service-specific conversion data after authorization inputs."""
+    _run_sql_transforms(con, schema, SERVICE_INPUT_TRANSFORMS)
+
+
+def finalize_conversion_lookups(
+    con: duckdb.DuckDBPyConnection,
+    schema: str,
+) -> None:
+    """Create indexes used by selective conversion-time lookups."""
+    _run_sql_transforms(con, schema, LOOKUP_FINALIZATION_TRANSFORMS)
+
+
+def populate_identity_selector_target_maps(
+    con: duckdb.DuckDBPyConnection,
+    schema: str,
+    *,
+    batch_targets: int = 500,
+) -> None:
+    """Build conversion lookup data through four explicit preprocessing stages."""
     create_permission_catalogs(con, schema)
 
-    for filename in SQL_TRANSFORMS_FILES:
-        query = SQL_TRANSFORMS_PATH.joinpath(filename).read_text(
-            encoding="utf-8"
-        )
-        query = query.replace("__SCHEMA__", schema).replace(
-            "__CONSTRAINT_STATEMENT_MATCHER__",
-            "match_policy_statements",
-        )
-        con.execute(query)
+    logger.info("Transform stage: policy normalization")
+    normalize_policies(con, schema)
+
+    logger.info("Transform stage: permission requests")
+    build_permission_requests(con, schema)
+
+    logger.info("Transform stage: service conversion inputs")
+    build_service_inputs(con, schema)
+
+    logger.info("Transform stage: lookup finalization")
+    finalize_conversion_lookups(con, schema)

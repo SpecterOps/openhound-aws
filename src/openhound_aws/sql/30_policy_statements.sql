@@ -5,8 +5,8 @@
 -- identifier, the statement position, the original statement JSON, its
 -- Allow/Deny effect, selectors, and condition. Later phases can therefore
 -- evaluate principal permissions one statement at a time without repeatedly
--- parsing the original policy documents. Phase 40 evaluates conditions and
--- phase 50 expands the action and resource selectors.
+-- parsing the original policy documents. Phase 40 builds request context and
+-- phase 50 expands the action and resource selectors for native evaluation.
 CREATE
 OR REPLACE TABLE __SCHEMA__.policy_statements AS
 SELECT concat_ws(':', policies.policy_source, policies.principal_arn,
@@ -51,8 +51,7 @@ LATERAL unnest_policy_statements(policies.policy_document) statements;
 -- This query expands the permissions boundary attached to each principal.
 -- Each output row contains one boundary statement together with its principal,
 -- policy identifier, statement position, effect, selectors, and condition.
--- Phase 40 evaluates its conditions and phase 70 checks whether the boundary
--- still permits each candidate permission.
+-- Native evaluation applies its selectors and conditions to each request.
 CREATE
 OR REPLACE TABLE __SCHEMA__.permission_boundary_statements AS
 SELECT concat_ws(':', policies.policy_source, policies.principal_arn,

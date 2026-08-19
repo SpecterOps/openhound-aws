@@ -1,0 +1,18 @@
+-- Resolve shared static resource selectors for one bounded target shard.
+INSERT INTO __SCHEMA__.identity_selector_target_maps
+SELECT
+    programs.selector_id,
+    (? // ?)::UINTEGER AS target_shard_id,
+    list(
+        DISTINCT targets.target_id
+        ORDER BY targets.target_id
+    ) AS target_ids
+FROM __SCHEMA__.identity_resource_selector_programs programs
+CROSS JOIN unnest(programs.selector_patterns) patterns(pattern)
+JOIN permission_target_dimensions targets
+  ON targets.target_id >= ?
+ AND targets.target_id < ?
+ AND targets.arn GLOB patterns.pattern
+WHERE programs.selector_mode IN ('include', 'exclude')
+GROUP BY programs.selector_id
+ORDER BY programs.selector_id;
