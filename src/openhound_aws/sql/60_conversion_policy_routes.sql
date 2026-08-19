@@ -95,12 +95,6 @@ CREATE OR REPLACE TABLE __SCHEMA__.identity_selector_target_maps (
     target_ids UINTEGER[]
 );
 
-CREATE OR REPLACE TABLE __SCHEMA__.identity_selector_target_map_metadata (
-    is_complete BOOLEAN,
-    target_shard_size UINTEGER,
-    target_count UINTEGER
-);
-
 DROP TABLE identity_statement_selector_programs;
 
 CREATE OR REPLACE TABLE __SCHEMA__.identity_statement_action_routes AS
