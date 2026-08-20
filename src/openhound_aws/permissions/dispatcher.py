@@ -1,6 +1,6 @@
 from collections import defaultdict
-from collections.abc import Iterable, Iterator
-from dataclasses import dataclass, replace
+from collections.abc import Callable, Iterable, Iterator
+from dataclasses import dataclass, fields, replace
 from functools import cache
 from itertools import chain, groupby
 from typing import TYPE_CHECKING
@@ -88,6 +88,69 @@ class AccountKMSContext:
 
     evaluators_by_arn: dict[str, KMSPermissionProjector]
     evaluators_by_identifier: dict[str, KMSPermissionProjector]
+
+
+@dataclass(slots=True)
+class AccountProjectionContext:
+    """Account-scoped state shared by registered projection handlers."""
+
+    account_id: str
+    lookup: AWSLookup
+    kms_context: AccountKMSContext | None = None
+
+
+ProjectionHandler = Callable[
+    [AccountProjectionContext, Iterable],
+    Iterator[Edge],
+]
+
+
+@dataclass(frozen=True, slots=True)
+class ProjectionRoute:
+    """Connect one projection to its allowed-row input and graph-output function.
+
+    Authorization is already complete when the handler runs. The handler only turns
+    those allowed rows into final graph edges, optionally using collected account or
+    resource state from ``AccountProjectionContext``.
+    """
+
+    row_field: str
+    handler: ProjectionHandler
+
+
+PROJECTION_ROUTES: dict[PermissionProjection, ProjectionRoute] = {}
+ACCOUNT_PERMISSION_ROW_FIELDS = frozenset(
+    field.name for field in fields(AccountPermissionRows)
+)
+
+
+def projection_handler(
+    projection: PermissionProjection,
+    *,
+    row_field: str,
+) -> Callable[[ProjectionHandler], ProjectionHandler]:
+    """Register the graph-output function for one projection's authorized rows.
+
+    The decorated function must accept ``(context, rows)``. Registration only records
+    the function and its ``AccountPermissionRows`` field; it does not wrap or alter the
+    function. ``account_permission_edges`` invokes every registered route once. The
+    handler must not evaluate IAM policy: Rust has already made the authorization
+    decision and supplied only the rows this output path consumes.
+
+    Most permission definitions use ``STANDARD``. Add a named handler only when a
+    direct principal-to-resource edge cannot represent the result because projection
+    needs resource state, different endpoints, or multiple allowed permissions.
+    """
+    if row_field not in ACCOUNT_PERMISSION_ROW_FIELDS:
+        raise ValueError(f"Unknown AccountPermissionRows field: {row_field}")
+
+    def register(handler: ProjectionHandler) -> ProjectionHandler:
+        if projection in PROJECTION_ROUTES:
+            raise ValueError(f"Duplicate projection handler: {projection.value}")
+        PROJECTION_ROUTES[projection] = ProjectionRoute(row_field, handler)
+        return handler
+
+    return register
 
 
 @cache
@@ -182,9 +245,9 @@ def account_permission_edge_definitions() -> tuple[EdgeDef, ...]:
     return tuple(unique.values())
 
 
+@projection_handler(PermissionProjection.STANDARD, row_field="standard")
 def account_final_permission_edges(
-    principal_account_id: str,
-    lookup: "AWSLookup",
+    context: AccountProjectionContext,
     rows: Iterable[tuple],
 ) -> Iterator[Edge]:
     """Route one account's finalized permissions to their target models."""
@@ -194,9 +257,9 @@ def account_final_permission_edges(
     )
 
 
+@projection_handler(PermissionProjection.PRINCIPAL, row_field="principal")
 def account_principal_permission_edges(
-    principal_account_id: str,
-    lookup: "AWSLookup",
+    context: AccountProjectionContext,
     rows: Iterable[tuple],
 ) -> Iterator[Edge]:
     """Generate STS-self and composite edges from one account-scoped stream."""
@@ -213,7 +276,7 @@ def account_principal_permission_edges(
         else:
             continue
 
-        scope = Permissions(principal_arn, lookup, self_actions)
+        scope = Permissions(principal_arn, context.lookup, self_actions)
         evaluated = scope.identity_permissions(
             self_actions,
             permissions=permissions,
@@ -228,7 +291,7 @@ def account_principal_permission_edges(
             )
 
         compositions = PrincipalCompositions(
-            lookup,
+            context.lookup,
             principal_arn,
             permissions,
         )
@@ -238,7 +301,7 @@ def account_principal_permission_edges(
 
 def account_eks_permission_edges(
     principal_account_id: str,
-    lookup: "AWSLookup",
+    lookup: AWSLookup,
     rows: Iterable[tuple],
 ) -> Iterator[Edge]:
     """Compose EKS capabilities from one account-scoped permission stream."""
@@ -274,9 +337,9 @@ def account_eks_permission_edges(
             yield eks_permission_edge(candidate)
 
 
+@projection_handler(PermissionProjection.ROLE, row_field="role")
 def account_role_permission_edges(
-    resource_account_id: str,
-    lookup: "AWSLookup",
+    context: AccountProjectionContext,
     rows: Iterable[tuple],
 ) -> Iterator[Edge]:
     """Project native-evaluated role permissions by target role."""
@@ -284,12 +347,20 @@ def account_role_permission_edges(
     yield from finalized_permission_edges(finalized_rows, "iam:role")
 
 
+@projection_handler(PermissionProjection.KMS, row_field="kms")
 def account_kms_permission_edges(
-    context: AccountKMSContext,
+    context: AccountProjectionContext,
+    rows: Iterable[tuple],
 ) -> Iterator[Edge]:
-    """Project KMS permissions from the prepared account context."""
-    for resource_arn in sorted(context.evaluators_by_arn):
-        for candidate in context.evaluators_by_arn[
+    """Prepare reusable KMS state and project the account's KMS permissions."""
+    kms_context = build_account_kms_context(
+        context.account_id,
+        context.lookup,
+        rows,
+    )
+    context.kms_context = kms_context
+    for resource_arn in sorted(kms_context.evaluators_by_arn):
+        for candidate in kms_context.evaluators_by_arn[
             resource_arn
         ].permission_candidates:
             yield permission_edge(candidate)
@@ -297,7 +368,7 @@ def account_kms_permission_edges(
 
 def build_account_kms_context(
     resource_account_id: str,
-    lookup: "AWSLookup",
+    lookup: AWSLookup,
     permission_rows: Iterable[tuple],
 ) -> AccountKMSContext:
     """Load and compile each account KMS key exactly once."""
@@ -337,9 +408,9 @@ def build_account_kms_context(
     )
 
 
+@projection_handler(PermissionProjection.LAMBDA, row_field="lambda_")
 def account_lambda_permission_edges(
-    resource_account_id: str,
-    lookup: "AWSLookup",
+    context: AccountProjectionContext,
     rows: Iterable[tuple],
 ) -> Iterator[Edge]:
     """Project native-finalized Lambda permissions from account streams."""
@@ -354,26 +425,26 @@ def account_lambda_permission_edges(
             yield permission_edge(candidate)
 
 
+@projection_handler(PermissionProjection.EC2, row_field="ec2")
 def account_ec2_permission_edges(
-    resource_account_id: str,
-    lookup: "AWSLookup",
+    context: AccountProjectionContext,
     rows: Iterable[tuple],
 ) -> Iterator[Edge]:
     """Project finalized EC2 permissions using collected instance state."""
     contexts = {
         resource_arn: (json.loads(resource_context), is_ssm_managed)
         for resource_arn, _, _, resource_context, is_ssm_managed in (
-            lookup.iter_resource_permission_contexts_for_account(
-                resource_account_id,
+            context.lookup.iter_resource_permission_contexts_for_account(
+                context.account_id,
                 resource_types=("ec2:instance",),
             )
         )
     }
     for resource_arn, permission_rows in groupby(rows, key=_resource_arn):
-        context = contexts.get(resource_arn)
-        if context is None:
+        resource_context = contexts.get(resource_arn)
+        if resource_context is None:
             continue
-        instance, is_ssm_managed = context
+        instance, is_ssm_managed = resource_context
         root_device_name = instance.get("RootDeviceName")
         has_ebs_root_volume = any(
             mapping.get("DeviceName") == root_device_name
@@ -390,43 +461,45 @@ def account_ec2_permission_edges(
             yield permission_edge(candidate)
 
 
+@projection_handler(PermissionProjection.SSM, row_field="ssm")
 def account_ssm_permission_edges(
-    resource_account_id: str,
-    lookup: "AWSLookup",
+    context: AccountProjectionContext,
     rows: Iterable[tuple],
-    kms_context: AccountKMSContext,
 ) -> Iterator[Edge]:
     """Project finalized SSM access with account-batched KMS prerequisites."""
+    if context.kms_context is None:
+        raise RuntimeError("KMS projection must run before SSM projection")
+
     contexts = {
         resource_arn: (region, json.loads(resource_context))
         for resource_arn, _, region, resource_context, _ in (
-            lookup.iter_resource_permission_contexts_for_account(
-                resource_account_id,
+            context.lookup.iter_resource_permission_contexts_for_account(
+                context.account_id,
                 resource_types=("ssm:parameter",),
             )
         )
     }
     for resource_arn, permission_rows in groupby(rows, key=_resource_arn):
-        context = contexts.get(resource_arn)
-        if context is None:
+        resource_context = contexts.get(resource_arn)
+        if resource_context is None:
             continue
-        region, parameter = context
+        region, parameter = resource_context
         permissions = SSMParameterPermissionProjector(
-            resource_account_id,
+            context.account_id,
             region,
             parameter.get("Type"),
             parameter.get("KeyId"),
-            lookup,
+            context.lookup,
             permission_rows=tuple(permission_rows),
-            kms_permissions=kms_context.evaluators_by_identifier,
+            kms_permissions=context.kms_context.evaluators_by_identifier,
         )
         for candidate in permissions.permission_candidates:
             yield permission_edge(candidate)
 
 
+@projection_handler(PermissionProjection.S3, row_field="s3")
 def account_s3_permission_edges(
-    resource_account_id: str,
-    lookup: "AWSLookup",
+    context: AccountProjectionContext,
     identity_rows: Iterable[S3PermissionCandidateRow],
 ) -> Iterator[Edge]:
     """Evaluate bucket and bounded object permissions from one account scan."""
@@ -434,13 +507,15 @@ def account_s3_permission_edges(
     for row in identity_rows:
         identity_by_bucket[row.resource_arn].append(row)
 
-    lookup.preload_s3_principal_constraint_inputs(resource_account_id)
-    iam_principals = tuple(lookup.iam_principals_for_account(resource_account_id))
+    context.lookup.preload_s3_principal_constraint_inputs(context.account_id)
+    iam_principals = tuple(
+        context.lookup.iam_principals_for_account(context.account_id)
+    )
     current_bucket: str | None = None
     evaluator: S3Permissions | None = None
     covered_namespace_capabilities: set[tuple[str, str]] = set()
-    for partition in lookup.iter_s3_conversion_partitions_for_account(
-        resource_account_id
+    for partition in context.lookup.iter_s3_conversion_partitions_for_account(
+        context.account_id
     ):
         if partition.bucket_arn != current_bucket:
             if partition.partition_id != 0:
@@ -453,7 +528,7 @@ def account_s3_permission_edges(
                 partition.bucket_arn,
                 partition.account_id,
                 "s3:bucket",
-                lookup,
+                context.lookup,
                 policy_is_public=partition.policy_is_public,
                 candidate_rows=chain(
                     identity_by_bucket.get(partition.bucket_arn, ()),
@@ -482,62 +557,41 @@ def account_s3_permission_edges(
             yield permission_edge(candidate)
 
 
+missing_projection_handlers = set(PermissionProjection) - PROJECTION_ROUTES.keys()
+if missing_projection_handlers:
+    missing = ", ".join(
+        sorted(projection.value for projection in missing_projection_handlers)
+    )
+    raise ValueError(f"Missing projection handlers: {missing}")
+
+
 def account_permission_edges(
     account_id: str,
-    lookup: "AWSLookup",
+    lookup: AWSLookup,
 ) -> Iterator[Edge]:
     """Generate every account permission family from one shared evaluation."""
     shared: AccountPermissionRows = lookup.account_permission_rows(account_id)
+    context = AccountProjectionContext(account_id, lookup)
 
-    yield from account_final_permission_edges(
-        account_id,
-        lookup,
-        iter(shared.standard),
-    )
-    yield from account_principal_permission_edges(
-        account_id,
-        lookup,
-        iter(shared.principal),
-    )
-    yield from account_eks_permission_edges(
-        account_id,
-        lookup,
-        iter(shared.eks),
-    )
-    yield from account_role_permission_edges(
-        account_id,
-        lookup,
-        iter(shared.role),
-    )
-    kms_context = build_account_kms_context(
-        account_id,
-        lookup,
-        iter(shared.kms),
-    )
-    yield from account_kms_permission_edges(
-        kms_context,
-    )
-    yield from account_lambda_permission_edges(
-        account_id,
-        lookup,
-        iter(shared.lambda_),
-    )
-    yield from account_ec2_permission_edges(
-        account_id,
-        lookup,
-        iter(shared.ec2),
-    )
-    yield from account_ssm_permission_edges(
-        account_id,
-        lookup,
-        iter(shared.ssm),
-        kms_context,
-    )
-    yield from account_s3_permission_edges(
-        account_id,
-        lookup,
-        iter(shared.s3),
-    )
+    # Enum order is the projection execution order. KMS intentionally precedes SSM so
+    # both routes reuse one compiled KMS context.
+    for projection in PermissionProjection:
+        route = PROJECTION_ROUTES[projection]
+        rows = iter(getattr(shared, route.row_field))
+
+        # Rust has already authorized these rows. This call only converts them into
+        # graph edges; a specialized handler may additionally apply collected state
+        # or combine allowed facts, but it must not reevaluate IAM policy.
+        yield from route.handler(context, rows)
+
+        # EKS compositions consume an additional copy of the account permission stream;
+        # they are not the primary projection owner of those actions.
+        if projection == PermissionProjection.PRINCIPAL:
+            yield from account_eks_permission_edges(
+                account_id,
+                lookup,
+                iter(shared.eks),
+            )
 
 
 def _principal_arn(row: tuple | ProvisionalPermission) -> str:
