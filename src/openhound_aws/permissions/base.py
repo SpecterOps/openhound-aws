@@ -8,6 +8,7 @@ from openhound_aws.permissions.catalog import ACTION_TO_EDGE_KIND
 from openhound_aws.permissions.evidence import require_condition_evidence
 from openhound_aws.permissions.types import (
     EvaluatedPermission,
+    MetaEdgeDefinition,
     PermissionEdgeCandidate,
     ProvisionalPermission,
 )
@@ -15,6 +16,31 @@ from openhound_aws.statements import EvaluationContext
 
 if TYPE_CHECKING:
     from openhound_aws.lookup import AWSLookup
+
+
+# Meta definitions are static, so group them once instead of repeatedly scanning the
+# registry for every principal/resource pair. A lower numeric priority runs first;
+# definitions with the same priority form one wave and inspect the same candidate set.
+META_EDGE_WAVES_BY_RESOURCE_TYPE = {
+    resource_type: tuple(
+        tuple(
+            definition
+            for definition in META_EDGE_DEFINITIONS
+            if definition.resource_type == resource_type
+            and definition.priority == priority
+        )
+        for priority in sorted(
+            {
+                definition.priority
+                for definition in META_EDGE_DEFINITIONS
+                if definition.resource_type == resource_type
+            }
+        )
+    )
+    for resource_type in {
+        definition.resource_type for definition in META_EDGE_DEFINITIONS
+    }
+}
 
 
 class PermissionProjector:
@@ -53,41 +79,42 @@ class PermissionProjector:
             if candidate is not None:
                 yield candidate
 
-    def _meta_candidates(
+    def _meta_candidate(
         self,
+        definition: MetaEdgeDefinition,
         candidates: dict[str, PermissionEdgeCandidate],
-    ) -> Iterator[PermissionEdgeCandidate]:
-        """Add BloodHound meta edges when all effective constituents exist."""
+    ) -> PermissionEdgeCandidate | None:
+        """Build one BloodHound meta edge from its effective constituents."""
         if not candidates:
-            return
+            return None
 
         example = next(iter(candidates.values()))
-        for definition in META_EDGE_DEFINITIONS:
-            if definition.resource_type != example.resource_type:
-                continue
-            if not definition.constituents.issubset(candidates):
-                continue
-            constituents = [
-                candidates[kind] for kind in sorted(definition.constituents)
-            ]
-            yield PermissionEdgeCandidate(
-                principal_arn=example.principal_arn,
-                resource_arn=example.resource_arn,
-                resource_type=example.resource_type,
-                kind=definition.kind,
-                condition_evidence=require_condition_evidence(
-                    candidate.condition_evidence for candidate in constituents
-                ),
-                allow_sources=tuple(
-                    dict.fromkeys(
-                        source
-                        for candidate in constituents
-                        for source in candidate.allow_sources
-                    )
-                ),
-                composed=True,
-                traversable=definition.traversable,
-            )
+        if definition.resource_type != example.resource_type:
+            return None
+        if not definition.constituents.issubset(candidates):
+            return None
+
+        constituents = [
+            candidates[kind] for kind in sorted(definition.constituents)
+        ]
+        return PermissionEdgeCandidate(
+            principal_arn=example.principal_arn,
+            resource_arn=example.resource_arn,
+            resource_type=example.resource_type,
+            kind=definition.kind,
+            condition_evidence=require_condition_evidence(
+                candidate.condition_evidence for candidate in constituents
+            ),
+            allow_sources=tuple(
+                dict.fromkeys(
+                    source
+                    for candidate in constituents
+                    for source in candidate.allow_sources
+                )
+            ),
+            composed=True,
+            traversable=definition.traversable,
+        )
 
     def _consolidate_candidates(
         self,
@@ -135,16 +162,42 @@ class PermissionProjector:
     def _finalize_candidates(
         self, candidates: Iterable[PermissionEdgeCandidate]
     ) -> Iterator[PermissionEdgeCandidate]:
-        """Preserve effective primitives and append their BloodHound meta edges."""
+        """Replace complete constituent bundles with prioritized meta edges."""
 
-        # Group the permissions/edges by its principal_arn, resource_arn, resource_type group
         candidates_by_endpoint = self._consolidate_candidates(candidates)
 
         for candidates_by_kind in candidates_by_endpoint.values():
-            yield from candidates_by_kind.values()
+            # Each endpoint pair is finalized independently. `remaining` is reduced
+            # after each wave so a lower-priority meta cannot reuse constituents that
+            # were already consumed by a higher-priority meta.
+            remaining = dict(candidates_by_kind)
+            meta_candidates: list[PermissionEdgeCandidate] = []
+            resource_type = next(iter(remaining.values())).resource_type
+            waves = META_EDGE_WAVES_BY_RESOURCE_TYPE.get(
+                resource_type,
+                (),
+            )
+            for wave in waves:
+                # Defer removal until every definition in this wave has inspected the
+                # same input. This mirrors AWSHound's wave-level suppression behavior.
+                suppressed: set[str] = set()
+                for definition in wave:
+                    candidate = self._meta_candidate(definition, remaining)
+                    if candidate is not None:
+                        meta_candidates.append(candidate)
+                    # True meta edges retain partial constituent bundles. Action
+                    # composites set retain_incomplete=False because their constituent
+                    # edges are internal prerequisites and must never reach the graph.
+                    if (
+                        candidate is not None
+                        or not definition.retain_incomplete
+                    ):
+                        suppressed.update(definition.constituents)
+                for kind in suppressed:
+                    remaining.pop(kind, None)
 
-        for candidates_by_kind in candidates_by_endpoint.values():
-            yield from self._meta_candidates(candidates_by_kind)
+            yield from meta_candidates
+            yield from remaining.values()
 
     def project(
         self,
