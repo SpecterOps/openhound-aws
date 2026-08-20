@@ -2,7 +2,6 @@ from collections.abc import Iterable, Iterator
 
 from openhound_aws.permissions.base import PermissionProjector
 from openhound_aws.permissions.catalog import (
-    ACTION_TO_EDGE_KIND,
     actions_for_resource_type,
 )
 from openhound_aws.permissions.types import (
@@ -10,19 +9,24 @@ from openhound_aws.permissions.types import (
     PermissionEdgeCandidate,
 )
 
+# Function creation targets an account rather than an existing function, so this
+# projector owns every function-scoped Lambda action except CreateFunction.
 LAMBDA_INVOKE_PERMISSION_ACTION = "lambda:InvokeFunction"
 LAMBDA_PERMISSION_ACTIONS = actions_for_resource_type("lambda:function") - {
     "lambda:CreateFunction"
 }
+
+# Invocation is separated because the native evaluator may authorize it through a
+# function resource policy, including cross-account access. Lambda management actions
+# remain identity-based, same-account operations on an existing function.
 LAMBDA_MANAGEMENT_PERMISSION_ACTIONS = LAMBDA_PERMISSION_ACTIONS - {
     LAMBDA_INVOKE_PERMISSION_ACTION
 }
-LAMBDA_MANAGEMENT_EDGE_KINDS = frozenset(
-    ACTION_TO_EDGE_KIND[action] for action in LAMBDA_MANAGEMENT_PERMISSION_ACTIONS
-)
 
 
 class LambdaPermissionProjector(PermissionProjector):
+    """Apply Lambda graph semantics to native-finalized permission decisions."""
+
     def __init__(
         self,
         permission_rows: Iterable[tuple | EvaluatedPermission],
@@ -35,6 +39,8 @@ class LambdaPermissionProjector(PermissionProjector):
 
     def _management_permissions(self) -> Iterator[EvaluatedPermission]:
         """Accept same-account management actions not governed by function policy."""
+        # Resource policies do not grant these management operations. Keep the
+        # account check here as graph-projection context after native authorization.
         yield from (
             permission
             for permission in self.permissions
@@ -44,6 +50,8 @@ class LambdaPermissionProjector(PermissionProjector):
 
     def _invoke_permissions(self) -> Iterator[EvaluatedPermission]:
         """Project native-finalized same- and cross-account invocations."""
+        # Rust has already combined the applicable identity and function policies;
+        # retaining both account paths here avoids reevaluating authorization.
         for permission in self.permissions:
             if permission.action != LAMBDA_INVOKE_PERMISSION_ACTION:
                 continue
@@ -56,7 +64,8 @@ class LambdaPermissionProjector(PermissionProjector):
 
     @property
     def permission_candidates(self) -> Iterator[PermissionEdgeCandidate]:
-        """Emit resource-owned invocation and meta edges, not management primitives."""
-        for candidate in self.project(self._evaluate_permissions()):
-            if candidate.kind not in LAMBDA_MANAGEMENT_EDGE_KINDS:
-                yield candidate
+        """Consolidate all function permissions into primitives or meta edges."""
+        # This projector owns the function-scoped primitives as well as their meta
+        # edges. The shared finalizer suppresses complete bundles and preserves
+        # incomplete primitives, so filtering management edges here would lose them.
+        yield from self.project(self._evaluate_permissions())
