@@ -58,3 +58,4 @@ class PermissionDefinition:
     accepts_resource_policy: bool = False
     resource_policy_mode: ResourcePolicyMode = ResourcePolicyMode.NONE
     target: ActionTargetDefinition | None = None
+    derived_edge_kinds: frozenset[str] = frozenset()
