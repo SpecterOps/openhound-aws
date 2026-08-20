@@ -8,6 +8,7 @@ from openhound_aws.kinds import edges as ek
 from openhound_aws.lookup import AWSLookup
 from openhound_aws.models.lambda_function import LambdaFunction
 from openhound_aws.permissions.dispatcher import (
+    AccountProjectionContext,
     account_eks_permission_edges,
     account_final_permission_edges,
     account_permission_edges,
@@ -654,7 +655,12 @@ def test_principal_composites_receive_shared_primitive_prerequisites() -> None:
     transforms(con)
     lookup = AWSLookup(con)
     rows = lookup.account_permission_rows(ACCOUNT_ID)
-    edges = list(account_principal_permission_edges(ACCOUNT_ID, lookup, rows.principal))
+    edges = list(
+        account_principal_permission_edges(
+            AccountProjectionContext(ACCOUNT_ID, lookup),
+            rows.principal,
+        )
+    )
     kinds = {edge.kind for edge in edges if edge.start.value == USER_ARN}
 
     assert {
@@ -5689,8 +5695,7 @@ def test_s3_variable_identity_selectors_use_exceptional_namespace_path() -> None
     assert [
         edge
         for edge in account_final_permission_edges(
-            ACCOUNT_ID,
-            lookup,
+            AccountProjectionContext(ACCOUNT_ID, lookup),
             iter(lookup.account_permission_rows(ACCOUNT_ID).standard),
         )
         if edge.start.value == USER_ARN
