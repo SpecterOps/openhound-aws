@@ -8,12 +8,14 @@ from openhound_aws.permissions.catalog import (
 )
 from openhound_aws.permissions.definitions import PermissionProjection
 from openhound_aws.permissions.dispatcher import (
+    PROJECTION_ROUTES,
+    AccountProjectionContext,
+    account_ec2_permission_edges,
     account_final_permission_edge_definitions,
     account_final_permission_edges,
     account_kms_permission_edges,
     account_principal_permission_edges,
     account_role_permission_edges,
-    build_account_kms_context,
 )
 from openhound_aws.permissions.s3_permissions import S3_OBJECT_PERMISSION_ACTIONS
 from openhound_aws.permissions.targets import (
@@ -27,6 +29,10 @@ INSTANCE_ARN = f"arn:aws:ec2:us-east-1:{ACCOUNT_ID}:instance/i-example"
 FUNCTION_ARN = f"arn:aws:lambda:us-east-1:{ACCOUNT_ID}:function:application"
 PARAMETER_ARN = f"arn:aws:ssm:us-east-1:{ACCOUNT_ID}:parameter/application/config"
 KEY_ARN = f"arn:aws:kms:us-east-1:{ACCOUNT_ID}:key/example"
+
+
+def projection_context(lookup: object) -> AccountProjectionContext:
+    return AccountProjectionContext(ACCOUNT_ID, lookup)
 
 
 def permission_row(
@@ -62,6 +68,25 @@ def test_permission_target_registry_covers_standard_resource_types() -> None:
     }
 
     assert registered == standard_resource_types
+
+
+def test_projection_routes_register_every_projection() -> None:
+    assert set(PROJECTION_ROUTES) == set(PermissionProjection)
+
+
+def test_ec2_projection_route_names_its_rows_and_handler() -> None:
+    route = PROJECTION_ROUTES[PermissionProjection.EC2]
+
+    assert route.row_field == "ec2"
+    assert route.handler is account_ec2_permission_edges
+
+
+def test_kms_projection_runs_before_its_ssm_consumer() -> None:
+    execution_order = tuple(PermissionProjection)
+
+    assert execution_order.index(PermissionProjection.KMS) < execution_order.index(
+        PermissionProjection.SSM
+    )
 
 
 def test_permission_target_registry_adds_s3_fast_path() -> None:
@@ -102,8 +127,7 @@ def test_dispatcher_rejects_an_unregistered_standard_target() -> None:
     with pytest.raises(ValueError, match="No account-final permission target"):
         list(
             account_final_permission_edges(
-                ACCOUNT_ID,
-                object(),
+                projection_context(object()),
                 (
                     permission_row(
                         principal_arn,
@@ -134,7 +158,7 @@ def test_dispatcher_replaces_a_complete_target_group_with_meta_edge() -> None:
             "cloudformation:ExecuteChangeSet",
         )
     )
-    edges = list(account_final_permission_edges(ACCOUNT_ID, object(), rows))
+    edges = list(account_final_permission_edges(projection_context(object()), rows))
 
     assert [edge.kind for edge in edges] == [
         ek.CAN_EXECUTE_CLOUD_FORMATION_CHANGE_SET
@@ -158,7 +182,7 @@ def test_account_final_dispatch_does_not_emit_lookup_only_principal_targets() ->
             "iam:user",
         ),
     )
-    assert list(account_final_permission_edges(ACCOUNT_ID, object(), rows)) == []
+    assert list(account_final_permission_edges(projection_context(object()), rows)) == []
 
 
 def test_account_dispatch_combines_native_paths_for_meta_edges() -> None:
@@ -185,7 +209,7 @@ def test_account_dispatch_combines_native_paths_for_meta_edges() -> None:
             "lambda:function",
         ),
     )
-    edges = list(account_final_permission_edges(ACCOUNT_ID, object(), rows))
+    edges = list(account_final_permission_edges(projection_context(object()), rows))
 
     assert {edge.kind for edge in edges} == {
         ek.CAN_INVOKE_LAMBDA_FUNCTION,
@@ -231,7 +255,7 @@ def test_account_principal_dispatch_groups_rows_for_self_and_composite_edges() -
             "sts:session-token",
         ),
     )
-    edges = list(account_principal_permission_edges(ACCOUNT_ID, Lookup(), rows))
+    edges = list(account_principal_permission_edges(projection_context(Lookup()), rows))
 
     assert {edge.kind for edge in edges} == {
         ek.CAN_ATTACH_ROLE_POLICY_WILDCARD,
@@ -251,7 +275,9 @@ def test_account_role_dispatch_projects_native_paths() -> None:
         "iam:role",
     )
 
-    edges = list(account_role_permission_edges(ACCOUNT_ID, object(), (row,)))
+    edges = list(
+        account_role_permission_edges(projection_context(object()), (row,))
+    )
 
     assert [edge.kind for edge in edges] == [ek.CAN_ASSUME_ROLE]
     assert edges[0].start.value == principal_arn
@@ -271,9 +297,10 @@ def test_account_kms_dispatch_consolidates_identity_and_direct_paths() -> None:
             assert account_id == ACCOUNT_ID
             yield KEY_ARN, None, "CUSTOMER", "[]", None
 
-    context = build_account_kms_context(ACCOUNT_ID, Lookup(), (row,))
-    edges = list(account_kms_permission_edges(context))
+    context = projection_context(Lookup())
+    edges = list(account_kms_permission_edges(context, (row,)))
 
     assert [edge.kind for edge in edges] == [ek.CAN_DECRYPT_KMS_KEY]
     assert edges[0].start.value == principal_arn
     assert edges[0].end.value == KEY_ARN
+    assert context.kms_context is not None
