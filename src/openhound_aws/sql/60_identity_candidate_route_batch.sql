@@ -1,3 +1,4 @@
+INSERT INTO __SCHEMA__.identity_candidate_routes
 -- Build the principal/action/resource combinations that may require native IAM
 -- evaluation for one bounded shard of collected targets. This query only selects
 -- candidates and resolves their graph destinations; Rust later decides whether each
@@ -8,7 +9,6 @@
 --   1. selector-map shard ID;
 --   2-3. inclusive target start ID and exclusive target end ID for regular routes;
 --   4-5. the same target range for cross-account S3 routes.
-INSERT INTO __SCHEMA__.identity_candidate_routes
 WITH selector_target_ids AS (
     -- Static Resource/NotResource patterns were matched against this shard once in
     -- 60_identity_selector_target_map_batch.sql. Unnest only this shard's compact
