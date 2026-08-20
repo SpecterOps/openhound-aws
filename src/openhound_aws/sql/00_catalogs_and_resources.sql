@@ -1,5 +1,7 @@
--- Queries that build synthetic policy-evaluation resources.
+-- Phase 00: build the collected and synthetic resource universe used by policy routing.
 
+-- These transforms favor bounded memory over preserving source insertion order and
+-- allow DuckDB to spill large selector/resource intermediates outside the database.
 SET preserve_insertion_order=false;
 SET temp_directory = '/tmp/duckdb.tmp/';
 

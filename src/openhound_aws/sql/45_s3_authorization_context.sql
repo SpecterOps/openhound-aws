@@ -1,4 +1,4 @@
--- This phase combines bucket-level and account-level S3 public-access settings.
+-- Phase 45: combine bucket-level and account-level S3 public-access settings.
 -- The collected S3 tables are optional, so the first two queries select either
 -- the real source table or an empty table with the same columns. The final
 -- table gives later S3 evaluators one row per bucket with all relevant public

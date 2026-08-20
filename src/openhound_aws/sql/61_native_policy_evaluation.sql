@@ -1,7 +1,10 @@
--- Persist conversion-ready native evaluation batches. DuckDB resolves policy
+-- Phase 61: build conversion-ready native evaluator programs and scalar requests.
+-- DuckDB resolves policy
 -- attachments, selectors, concrete targets, and organization-policy scope;
 -- it does not make an authorization decision in this phase.
 
+-- Collect every principal referenced by either identity-derived routes or independent
+-- authorization sources. UNION deduplicates principals shared by both input paths.
 CREATE OR REPLACE TEMP TABLE native_evaluation_principals AS
 SELECT
     principal_id,
@@ -21,8 +24,13 @@ SEMI JOIN native_independent_permission_requests requests
  AND requests.principal_account_id
      IS NOT DISTINCT FROM dimensions.principal_account_id;
 
+-- Serialize one generic Rust principal program per referenced principal. Each program
+-- contains principal condition context, identity statements, and boundary statements;
+-- account-local IDs let conversion address the compact program arrays directly.
 CREATE OR REPLACE TABLE __SCHEMA__.native_principal_programs AS
 WITH statements AS (
+    -- Present identity policies and permissions boundaries through one statement
+    -- shape, while retaining evaluation type so Rust applies the correct ceiling.
     SELECT
         principal_arn,
         statement_id,
@@ -45,6 +53,8 @@ WITH statements AS (
         statement_json
     FROM __SCHEMA__.permission_boundary_statements
 ), programs AS (
+    -- Aggregate all policy inputs and normalized principal context into the JSON
+    -- contract accepted by NativeEvaluator. This is serialization, not evaluation.
     SELECT
         principals.principal_id,
         principals.principal_arn,
@@ -151,8 +161,12 @@ SELECT
 FROM programs
 ORDER BY principal_account_id, account_principal_id;
 
+-- Serialize effective SCP and RCP programs per target account. required_scopes tells
+-- Rust which organization attachment scopes must each contribute an Allow.
 CREATE OR REPLACE TABLE __SCHEMA__.native_organization_programs AS
 WITH scopes AS (
+    -- Determine the organization attachment scopes applicable to each account before
+    -- collecting their statements into one program.
     SELECT
         policy_eval_type,
         target_account_id,
@@ -163,6 +177,8 @@ WITH scopes AS (
       AND policy_eval_type IN ('scp', 'rcp')
     GROUP BY policy_eval_type, target_account_id
 ), programs AS (
+    -- Preserve statement scope and ordering so the generic evaluator can apply each
+    -- organization-policy layer and return stable evidence.
     SELECT
         scopes.policy_eval_type,
         scopes.target_account_id,
@@ -204,6 +220,9 @@ SELECT
 FROM programs
 ORDER BY program_id;
 
+-- Assign resource-local IDs to non-policy authorization sources, currently direct
+-- resource grants such as KMS grants. They are represented as synthetic Allow inputs
+-- rather than service-specific logic in Rust.
 CREATE OR REPLACE TEMP TABLE native_authorization_sources AS
 WITH sources AS (
     SELECT DISTINCT
@@ -230,6 +249,8 @@ SELECT
     condition
 FROM sources;
 
+-- Convert the independent sources for each resource into the same statement-program
+-- shape used by IAM-style policies. A request selects one source by its local ID.
 CREATE OR REPLACE TEMP TABLE native_authorization_source_programs AS
 SELECT
     resource_id,
@@ -250,6 +271,9 @@ SELECT
 FROM native_authorization_sources
 GROUP BY resource_id;
 
+-- Serialize one Rust resource program per evaluation target. It contains resource
+-- condition context, applicable IAM-style resource policies, and independent sources.
+-- partition_id groups at most native_resource_partition_size() programs per Rust call.
 CREATE OR REPLACE TABLE __SCHEMA__.native_resource_programs AS
 SELECT
     targets.target_id AS resource_id,
@@ -327,6 +351,9 @@ GROUP BY
     source_programs.authorization_sources
 ORDER BY resource_id;
 
+-- Build scalar native requests for identity-derived candidates. Statically selected
+-- routes are already expanded; broad principal/action pairs are joined to their shared
+-- targets here to avoid materializing that Cartesian product during phase 60.
 CREATE OR REPLACE TABLE __SCHEMA__.native_permission_requests AS
 WITH resolved_routes AS (
     SELECT
@@ -404,6 +431,8 @@ LEFT JOIN __SCHEMA__.native_organization_programs rcp
   ON rcp.policy_eval_type = 'rcp'
  AND rcp.target_account_id = routes.evaluation_account_id;
 
+-- Duplicate selected primary requests for principal compositions. The same native
+-- decision is delivered to a separate consumer without consulting resource policy.
 INSERT INTO __SCHEMA__.native_permission_requests
 SELECT
     requests.principal_account_id,
@@ -431,6 +460,9 @@ SEMI JOIN __SCHEMA__.principal_evaluation_actions actions
   ON actions.action = requests.action
 WHERE requests.consumer = 'primary';
 
+-- Add requests authorized by an independent resource-policy or direct-grant source.
+-- Identity Allow is not required for this path, while boundaries and resource-policy
+-- requirements are explicit booleans consumed generically by Rust.
 INSERT INTO __SCHEMA__.native_permission_requests
 SELECT
     requests.principal_account_id,
@@ -485,8 +517,12 @@ LEFT JOIN native_authorization_sources sources
  AND sources.condition
      IS NOT DISTINCT FROM requests.source_condition;
 
+-- All independent candidates have now been converted into the common request table.
 DROP TABLE native_independent_permission_requests;
 
+-- Assign every request to the account conversion pass that must receive its output.
+-- Cross-account service projections are copied to the resource account while the
+-- principal account retains its own copy.
 CREATE OR REPLACE TEMP TABLE native_dispatch_permission_requests AS
 SELECT
     principal_account_id AS dispatch_account_id,
@@ -541,6 +577,8 @@ WHERE dispatch_to_resource_account
   AND output_account_id IS NOT NULL
   AND output_account_id != principal_account_id;
 
+-- Renumber referenced principal programs densely within each dispatch account. This
+-- makes the program list small and lets request rows carry array-local IDs.
 CREATE OR REPLACE TEMP TABLE native_dispatch_principal_programs AS
 WITH referenced_principals AS (
     SELECT DISTINCT dispatch_account_id, principal_id
@@ -557,6 +595,8 @@ SELECT
 FROM referenced_principals referenced
 JOIN __SCHEMA__.native_principal_programs programs USING (principal_id);
 
+-- Apply the same dispatch-account-local renumbering to referenced SCP/RCP programs.
+-- The unsigned sentinel is excluded because it represents “no program”.
 CREATE OR REPLACE TEMP TABLE native_account_organization_programs AS
 WITH referenced_programs AS (
     SELECT DISTINCT dispatch_account_id, scp_program_id AS program_id

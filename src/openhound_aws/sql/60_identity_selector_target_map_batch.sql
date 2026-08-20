@@ -1,4 +1,7 @@
--- Resolve shared static resource selectors for one bounded target shard.
+-- Resolve shared static resource selectors for one bounded target shard. Parameters
+-- are target-start, shard-size, target-start, and target-end respectively.
+-- One selector may be shared by many statements, so resolve it once and store a
+-- sorted target-ID list rather than repeating ARN pattern matching per statement.
 INSERT INTO __SCHEMA__.identity_selector_target_maps
 SELECT
     programs.selector_id,
