@@ -116,7 +116,7 @@ def test_dispatcher_rejects_an_unregistered_standard_target() -> None:
         )
 
 
-def test_dispatcher_keeps_a_complete_target_group_for_meta_edges() -> None:
+def test_dispatcher_replaces_a_complete_target_group_with_meta_edge() -> None:
     principal_arn = f"arn:aws:iam::{ACCOUNT_ID}:user/alice"
     stack_arn = (
         f"arn:aws:cloudformation:us-east-1:{ACCOUNT_ID}:stack/application/stack-id"
@@ -136,11 +136,9 @@ def test_dispatcher_keeps_a_complete_target_group_for_meta_edges() -> None:
     )
     edges = list(account_final_permission_edges(ACCOUNT_ID, object(), rows))
 
-    assert {edge.kind for edge in edges} == {
-        ek.CAN_CREATE_CLOUD_FORMATION_CHANGE_SET,
-        ek.CAN_EXECUTE_EXISTING_CLOUD_FORMATION_CHANGE_SET,
-        ek.CAN_EXECUTE_CLOUD_FORMATION_CHANGE_SET,
-    }
+    assert [edge.kind for edge in edges] == [
+        ek.CAN_EXECUTE_CLOUD_FORMATION_CHANGE_SET
+    ]
 
 
 def test_account_final_dispatch_does_not_emit_lookup_only_principal_targets() -> None:
@@ -191,13 +189,11 @@ def test_account_dispatch_combines_native_paths_for_meta_edges() -> None:
 
     assert {edge.kind for edge in edges} == {
         ek.CAN_INVOKE_LAMBDA_FUNCTION,
-        ek.CAN_UPDATE_LAMBDA_CODE,
-        ek.CAN_UPDATE_LAMBDA_CONFIGURATION,
         ek.LAMBDA_FUNCTION_WRITE,
     }
     assert {
         edge.start.value for edge in edges if edge.kind == ek.CAN_INVOKE_LAMBDA_FUNCTION
-    } == {principal_arn, role_arn}
+    } == {role_arn}
     assert [
         edge.start.value for edge in edges if edge.kind == ek.LAMBDA_FUNCTION_WRITE
     ] == [principal_arn]
