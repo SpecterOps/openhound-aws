@@ -40,8 +40,7 @@ dev = [
     "pytest>=9.0.3",
     "ruff>=0.15.5",
     "mypy>=1.19.1",
-    "httpx2>=2.7.0",
-    "openhound-test",
+    "httpx2>=2.7.0"
 ]
 
 
@@ -62,6 +61,3 @@ enable_mypy = true
 enabled = false
 enable_pylint = false
 enable_pydocstyle = false
-
-[tool.uv.sources]
-openhound-test = { git = "ssh://git@github.com/SpecterOps/opengraph-testing.git" }
