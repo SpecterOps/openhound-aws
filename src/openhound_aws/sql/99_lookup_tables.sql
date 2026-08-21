@@ -1,4 +1,4 @@
--- This phase reshapes preprocessing results for efficient conversion-time
+-- Phase 99: reshape preprocessing results for efficient conversion-time
 -- lookups. It resolves instance profiles, packages principal-local statements and condition
 -- context, normalizes graph-facing permission targets, and groups permissions
 -- in the physical order used by resource and principal evaluators. It does not

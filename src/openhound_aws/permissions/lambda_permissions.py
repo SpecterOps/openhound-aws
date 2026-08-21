@@ -2,19 +2,22 @@ from collections.abc import Iterable, Iterator
 
 from openhound_aws.permissions.base import PermissionProjector
 from openhound_aws.permissions.catalog import (
+    ACTION_TO_PROJECTION,
     actions_for_resource_type,
 )
+from openhound_aws.permissions.definitions import PermissionProjection
 from openhound_aws.permissions.types import (
     EvaluatedPermission,
     PermissionEdgeCandidate,
 )
 
-# Function creation targets an account rather than an existing function, so this
-# projector owns every function-scoped Lambda action except CreateFunction.
+# The catalog projection is the source of truth for actions owned by this projector.
 LAMBDA_INVOKE_PERMISSION_ACTION = "lambda:InvokeFunction"
-LAMBDA_PERMISSION_ACTIONS = actions_for_resource_type("lambda:function") - {
-    "lambda:CreateFunction"
-}
+LAMBDA_PERMISSION_ACTIONS = frozenset(
+    action
+    for action in actions_for_resource_type("lambda:function")
+    if ACTION_TO_PROJECTION[action] is PermissionProjection.LAMBDA
+)
 
 # Invocation is separated because the native evaluator may authorize it through a
 # function resource policy, including cross-account access. Lambda management actions

@@ -1,50 +1,28 @@
 from collections import defaultdict
 from collections.abc import Callable, Iterable, Iterator
 from dataclasses import dataclass, fields, replace
-from functools import cache
 from itertools import chain, groupby
 from typing import TYPE_CHECKING
 
 from dlt.common import json
-from openhound.core.asset import EdgeDef
 
 from openhound_aws.graph import Edge
-from openhound_aws.kinds import edges as ek
-from openhound_aws.kinds import nodes as nk
 from openhound_aws.permissions.base import Permissions
-from openhound_aws.permissions.catalog import (
-    PERMISSION_DEFINITIONS,
-    actions_for_resource_type,
-)
 from openhound_aws.permissions.definitions import PermissionProjection
-from openhound_aws.permissions.ec2_permissions import (
-    EC2_PERMISSION_ACTIONS,
-    EC2InstancePermissionProjector,
-)
+from openhound_aws.permissions.ec2_permissions import EC2InstancePermissionProjector
 from openhound_aws.permissions.edges import (
     finalized_permission_edges,
     permission_edge,
-    permission_edge_definitions,
 )
 from openhound_aws.permissions.eks_compositions import (
     CREATE_POD_IDENTITY_ASSOCIATION_ACTION,
     POD_IDENTITY_SERVICE,
     EKSCompositions,
-    eks_composite_edge_definitions,
     eks_permission_edge,
 )
-from openhound_aws.permissions.kms_permissions import (
-    KMS_PERMISSION_ACTIONS,
-    KMSPermissionProjector,
-)
-from openhound_aws.permissions.lambda_permissions import (
-    LAMBDA_PERMISSION_ACTIONS,
-    LambdaPermissionProjector,
-)
-from openhound_aws.permissions.principal_compositions import (
-    PrincipalCompositions,
-    principal_composite_edge_definitions,
-)
+from openhound_aws.permissions.kms_permissions import KMSPermissionProjector
+from openhound_aws.permissions.lambda_permissions import LambdaPermissionProjector
+from openhound_aws.permissions.principal_compositions import PrincipalCompositions
 from openhound_aws.permissions.principal_evaluation import (
     ROLE_SELF_PERMISSION_ACTIONS,
     USER_SELF_PERMISSION_ACTIONS,
@@ -53,12 +31,8 @@ from openhound_aws.permissions.s3_permissions import (
     S3AuthorizationContext,
     S3Permissions,
 )
-from openhound_aws.permissions.ssm_permissions import (
-    SSM_PARAMETER_PERMISSION_ACTIONS,
-    SSMParameterPermissionProjector,
-)
+from openhound_aws.permissions.ssm_permissions import SSMParameterPermissionProjector
 from openhound_aws.permissions.targets import (
-    PERMISSION_TARGETS,
     PERMISSION_TARGETS_BY_RESOURCE_TYPE,
     PermissionTarget,
 )
@@ -70,17 +44,6 @@ from openhound_aws.permissions.types import (
 
 if TYPE_CHECKING:
     from openhound_aws.lookup import AWSLookup
-
-ACCOUNT_S3_FAST_RESOURCE_TYPES = tuple(
-    target.resource_type
-    for target in PERMISSION_TARGETS
-    if target.receives_s3_fast_path
-)
-ROLE_PERMISSION_ACTIONS = actions_for_resource_type("iam:role") - {
-    "iam:CreateRole",
-    "iam:PassRole",
-}
-
 
 @dataclass(slots=True)
 class AccountKMSContext:
@@ -151,98 +114,6 @@ def projection_handler(
         return handler
 
     return register
-
-
-@cache
-def account_final_permission_edge_definitions() -> tuple[EdgeDef, ...]:
-    """Declare every permission edge transported by the Account asset."""
-    actions_by_resource_type: dict[str, set[str]] = {}
-    account_transport_resource_types = set(ACCOUNT_S3_FAST_RESOURCE_TYPES)
-    for definition in PERMISSION_DEFINITIONS:
-        if definition.edge_kind is None:
-            continue
-        graph_resource_types = set(definition.resource_types)
-        if (
-            definition.target is not None
-            and definition.target.parent_resource_type
-            in account_transport_resource_types
-        ):
-            graph_resource_types.add(definition.target.parent_resource_type)
-        for resource_type in graph_resource_types:
-            if (
-                definition.projection != PermissionProjection.STANDARD
-                and resource_type not in account_transport_resource_types
-            ):
-                continue
-            actions_by_resource_type.setdefault(resource_type, set()).add(
-                definition.action
-            )
-
-    return tuple(
-        edge_definition
-        for resource_type, actions in actions_by_resource_type.items()
-        for edge_definition in permission_edge_definitions(resource_type, actions)
-    )
-
-
-@cache
-def account_permission_edge_definitions() -> tuple[EdgeDef, ...]:
-    """Declare permission edges emitted while converting an Account asset."""
-    definitions = (
-        *account_final_permission_edge_definitions(),
-        *permission_edge_definitions("iam:role", ROLE_PERMISSION_ACTIONS),
-        *permission_edge_definitions("kms:key", KMS_PERMISSION_ACTIONS),
-        *permission_edge_definitions(
-            "lambda:function",
-            LAMBDA_PERMISSION_ACTIONS,
-        ),
-        *permission_edge_definitions("ec2:instance", EC2_PERMISSION_ACTIONS),
-        *permission_edge_definitions(
-            "ssm:parameter",
-            SSM_PARAMETER_PERMISSION_ACTIONS,
-        ),
-        EdgeDef(
-            start=nk.USER,
-            end=nk.KMS_KEY,
-            kind=ek.CAN_SELF_GRANT_KMS_OPS,
-            description="AWS user can create a KMS grant for itself",
-        ),
-        EdgeDef(
-            start=nk.ROLE,
-            end=nk.KMS_KEY,
-            kind=ek.CAN_SELF_GRANT_KMS_OPS,
-            description="AWS role can create a KMS grant for itself",
-        ),
-        EdgeDef(
-            start=nk.USER,
-            end=nk.USER,
-            kind=ek.CAN_GET_FEDERATION_TOKEN,
-            description="IAM user can request a federated user token",
-        ),
-        EdgeDef(
-            start=nk.USER,
-            end=nk.USER,
-            kind=ek.CAN_GET_SESSION_TOKEN,
-            description="IAM user can request a session token",
-        ),
-        EdgeDef(
-            start=nk.ROLE,
-            end=nk.ROLE,
-            kind=ek.CAN_GET_SESSION_TOKEN,
-            description="IAM role can request a session token",
-        ),
-        *principal_composite_edge_definitions(nk.USER),
-        *principal_composite_edge_definitions(nk.ROLE),
-        *eks_composite_edge_definitions(nk.USER),
-        *eks_composite_edge_definitions(nk.ROLE),
-    )
-    unique: dict[tuple[str, str, str], EdgeDef] = {}
-    for definition in definitions:
-        unique.setdefault(
-            (definition.start, definition.end, definition.kind),
-            definition,
-        )
-    return tuple(unique.values())
 
 
 @projection_handler(PermissionProjection.STANDARD, row_field="standard")

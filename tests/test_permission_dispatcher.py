@@ -1,23 +1,17 @@
 import pytest
 
 from openhound_aws.kinds import edges as ek
-from openhound_aws.kinds import nodes as nk
-from openhound_aws.permissions.catalog import (
-    ACTION_TO_EDGE_KIND,
-    PERMISSION_DEFINITIONS,
-)
+from openhound_aws.permissions.catalog import PERMISSION_DEFINITIONS
 from openhound_aws.permissions.definitions import PermissionProjection
 from openhound_aws.permissions.dispatcher import (
     PROJECTION_ROUTES,
     AccountProjectionContext,
     account_ec2_permission_edges,
-    account_final_permission_edge_definitions,
     account_final_permission_edges,
     account_kms_permission_edges,
     account_principal_permission_edges,
     account_role_permission_edges,
 )
-from openhound_aws.permissions.s3_permissions import S3_OBJECT_PERMISSION_ACTIONS
 from openhound_aws.permissions.targets import (
     PERMISSION_TARGETS,
     PERMISSION_TARGETS_BY_RESOURCE_TYPE,
@@ -94,19 +88,6 @@ def test_permission_target_registry_adds_s3_fast_path() -> None:
 
     assert target.receives_standard_permissions is False
     assert target.receives_s3_fast_path is True
-
-
-def test_account_declares_only_bucket_endpoints_for_s3_object_actions() -> None:
-    definitions = {
-        (definition.start, definition.end, definition.kind)
-        for definition in account_final_permission_edge_definitions()
-    }
-
-    for action in S3_OBJECT_PERMISSION_ACTIONS:
-        edge_kind = ACTION_TO_EDGE_KIND[action]
-        for principal_kind in (nk.USER, nk.ROLE):
-            assert (principal_kind, nk.S3_BUCKET, edge_kind) in definitions
-            assert (principal_kind, nk.S3_OBJECT, edge_kind) not in definitions
 
 
 def test_target_rejects_permission_for_another_resource_type() -> None:

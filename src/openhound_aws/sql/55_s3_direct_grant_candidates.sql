@@ -1,3 +1,4 @@
+-- Phase 55: build bounded S3 bucket-policy and ACL authorization candidates.
 -- S3 access can originate from a bucket policy or a public ACL even when an
 -- identity policy does not grant the action. This phase expands those direct
 -- S3 authorization sources to concrete collected principals and buckets. The
@@ -215,6 +216,7 @@ SELECT
 FROM resolutions
 WHERE resource_selector_result IS NOT FALSE;
 
+-- Resource selectors are now resolved into the durable direct-policy candidates.
 DROP TABLE s3_policy_principal_candidates;
 
 -- This query expands public S3 ACL grants over collected principals and modeled actions.

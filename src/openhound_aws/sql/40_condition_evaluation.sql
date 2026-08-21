@@ -1,4 +1,4 @@
--- Build the durable principal, organization, and resource context consumed by
+-- Phase 40: build principal, organization, and resource condition context consumed by
 -- native authorization and conversion-time service evaluators. SQL no longer
 -- evaluates policy conditions.
 

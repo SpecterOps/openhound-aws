@@ -1,4 +1,4 @@
--- This phase assigns compact connection-local IDs to the principals, actions,
+-- Phase 49: assign compact connection-local IDs to principals, actions,
 -- resource types, and policy resources used by permission evaluation. The IDs
 -- are deterministic within one generated lookup and are never graph IDs.
 

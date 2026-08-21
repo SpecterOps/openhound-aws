@@ -1,4 +1,4 @@
--- Normalize policy documents into statement and selector relations.
+-- Phase 30: normalize policy documents into statement and selector relations.
 
 -- This query expands every identity-policy document that applies to an IAM
 -- user or role. Each output row contains one principal, the policy source and

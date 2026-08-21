@@ -448,10 +448,7 @@ def _account_rows(
                     for row in all_rows
                     if row[4] == account_id
                     and row[5] == "lambda:function"
-                    and (
-                        has_projection(row, PermissionProjection.LAMBDA)
-                        or has_projection(row, PermissionProjection.STANDARD)
-                    )
+                    and has_projection(row, PermissionProjection.LAMBDA)
                 ),
                 key=by_resource,
             )

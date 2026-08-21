@@ -1,4 +1,4 @@
--- Reusable normalization and matching primitives shared by all policy layers.
+-- Phase 10: define normalization and matching primitives shared by all policy layers.
 
 -- Native request IDs are unsigned 32-bit array indexes. The maximum value is
 -- reserved to mean that an optional policy program is absent.

@@ -1,7 +1,9 @@
--- Persist compact evaluator inputs without constructing nested request lists.
+-- Phase 62: persist compact evaluator inputs without constructing nested request lists.
 -- Conversion streams these account-clustered scalar rows and forms one bounded
 -- resource-partition batch in Python immediately before Rust evaluates it.
 
+-- Package principal and organization programs once per dispatch account. Requests use
+-- account-local array indexes, so conversion does not repeat program JSON per row.
 CREATE OR REPLACE TABLE __SCHEMA__.native_conversion_account_headers AS
 WITH principal_headers AS (
     SELECT
@@ -24,6 +26,8 @@ FROM principal_headers principals
 LEFT JOIN organization_headers organizations USING (dispatch_account_id)
 ORDER BY account_id;
 
+-- Package each bounded resource partition once. Multiple accounts and requests can
+-- reference the same serialized resource-program batch without duplicating it.
 CREATE OR REPLACE TABLE __SCHEMA__.native_conversion_resource_batches AS
 SELECT
     partition_id,
@@ -75,6 +79,9 @@ ORDER BY
     requests.action,
     requests.output_arn;
 
+-- The three native_conversion_* tables are now the durable Python/Rust handoff.
+-- Remove all global IDs, expansion tables, and temporary program relations so the
+-- lookup database retains only conversion inputs and later service lookups.
 DROP TABLE native_account_organization_programs;
 DROP TABLE native_dispatch_principal_programs;
 DROP TABLE native_dispatch_permission_requests;
