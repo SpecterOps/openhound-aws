@@ -1,4 +1,6 @@
 -- Build compact route dimensions before bounded identity-route expansion.
+-- Keep only principals referenced by identity action routes. Their stable global IDs
+-- connect candidate routes to the native principal programs built in phase 61.
 CREATE OR REPLACE TABLE __SCHEMA__.identity_route_principals AS
 SELECT
     dimensions.principal_id,
@@ -11,6 +13,8 @@ SEMI JOIN __SCHEMA__.identity_principal_action_routes routes
      IS NOT DISTINCT FROM dimensions.principal_account_id
 ORDER BY dimensions.principal_id;
 
+-- Keep only modeled actions referenced by identity statements. Compact action IDs
+-- reduce the size of the candidate-route relations.
 CREATE OR REPLACE TABLE __SCHEMA__.identity_route_actions AS
 SELECT dimensions.action_id, dimensions.action
 FROM permission_action_dimensions dimensions
@@ -18,6 +22,9 @@ SEMI JOIN __SCHEMA__.identity_principal_action_routes routes
   ON routes.action = dimensions.action
 ORDER BY dimensions.action_id;
 
+-- Assign compact IDs to final graph endpoints. Evaluation targets and graph output
+-- targets can differ, so this is intentionally separate from target dimensions.
+-- Account-targeted actions synthesize the appropriate IAM root endpoint.
 CREATE OR REPLACE TABLE __SCHEMA__.identity_route_resources AS
 SELECT
     (row_number() OVER (
@@ -47,6 +54,8 @@ FROM (
 ) resources
 ORDER BY resource_id;
 
+-- Receive bounded, statically selected candidate routes from the batch query. This is
+-- candidate selection only; Rust performs the authorization decision later.
 CREATE OR REPLACE TABLE __SCHEMA__.identity_candidate_routes (
     principal_id UINTEGER,
     action_id USMALLINT,
@@ -63,6 +72,9 @@ CREATE OR REPLACE TABLE __SCHEMA__.identity_candidate_routes (
     same_account BOOLEAN
 );
 
+-- Record principal/action pairs with Resource '*' or resource variables. Expanding
+-- these pairs per statement would create a large Cartesian intermediate, so phase 61
+-- joins this compact relation to a shared target route table instead.
 CREATE OR REPLACE TABLE __SCHEMA__.identity_broad_principal_actions AS
 SELECT DISTINCT
     principals.principal_id,
@@ -78,6 +90,8 @@ JOIN __SCHEMA__.identity_route_actions actions
 WHERE statement_routes.selector_mode IN ('all', 'dynamic')
 ORDER BY actions.action_id, principals.principal_id;
 
+-- Resolve compatible targets once per broad action. The account-local flag is carried
+-- as a boolean so phase 61 can apply it while joining the relevant principals.
 CREATE OR REPLACE TABLE __SCHEMA__.identity_broad_route_targets AS
 WITH routed AS (
     SELECT DISTINCT

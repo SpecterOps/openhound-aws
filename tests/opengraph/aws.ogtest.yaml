@@ -1,0 +1,496 @@
+# yaml-language-server: $schema=./ogtest-v1.schema.json
+
+version: 1
+name: aws
+
+parameters:
+  primary_account_id: { type: string }
+  secondary_account_id: { type: string }
+  reader_arn: { type: string }
+  primary_denied_arn: { type: string }
+  external_user_arn: { type: string }
+  secondary_denied_arn: { type: string }
+  cross_account_role_arn: { type: string }
+  tag_allowed_role_arn: { type: string }
+  tag_denied_role_arn: { type: string }
+  tag_target_role_arn: { type: string }
+  operator_arn: { type: string }
+  target_user_arn: { type: string }
+  target_group_arn: { type: string }
+  target_role_arn: { type: string }
+  managed_policy_arn: { type: string }
+  role_policy_arn: { type: string }
+  saml_provider_arn: { type: string }
+  oidc_provider_arn: { type: string }
+  bucket_arn: { type: string }
+  fixture_object_arn: { type: string }
+  s3_acl_reader_arn: { type: string }
+  s3_bucket_all_user_arn: { type: string }
+  s3_bucket_write_user_arn: { type: string }
+  s3_bucket_read_user_arn: { type: string }
+  s3_object_all_user_arn: { type: string }
+  s3_object_write_user_arn: { type: string }
+  s3_object_read_user_arn: { type: string }
+  lambda_function_arn: { type: string }
+  lambda_execution_role_arn: { type: string }
+  lambda_primitive_user_arn: { type: string }
+  lambda_configuration_user_arn: { type: string }
+  lambda_write_user_arn: { type: string }
+  ssm_parameter_arn: { type: string }
+  kms_key_name: { type: string }
+  kms_primitive_user_arn: { type: string }
+  kms_generate_user_arn: { type: string }
+  kms_read_user_arn: { type: string }
+  ec2_instance_name: { type: string }
+  compute_role_arn: { type: string }
+  eks_cluster_arn: { type: string }
+  eks_nodegroup_name: { type: string }
+  eks_nodegroup_role_arn: { type: string }
+  eks_irsa_role_arn: { type: string }
+  eks_pod_role_arn: { type: string }
+  eks_service_role_arn: { type: string }
+  primary_stack_name: { type: string }
+  secondary_stack_name: { type: string }
+  stackset_name: { type: string }
+
+node_selectors:
+  primary_account: { kind: AWS_Account, properties: { account_id: { equals: { parameter: primary_account_id } } } }
+  secondary_account: { kind: AWS_Account, properties: { account_id: { equals: { parameter: secondary_account_id } } } }
+  reader: { kind: AWS_User, properties: { arn: { equals: { parameter: reader_arn } } } }
+  primary_denied: { kind: AWS_User, properties: { arn: { equals: { parameter: primary_denied_arn } } } }
+  external_user: { kind: AWS_User, properties: { arn: { equals: { parameter: external_user_arn } } } }
+  secondary_denied: { kind: AWS_User, properties: { arn: { equals: { parameter: secondary_denied_arn } } } }
+  cross_account_role: { kind: AWS_Role, properties: { arn: { equals: { parameter: cross_account_role_arn } } } }
+  tag_allowed_role: { kind: AWS_Role, properties: { arn: { equals: { parameter: tag_allowed_role_arn } } } }
+  tag_denied_role: { kind: AWS_Role, properties: { arn: { equals: { parameter: tag_denied_role_arn } } } }
+  tag_target_role: { kind: AWS_Role, properties: { arn: { equals: { parameter: tag_target_role_arn } } } }
+  operator: { kind: AWS_User, properties: { arn: { equals: { parameter: operator_arn } } } }
+  target_user: { kind: AWS_User, properties: { arn: { equals: { parameter: target_user_arn } } } }
+  target_group: { kind: AWS_Group, properties: { arn: { equals: { parameter: target_group_arn } } } }
+  target_role: { kind: AWS_Role, properties: { arn: { equals: { parameter: target_role_arn } } } }
+  managed_policy: { kind: AWS_Policy, properties: { arn: { equals: { parameter: managed_policy_arn } } } }
+  role_policy: { kind: AWS_Policy, properties: { arn: { equals: { parameter: role_policy_arn } } } }
+  saml_provider: { kind: AWS_SAMLProvider, properties: { arn: { equals: { parameter: saml_provider_arn } } } }
+  oidc_provider: { kind: AWS_OIDCProvider, properties: { arn: { equals: { parameter: oidc_provider_arn } } } }
+  bucket: { kind: AWS_S3Bucket, properties: { arn: { equals: { parameter: bucket_arn } } } }
+  fixture_object: { kind: AWS_S3Object, properties: { arn: { equals: { parameter: fixture_object_arn } } } }
+  s3_acl_reader: { kind: AWS_User, properties: { arn: { equals: { parameter: s3_acl_reader_arn } } } }
+  s3_bucket_all_user: { kind: AWS_User, properties: { arn: { equals: { parameter: s3_bucket_all_user_arn } } } }
+  s3_bucket_write_user: { kind: AWS_User, properties: { arn: { equals: { parameter: s3_bucket_write_user_arn } } } }
+  s3_bucket_read_user: { kind: AWS_User, properties: { arn: { equals: { parameter: s3_bucket_read_user_arn } } } }
+  s3_object_all_user: { kind: AWS_User, properties: { arn: { equals: { parameter: s3_object_all_user_arn } } } }
+  s3_object_write_user: { kind: AWS_User, properties: { arn: { equals: { parameter: s3_object_write_user_arn } } } }
+  s3_object_read_user: { kind: AWS_User, properties: { arn: { equals: { parameter: s3_object_read_user_arn } } } }
+  lambda_function: { kind: AWS_LambdaFunction, properties: { arn: { equals: { parameter: lambda_function_arn } } } }
+  lambda_execution_role: { kind: AWS_Role, properties: { arn: { equals: { parameter: lambda_execution_role_arn } } } }
+  lambda_primitive_user: { kind: AWS_User, properties: { arn: { equals: { parameter: lambda_primitive_user_arn } } } }
+  lambda_configuration_user: { kind: AWS_User, properties: { arn: { equals: { parameter: lambda_configuration_user_arn } } } }
+  lambda_write_user: { kind: AWS_User, properties: { arn: { equals: { parameter: lambda_write_user_arn } } } }
+  ssm_parameter: { kind: AWS_SSMParameter, properties: { arn: { equals: { parameter: ssm_parameter_arn } } } }
+  kms_key: { kind: AWS_KMSKey, properties: { name: { equals: { parameter: kms_key_name } } } }
+  kms_primitive_user: { kind: AWS_User, properties: { arn: { equals: { parameter: kms_primitive_user_arn } } } }
+  kms_generate_user: { kind: AWS_User, properties: { arn: { equals: { parameter: kms_generate_user_arn } } } }
+  kms_read_user: { kind: AWS_User, properties: { arn: { equals: { parameter: kms_read_user_arn } } } }
+  pending_deletion_kms_keys: { kind: AWS_KMSKey, properties: { key_state: { equals: PendingDeletion } } }
+  aws_managed_kms_keys: { kind: AWS_KMSKey, properties: { key_manager: { equals: AWS } } }
+  ec2_instance: { kind: AWS_EC2Instance, properties: { name: { equals: { parameter: ec2_instance_name } }, state: { equals: running } } }
+  compute_role: { kind: AWS_Role, properties: { arn: { equals: { parameter: compute_role_arn } } } }
+  eks_cluster: { kind: AWS_EKSCluster, properties: { arn: { equals: { parameter: eks_cluster_arn } } } }
+  eks_nodegroup: { kind: AWS_EKSNodeGroup, properties: { name: { equals: { parameter: eks_nodegroup_name } } } }
+  eks_nodegroup_role: { kind: AWS_Role, properties: { arn: { equals: { parameter: eks_nodegroup_role_arn } } } }
+  eks_irsa_role: { kind: AWS_Role, properties: { arn: { equals: { parameter: eks_irsa_role_arn } } } }
+  eks_pod_role: { kind: AWS_Role, properties: { arn: { equals: { parameter: eks_pod_role_arn } } } }
+  eks_service_role: { kind: AWS_Role, properties: { arn: { equals: { parameter: eks_service_role_arn } } } }
+  primary_stack: { kind: AWS_CloudFormationStack, properties: { name: { equals: { parameter: primary_stack_name } } } }
+  secondary_stack: { kind: AWS_CloudFormationStack, properties: { name: { equals: { parameter: secondary_stack_name } } } }
+  stackset: { kind: AWS_CloudFormationStackSet, properties: { name: { equals: { parameter: stackset_name } } } }
+
+expectations:
+  - { id: graph_has_nodes, type: node, selector: { }, count: { at_least: 1 } }
+  - { id: graph_has_edges, type: edge, selector: { }, count: { at_least: 1 } }
+  - { id: primary_account_exists, type: node, tags: [ iam ], selector: { ref: primary_account }, count: { exactly: 1 } }
+  - { id: secondary_account_exists, type: node, tags: [ iam ], selector: { ref: secondary_account }, count: { exactly: 1 } }
+  - { id: reader_exists, type: node, tags: [ iam ], selector: { ref: reader }, count: { exactly: 1 } }
+  - { id: external_user_exists, type: node, tags: [ iam ], selector: { ref: external_user }, count: { exactly: 1 } }
+  - { id: cross_account_role_exists, type: node, tags: [ iam ], selector: { ref: cross_account_role }, count: { exactly: 1 } }
+  - { id: operator_exists, type: node, tags: [ iam ], selector: { ref: operator }, count: { exactly: 1 } }
+  - { id: target_user_exists, type: node, tags: [ iam ], selector: { ref: target_user }, count: { exactly: 1 } }
+  - { id: target_group_exists, type: node, tags: [ iam ], selector: { ref: target_group }, count: { exactly: 1 } }
+  - { id: target_role_exists, type: node, tags: [ iam ], selector: { ref: target_role }, count: { exactly: 1 } }
+  - { id: managed_policy_exists, type: node, tags: [ iam ], selector: { ref: managed_policy }, count: { exactly: 1 } }
+  - { id: saml_provider_exists, type: node, tags: [ iam ], selector: { ref: saml_provider }, count: { exactly: 1 } }
+  - { id: oidc_provider_exists, type: node, tags: [ iam ], selector: { ref: oidc_provider }, count: { exactly: 1 } }
+  - { id: bucket_exists, type: node, tags: [ s3 ], selector: { ref: bucket }, count: { exactly: 1 } }
+  - { id: fixture_object_exists, type: node, tags: [ s3 ], selector: { ref: fixture_object }, count: { exactly: 1 } }
+  - { id: lambda_function_exists, type: node, tags: [ lambda ], selector: { ref: lambda_function }, count: { exactly: 1 } }
+  - { id: ssm_parameter_exists, type: node, tags: [ ssm ], selector: { ref: ssm_parameter }, count: { exactly: 1 } }
+  - { id: kms_key_exists, type: node, tags: [ kms ], selector: { ref: kms_key }, count: { exactly: 1 } }
+  - { id: ec2_instance_exists, type: node, tags: [ ec2, ssm ], selector: { ref: ec2_instance }, count: { exactly: 1 } }
+  - { id: eks_cluster_exists, type: node, tags: [ eks ], selector: { ref: eks_cluster }, count: { exactly: 1 } }
+  - { id: eks_nodegroup_exists, type: node, tags: [ eks ], selector: { ref: eks_nodegroup }, count: { exactly: 1 } }
+  - { id: primary_stack_exists, type: node, tags: [ cloudformation ], selector: { ref: primary_stack }, count: { exactly: 1 } }
+  - { id: secondary_stack_exists, type: node, tags: [ cloudformation ], selector: { ref: secondary_stack }, count: { exactly: 1 } }
+  - { id: stackset_exists, type: node, tags: [ cloudformation ], selector: { ref: stackset }, count: { exactly: 1 } }
+
+  - id: primary_account_edges
+    type: for_each
+    tags: [ iam ]
+    selector: { ref: primary_account }
+    require:
+      outgoing:
+        - { selector: { kind: AWS_Contains, end: { ref: reader } }, exists: true }
+        - { selector: { kind: AWS_Contains, end: { ref: cross_account_role } }, exists: true }
+        - { selector: { kind: AWS_Contains, end: { ref: operator } }, exists: true }
+        - { selector: { kind: AWS_Contains, end: { ref: target_user } }, exists: true }
+        - { selector: { kind: AWS_Contains, end: { ref: target_group } }, exists: true }
+        - { selector: { kind: AWS_Contains, end: { ref: target_role } }, exists: true }
+        - { selector: { kind: AWS_Contains, end: { ref: managed_policy } }, exists: true }
+        - { selector: { kind: AWS_Contains, end: { ref: saml_provider } }, exists: true }
+        - { selector: { kind: AWS_Contains, end: { ref: oidc_provider } }, exists: true }
+        - { selector: { kind: AWS_HasExternalRoleTrust, end: { ref: secondary_account } }, exists: true }
+
+  - id: iam_relationships
+    type: for_each
+    tags: [ iam ]
+    selector: { ref: target_user }
+    require:
+      outgoing:
+        - { selector: { kind: AWS_MemberOf, end: { ref: target_group } }, exists: true }
+        - { selector: { kind: AWS_HasPolicy, end: { ref: managed_policy } }, exists: true }
+
+  - id: target_group_relationships
+    type: for_each
+    tags: [ iam ]
+    selector: { ref: target_group }
+    require:
+      outgoing:
+        - { selector: { kind: AWS_HasMember, end: { ref: target_user } }, exists: true }
+        - { selector: { kind: AWS_HasPolicy, end: { ref: managed_policy } }, exists: true }
+
+  - id: target_role_relationships
+    type: for_each
+    tags: [ iam ]
+    selector: { ref: target_role }
+    require:
+      outgoing:
+        - { selector: { kind: AWS_HasPolicy, end: { ref: role_policy } }, exists: true }
+        - { selector: { kind: AWS_TrustsSAMLProvider, end: { ref: saml_provider } }, exists: true }
+        - { selector: { kind: AWS_TrustsOIDCProvider, end: { ref: oidc_provider } }, exists: true }
+
+  - id: managed_policy_attachments
+    type: for_each
+    tags: [ iam ]
+    selector: { ref: managed_policy }
+    require:
+      outgoing:
+        - { selector: { kind: AWS_AttachedTo, end: { ref: target_user } }, exists: true }
+        - { selector: { kind: AWS_AttachedTo, end: { ref: target_group } }, exists: true }
+
+  - { id: role_policy_attached_to_role, type: edge, tags: [ iam ], selector: { kind: AWS_AttachedTo, start: { ref: role_policy }, end: { ref: target_role } }, count: { exactly: 1 } }
+  - { id: cross_account_role_trusts_external_user, type: edge, tags: [ iam ], selector: { kind: AWS_Trusts, start: { ref: cross_account_role }, end: { ref: external_user } }, count: { exactly: 1 } }
+  - { id: external_user_trusted_by_cross_account_role, type: edge, tags: [ iam ], selector: { kind: AWS_TrustedBy, start: { ref: external_user }, end: { ref: cross_account_role } }, count: { exactly: 1 } }
+  - { id: saml_provider_assumes_target_role, type: edge, tags: [ iam ], selector: { kind: AWS_CanAssumeRoleWithSAML, start: { ref: saml_provider }, end: { ref: target_role } }, count: { exactly: 1 } }
+  - { id: oidc_provider_assumes_target_role, type: edge, tags: [ iam ], selector: { kind: AWS_CanAssumeRoleWithWebIdentity, start: { ref: oidc_provider }, end: { ref: target_role } }, count: { exactly: 1 } }
+
+  - id: cross_account_assumption
+    type: for_each
+    tags: [ iam ]
+    selector: { ref: external_user }
+    require:
+      outgoing:
+        - { selector: { kind: AWS_CanAssumeRole, end: { ref: cross_account_role } }, exists: true }
+        - { selector: { kind: AWS_CanGetObject, end: { ref: fixture_object } }, exists: true }
+        - { selector: { kind: AWS_CanListBucket, end: { ref: bucket } }, exists: false }
+
+  - id: operator_iam_capabilities
+    type: for_each
+    tags: [ iam ]
+    selector: { ref: operator }
+    require:
+      outgoing:
+        - { selector: { kind: AWS_CanAddUserToGroup, end: { ref: target_group } }, exists: true }
+        - { selector: { kind: AWS_CanAttachGroupPolicy, end: { ref: target_group } }, exists: true }
+        - { selector: { kind: AWS_CanPutGroupPolicy, end: { ref: target_group } }, exists: true }
+        - { selector: { kind: AWS_CanDeleteGroupPolicy, end: { ref: target_group } }, exists: true }
+        - { selector: { kind: AWS_CanDetachGroupPolicy, end: { ref: target_group } }, exists: true }
+        - { selector: { kind: AWS_CanDeleteGroup, end: { ref: target_group } }, exists: true }
+        - { selector: { kind: AWS_CanRemoveUserFromGroup, end: { ref: target_group } }, exists: true }
+        - { selector: { kind: AWS_CanAttachUserPolicy, end: { ref: target_user } }, exists: true }
+        - { selector: { kind: AWS_CanPutUserPolicy, end: { ref: target_user } }, exists: true }
+        - { selector: { kind: AWS_CanDeleteUserPolicy, end: { ref: target_user } }, exists: true }
+        - { selector: { kind: AWS_CanDetachUserPolicy, end: { ref: target_user } }, exists: true }
+        - { selector: { kind: AWS_CanDeleteUser, end: { ref: target_user } }, exists: true }
+        - { selector: { kind: AWS_CanPutUserPermissionsBoundary, end: { ref: target_user } }, exists: true }
+        - { selector: { kind: AWS_CanDeleteUserPermissionsBoundary, end: { ref: target_user } }, exists: true }
+        - { selector: { kind: AWS_CanCreateAccessKey, end: { ref: target_user } }, exists: true }
+        - { selector: { kind: AWS_CanDeleteAccessKey, end: { ref: target_user } }, exists: true }
+        - { selector: { kind: AWS_CanUpdateAccessKey, end: { ref: target_user } }, exists: true }
+        - { selector: { kind: AWS_CanCreateLoginProfile, end: { ref: target_user } }, exists: true }
+        - { selector: { kind: AWS_CanUpdateLoginProfile, end: { ref: target_user } }, exists: true }
+        - { selector: { kind: AWS_CanDeleteLoginProfile, end: { ref: target_user } }, exists: true }
+        - { selector: { kind: AWS_CanCreateServiceSpecificCredential, end: { ref: target_user } }, exists: true }
+        - { selector: { kind: AWS_CanResetServiceSpecificCredential, end: { ref: target_user } }, exists: true }
+        - { selector: { kind: AWS_CanDeleteServiceSpecificCredential, end: { ref: target_user } }, exists: true }
+        - { selector: { kind: AWS_CanUploadSSHPublicKey, end: { ref: target_user } }, exists: true }
+        - { selector: { kind: AWS_CanDeleteSSHPublicKey, end: { ref: target_user } }, exists: true }
+        - { selector: { kind: AWS_CanUpdateSSHPublicKey, end: { ref: target_user } }, exists: true }
+        - { selector: { kind: AWS_CanDeactivateMFADevice, end: { ref: target_user } }, exists: true }
+        - { selector: { kind: AWS_CanDeleteVirtualMFADevice, end: { ref: target_user } }, exists: true }
+        - { selector: { kind: AWS_CanResyncMFADevice, end: { ref: target_user } }, exists: true }
+        - { selector: { kind: AWS_CanEnableMFADevice, end: { ref: target_user } }, exists: true }
+        - { selector: { kind: AWS_CanCreateVirtualMFADevice, end: { ref: target_user } }, exists: true }
+        - { selector: { kind: AWS_CanAttachRolePolicy, end: { ref: target_role } }, exists: true }
+        - { selector: { kind: AWS_CanPutRolePolicy, end: { ref: target_role } }, exists: true }
+        - { selector: { kind: AWS_CanDeleteRolePolicy, end: { ref: target_role } }, exists: true }
+        - { selector: { kind: AWS_CanDetachRolePolicy, end: { ref: target_role } }, exists: true }
+        - { selector: { kind: AWS_CanPutRolePermissionsBoundary, end: { ref: target_role } }, exists: true }
+        - { selector: { kind: AWS_CanDeleteRolePermissionsBoundary, end: { ref: target_role } }, exists: true }
+        - { selector: { kind: AWS_CanAssumeRole, end: { ref: target_role } }, exists: true }
+        - { selector: { kind: AWS_CanUpdateAssumeRolePolicy, end: { ref: target_role } }, exists: true }
+        - { selector: { kind: AWS_CanDeleteRole, end: { ref: target_role } }, exists: true }
+        - { selector: { kind: AWS_CanUpdateAssumeRolePolicyAndAssume, end: { ref: target_role } }, exists: true }
+        - { selector: { kind: AWS_CanCreateOIDCProviderAndAssumeRole, end: { ref: target_role } }, exists: true }
+        - { selector: { kind: AWS_CanCreateSAMLProviderAndAssumeRole, end: { ref: target_role } }, exists: true }
+        - { selector: { kind: AWS_CanPassRoleToService, end: { ref: target_role }, properties: { is_traversable: { equals: true }, services: { contains: cloudformation } } }, exists: true }
+        - { selector: { kind: AWS_CanSetDefaultPolicyVersion, end: { ref: managed_policy } }, exists: true }
+        - { selector: { kind: AWS_CanCreatePolicyVersion, end: { ref: managed_policy } }, exists: true }
+        - { selector: { kind: AWS_CanCreateGroup, end: { ref: primary_account } }, exists: true }
+        - { selector: { kind: AWS_CanAttachRolePolicyWildcard, end: { ref: primary_account } }, exists: true }
+        - { selector: { kind: AWS_CanPutRolePolicyWildcard, end: { ref: primary_account } }, exists: true }
+        - { selector: { kind: AWS_CanCreateUser, end: { ref: primary_account } }, exists: true }
+        - { selector: { kind: AWS_CanUpdateSelfPolicy, end: { ref: primary_account } }, exists: true }
+        - { selector: { kind: AWS_CanUpdateOtherPolicy, end: { ref: primary_account } }, exists: true }
+        - { selector: { kind: AWS_CanCreateAndAccessAdminUser, end: { ref: primary_account } }, exists: true }
+        - { selector: { kind: AWS_CanCreateRole, end: { ref: primary_account } }, exists: true }
+        - { selector: { kind: AWS_CanCreateSAMLProvider, end: { ref: primary_account } }, exists: true }
+        - { selector: { kind: AWS_CanCreateOIDCProvider, end: { ref: primary_account } }, exists: true }
+        - { selector: { kind: AWS_CanCreateAndAssumeAdminRole, end: { ref: primary_account } }, exists: true }
+        - { selector: { kind: AWS_CanCreateAndPassAdminRole, end: { ref: primary_account } }, exists: true }
+        - { selector: { kind: AWS_CanUpdateSAMLProvider, end: { ref: saml_provider } }, exists: true }
+        - { selector: { kind: AWS_CanDeleteSAMLProvider, end: { ref: saml_provider } }, exists: true }
+        - { selector: { kind: AWS_CanUpdateOIDCProviderThumbprint, end: { ref: oidc_provider } }, exists: true }
+        - { selector: { kind: AWS_CanAddClientIDToOIDCProvider, end: { ref: oidc_provider } }, exists: true }
+        - { selector: { kind: AWS_CanRemoveClientIDFromOIDCProvider, end: { ref: oidc_provider } }, exists: true }
+        - { selector: { kind: AWS_CanDeleteOIDCProvider, end: { ref: oidc_provider } }, exists: true }
+        - { selector: { kind: AWS_CanGetFederationToken, end: { ref: operator } }, exists: true }
+        - { selector: { kind: AWS_CanGetSessionToken, end: { ref: operator } }, exists: true }
+
+  - id: reader_s3_capabilities
+    type: for_each
+    tags: [ s3 ]
+    selector: { ref: reader }
+    require:
+      outgoing:
+        - { selector: { kind: AWS_CanDeleteBucket, end: { ref: bucket } }, exists: true }
+        - { selector: { kind: AWS_CanDeleteBucketPolicy, end: { ref: bucket } }, exists: true }
+        - { selector: { kind: AWS_CanGetBucketPolicy, end: { ref: bucket } }, exists: true }
+        - { selector: { kind: AWS_CanListBucket, end: { ref: bucket } }, exists: true }
+        - { selector: { kind: AWS_CanPutBucketACL, end: { ref: bucket } }, exists: true }
+        - { selector: { kind: AWS_CanPutBucketOwnershipControls, end: { ref: bucket } }, exists: true }
+        - { selector: { kind: AWS_CanPutBucketPolicy, end: { ref: bucket } }, exists: true }
+        - { selector: { kind: AWS_CanPutBucketPublicAccessBlock, end: { ref: bucket } }, exists: true }
+        - { selector: { kind: AWS_CanGetObject, end: { ref: fixture_object }, properties: { allow_sources: { exists: true } } }, exists: true }
+        - { selector: { kind: AWS_CanPutObject, end: { ref: bucket } }, exists: true }
+        - { selector: { kind: AWS_CanDeleteObject, end: { ref: fixture_object } }, exists: true }
+        - { selector: { kind: AWS_CanPutObject, end: { ref: fixture_object } }, exists: true }
+        - { selector: { kind: AWS_CanPutObjectACL, end: { ref: fixture_object } }, exists: true }
+        - { selector: { kind: AWS_CanListAllMyBuckets, end: { ref: primary_account } }, exists: true }
+        - { selector: { kind: AWS_CanPutAccountPublicAccessBlock, end: { ref: primary_account } }, exists: true }
+
+  - id: s3_acl_capabilities
+    type: for_each
+    tags: [ s3 ]
+    selector: { ref: s3_acl_reader }
+    require:
+      outgoing:
+        - { selector: { kind: AWS_CanGetBucketACL, end: { ref: bucket } }, exists: true }
+        - { selector: { kind: AWS_CanGetObjectACL, end: { ref: fixture_object } }, exists: true }
+
+  - { id: s3_bucket_all_meta_edge, type: edge, tags: [ s3 ], selector: { kind: AWS_S3BucketAll, start: { ref: s3_bucket_all_user }, end: { ref: bucket }, properties: { is_traversable: { equals: true } } }, count: { exactly: 1 } }
+  - { id: s3_bucket_all_suppresses_list_bucket, type: edge, tags: [ s3 ], selector: { kind: AWS_CanListBucket, start: { ref: s3_bucket_all_user }, end: { ref: bucket } }, count: { exactly: 0 } }
+  - { id: s3_bucket_write_meta_edge, type: edge, tags: [ s3 ], selector: { kind: AWS_S3BucketWrite, start: { ref: s3_bucket_write_user }, end: { ref: bucket } }, count: { exactly: 1 } }
+  - { id: s3_bucket_read_meta_edge, type: edge, tags: [ s3 ], selector: { kind: AWS_S3BucketRead, start: { ref: s3_bucket_read_user }, end: { ref: bucket } }, count: { exactly: 1 } }
+  - { id: s3_object_all_meta_edge, type: edge, tags: [ s3 ], selector: { kind: AWS_S3ObjectAll, start: { ref: s3_object_all_user }, end: { ref: fixture_object } }, count: { exactly: 1 } }
+  - { id: s3_object_all_suppresses_get_object, type: edge, tags: [ s3 ], selector: { kind: AWS_CanGetObject, start: { ref: s3_object_all_user }, end: { ref: fixture_object } }, count: { exactly: 0 } }
+  - { id: s3_object_write_meta_edge, type: edge, tags: [ s3 ], selector: { kind: AWS_S3ObjectWrite, start: { ref: s3_object_write_user }, end: { ref: fixture_object } }, count: { exactly: 1 } }
+  - { id: s3_object_read_meta_edge, type: edge, tags: [ s3 ], selector: { kind: AWS_S3ObjectRead, start: { ref: s3_object_read_user }, end: { ref: fixture_object } }, count: { exactly: 1 } }
+
+  - id: lambda_capabilities
+    type: for_each
+    tags: [ lambda ]
+    selector: { ref: lambda_primitive_user }
+    require:
+      outgoing:
+        - { selector: { kind: AWS_CanAddLambdaPermission, end: { ref: lambda_function } }, exists: true }
+        - { selector: { kind: AWS_CanCreateLambdaEventSource, end: { ref: lambda_function } }, exists: true }
+        - { selector: { kind: AWS_CanDeleteLambdaFunction, end: { ref: lambda_function } }, exists: true }
+        - { selector: { kind: AWS_CanInvokeLambdaFunction, end: { ref: lambda_function } }, exists: true }
+        - { selector: { kind: AWS_CanRemoveLambdaPermission, end: { ref: lambda_function } }, exists: true }
+        - { selector: { kind: AWS_CanUpdateLambdaCode, end: { ref: lambda_function } }, exists: true }
+        - { selector: { kind: AWS_CanUpdateLambdaURLConfig, end: { ref: lambda_function } }, exists: true }
+        - { selector: { kind: AWS_LambdaFunctionWrite, end: { ref: lambda_function } }, exists: false }
+
+  - { id: lambda_configuration_capability, type: edge, tags: [ lambda ], selector: { kind: AWS_CanUpdateLambdaConfiguration, start: { ref: lambda_configuration_user }, end: { ref: lambda_function } }, count: { exactly: 1 } }
+  - { id: operator_can_create_lambda_function, type: edge, tags: [ lambda ], selector: { kind: AWS_CanCreateLambdaFunction, start: { ref: operator }, end: { ref: primary_account } }, count: { exactly: 1 } }
+  - { id: lambda_write_meta_edge, type: edge, tags: [ lambda ], selector: { kind: AWS_LambdaFunctionWrite, start: { ref: lambda_write_user }, end: { ref: lambda_function } }, count: { exactly: 1 } }
+  - { id: lambda_all_meta_edge, type: edge, tags: [ lambda ], selector: { kind: AWS_LambdaFunctionAll, start: { ref: operator }, end: { ref: lambda_function }, properties: { is_traversable: { equals: true } } }, count: { exactly: 1 } }
+  - { id: lambda_all_suppresses_invoke, type: edge, tags: [ lambda ], selector: { kind: AWS_CanInvokeLambdaFunction, start: { ref: operator }, end: { ref: lambda_function } }, count: { exactly: 0 } }
+  - id: cloudformation_capabilities
+    type: for_each
+    tags: [ cloudformation ]
+    selector: { ref: operator }
+    require:
+      outgoing:
+        - { selector: { kind: AWS_CanCreateCloudFormationStack, end: { ref: primary_account } }, exists: true }
+        - { selector: { kind: AWS_CanCreateCloudFormationStackSet, end: { ref: primary_account } }, exists: true }
+        - { selector: { kind: AWS_CanUpdateCloudFormationStack, end: { ref: primary_stack } }, exists: true }
+        - { selector: { kind: AWS_CanExecuteCloudFormationChangeSet, end: { ref: primary_stack } }, exists: true }
+        - { selector: { kind: AWS_CanUpdateCloudFormationStackSet, end: { ref: stackset } }, exists: true }
+
+  - id: ssm_capabilities
+    type: for_each
+    tags: [ ssm ]
+    selector: { ref: operator }
+    require:
+      outgoing:
+        - { selector: { kind: AWS_CanCreateSSMAssociation, end: { ref: primary_account } }, exists: true }
+        - { selector: { kind: AWS_CanCreateSSMDocument, end: { ref: primary_account } }, exists: true }
+        - { selector: { kind: AWS_CanStartSSMAutomationExecution, end: { ref: primary_account } }, exists: true }
+        - { selector: { kind: AWS_CanGetParameter, end: { ref: ssm_parameter } }, exists: true }
+        - { selector: { kind: AWS_CanPutParameter, end: { ref: ssm_parameter } }, exists: true }
+        - { selector: { kind: AWS_CanDeleteParameter, end: { ref: ssm_parameter } }, exists: true }
+        - { selector: { kind: AWS_SSMCanSendCommand, end: { ref: ec2_instance } }, exists: true }
+        - { selector: { kind: AWS_SSMCanStartSession, end: { ref: ec2_instance } }, exists: true }
+
+  - id: kms_primitive_capabilities
+    type: for_each
+    tags: [ kms ]
+    selector: { ref: kms_primitive_user }
+    require:
+      outgoing:
+        - { selector: { kind: AWS_CanCreateKMSGrant, end: { ref: kms_key } }, exists: true }
+        - { selector: { kind: AWS_CanDecryptKMSKey, end: { ref: kms_key } }, exists: true }
+        - { selector: { kind: AWS_CanDisableKMSKey, end: { ref: kms_key } }, exists: true }
+        - { selector: { kind: AWS_CanEncryptKMSKey, end: { ref: kms_key } }, exists: true }
+        - { selector: { kind: AWS_CanModifyKMSKeyPolicy, end: { ref: kms_key } }, exists: true }
+        - { selector: { kind: AWS_CanScheduleKMSKeyDeletion, end: { ref: kms_key } }, exists: true }
+        - { selector: { kind: AWS_CanSelfGrantKMSOps, end: { ref: kms_key } }, exists: true }
+
+  - { id: kms_generate_data_key, type: edge, tags: [ kms ], selector: { kind: AWS_CanGenerateKMSDataKey, start: { ref: kms_generate_user }, end: { ref: kms_key } }, count: { exactly: 1 } }
+  - { id: kms_list_keys, type: edge, tags: [ kms ], selector: { kind: AWS_CanListKMSKeys, start: { ref: operator }, end: { ref: primary_account } }, count: { exactly: 1 } }
+  - { id: kms_all_meta_edge, type: edge, tags: [ kms ], selector: { kind: AWS_KMSKeyAll, start: { ref: operator }, end: { ref: kms_key } }, count: { exactly: 1 } }
+  - { id: kms_read_meta_edge, type: edge, tags: [ kms ], selector: { kind: AWS_KMSKeyRead, start: { ref: kms_read_user }, end: { ref: kms_key } }, count: { exactly: 1 } }
+
+  - id: pending_deletion_kms_keys_have_no_capabilities
+    type: for_each
+    tags: [ kms ]
+    selector: { ref: pending_deletion_kms_keys }
+    require:
+      incoming:
+        - { selector: { kind: AWS_CanCreateKMSGrant }, exists: false }
+        - { selector: { kind: AWS_CanDecryptKMSKey }, exists: false }
+        - { selector: { kind: AWS_CanDisableKMSKey }, exists: false }
+        - { selector: { kind: AWS_CanEncryptKMSKey }, exists: false }
+        - { selector: { kind: AWS_CanGenerateKMSDataKey }, exists: false }
+        - { selector: { kind: AWS_CanModifyKMSKeyPolicy }, exists: false }
+        - { selector: { kind: AWS_CanScheduleKMSKeyDeletion }, exists: false }
+        - { selector: { kind: AWS_CanSelfGrantKMSOps }, exists: false }
+        - { selector: { kind: AWS_KMSKeyAll }, exists: false }
+        - { selector: { kind: AWS_KMSKeyRead }, exists: false }
+
+  - id: aws_managed_kms_keys_have_no_direct_capabilities
+    type: for_each
+    tags: [ kms ]
+    selector: { ref: aws_managed_kms_keys }
+    require:
+      incoming:
+        - { selector: { kind: AWS_CanCreateKMSGrant }, exists: false }
+        - { selector: { kind: AWS_CanDecryptKMSKey }, exists: false }
+        - { selector: { kind: AWS_CanDisableKMSKey }, exists: false }
+        - { selector: { kind: AWS_CanEncryptKMSKey }, exists: false }
+        - { selector: { kind: AWS_CanGenerateKMSDataKey }, exists: false }
+        - { selector: { kind: AWS_CanModifyKMSKeyPolicy }, exists: false }
+        - { selector: { kind: AWS_CanScheduleKMSKeyDeletion }, exists: false }
+        - { selector: { kind: AWS_CanSelfGrantKMSOps }, exists: false }
+        - { selector: { kind: AWS_KMSKeyAll }, exists: false }
+        - { selector: { kind: AWS_KMSKeyRead }, exists: false }
+
+  - id: ec2_capabilities
+    type: for_each
+    tags: [ ec2 ]
+    selector: { ref: operator }
+    require:
+      outgoing:
+        - { selector: { kind: AWS_CanRunInstances, end: { ref: primary_account } }, exists: true }
+        - { selector: { kind: AWS_CanRequestSpotInstances, end: { ref: primary_account } }, exists: true }
+        - { selector: { kind: AWS_CanTerminateInstances, end: { ref: ec2_instance } }, exists: true }
+        - { selector: { kind: AWS_CanAssociateIAMInstanceProfile, end: { ref: ec2_instance } }, exists: true }
+        - { selector: { kind: AWS_CanCreateImage, end: { ref: ec2_instance } }, exists: true }
+        - { selector: { kind: AWS_CanCreateSnapshot, end: { ref: ec2_instance } }, exists: true }
+        - { selector: { kind: AWS_CanDisassociateIAMInstanceProfile, end: { ref: ec2_instance } }, exists: true }
+        - { selector: { kind: AWS_CanGetPasswordData, end: { ref: ec2_instance } }, exists: true }
+        - { selector: { kind: AWS_CanModifyEC2InstanceAttribute, end: { ref: ec2_instance } }, exists: true }
+        - { selector: { kind: AWS_CanReplaceIAMInstanceProfileAssociation, end: { ref: ec2_instance } }, exists: true }
+        - { selector: { kind: AWS_EC2CanVolumeSwap, end: { ref: ec2_instance } }, exists: true }
+
+  - id: eks_relationships
+    type: for_each
+    tags: [ eks ]
+    selector: { ref: eks_cluster }
+    require:
+      outgoing:
+        - { selector: { kind: AWS_ClusterHasNodeGroup, end: { ref: eks_nodegroup } }, exists: true }
+        - { selector: { kind: AWS_CanAssumeRoleViaIRSA, end: { ref: eks_irsa_role } }, exists: true }
+        - { selector: { kind: AWS_CanAssumeRoleViaPodIdentity, end: { ref: eks_pod_role } }, exists: true }
+
+  - id: operator_eks_capabilities
+    type: for_each
+    tags: [ eks ]
+    selector: { ref: operator }
+    require:
+      outgoing:
+        - { selector: { kind: AWS_CanCreateAndAssociateEKSAccessEntry, end: { ref: eks_cluster } }, exists: true }
+        - { selector: { kind: AWS_CanCreateEKSNodegroup, end: { ref: primary_account } }, exists: true }
+        - { selector: { kind: AWS_CanCreateEKSPodIdentityAssociation, end: { ref: eks_pod_role } }, exists: true }
+
+  - id: denied_edges_absent
+    type: for_each
+    tags: [ iam ]
+    selector: { ref: primary_denied }
+    require:
+      outgoing:
+        - { selector: { kind: AWS_CanListBucket, end: { ref: bucket } }, exists: false }
+        - { selector: { kind: AWS_CanGetObject, end: { ref: fixture_object } }, exists: false }
+        - { selector: { kind: AWS_CanGetParameter, end: { ref: ssm_parameter } }, exists: false }
+        - { selector: { kind: AWS_CanUpdateLambdaCode, end: { ref: lambda_function } }, exists: false }
+
+  - id: secondary_denied_edges_absent
+    type: for_each
+    tags: [ iam, s3 ]
+    selector: { ref: secondary_denied }
+    require:
+      outgoing:
+        - { selector: { kind: AWS_CanGetObject, end: { ref: fixture_object } }, exists: false }
+        - { selector: { kind: AWS_CanAssumeRole, end: { ref: cross_account_role } }, exists: false }
+
+  - id: external_user_forbidden_edges
+    type: for_each
+    tags: [ lambda ]
+    selector: { ref: external_user }
+    require:
+      outgoing:
+        - { selector: { kind: AWS_CanUpdateLambdaConfiguration, end: { ref: lambda_function } }, exists: false }
+
+  - id: eks_service_role_forbidden_edges
+    type: for_each
+    tags: [ ec2, eks ]
+    selector: { ref: eks_service_role }
+    require:
+      outgoing:
+        - { selector: { kind: AWS_CanTerminateInstances, end: { ref: ec2_instance } }, exists: false }
+
+  - { id: tag_allowed_assumes_role, type: edge, tags: [ iam ], selector: { kind: AWS_CanAssumeRole, start: { ref: tag_allowed_role }, end: { ref: tag_target_role }, properties: { trust_policy_conditions: { contains: "aws:PrincipalTag/Student" } } }, count: { exactly: 1 } }
+  - { id: tag_denied_cannot_assume, type: edge, tags: [ iam ], selector: { kind: AWS_CanAssumeRole, start: { ref: tag_denied_role }, end: { ref: tag_target_role } }, count: { exactly: 0 } }
+  - { id: function_runs_as_role, type: edge, tags: [ lambda ], selector: { kind: AWS_RunsAs, start: { ref: lambda_function }, end: { ref: lambda_execution_role } }, count: { exactly: 1 } }
+  - { id: instance_runs_as_role, type: edge, tags: [ ec2 ], selector: { kind: AWS_RunsAs, start: { ref: ec2_instance }, end: { ref: compute_role } }, count: { exactly: 1 } }
+  - { id: nodegroup_has_role, type: edge, tags: [ eks ], selector: { kind: AWS_NodeGroupHasRole, start: { ref: eks_nodegroup }, end: { ref: eks_nodegroup_role } }, count: { exactly: 1 } }

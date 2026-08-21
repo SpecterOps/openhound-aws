@@ -12,11 +12,13 @@ LAMBDA_PERMISSION_DEFINITIONS = (
         "lambda:AddPermission",
         ek.CAN_ADD_LAMBDA_PERMISSION,
         frozenset({"lambda:function"}),
+        projection=PermissionProjection.LAMBDA,
     ),
     PermissionDefinition(
         "lambda:CreateEventSourceMapping",
         ek.CAN_CREATE_LAMBDA_EVENT_SOURCE,
         frozenset({"lambda:function"}),
+        projection=PermissionProjection.LAMBDA,
     ),
     PermissionDefinition(
         "lambda:CreateFunction",
@@ -33,6 +35,7 @@ LAMBDA_PERMISSION_DEFINITIONS = (
         "lambda:DeleteFunction",
         ek.CAN_DELETE_LAMBDA_FUNCTION,
         frozenset({"lambda:function"}),
+        projection=PermissionProjection.LAMBDA,
     ),
     PermissionDefinition(
         "lambda:InvokeFunction",
@@ -46,25 +49,30 @@ LAMBDA_PERMISSION_DEFINITIONS = (
         "lambda:RemovePermission",
         ek.CAN_REMOVE_LAMBDA_PERMISSION,
         frozenset({"lambda:function"}),
+        projection=PermissionProjection.LAMBDA,
     ),
     PermissionDefinition(
         "lambda:UpdateFunctionCode",
         ek.CAN_UPDATE_LAMBDA_CODE,
         frozenset({"lambda:function"}),
+        projection=PermissionProjection.LAMBDA,
     ),
     PermissionDefinition(
         "lambda:UpdateFunctionConfiguration",
         ek.CAN_UPDATE_LAMBDA_CONFIGURATION,
         frozenset({"lambda:function"}),
+        projection=PermissionProjection.LAMBDA,
     ),
     PermissionDefinition(
         "lambda:CreateFunctionUrlConfig",
         ek.CAN_UPDATE_LAMBDA_URL_CONFIG,
         frozenset({"lambda:function"}),
+        projection=PermissionProjection.LAMBDA,
     ),
     PermissionDefinition(
         "lambda:UpdateFunctionUrlConfig",
         ek.CAN_UPDATE_LAMBDA_URL_CONFIG,
         frozenset({"lambda:function"}),
+        projection=PermissionProjection.LAMBDA,
     ),
 )

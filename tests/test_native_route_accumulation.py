@@ -127,3 +127,25 @@ def test_streamed_account_accumulation_consolidates_native_routes() -> None:
         f"arn:aws:test::{ACCOUNT_ID}:evaluation/object-a",
         f"arn:aws:test::{ACCOUNT_ID}:evaluation/object-b",
     }
+
+
+def test_lambda_rows_are_owned_by_their_primary_projection() -> None:
+    accumulator = _AccountRouteAccumulator(ACCOUNT_ID)
+    for route in (
+        _route(
+            "lambda:CreateFunction",
+            "lambda:function",
+            suffix="create",
+        ),
+        _route(
+            "lambda:InvokeFunction",
+            "lambda:function",
+            suffix="invoke",
+        ),
+    ):
+        accumulator.add(route)
+
+    rows = _account_rows(ACCOUNT_ID, accumulator)
+
+    assert {row[2] for row in rows.standard} == {"lambda:CreateFunction"}
+    assert {row[2] for row in rows.lambda_} == {"lambda:InvokeFunction"}

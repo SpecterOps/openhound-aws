@@ -10,12 +10,20 @@ from openhound_aws.permissions.evidence import (
 
 @dataclass(frozen=True)
 class MetaEdgeDefinition:
-    """BloodHound composite edge requiring multiple primitive permissions."""
+    """BloodHound composite edge requiring multiple primitive permissions.
+
+    Lower priorities run first and suppress their matched constituents before later
+    waves. ``retain_incomplete`` distinguishes true meta edges, whose
+    partial permissions remain graph edges, from composites whose action candidates
+    are internal prerequisites and must never be emitted individually.
+    """
 
     kind: str
     resource_type: str
     constituents: frozenset[str]
     traversable: bool = False
+    priority: int = 0
+    retain_incomplete: bool = True
 
     def __post_init__(self) -> None:
         """Reject semantic aliases that do not represent a composite path."""

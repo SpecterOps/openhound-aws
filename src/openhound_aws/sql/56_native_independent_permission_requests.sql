@@ -1,4 +1,4 @@
--- Build native requests whose authorization does not originate from an
+-- Phase 56: build requests whose authorization does not originate from an
 -- identity-policy Allow. Non-S3 resource-policy Allows and KMS grants enter the
 -- generic Rust evaluator through one compact temporary relation. S3 policy and
 -- ACL candidates stay in the phase-55 tables until bounded S3 conversion input
@@ -102,6 +102,7 @@ WHERE policy_action_selectors_match(
     '__SCHEMA__.resource_policy_not_action_patterns'
 );
 
+-- The action-matched relation contains all fields needed by principal expansion.
 DROP VIEW direct_resource_policy_candidate_statements;
 DROP VIEW direct_resource_policy_targets;
 
@@ -301,6 +302,7 @@ SELECT
 FROM resolutions
 WHERE resource_selector_result IS NOT FALSE;
 
+-- Resource selectors are now resolved into direct resource-policy requests.
 DROP TABLE direct_resource_policy_action_target_matches;
 DROP TABLE direct_resource_policy_principal_candidates;
 
@@ -421,6 +423,7 @@ FROM (
     FROM kms_grant_requests
 ) requests;
 
+-- Only the common independent-request contract is consumed by phase 61; remove its
+-- service/source-specific staging tables after normalization.
 DROP TABLE kms_grant_requests;
-
 DROP TABLE direct_resource_policy_requests;

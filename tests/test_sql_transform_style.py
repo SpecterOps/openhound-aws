@@ -1,9 +1,11 @@
+import ast
 import re
 from pathlib import Path
 
 SQL_TRANSFORM_PATH = (
     Path(__file__).parents[1] / "src" / "openhound_aws" / "sql"
 )
+TRANSFORM_MODULE_PATH = SQL_TRANSFORM_PATH.parent / "transforms.py"
 WILDCARD_PROJECTION = re.compile(
     r"\bSELECT\s+(?:DISTINCT\s+)?(?:[A-Za-z_][A-Za-z0-9_]*\.)?\*",
     re.IGNORECASE,
@@ -59,6 +61,25 @@ def test_sql_transforms_use_explicit_projections() -> None:
             violations.append(path.name)
 
     assert violations == []
+
+
+def test_transform_orchestration_references_existing_sql_files() -> None:
+    tree = ast.parse(TRANSFORM_MODULE_PATH.read_text(encoding="utf-8"))
+    referenced_files = {
+        node.value
+        for node in ast.walk(tree)
+        if isinstance(node, ast.Constant)
+        and isinstance(node.value, str)
+        and node.value.endswith(".sql")
+    }
+
+    missing_files = sorted(
+        filename
+        for filename in referenced_files
+        if not SQL_TRANSFORM_PATH.joinpath(filename).is_file()
+    )
+
+    assert missing_files == []
 
 
 def test_sql_transform_descriptions_use_plain_language() -> None:

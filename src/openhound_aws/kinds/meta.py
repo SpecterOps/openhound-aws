@@ -25,6 +25,7 @@ S3_OBJECT_WRITE = MetaEdgeDefinition(
             ek.CAN_PUT_OBJECT,
         }
     ),
+    priority=1,
 )
 
 S3_OBJECT_READ = MetaEdgeDefinition(
@@ -36,6 +37,7 @@ S3_OBJECT_READ = MetaEdgeDefinition(
             ek.CAN_GET_OBJECT_ACL,
         }
     ),
+    priority=2,
 )
 
 
@@ -49,6 +51,7 @@ S3_BUCKET_READ = MetaEdgeDefinition(
             ek.CAN_GET_BUCKET_POLICY,
         }
     ),
+    priority=2,
 )
 
 S3_BUCKET_ALL = MetaEdgeDefinition(
@@ -82,6 +85,7 @@ S3_BUCKET_WRITE = MetaEdgeDefinition(
             ek.CAN_PUT_OBJECT,
         }
     ),
+    priority=1,
 )
 
 
@@ -115,6 +119,7 @@ LAMBDA_WRITE = MetaEdgeDefinition(
         }
     ),
     traversable=True,
+    priority=1,
 )
 
 
@@ -127,6 +132,7 @@ KMS_KEY_ALL = MetaEdgeDefinition(
             ek.CAN_ENCRYPT_KMS_KEY,
             ek.CAN_GENERATE_KMS_DATA_KEY,
             ek.CAN_CREATE_KMS_GRANT,
+            ek.CAN_SELF_GRANT_KMS_OPS,
             ek.CAN_MODIFY_KMS_KEY_POLICY,
             ek.CAN_DISABLE_KMS_KEY,
             ek.CAN_SCHEDULE_KMS_KEY_DELETION,
@@ -145,6 +151,7 @@ KMS_KEY_READ = MetaEdgeDefinition(
             ek.CAN_GENERATE_KMS_DATA_KEY,
         }
     ),
+    priority=1,
 )
 
 
@@ -160,6 +167,7 @@ EC2_VOLUME_SWAP = MetaEdgeDefinition(
         }
     ),
     traversable=True,
+    retain_incomplete=False,
 )
 
 
@@ -173,6 +181,7 @@ CLOUDFORMATION_EXECUTE_CHANGE_SET = MetaEdgeDefinition(
         }
     ),
     traversable=True,
+    retain_incomplete=False,
 )
 
 

@@ -9,6 +9,7 @@ from openhound_aws.permissions.edges import (
     permission_edge_definitions,
 )
 from openhound_aws.permissions.evidence import ConditionEvidence
+from openhound_aws.permissions.kms_permissions import KMSPermissionProjector
 from openhound_aws.permissions.types import (
     EvaluatedPermission,
     PermissionEdgeCandidate,
@@ -260,7 +261,7 @@ def test_meta_definitions_require_multiple_primitive_permissions() -> None:
     )
 
 
-def test_finalizer_keeps_primitives_and_adds_meta_candidates() -> None:
+def test_finalizer_suppresses_primitives_consumed_by_highest_priority_meta() -> None:
     actions = {
         "kms:Decrypt",
         "kms:Encrypt",
@@ -282,35 +283,38 @@ def test_finalizer_keeps_primitives_and_adds_meta_candidates() -> None:
         for action in actions
     )
 
-    class StaticPermissions(Permissions):
-        def _evaluate_permissions(self):
-            yield from evaluated
-
     finalized = tuple(
-        StaticPermissions(BUCKET_ARN, PermissionLookup()).permission_candidates
+        KMSPermissionProjector(
+            "CUSTOMER",
+            permission_rows=evaluated,
+        ).permission_candidates
     )
     kinds = {candidate.kind for candidate in finalized}
 
-    assert {
-        ek.CAN_DECRYPT_KMS_KEY,
-        ek.CAN_ENCRYPT_KMS_KEY,
-        ek.CAN_GENERATE_KMS_DATA_KEY,
-        ek.CAN_CREATE_KMS_GRANT,
-        ek.CAN_MODIFY_KMS_KEY_POLICY,
-        ek.CAN_DISABLE_KMS_KEY,
-        ek.CAN_SCHEDULE_KMS_KEY_DELETION,
-    }.issubset(kinds)
-    assert ek.CAN_SELF_GRANT_KMS_OPS not in kinds
-    assert ek.KMS_KEY_READ in kinds
-    assert ek.KMS_KEY_ALL in kinds
-    assert all(
-        candidate.composed
-        for candidate in finalized
-        if candidate.kind in {ek.KMS_KEY_READ, ek.KMS_KEY_ALL}
+    assert kinds == {ek.KMS_KEY_ALL}
+    assert finalized[0].composed is True
+
+
+def test_finalizer_keeps_incomplete_meta_constituents() -> None:
+    evaluated = (
+        EvaluatedPermission(
+            principal_arn=PRINCIPAL_ARN,
+            principal_account_id="123456789012",
+            action="kms:Decrypt",
+            resource_arn=KEY_ARN,
+            resource_account_id="123456789012",
+            resource_type="kms:key",
+        ),
     )
 
+    finalized = tuple(Permissions(KEY_ARN, PermissionLookup()).project(evaluated))
 
-def test_meta_candidates_are_additive_and_preserve_condition_evidence() -> None:
+    assert [candidate.kind for candidate in finalized] == [
+        ek.CAN_DECRYPT_KMS_KEY
+    ]
+
+
+def test_meta_candidates_preserve_consolidated_condition_evidence() -> None:
     conditional_kind = next(iter(S3_BUCKET_ALL.constituents))
     primitives = [
         _candidate(kind)
@@ -326,15 +330,12 @@ def test_meta_candidates_are_additive_and_preserve_condition_evidence() -> None:
 
     permissions = Permissions(BUCKET_ARN, PermissionLookup())
     consolidated = permissions._consolidate_candidates(primitives)
-    summaries = tuple(
-        permissions._meta_candidates(
-            consolidated[(PRINCIPAL_ARN, BUCKET_ARN, "s3:bucket")]
-        )
-    )
-    bucket_all = next(
-        candidate for candidate in summaries if candidate.kind == ek.S3_BUCKET_ALL
+    bucket_all = permissions._meta_candidate(
+        S3_BUCKET_ALL,
+        consolidated[(PRINCIPAL_ARN, BUCKET_ARN, "s3:bucket")],
     )
 
+    assert bucket_all is not None
     assert len(primitives) == len(S3_BUCKET_ALL.constituents) + 1
     assert bucket_all.composed is True
     assert bucket_all.traversable is True
@@ -342,7 +343,7 @@ def test_meta_candidates_are_additive_and_preserve_condition_evidence() -> None:
         "conditional-1",
         "conditional-2",
     }
-    assert tuple(permissions._meta_candidates({})) == ()
+    assert permissions._meta_candidate(S3_BUCKET_ALL, {}) is None
 
 
 def test_permission_candidate_projects_to_exact_arn_edge() -> None:
@@ -452,8 +453,4 @@ def test_permission_edge_definitions_include_action_based_meta_edges() -> None:
 
     kinds = {definition.kind for definition in definitions}
 
-    assert {
-        ek.CAN_CREATE_CLOUD_FORMATION_CHANGE_SET,
-        ek.CAN_EXECUTE_EXISTING_CLOUD_FORMATION_CHANGE_SET,
-        ek.CAN_EXECUTE_CLOUD_FORMATION_CHANGE_SET,
-    }.issubset(kinds)
+    assert kinds == {ek.CAN_EXECUTE_CLOUD_FORMATION_CHANGE_SET}

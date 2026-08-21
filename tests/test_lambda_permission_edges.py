@@ -3,7 +3,6 @@ from openhound_aws.models.lambda_function import LambdaFunction
 from openhound_aws.permissions.edges import permission_edge
 from openhound_aws.permissions.evidence import ConditionEvidence
 from openhound_aws.permissions.lambda_permissions import LambdaPermissionProjector
-from openhound_aws.permissions.targets import PERMISSION_TARGETS_BY_RESOURCE_TYPE
 from openhound_aws.permissions.types import EvaluatedPermission
 
 ACCOUNT_ID = "123456789012"
@@ -60,32 +59,13 @@ def _permission_edges(function: LambdaFunction) -> list:
     ]
 
 
-def _finalized_row(permission: EvaluatedPermission) -> tuple:
-    return (
-        permission.principal_arn,
-        permission.principal_account_id,
-        permission.action,
-        permission.resource_arn,
-        permission.resource_account_id,
-        permission.resource_type,
-        True,
-        permission.condition_evidence.to_json(),
-    )
-
-
-def test_lambda_management_permission_is_emitted_by_principal_dispatch() -> None:
+def test_lambda_management_permission_is_emitted_by_lambda_projector() -> None:
     permission = _permission("lambda:UpdateFunctionCode")
     function = _function()
     lookup = LambdaPermissionLookup(permissions=(permission,))
     function._lookup = lookup
 
-    assert _permission_edges(function) == []
-    edges = list(
-        PERMISSION_TARGETS_BY_RESOURCE_TYPE[
-            LambdaFunction.resource_type
-        ].permission_edges((_finalized_row(permission),))
-    )
-    assert [edge.kind for edge in edges] == [
+    assert [edge.kind for edge in _permission_edges(function)] == [
         ek.CAN_UPDATE_LAMBDA_CODE
     ]
 
@@ -105,7 +85,7 @@ def test_cross_account_lambda_management_permission_is_rejected() -> None:
     assert _permission_edges(function) == []
 
 
-def test_lambda_management_and_invoke_paths_form_meta_edge_once() -> None:
+def test_lambda_management_and_invoke_paths_are_replaced_by_meta_edge() -> None:
     permissions = (
         _permission("lambda:UpdateFunctionCode"),
         _permission("lambda:UpdateFunctionConfiguration"),
@@ -114,30 +94,9 @@ def test_lambda_management_and_invoke_paths_form_meta_edge_once() -> None:
     function = _function()
     function._lookup = LambdaPermissionLookup(permissions=permissions)
 
-    resource_edges = _permission_edges(function)
-    management_edges = list(
-        PERMISSION_TARGETS_BY_RESOURCE_TYPE[
-            LambdaFunction.resource_type
-        ].permission_edges(
-            tuple(_finalized_row(permission) for permission in permissions[:2])
-        )
-    )
-    all_edges = management_edges + resource_edges
-
-    assert [edge.kind for edge in management_edges] == [
-        ek.CAN_UPDATE_LAMBDA_CODE,
-        ek.CAN_UPDATE_LAMBDA_CONFIGURATION,
+    assert [edge.kind for edge in _permission_edges(function)] == [
+        ek.LAMBDA_FUNCTION_WRITE
     ]
-    assert {edge.kind for edge in resource_edges} == {
-        ek.CAN_INVOKE_LAMBDA_FUNCTION,
-        ek.LAMBDA_FUNCTION_WRITE,
-    }
-    assert len(
-        {
-            (edge.start.value, edge.end.value, edge.kind)
-            for edge in all_edges
-        }
-    ) == len(all_edges)
 
 
 def test_native_finalized_same_account_invoke_is_projected() -> None:

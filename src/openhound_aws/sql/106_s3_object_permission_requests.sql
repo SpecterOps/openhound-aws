@@ -1,3 +1,4 @@
+-- Phase 106: build bounded S3 object requests and object inventory.
 -- __OPENHOUND_TRANSFORM_SECTION__:identity_actions
 -- Object collection can produce many targets beneath one bucket. This phase
 -- avoids expanding every identity statement to every object during
@@ -90,6 +91,7 @@ WHERE statements.resource_type = 's3:bucket'
 
 CREATE
 OR REPLACE TEMP TABLE s3_object_policy_principal_selectors AS
+-- Normalize Principal.AWS scalar, array, and wildcard forms to one selector per row.
 SELECT
     statements.statement_id,
     json_extract_string(selectors.value, '$') AS principal_selector
@@ -111,6 +113,7 @@ json_each(
 
 CREATE
 OR REPLACE TEMP TABLE s3_object_policy_not_principal_selectors AS
+-- Normalize NotPrincipal.AWS using the same representation for exclusion matching.
 SELECT
     statements.statement_id,
     json_extract_string(selectors.value, '$') AS principal_selector
@@ -292,6 +295,9 @@ SELECT
     action
 FROM not_principal_requests;
 
+-- Object request routing is complete; these shared selector scratch tables have no
+-- later consumers. Each legacy IF EXISTS drop is redundant after its preceding
+-- unconditional drop; both forms are retained here because this change is comments-only.
 DROP TABLE action_patterns;
 DROP TABLE IF EXISTS action_patterns;
 DROP TABLE not_action_patterns;
@@ -328,6 +334,8 @@ FROM query(getvariable('s3_object_inventory_input_query')) objects
 WHERE objects.bucket_arn IS NOT NULL
   AND json_extract_string(objects.object_json, '$.Key') IS NOT NULL;
 
+-- Add synthetic object targets discovered from policies or modeled resources even
+-- when the optional object collector did not return them. Avoid duplicate ARNs.
 INSERT INTO __SCHEMA__.s3_object_inventory
 SELECT DISTINCT
     split_part(resources.arn, '/', 1) AS bucket_arn,

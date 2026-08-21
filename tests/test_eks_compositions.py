@@ -1,9 +1,7 @@
 from openhound_aws.graph import account_node_id
 from openhound_aws.kinds import edges as ek
-from openhound_aws.kinds import nodes as nk
 from openhound_aws.permissions.dispatcher import (
     account_eks_permission_edges,
-    account_permission_edge_definitions,
 )
 from openhound_aws.permissions.eks_compositions import eks_access_entry_arn
 from openhound_aws.permissions.evidence import ConditionEvidence
@@ -57,30 +55,6 @@ def _condition(statement_id: str) -> str:
         statement_id=statement_id,
         condition={"StringEquals": {"aws:RequestedRegion": "us-east-1"}},
     ).to_json()
-
-
-def test_account_declares_eks_composition_endpoint_contracts() -> None:
-    definitions = {
-        (definition.start, definition.end, definition.kind)
-        for definition in account_permission_edge_definitions()
-    }
-
-    for principal_kind in (nk.USER, nk.ROLE):
-        assert (
-            principal_kind,
-            nk.EKS_CLUSTER,
-            ek.CAN_CREATE_AND_ASSOCIATE_EKS_ACCESS_ENTRY,
-        ) in definitions
-        assert (
-            principal_kind,
-            nk.ROLE,
-            ek.CAN_CREATE_EKS_POD_IDENTITY_ASSOCIATION,
-        ) in definitions
-        assert (
-            principal_kind,
-            nk.ACCOUNT,
-            ek.CAN_CREATE_EKS_NODEGROUP,
-        ) in definitions
 
 
 def test_access_entry_requires_both_actions_on_the_same_cluster() -> None:

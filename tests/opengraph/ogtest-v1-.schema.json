@@ -1,0 +1,1683 @@
+{
+  "$defs": {
+    "AllPropertyPredicate": {
+      "additionalProperties": false,
+      "properties": {
+        "all": {
+          "items": {
+            "anyOf": [
+              {
+                "$ref": "#/$defs/ExistsPredicate"
+              },
+              {
+                "$ref": "#/$defs/EqualsPredicate"
+              },
+              {
+                "$ref": "#/$defs/NotEqualsPredicate"
+              },
+              {
+                "$ref": "#/$defs/ContainsPredicate"
+              },
+              {
+                "$ref": "#/$defs/NotContainsPredicate"
+              },
+              {
+                "$ref": "#/$defs/RegexPredicate"
+              },
+              {
+                "$ref": "#/$defs/InPredicate"
+              },
+              {
+                "$ref": "#/$defs/NotInPredicate"
+              },
+              {
+                "$ref": "#/$defs/GreaterThanPredicate"
+              },
+              {
+                "$ref": "#/$defs/GreaterThanOrEqualPredicate"
+              },
+              {
+                "$ref": "#/$defs/LessThanPredicate"
+              },
+              {
+                "$ref": "#/$defs/LessThanOrEqualPredicate"
+              },
+              {
+                "$ref": "#/$defs/AllPropertyPredicate"
+              },
+              {
+                "$ref": "#/$defs/AnyPropertyPredicate"
+              },
+              {
+                "$ref": "#/$defs/NotPropertyPredicate"
+              }
+            ]
+          },
+          "minItems": 1,
+          "title": "All",
+          "type": "array"
+        }
+      },
+      "required": [
+        "all"
+      ],
+      "title": "AllPropertyPredicate",
+      "type": "object"
+    },
+    "AllStringPredicate": {
+      "additionalProperties": false,
+      "properties": {
+        "all": {
+          "items": {
+            "anyOf": [
+              {
+                "$ref": "#/$defs/StringEqualsPredicate"
+              },
+              {
+                "$ref": "#/$defs/StringNotEqualsPredicate"
+              },
+              {
+                "$ref": "#/$defs/ContainsPredicate"
+              },
+              {
+                "$ref": "#/$defs/NotContainsPredicate"
+              },
+              {
+                "$ref": "#/$defs/RegexPredicate"
+              },
+              {
+                "$ref": "#/$defs/InPredicate"
+              },
+              {
+                "$ref": "#/$defs/NotInPredicate"
+              },
+              {
+                "$ref": "#/$defs/AllStringPredicate"
+              },
+              {
+                "$ref": "#/$defs/AnyStringPredicate"
+              },
+              {
+                "$ref": "#/$defs/NotStringPredicate"
+              }
+            ]
+          },
+          "minItems": 1,
+          "title": "All",
+          "type": "array"
+        }
+      },
+      "required": [
+        "all"
+      ],
+      "title": "AllStringPredicate",
+      "type": "object"
+    },
+    "AnyPropertyPredicate": {
+      "additionalProperties": false,
+      "properties": {
+        "any": {
+          "items": {
+            "anyOf": [
+              {
+                "$ref": "#/$defs/ExistsPredicate"
+              },
+              {
+                "$ref": "#/$defs/EqualsPredicate"
+              },
+              {
+                "$ref": "#/$defs/NotEqualsPredicate"
+              },
+              {
+                "$ref": "#/$defs/ContainsPredicate"
+              },
+              {
+                "$ref": "#/$defs/NotContainsPredicate"
+              },
+              {
+                "$ref": "#/$defs/RegexPredicate"
+              },
+              {
+                "$ref": "#/$defs/InPredicate"
+              },
+              {
+                "$ref": "#/$defs/NotInPredicate"
+              },
+              {
+                "$ref": "#/$defs/GreaterThanPredicate"
+              },
+              {
+                "$ref": "#/$defs/GreaterThanOrEqualPredicate"
+              },
+              {
+                "$ref": "#/$defs/LessThanPredicate"
+              },
+              {
+                "$ref": "#/$defs/LessThanOrEqualPredicate"
+              },
+              {
+                "$ref": "#/$defs/AllPropertyPredicate"
+              },
+              {
+                "$ref": "#/$defs/AnyPropertyPredicate"
+              },
+              {
+                "$ref": "#/$defs/NotPropertyPredicate"
+              }
+            ]
+          },
+          "minItems": 1,
+          "title": "Any",
+          "type": "array"
+        }
+      },
+      "required": [
+        "any"
+      ],
+      "title": "AnyPropertyPredicate",
+      "type": "object"
+    },
+    "AnyStringPredicate": {
+      "additionalProperties": false,
+      "properties": {
+        "any": {
+          "items": {
+            "anyOf": [
+              {
+                "$ref": "#/$defs/StringEqualsPredicate"
+              },
+              {
+                "$ref": "#/$defs/StringNotEqualsPredicate"
+              },
+              {
+                "$ref": "#/$defs/ContainsPredicate"
+              },
+              {
+                "$ref": "#/$defs/NotContainsPredicate"
+              },
+              {
+                "$ref": "#/$defs/RegexPredicate"
+              },
+              {
+                "$ref": "#/$defs/InPredicate"
+              },
+              {
+                "$ref": "#/$defs/NotInPredicate"
+              },
+              {
+                "$ref": "#/$defs/AllStringPredicate"
+              },
+              {
+                "$ref": "#/$defs/AnyStringPredicate"
+              },
+              {
+                "$ref": "#/$defs/NotStringPredicate"
+              }
+            ]
+          },
+          "minItems": 1,
+          "title": "Any",
+          "type": "array"
+        }
+      },
+      "required": [
+        "any"
+      ],
+      "title": "AnyStringPredicate",
+      "type": "object"
+    },
+    "AtLeastCardinality": {
+      "additionalProperties": false,
+      "properties": {
+        "at_least": {
+          "anyOf": [
+            {
+              "minimum": 0,
+              "type": "integer"
+            },
+            {
+              "$ref": "#/$defs/ParameterReference"
+            }
+          ],
+          "title": "At Least"
+        }
+      },
+      "required": [
+        "at_least"
+      ],
+      "title": "AtLeastCardinality",
+      "type": "object"
+    },
+    "AtMostCardinality": {
+      "additionalProperties": false,
+      "properties": {
+        "at_most": {
+          "anyOf": [
+            {
+              "minimum": 0,
+              "type": "integer"
+            },
+            {
+              "$ref": "#/$defs/ParameterReference"
+            }
+          ],
+          "title": "At Most"
+        }
+      },
+      "required": [
+        "at_most"
+      ],
+      "title": "AtMostCardinality",
+      "type": "object"
+    },
+    "BetweenBounds": {
+      "additionalProperties": false,
+      "properties": {
+        "max": {
+          "anyOf": [
+            {
+              "minimum": 0,
+              "type": "integer"
+            },
+            {
+              "$ref": "#/$defs/ParameterReference"
+            }
+          ],
+          "title": "Max"
+        },
+        "min": {
+          "anyOf": [
+            {
+              "minimum": 0,
+              "type": "integer"
+            },
+            {
+              "$ref": "#/$defs/ParameterReference"
+            }
+          ],
+          "title": "Min"
+        }
+      },
+      "required": [
+        "min",
+        "max"
+      ],
+      "title": "BetweenBounds",
+      "type": "object"
+    },
+    "BetweenCardinality": {
+      "additionalProperties": false,
+      "properties": {
+        "between": {
+          "$ref": "#/$defs/BetweenBounds"
+        }
+      },
+      "required": [
+        "between"
+      ],
+      "title": "BetweenCardinality",
+      "type": "object"
+    },
+    "ContainsPredicate": {
+      "additionalProperties": false,
+      "properties": {
+        "contains": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "$ref": "#/$defs/ParameterReference"
+            }
+          ],
+          "title": "Contains"
+        }
+      },
+      "required": [
+        "contains"
+      ],
+      "title": "ContainsPredicate",
+      "type": "object"
+    },
+    "EdgeExpectation": {
+      "additionalProperties": false,
+      "properties": {
+        "count": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ExactlyCardinality"
+            },
+            {
+              "$ref": "#/$defs/AtLeastCardinality"
+            },
+            {
+              "$ref": "#/$defs/AtMostCardinality"
+            },
+            {
+              "$ref": "#/$defs/BetweenCardinality"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Count"
+        },
+        "exists": {
+          "anyOf": [
+            {
+              "type": "boolean"
+            },
+            {
+              "$ref": "#/$defs/ParameterReference"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Exists"
+        },
+        "id": {
+          "pattern": "^[a-z][a-z0-9]*(?:_[a-z0-9]+)*$",
+          "title": "Id",
+          "type": "string"
+        },
+        "selector": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/EdgeSelectorReference"
+            },
+            {
+              "$ref": "#/$defs/EdgeSelector"
+            }
+          ],
+          "title": "Selector"
+        },
+        "tags": {
+          "items": {
+            "pattern": "^[a-z][a-z0-9]*(?:_[a-z0-9]+)*$",
+            "type": "string"
+          },
+          "title": "Tags",
+          "type": "array"
+        },
+        "type": {
+          "const": "edge",
+          "title": "Type",
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "type",
+        "selector"
+      ],
+      "title": "EdgeExpectation",
+      "type": "object"
+    },
+    "EdgeRequirement": {
+      "additionalProperties": false,
+      "properties": {
+        "count": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ExactlyCardinality"
+            },
+            {
+              "$ref": "#/$defs/AtLeastCardinality"
+            },
+            {
+              "$ref": "#/$defs/AtMostCardinality"
+            },
+            {
+              "$ref": "#/$defs/BetweenCardinality"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Count"
+        },
+        "exists": {
+          "anyOf": [
+            {
+              "type": "boolean"
+            },
+            {
+              "$ref": "#/$defs/ParameterReference"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Exists"
+        },
+        "selector": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/EdgeSelectorReference"
+            },
+            {
+              "$ref": "#/$defs/EdgeSelector"
+            }
+          ],
+          "title": "Selector"
+        }
+      },
+      "required": [
+        "selector"
+      ],
+      "title": "EdgeRequirement",
+      "type": "object"
+    },
+    "EdgeSelector": {
+      "additionalProperties": false,
+      "properties": {
+        "any_kind": {
+          "anyOf": [
+            {
+              "items": {
+                "type": "string"
+              },
+              "minItems": 1,
+              "type": "array"
+            },
+            {
+              "$ref": "#/$defs/ParameterReference"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Any Kind"
+        },
+        "end": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/NodeSelectorReference"
+            },
+            {
+              "$ref": "#/$defs/NodeSelector"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "End"
+        },
+        "kind": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "$ref": "#/$defs/ParameterReference"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Kind"
+        },
+        "properties": {
+          "anyOf": [
+            {
+              "additionalProperties": {
+                "anyOf": [
+                  {
+                    "$ref": "#/$defs/ExistsPredicate"
+                  },
+                  {
+                    "$ref": "#/$defs/EqualsPredicate"
+                  },
+                  {
+                    "$ref": "#/$defs/NotEqualsPredicate"
+                  },
+                  {
+                    "$ref": "#/$defs/ContainsPredicate"
+                  },
+                  {
+                    "$ref": "#/$defs/NotContainsPredicate"
+                  },
+                  {
+                    "$ref": "#/$defs/RegexPredicate"
+                  },
+                  {
+                    "$ref": "#/$defs/InPredicate"
+                  },
+                  {
+                    "$ref": "#/$defs/NotInPredicate"
+                  },
+                  {
+                    "$ref": "#/$defs/GreaterThanPredicate"
+                  },
+                  {
+                    "$ref": "#/$defs/GreaterThanOrEqualPredicate"
+                  },
+                  {
+                    "$ref": "#/$defs/LessThanPredicate"
+                  },
+                  {
+                    "$ref": "#/$defs/LessThanOrEqualPredicate"
+                  },
+                  {
+                    "$ref": "#/$defs/AllPropertyPredicate"
+                  },
+                  {
+                    "$ref": "#/$defs/AnyPropertyPredicate"
+                  },
+                  {
+                    "$ref": "#/$defs/NotPropertyPredicate"
+                  }
+                ]
+              },
+              "minProperties": 1,
+              "type": "object"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Properties"
+        },
+        "start": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/NodeSelectorReference"
+            },
+            {
+              "$ref": "#/$defs/NodeSelector"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Start"
+        }
+      },
+      "title": "EdgeSelector",
+      "type": "object"
+    },
+    "EdgeSelectorReference": {
+      "additionalProperties": false,
+      "properties": {
+        "ref": {
+          "pattern": "^[a-z][a-z0-9]*(?:_[a-z0-9]+)*$",
+          "title": "Ref",
+          "type": "string"
+        }
+      },
+      "required": [
+        "ref"
+      ],
+      "title": "EdgeSelectorReference",
+      "type": "object"
+    },
+    "EqualsPredicate": {
+      "additionalProperties": false,
+      "properties": {
+        "equals": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "integer"
+            },
+            {
+              "type": "number"
+            },
+            {
+              "type": "boolean"
+            },
+            {
+              "$ref": "#/$defs/ParameterReference"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Equals"
+        }
+      },
+      "required": [
+        "equals"
+      ],
+      "title": "EqualsPredicate",
+      "type": "object"
+    },
+    "ExactlyCardinality": {
+      "additionalProperties": false,
+      "properties": {
+        "exactly": {
+          "anyOf": [
+            {
+              "minimum": 0,
+              "type": "integer"
+            },
+            {
+              "$ref": "#/$defs/ParameterReference"
+            }
+          ],
+          "title": "Exactly"
+        }
+      },
+      "required": [
+        "exactly"
+      ],
+      "title": "ExactlyCardinality",
+      "type": "object"
+    },
+    "ExistsPredicate": {
+      "additionalProperties": false,
+      "properties": {
+        "exists": {
+          "anyOf": [
+            {
+              "type": "boolean"
+            },
+            {
+              "$ref": "#/$defs/ParameterReference"
+            }
+          ],
+          "title": "Exists"
+        }
+      },
+      "required": [
+        "exists"
+      ],
+      "title": "ExistsPredicate",
+      "type": "object"
+    },
+    "ForEachExpectation": {
+      "additionalProperties": false,
+      "properties": {
+        "allow_empty": {
+          "default": false,
+          "title": "Allow Empty",
+          "type": "boolean"
+        },
+        "id": {
+          "pattern": "^[a-z][a-z0-9]*(?:_[a-z0-9]+)*$",
+          "title": "Id",
+          "type": "string"
+        },
+        "require": {
+          "$ref": "#/$defs/ForEachRequirements"
+        },
+        "selector": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/NodeSelectorReference"
+            },
+            {
+              "$ref": "#/$defs/NodeSelector"
+            }
+          ],
+          "title": "Selector"
+        },
+        "tags": {
+          "items": {
+            "pattern": "^[a-z][a-z0-9]*(?:_[a-z0-9]+)*$",
+            "type": "string"
+          },
+          "title": "Tags",
+          "type": "array"
+        },
+        "type": {
+          "const": "for_each",
+          "title": "Type",
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "type",
+        "selector",
+        "require"
+      ],
+      "title": "ForEachExpectation",
+      "type": "object"
+    },
+    "ForEachRequirements": {
+      "additionalProperties": false,
+      "properties": {
+        "incoming": {
+          "anyOf": [
+            {
+              "items": {
+                "$ref": "#/$defs/EdgeRequirement"
+              },
+              "minItems": 1,
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Incoming"
+        },
+        "outgoing": {
+          "anyOf": [
+            {
+              "items": {
+                "$ref": "#/$defs/EdgeRequirement"
+              },
+              "minItems": 1,
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Outgoing"
+        },
+        "properties": {
+          "anyOf": [
+            {
+              "additionalProperties": {
+                "anyOf": [
+                  {
+                    "$ref": "#/$defs/ExistsPredicate"
+                  },
+                  {
+                    "$ref": "#/$defs/EqualsPredicate"
+                  },
+                  {
+                    "$ref": "#/$defs/NotEqualsPredicate"
+                  },
+                  {
+                    "$ref": "#/$defs/ContainsPredicate"
+                  },
+                  {
+                    "$ref": "#/$defs/NotContainsPredicate"
+                  },
+                  {
+                    "$ref": "#/$defs/RegexPredicate"
+                  },
+                  {
+                    "$ref": "#/$defs/InPredicate"
+                  },
+                  {
+                    "$ref": "#/$defs/NotInPredicate"
+                  },
+                  {
+                    "$ref": "#/$defs/GreaterThanPredicate"
+                  },
+                  {
+                    "$ref": "#/$defs/GreaterThanOrEqualPredicate"
+                  },
+                  {
+                    "$ref": "#/$defs/LessThanPredicate"
+                  },
+                  {
+                    "$ref": "#/$defs/LessThanOrEqualPredicate"
+                  },
+                  {
+                    "$ref": "#/$defs/AllPropertyPredicate"
+                  },
+                  {
+                    "$ref": "#/$defs/AnyPropertyPredicate"
+                  },
+                  {
+                    "$ref": "#/$defs/NotPropertyPredicate"
+                  }
+                ]
+              },
+              "minProperties": 1,
+              "type": "object"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Properties"
+        }
+      },
+      "title": "ForEachRequirements",
+      "type": "object"
+    },
+    "GreaterThanOrEqualPredicate": {
+      "additionalProperties": false,
+      "properties": {
+        "gte": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "number"
+            },
+            {
+              "$ref": "#/$defs/ParameterReference"
+            }
+          ],
+          "title": "Gte"
+        }
+      },
+      "required": [
+        "gte"
+      ],
+      "title": "GreaterThanOrEqualPredicate",
+      "type": "object"
+    },
+    "GreaterThanPredicate": {
+      "additionalProperties": false,
+      "properties": {
+        "gt": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "number"
+            },
+            {
+              "$ref": "#/$defs/ParameterReference"
+            }
+          ],
+          "title": "Gt"
+        }
+      },
+      "required": [
+        "gt"
+      ],
+      "title": "GreaterThanPredicate",
+      "type": "object"
+    },
+    "InPredicate": {
+      "additionalProperties": false,
+      "properties": {
+        "in": {
+          "anyOf": [
+            {
+              "items": {
+                "type": "string"
+              },
+              "minItems": 1,
+              "type": "array"
+            },
+            {
+              "$ref": "#/$defs/ParameterReference"
+            }
+          ],
+          "title": "In"
+        }
+      },
+      "required": [
+        "in"
+      ],
+      "title": "InPredicate",
+      "type": "object"
+    },
+    "LessThanOrEqualPredicate": {
+      "additionalProperties": false,
+      "properties": {
+        "lte": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "number"
+            },
+            {
+              "$ref": "#/$defs/ParameterReference"
+            }
+          ],
+          "title": "Lte"
+        }
+      },
+      "required": [
+        "lte"
+      ],
+      "title": "LessThanOrEqualPredicate",
+      "type": "object"
+    },
+    "LessThanPredicate": {
+      "additionalProperties": false,
+      "properties": {
+        "lt": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "number"
+            },
+            {
+              "$ref": "#/$defs/ParameterReference"
+            }
+          ],
+          "title": "Lt"
+        }
+      },
+      "required": [
+        "lt"
+      ],
+      "title": "LessThanPredicate",
+      "type": "object"
+    },
+    "NodeExpectation": {
+      "additionalProperties": false,
+      "properties": {
+        "count": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ExactlyCardinality"
+            },
+            {
+              "$ref": "#/$defs/AtLeastCardinality"
+            },
+            {
+              "$ref": "#/$defs/AtMostCardinality"
+            },
+            {
+              "$ref": "#/$defs/BetweenCardinality"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Count"
+        },
+        "exists": {
+          "anyOf": [
+            {
+              "type": "boolean"
+            },
+            {
+              "$ref": "#/$defs/ParameterReference"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Exists"
+        },
+        "id": {
+          "pattern": "^[a-z][a-z0-9]*(?:_[a-z0-9]+)*$",
+          "title": "Id",
+          "type": "string"
+        },
+        "selector": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/NodeSelectorReference"
+            },
+            {
+              "$ref": "#/$defs/NodeSelector"
+            }
+          ],
+          "title": "Selector"
+        },
+        "tags": {
+          "items": {
+            "pattern": "^[a-z][a-z0-9]*(?:_[a-z0-9]+)*$",
+            "type": "string"
+          },
+          "title": "Tags",
+          "type": "array"
+        },
+        "type": {
+          "const": "node",
+          "title": "Type",
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "type",
+        "selector"
+      ],
+      "title": "NodeExpectation",
+      "type": "object"
+    },
+    "NodeSelector": {
+      "additionalProperties": false,
+      "properties": {
+        "all_kinds": {
+          "anyOf": [
+            {
+              "items": {
+                "type": "string"
+              },
+              "minItems": 1,
+              "type": "array"
+            },
+            {
+              "$ref": "#/$defs/ParameterReference"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "All Kinds"
+        },
+        "any_kinds": {
+          "anyOf": [
+            {
+              "items": {
+                "type": "string"
+              },
+              "minItems": 1,
+              "type": "array"
+            },
+            {
+              "$ref": "#/$defs/ParameterReference"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Any Kinds"
+        },
+        "id": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/StringEqualsPredicate"
+            },
+            {
+              "$ref": "#/$defs/StringNotEqualsPredicate"
+            },
+            {
+              "$ref": "#/$defs/ContainsPredicate"
+            },
+            {
+              "$ref": "#/$defs/NotContainsPredicate"
+            },
+            {
+              "$ref": "#/$defs/RegexPredicate"
+            },
+            {
+              "$ref": "#/$defs/InPredicate"
+            },
+            {
+              "$ref": "#/$defs/NotInPredicate"
+            },
+            {
+              "$ref": "#/$defs/AllStringPredicate"
+            },
+            {
+              "$ref": "#/$defs/AnyStringPredicate"
+            },
+            {
+              "$ref": "#/$defs/NotStringPredicate"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Id"
+        },
+        "kind": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "$ref": "#/$defs/ParameterReference"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Kind"
+        },
+        "properties": {
+          "anyOf": [
+            {
+              "additionalProperties": {
+                "anyOf": [
+                  {
+                    "$ref": "#/$defs/ExistsPredicate"
+                  },
+                  {
+                    "$ref": "#/$defs/EqualsPredicate"
+                  },
+                  {
+                    "$ref": "#/$defs/NotEqualsPredicate"
+                  },
+                  {
+                    "$ref": "#/$defs/ContainsPredicate"
+                  },
+                  {
+                    "$ref": "#/$defs/NotContainsPredicate"
+                  },
+                  {
+                    "$ref": "#/$defs/RegexPredicate"
+                  },
+                  {
+                    "$ref": "#/$defs/InPredicate"
+                  },
+                  {
+                    "$ref": "#/$defs/NotInPredicate"
+                  },
+                  {
+                    "$ref": "#/$defs/GreaterThanPredicate"
+                  },
+                  {
+                    "$ref": "#/$defs/GreaterThanOrEqualPredicate"
+                  },
+                  {
+                    "$ref": "#/$defs/LessThanPredicate"
+                  },
+                  {
+                    "$ref": "#/$defs/LessThanOrEqualPredicate"
+                  },
+                  {
+                    "$ref": "#/$defs/AllPropertyPredicate"
+                  },
+                  {
+                    "$ref": "#/$defs/AnyPropertyPredicate"
+                  },
+                  {
+                    "$ref": "#/$defs/NotPropertyPredicate"
+                  }
+                ]
+              },
+              "minProperties": 1,
+              "type": "object"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Properties"
+        }
+      },
+      "title": "NodeSelector",
+      "type": "object"
+    },
+    "NodeSelectorReference": {
+      "additionalProperties": false,
+      "properties": {
+        "ref": {
+          "pattern": "^[a-z][a-z0-9]*(?:_[a-z0-9]+)*$",
+          "title": "Ref",
+          "type": "string"
+        }
+      },
+      "required": [
+        "ref"
+      ],
+      "title": "NodeSelectorReference",
+      "type": "object"
+    },
+    "NotContainsPredicate": {
+      "additionalProperties": false,
+      "properties": {
+        "not_contains": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "$ref": "#/$defs/ParameterReference"
+            }
+          ],
+          "title": "Not Contains"
+        }
+      },
+      "required": [
+        "not_contains"
+      ],
+      "title": "NotContainsPredicate",
+      "type": "object"
+    },
+    "NotEqualsPredicate": {
+      "additionalProperties": false,
+      "properties": {
+        "not_equals": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "integer"
+            },
+            {
+              "type": "number"
+            },
+            {
+              "type": "boolean"
+            },
+            {
+              "$ref": "#/$defs/ParameterReference"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Not Equals"
+        }
+      },
+      "required": [
+        "not_equals"
+      ],
+      "title": "NotEqualsPredicate",
+      "type": "object"
+    },
+    "NotInPredicate": {
+      "additionalProperties": false,
+      "properties": {
+        "not_in": {
+          "anyOf": [
+            {
+              "items": {
+                "type": "string"
+              },
+              "minItems": 1,
+              "type": "array"
+            },
+            {
+              "$ref": "#/$defs/ParameterReference"
+            }
+          ],
+          "title": "Not In"
+        }
+      },
+      "required": [
+        "not_in"
+      ],
+      "title": "NotInPredicate",
+      "type": "object"
+    },
+    "NotPropertyPredicate": {
+      "additionalProperties": false,
+      "properties": {
+        "not": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ExistsPredicate"
+            },
+            {
+              "$ref": "#/$defs/EqualsPredicate"
+            },
+            {
+              "$ref": "#/$defs/NotEqualsPredicate"
+            },
+            {
+              "$ref": "#/$defs/ContainsPredicate"
+            },
+            {
+              "$ref": "#/$defs/NotContainsPredicate"
+            },
+            {
+              "$ref": "#/$defs/RegexPredicate"
+            },
+            {
+              "$ref": "#/$defs/InPredicate"
+            },
+            {
+              "$ref": "#/$defs/NotInPredicate"
+            },
+            {
+              "$ref": "#/$defs/GreaterThanPredicate"
+            },
+            {
+              "$ref": "#/$defs/GreaterThanOrEqualPredicate"
+            },
+            {
+              "$ref": "#/$defs/LessThanPredicate"
+            },
+            {
+              "$ref": "#/$defs/LessThanOrEqualPredicate"
+            },
+            {
+              "$ref": "#/$defs/AllPropertyPredicate"
+            },
+            {
+              "$ref": "#/$defs/AnyPropertyPredicate"
+            },
+            {
+              "$ref": "#/$defs/NotPropertyPredicate"
+            }
+          ],
+          "title": "Not"
+        }
+      },
+      "required": [
+        "not"
+      ],
+      "title": "NotPropertyPredicate",
+      "type": "object"
+    },
+    "NotStringPredicate": {
+      "additionalProperties": false,
+      "properties": {
+        "not": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/StringEqualsPredicate"
+            },
+            {
+              "$ref": "#/$defs/StringNotEqualsPredicate"
+            },
+            {
+              "$ref": "#/$defs/ContainsPredicate"
+            },
+            {
+              "$ref": "#/$defs/NotContainsPredicate"
+            },
+            {
+              "$ref": "#/$defs/RegexPredicate"
+            },
+            {
+              "$ref": "#/$defs/InPredicate"
+            },
+            {
+              "$ref": "#/$defs/NotInPredicate"
+            },
+            {
+              "$ref": "#/$defs/AllStringPredicate"
+            },
+            {
+              "$ref": "#/$defs/AnyStringPredicate"
+            },
+            {
+              "$ref": "#/$defs/NotStringPredicate"
+            }
+          ],
+          "title": "Not"
+        }
+      },
+      "required": [
+        "not"
+      ],
+      "title": "NotStringPredicate",
+      "type": "object"
+    },
+    "ParameterDeclaration": {
+      "additionalProperties": false,
+      "properties": {
+        "type": {
+          "description": "Type used to validate and normalize the external parameter value.",
+          "enum": [
+            "string",
+            "integer",
+            "number",
+            "boolean",
+            "string_list"
+          ],
+          "title": "Type",
+          "type": "string"
+        }
+      },
+      "required": [
+        "type"
+      ],
+      "title": "ParameterDeclaration",
+      "type": "object"
+    },
+    "ParameterReference": {
+      "additionalProperties": false,
+      "properties": {
+        "parameter": {
+          "pattern": "^[a-z][a-z0-9]*(?:_[a-z0-9]+)*$",
+          "title": "Parameter",
+          "type": "string"
+        }
+      },
+      "required": [
+        "parameter"
+      ],
+      "title": "ParameterReference",
+      "type": "object"
+    },
+    "RegexPredicate": {
+      "additionalProperties": false,
+      "properties": {
+        "matches_regex": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "$ref": "#/$defs/ParameterReference"
+            }
+          ],
+          "title": "Matches Regex"
+        }
+      },
+      "required": [
+        "matches_regex"
+      ],
+      "title": "RegexPredicate",
+      "type": "object"
+    },
+    "StringEqualsPredicate": {
+      "additionalProperties": false,
+      "properties": {
+        "equals": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "$ref": "#/$defs/ParameterReference"
+            }
+          ],
+          "title": "Equals"
+        }
+      },
+      "required": [
+        "equals"
+      ],
+      "title": "StringEqualsPredicate",
+      "type": "object"
+    },
+    "StringNotEqualsPredicate": {
+      "additionalProperties": false,
+      "properties": {
+        "not_equals": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "$ref": "#/$defs/ParameterReference"
+            }
+          ],
+          "title": "Not Equals"
+        }
+      },
+      "required": [
+        "not_equals"
+      ],
+      "title": "StringNotEqualsPredicate",
+      "type": "object"
+    },
+    "WarningSelector": {
+      "additionalProperties": false,
+      "properties": {
+        "code": {
+          "enum": [
+            "duplicate_node",
+            "duplicate_relationship",
+            "unresolved_endpoint",
+            "conflicting_duplicate_data"
+          ],
+          "title": "Code",
+          "type": "string"
+        }
+      },
+      "required": [
+        "code"
+      ],
+      "title": "WarningSelector",
+      "type": "object"
+    },
+    "WarningsExpectation": {
+      "additionalProperties": false,
+      "properties": {
+        "count": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ExactlyCardinality"
+            },
+            {
+              "$ref": "#/$defs/AtLeastCardinality"
+            },
+            {
+              "$ref": "#/$defs/AtMostCardinality"
+            },
+            {
+              "$ref": "#/$defs/BetweenCardinality"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Count"
+        },
+        "exists": {
+          "anyOf": [
+            {
+              "type": "boolean"
+            },
+            {
+              "$ref": "#/$defs/ParameterReference"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Exists"
+        },
+        "id": {
+          "pattern": "^[a-z][a-z0-9]*(?:_[a-z0-9]+)*$",
+          "title": "Id",
+          "type": "string"
+        },
+        "selector": {
+          "$ref": "#/$defs/WarningSelector"
+        },
+        "tags": {
+          "items": {
+            "pattern": "^[a-z][a-z0-9]*(?:_[a-z0-9]+)*$",
+            "type": "string"
+          },
+          "title": "Tags",
+          "type": "array"
+        },
+        "type": {
+          "const": "warnings",
+          "title": "Type",
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "type",
+        "selector"
+      ],
+      "title": "WarningsExpectation",
+      "type": "object"
+    }
+  },
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "additionalProperties": false,
+  "description": "One collector-specific OpenGraph expectation specification.",
+  "properties": {
+    "edge_selectors": {
+      "description": "Reusable Edge Selectors local to this specification.",
+      "patternProperties": {
+        "^[a-z][a-z0-9]*(?:_[a-z0-9]+)*$": {
+          "$ref": "#/$defs/EdgeSelector"
+        }
+      },
+      "title": "Edge Selectors",
+      "type": "object"
+    },
+    "expectations": {
+      "description": "Independently evaluated graph constraints.",
+      "items": {
+        "discriminator": {
+          "mapping": {
+            "edge": "#/$defs/EdgeExpectation",
+            "for_each": "#/$defs/ForEachExpectation",
+            "node": "#/$defs/NodeExpectation",
+            "warnings": "#/$defs/WarningsExpectation"
+          },
+          "propertyName": "type"
+        },
+        "oneOf": [
+          {
+            "$ref": "#/$defs/NodeExpectation"
+          },
+          {
+            "$ref": "#/$defs/EdgeExpectation"
+          },
+          {
+            "$ref": "#/$defs/ForEachExpectation"
+          },
+          {
+            "$ref": "#/$defs/WarningsExpectation"
+          }
+        ]
+      },
+      "title": "Expectations",
+      "type": "array"
+    },
+    "name": {
+      "description": "Stable specification name used in reports and artifact paths.",
+      "pattern": "^[a-z][a-z0-9]*(?:_[a-z0-9]+)*$",
+      "title": "Name",
+      "type": "string"
+    },
+    "node_selectors": {
+      "description": "Reusable Node Selectors local to this specification.",
+      "patternProperties": {
+        "^[a-z][a-z0-9]*(?:_[a-z0-9]+)*$": {
+          "$ref": "#/$defs/NodeSelector"
+        }
+      },
+      "title": "Node Selectors",
+      "type": "object"
+    },
+    "parameters": {
+      "description": "Typed values required from one external parameter file.",
+      "patternProperties": {
+        "^[a-z][a-z0-9]*(?:_[a-z0-9]+)*$": {
+          "$ref": "#/$defs/ParameterDeclaration"
+        }
+      },
+      "title": "Parameters",
+      "type": "object"
+    },
+    "version": {
+      "const": 1,
+      "description": "Expectation specification format version.",
+      "title": "Version",
+      "type": "integer"
+    }
+  },
+  "required": [
+    "version",
+    "name",
+    "expectations"
+  ],
+  "title": "ExpectationSpecification",
+  "type": "object"
+}

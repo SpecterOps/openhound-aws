@@ -1,6 +1,7 @@
--- Small state records required by account-owned resource permission evaluators.
+-- Phase 99: build small state records for account-owned permission projectors.
 -- Conversion reads these rows directly by account; all cross-resource matching
 -- remains in preprocessing.
+-- SSM inventory is optional, so expose either its typed rows or an empty typed query.
 SET VARIABLE conversion_ssm_managed_input_query = (
     SELECT CASE
         WHEN EXISTS (
@@ -16,7 +17,11 @@ SET VARIABLE conversion_ssm_managed_input_query = (
     END
 );
 
+-- Store the minimal collected state required by named projection handlers. EC2 rows
+-- include whether the instance appears in SSM managed inventory; SSM parameter rows
+-- retain encryption metadata used for KMS composition. state_flag is type-specific.
 CREATE OR REPLACE TABLE __SCHEMA__.conversion_resource_contexts AS
+-- EC2 projection consumes block-device state and the pre-resolved SSM-managed flag.
 SELECT
     instances.account_id,
     instances.arn AS resource_arn,
@@ -37,6 +42,7 @@ FROM __SCHEMA__.ec2_instances instances
 
 UNION ALL
 
+-- SSM projection consumes the normalized parameter ARN, type, and KMS key reference.
 SELECT
     parameters.account_id,
     coalesce(

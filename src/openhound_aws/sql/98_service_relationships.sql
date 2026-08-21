@@ -1,4 +1,4 @@
--- This phase derives structural relationships from role trust policies. It
+-- Phase 98: derive structural relationships from role trust policies. It
 -- records which services a role names, which collected external accounts are
 -- trusted, and which EKS clusters share an OIDC issuer with a trusted federated
 -- principal. These are relationship candidates rather than complete AssumeRole

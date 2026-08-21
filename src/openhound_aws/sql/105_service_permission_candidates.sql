@@ -1,7 +1,11 @@
+-- Phase 105: normalize remaining service-specific permission candidates.
 -- Native identity decisions use the flat native conversion handoff.
 -- Keep only bounded S3 source expansion in SQL; the S3 converter applies the
 -- resource policy, identity Denies, boundaries, SCPs, and RCPs.
 
+-- Normalize the remaining bucket-policy and ACL candidates into one conversion
+-- contract. These rows are deliberately marked incomplete: the bounded S3 converter
+-- still applies policy ceilings, conditions, public-access settings, and object scope.
 CREATE OR REPLACE TABLE __SCHEMA__.s3_permission_candidates AS
 SELECT
     candidates.principal_arn,
@@ -52,5 +56,7 @@ ORDER BY
     principal_arn,
     authorization_source;
 
+-- The normalized table is the durable service-input contract; discard its two source
+-- relations so conversion cannot accidentally depend on obsolete representations.
 DROP TABLE s3_direct_policy_candidates;
 DROP TABLE s3_acl_candidates;

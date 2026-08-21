@@ -7,6 +7,7 @@ KMS_PERMISSION_DEFINITIONS = (
         "kms:CreateGrant",
         ek.CAN_CREATE_KMS_GRANT,
         frozenset({"kms:key"}),
+        derived_edge_kinds=frozenset({ek.CAN_SELF_GRANT_KMS_OPS}),
         projection=PermissionProjection.KMS,
         accepts_resource_policy=True,
         resource_policy_mode=ResourcePolicyMode.REQUIRE_ALLOW,
