@@ -25,4 +25,4 @@ jobs:
         run: uv sync --frozen --no-dev
 
       - name: Run pytest
-        run: uv run --no-sync pytest
+        run: uv run --no-sync pytest tests
