@@ -17,10 +17,7 @@ from openhound_aws.graph import (
 from openhound_aws.kinds import edges as ek
 from openhound_aws.kinds import nodes as nk
 from openhound_aws.main import app
-from openhound_aws.permissions.dispatcher import (
-    account_permission_edge_definitions,
-    account_permission_edges,
-)
+from openhound_aws.permissions.dispatcher import account_permission_edges
 
 
 @dataclass
@@ -58,7 +55,78 @@ class AccountProperties(NodeProperties):
             kind=ek.HAS_EXTERNAL_ROLE_TRUST,
             description="AWS account has a role that trusts another AWS account",
         ),
-        *account_permission_edge_definitions(),
+        EdgeDef(
+            start=nk.USER,
+            end=nk.ACCOUNT,
+            kind=ek.CAN_CREATE_GROUP,
+            description="AWS user can create an IAM group in the account",
+        ),
+        EdgeDef(
+            start=nk.ROLE,
+            end=nk.ACCOUNT,
+            kind=ek.CAN_CREATE_GROUP,
+            description="AWS role can create an IAM group in the account",
+        ),
+        EdgeDef(
+            start=nk.USER,
+            end=nk.ACCOUNT,
+            kind=ek.CAN_CREATE_OIDC_PROVIDER,
+            description="AWS user can create an OIDC provider in the account",
+        ),
+        EdgeDef(
+            start=nk.ROLE,
+            end=nk.ACCOUNT,
+            kind=ek.CAN_CREATE_OIDC_PROVIDER,
+            description="AWS role can create an OIDC provider in the account",
+        ),
+        EdgeDef(
+            start=nk.USER,
+            end=nk.ACCOUNT,
+            kind=ek.CAN_CREATE_ROLE,
+            description="AWS user can create an IAM role in the account",
+        ),
+        EdgeDef(
+            start=nk.ROLE,
+            end=nk.ACCOUNT,
+            kind=ek.CAN_CREATE_ROLE,
+            description="AWS role can create an IAM role in the account",
+        ),
+        EdgeDef(
+            start=nk.USER,
+            end=nk.ACCOUNT,
+            kind=ek.CAN_CREATE_SAML_PROVIDER,
+            description="AWS user can create a SAML provider in the account",
+        ),
+        EdgeDef(
+            start=nk.ROLE,
+            end=nk.ACCOUNT,
+            kind=ek.CAN_CREATE_SAML_PROVIDER,
+            description="AWS role can create a SAML provider in the account",
+        ),
+        EdgeDef(
+            start=nk.USER,
+            end=nk.ACCOUNT,
+            kind=ek.CAN_CREATE_USER,
+            description="AWS user can create an IAM user in the account",
+        ),
+        EdgeDef(
+            start=nk.ROLE,
+            end=nk.ACCOUNT,
+            kind=ek.CAN_CREATE_USER,
+            description="AWS role can create an IAM user in the account",
+        ),
+        EdgeDef(
+            start=nk.USER,
+            end=nk.ACCOUNT,
+            kind=ek.CAN_CREATE_LAMBDA_FUNCTION,
+            description="AWS user can create a Lambda function in the account",
+        ),
+        EdgeDef(
+            start=nk.ROLE,
+            end=nk.ACCOUNT,
+            kind=ek.CAN_CREATE_LAMBDA_FUNCTION,
+            description="AWS role can create a Lambda function in the account",
+        ),
     ],
 )
 class Account(BaseAsset):
