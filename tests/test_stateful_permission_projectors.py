@@ -42,8 +42,7 @@ def test_ec2_projector_applies_state_to_finalized_rows() -> None:
 
     candidates = tuple(projector.permission_candidates)
 
-    assert {candidate.kind for candidate in candidates} >= {
-        ek.CAN_START_INSTANCE,
+    assert {candidate.kind for candidate in candidates} == {
         ek.SSM_CAN_START_SESSION,
     }
     assert next(
@@ -51,6 +50,25 @@ def test_ec2_projector_applies_state_to_finalized_rows() -> None:
         for candidate in candidates
         if candidate.kind == ek.SSM_CAN_START_SESSION
     ).traversable
+
+
+def test_ec2_projector_emits_only_complete_volume_swap_composite() -> None:
+    projector = EC2InstancePermissionProjector(
+        has_ebs_root_volume=True,
+        permission_rows=tuple(
+            _row(action, INSTANCE_ARN, "ec2:instance")
+            for action in (
+                "ec2:AttachVolume",
+                "ec2:DetachVolume",
+                "ec2:StartInstances",
+                "ec2:StopInstances",
+            )
+        ),
+    )
+
+    assert [candidate.kind for candidate in projector.permission_candidates] == [
+        ek.EC2_CAN_VOLUME_SWAP
+    ]
 
 
 def test_ec2_projector_rejects_cross_account_state_actions() -> None:

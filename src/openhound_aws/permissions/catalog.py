@@ -18,6 +18,7 @@ from openhound_aws.permissions.definitions.sts import STS_PERMISSION_DEFINITIONS
 
 __all__ = [
     "ACTION_TO_EDGE_KIND",
+    "ACTION_TO_DERIVED_EDGE_KINDS",
     "ACTION_TO_PROJECTION",
     "PERMISSION_DEFINITIONS",
     "ActionTargetDefinition",
@@ -52,6 +53,12 @@ ACTION_TO_EDGE_KIND = {
     definition.action: definition.edge_kind
     for definition in PERMISSION_DEFINITIONS
     if definition.edge_kind is not None
+}
+
+ACTION_TO_DERIVED_EDGE_KINDS = {
+    definition.action: definition.derived_edge_kinds
+    for definition in PERMISSION_DEFINITIONS
+    if definition.derived_edge_kinds
 }
 
 ACTION_TO_PROJECTION = {

@@ -1,4 +1,4 @@
--- Normalize policy attachments and organization hierarchy into evaluation inputs.
+-- Phase 20: normalize policy attachments and organization hierarchy into inputs.
 
 -- This query assembles every identity policy effective for an IAM user or role.
 -- It uses Inline policies, managed policies/attachments, users, and groups.

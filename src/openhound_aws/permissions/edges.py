@@ -7,7 +7,10 @@ from openhound_aws.kinds import nodes as nk
 from openhound_aws.kinds.mapping import SERVICE_TO_NODE_KIND
 from openhound_aws.kinds.meta import META_EDGE_DEFINITIONS
 from openhound_aws.permissions.base import PermissionProjector
-from openhound_aws.permissions.catalog import ACTION_TO_EDGE_KIND
+from openhound_aws.permissions.catalog import (
+    ACTION_TO_DERIVED_EDGE_KINDS,
+    ACTION_TO_EDGE_KIND,
+)
 from openhound_aws.permissions.definitions.iam import (
     is_synthetic_iam_principal_target,
     is_unsupported_service_linked_role_action,
@@ -117,19 +120,56 @@ def permission_edge_definitions(
 ) -> tuple[EdgeDef, ...]:
     """Declare user and role permission edges emitted by a resource model."""
 
+    # Materialize the actions because direct and derived edge discovery both inspect
+    # them. Callers may provide a one-shot generator.
+    selected_actions = tuple(actions)
+
+    # Permission edges terminate at the node kind owned by this AWS resource type.
+    # Direct edge kinds are the primitive graph relationships mapped from actions.
     end_kind = SERVICE_TO_NODE_KIND[resource_type]
     edge_kinds = {
         ACTION_TO_EDGE_KIND[action]
-        for action in actions
+        for action in selected_actions
         if action in ACTION_TO_EDGE_KIND
     }
+
+    # Some actions also imply a derived candidate at runtime. Include those candidates
+    # when checking whether a meta edge is reachable, without declaring them here: the
+    # projector that emits each derived relationship owns its EdgeDef declaration.
+    effective_kinds = edge_kinds.union(
+        kind
+        for action in selected_actions
+        for kind in ACTION_TO_DERIVED_EDGE_KINDS.get(action, ())
+    )
+
+    # Declare a meta edge only when this resource's action set can produce every one
+    # of its constituents. This keeps the schema aligned with reachable conversion
+    # output instead of advertising composites the model can never emit.
     meta_kinds = {
         definition.kind
         for definition in META_EDGE_DEFINITIONS
         if definition.resource_type == resource_type
-        and definition.constituents.issubset(edge_kinds)
+        and definition.constituents.issubset(effective_kinds)
     }
+
+    # Constituents of action composites such as EC2 volume swap are evaluator inputs,
+    # not standalone graph relationships. Remove them even for incomplete bundles;
+    # true meta-edge constituents remain declared because partial bundles emit them.
+    internal_constituent_kinds = {
+        kind
+        for definition in META_EDGE_DEFINITIONS
+        if definition.resource_type == resource_type
+        and not definition.retain_incomplete
+        for kind in definition.constituents
+    }
+
+    # The final schema contains externally visible primitives plus reachable meta or
+    # composite kinds, with internal prerequisite kinds excluded.
+    edge_kinds.difference_update(internal_constituent_kinds)
     edge_kinds.update(meta_kinds)
+
+    # IAM users and roles are the supported starting node kinds for permission edges;
+    # emit both declarations for every relationship the conversion path can produce.
     return tuple(
         EdgeDef(
             start=principal_kind,

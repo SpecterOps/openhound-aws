@@ -47,9 +47,7 @@ SERVICE_INPUT_TRANSFORMS = (
     "106_conversion_s3_partitions.sql",
 )
 
-LOOKUP_FINALIZATION_TRANSFORMS = (
-    "110_lookup_indexes.sql",
-)
+LOOKUP_FINALIZATION_TRANSFORMS = ("110_lookup_indexes.sql",)
 
 SQL_TRANSFORM_STAGES = (
     ("policy normalization", POLICY_NORMALIZATION_TRANSFORMS),
@@ -59,9 +57,7 @@ SQL_TRANSFORM_STAGES = (
 )
 
 SQL_TRANSFORMS_FILES = tuple(
-    filename
-    for _, stage_files in SQL_TRANSFORM_STAGES
-    for filename in stage_files
+    filename for _, stage_files in SQL_TRANSFORM_STAGES for filename in stage_files
 )
 
 
@@ -174,12 +170,6 @@ def populate_identity_selector_target_maps(
             [target_start, batch_targets, target_start, target_end],
         )
 
-    _execute_sql(
-        con,
-        schema,
-        "60_identity_selector_target_map_metadata.sql",
-        [batch_targets, target_count],
-    )
     return target_count
 
 
@@ -266,9 +256,9 @@ def finalize_conversion_lookups(
     _run_sql_transforms(con, schema, LOOKUP_FINALIZATION_TRANSFORMS)
 
 
-def populate_identity_selector_target_maps(
+def transforms(
     con: duckdb.DuckDBPyConnection,
-    schema: str,
+    schema: str = "aws",
     *,
     batch_targets: int = 500,
 ) -> None:

@@ -1,3 +1,4 @@
+-- Phase 47: bound cross-account S3 identity routes with bucket-policy delegation.
 -- __OPENHOUND_TRANSFORM_SECTION__:policy_target_matching
 -- An identity policy alone cannot authorize cross-account S3 access: the
 -- destination bucket policy must also delegate access to the principal or its

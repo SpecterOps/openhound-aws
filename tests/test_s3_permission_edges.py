@@ -18,7 +18,6 @@ from openhound_aws.permissions.s3_permissions import (
     S3_ACL_PERMISSION_ACTIONS,
     S3_BUCKET_PERMISSION_ACTIONS,
     S3_OBJECT_PERMISSION_ACTIONS,
-    S3_OBJECT_PERMISSION_EDGE_KINDS,
     S3AuthorizationContext,
 )
 from openhound_aws.permissions.s3_permissions import (
@@ -904,14 +903,7 @@ def test_bucket_namespace_permissions_replay_every_action_to_collected_objects()
         edge for edge in _permission_edges(bucket) if edge.end.value == OBJECT_ARN
     ]
 
-    assert S3_OBJECT_PERMISSION_EDGE_KINDS <= {
-        edge.kind for edge in object_edges
-    }
-    assert {
-        ek.S3_OBJECT_ALL,
-        ek.S3_OBJECT_READ,
-        ek.S3_OBJECT_WRITE,
-    } <= {edge.kind for edge in object_edges}
+    assert {edge.kind for edge in object_edges} == {ek.S3_OBJECT_ALL}
 
 
 def test_bucket_batch_prepares_exact_policy_route_for_matching_object() -> None:

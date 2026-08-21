@@ -338,10 +338,7 @@ def test_cloudformation_change_set_requires_both_actions() -> None:
         type(stack),
         (finalized_permission_row(stack, "cloudformation:CreateChangeSet"),),
     )
-    create_only_kinds = {edge.kind for edge in create_only_edges}
-    assert ek.CAN_CREATE_CLOUD_FORMATION_CHANGE_SET in create_only_kinds
-    assert ek.CAN_EXECUTE_EXISTING_CLOUD_FORMATION_CHANGE_SET not in create_only_kinds
-    assert ek.CAN_EXECUTE_CLOUD_FORMATION_CHANGE_SET not in create_only_kinds
+    assert create_only_edges == []
 
     edges = project_finalized(
         type(stack),
@@ -355,10 +352,9 @@ def test_cloudformation_change_set_requires_both_actions() -> None:
         for edge in edges
         if edge.kind == ek.CAN_EXECUTE_CLOUD_FORMATION_CHANGE_SET
     )
-    assert {
-        ek.CAN_CREATE_CLOUD_FORMATION_CHANGE_SET,
-        ek.CAN_EXECUTE_EXISTING_CLOUD_FORMATION_CHANGE_SET,
-    }.issubset(edge.kind for edge in edges)
+    assert {edge.kind for edge in edges} == {
+        ek.CAN_EXECUTE_CLOUD_FORMATION_CHANGE_SET
+    }
     assert composite.start.value == PRINCIPAL_ARN
     assert composite.end.value == stack.arn
     assert composite.properties.composed is True

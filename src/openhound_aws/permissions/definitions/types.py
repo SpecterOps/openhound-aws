@@ -4,7 +4,13 @@ from typing import Literal
 
 
 class PermissionProjection(StrEnum):
-    """Primary graph projection that consumes an allowed action."""
+    """Select how an already-allowed action becomes its final graph edge(s).
+
+    This value does not select an authorization algorithm. Rust authorizes the action
+    first; the registered projection handler only creates graph output. New resources
+    should use ``STANDARD`` unless output needs resource state, different endpoints,
+    or a composition of multiple allowed permissions.
+    """
 
     STANDARD = "standard"
     PRINCIPAL = "principal"
@@ -58,3 +64,4 @@ class PermissionDefinition:
     accepts_resource_policy: bool = False
     resource_policy_mode: ResourcePolicyMode = ResourcePolicyMode.NONE
     target: ActionTargetDefinition | None = None
+    derived_edge_kinds: frozenset[str] = frozenset()

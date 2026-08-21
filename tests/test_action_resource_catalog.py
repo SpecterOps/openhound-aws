@@ -70,7 +70,7 @@ EXPECTED_PROJECTION_ACTIONS = {
         "kms:PutKeyPolicy",
         "kms:ScheduleKeyDeletion",
     },
-    PermissionProjection.LAMBDA: {"lambda:InvokeFunction"},
+    PermissionProjection.LAMBDA: set(LAMBDA_PERMISSION_ACTIONS),
     PermissionProjection.EC2: {
         "ec2:AttachVolume",
         "ec2:DetachVolume",

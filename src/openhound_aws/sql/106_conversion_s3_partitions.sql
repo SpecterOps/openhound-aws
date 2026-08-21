@@ -1,7 +1,10 @@
+-- Phase 106: package bucket-owned S3 evaluation into bounded conversion partitions.
 -- Account conversion owns S3 permission evaluation in hybrid lookups. Persist
 -- one bounded row per bucket/object partition so conversion can load all bucket
 -- inputs through one simple account-filtered scan without point queries.
 
+-- Raw bucket collection is optional. Store a schema-safe query string that returns
+-- collected bucket JSON when present and an empty typed relation otherwise.
 SET VARIABLE conversion_s3_bucket_input_query = (
     SELECT CASE
         WHEN EXISTS (
@@ -20,6 +23,7 @@ SET VARIABLE conversion_s3_bucket_input_query = (
 -- wildcard bucket policy can name.
 CREATE OR REPLACE TABLE __SCHEMA__.conversion_s3_principal_inputs AS
 WITH target_principals AS (
+    -- Same-account principals may be selected by wildcard or account-root policies.
     SELECT DISTINCT
         buckets.account_id AS target_account_id,
         principals.principal_arn
@@ -36,6 +40,8 @@ WITH target_principals AS (
     JOIN __SCHEMA__.s3_bucket_authorization_context buckets
       ON buckets.bucket_arn = requests.bucket_arn
 ), grouped_inputs AS (
+    -- Package principal context and all identity/boundary statements once per target
+    -- account so each bucket partition can reuse them during Python evaluation.
     SELECT
         targets.target_account_id,
         inputs.principal_arn,
@@ -84,8 +90,12 @@ SELECT
 FROM grouped_inputs
 ORDER BY target_account_id, principal_arn;
 
+-- Assemble bounded, account-clustered S3 conversion rows. Large object inventories
+-- are split into 4,096-object partitions while bucket-wide inputs appear only in the
+-- first partition to avoid multiplying policies, candidates, and requests.
 CREATE OR REPLACE TABLE __SCHEMA__.conversion_s3_partitions AS
 WITH object_rows AS (
+    -- Assign a deterministic partition to every collected object within its bucket.
     SELECT
         inventory.bucket_arn,
         ((row_number() OVER (
@@ -95,6 +105,7 @@ WITH object_rows AS (
         inventory.object_arn
     FROM __SCHEMA__.s3_object_inventory inventory
 ), object_partitions AS (
+    -- Materialize each partition as a sorted object ARN list for one conversion call.
     SELECT
         bucket_arn,
         partition_id,
@@ -102,6 +113,8 @@ WITH object_rows AS (
     FROM object_rows
     GROUP BY bucket_arn, partition_id
 ), candidate_rows AS (
+    -- Package independent bucket-policy and ACL candidates. Identity candidates are
+    -- supplied through principal inputs and object request rows instead.
     SELECT
         candidates.resource_arn AS bucket_arn,
         list(struct_pack(
@@ -132,6 +145,7 @@ WITH object_rows AS (
     WHERE candidates.authorization_source != 'identity'
     GROUP BY candidates.resource_arn
 ), statement_rows AS (
+    -- Package complete bucket-policy statements for remaining S3-specific evaluation.
     SELECT
         statements.policy_resource_arn AS bucket_arn,
         list(struct_pack(
@@ -157,6 +171,7 @@ WITH object_rows AS (
     WHERE statements.resource_type = 's3:bucket'
     GROUP BY statements.policy_resource_arn
 ), request_rows AS (
+    -- Reduce object identity routes to the principal/action pairs needed per bucket.
     SELECT
         requests.bucket_arn,
         list(struct_pack(
@@ -167,6 +182,7 @@ WITH object_rows AS (
     FROM __SCHEMA__.s3_object_permission_requests requests
     GROUP BY requests.bucket_arn
 ), bucket_rows AS (
+    -- Combine normalized authorization settings with optional raw public-policy state.
     SELECT
         context.account_id,
         context.bucket_arn,
@@ -186,6 +202,9 @@ WITH object_rows AS (
       ON json_extract_string(buckets.row_json, '$.arn') = context.bucket_arn
      AND json_extract_string(buckets.row_json, '$.account_id') = context.account_id
 )
+-- Emit at least partition zero for every bucket, including buckets with no objects.
+-- Bucket-wide payloads are attached only to partition zero; later partitions contain
+-- only their object lists and inherit the already-compiled bucket evaluator.
 SELECT
     buckets.account_id,
     buckets.bucket_arn,
