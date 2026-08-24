@@ -1,3 +1,4 @@
+-- Expand identity routes for one bounded target shard.
 INSERT INTO __SCHEMA__.identity_candidate_routes
 -- Build the principal/action/resource combinations that may require native IAM
 -- evaluation for one bounded shard of collected targets. This query only selects
