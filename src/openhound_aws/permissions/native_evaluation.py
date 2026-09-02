@@ -108,7 +108,7 @@ def _resource_program(program: str) -> _ResourceProgram:
     )
 
 
-_EvidenceReference = tuple[int, int, bool]
+_EvidenceReference = tuple[int, int, bool, bool]
 _ScopeEvidence = tuple[list[_EvidenceReference], list[_EvidenceReference]]
 _EvidenceTraceKey = tuple[
     tuple[tuple[_EvidenceReference, ...], tuple[_EvidenceReference, ...]], ...
@@ -131,7 +131,7 @@ def _evidence_statement(
     rcp_program_id: int,
     reference: _EvidenceReference,
 ) -> ConditionEvidence:
-    source, statement_index, selector_unknown = reference
+    source, statement_index, selector_unknown, condition_resolved = reference
     if source == IDENTITY_EVIDENCE:
         payload = principal.identity[statement_index]
     elif source == BOUNDARY_EVIDENCE:
@@ -155,10 +155,13 @@ def _evidence_statement(
     policy_identifier = payload["policy_identifier"]
     policy_version = payload.get("policy_version")
     if source == RESOURCE_EVIDENCE:
-        # Match the established direct-grant evidence contract. The native
-        # evaluator still uses the policy version internally for variables.
-        policy_identifier = payload["statement_id"]
-        policy_version = None
+        if payload["evaluation_type"] == "role_trust":
+            policy_identifier = None
+        else:
+            # Match the established direct-grant evidence contract. The native
+            # evaluator still uses the policy version internally for variables.
+            policy_identifier = payload["statement_id"]
+            policy_version = None
     effect: Literal["Allow", "Deny"] = (
         "Deny"
         if str(statement.get("Effect", "")).casefold() == "deny"
@@ -177,6 +180,8 @@ def _evidence_statement(
         evaluation_resource_arn=resource.arn if selector_unknown else None,
         policy_version=policy_version,
         effect=effect,
+        resolution="true" if condition_resolved else "unknown",
+        defaulted=not condition_resolved,
     )
 
 

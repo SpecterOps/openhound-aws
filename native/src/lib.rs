@@ -37,8 +37,9 @@ const RCP_EVIDENCE: u8 = 3;
 const RESOURCE_EVIDENCE: u8 = 4;
 const SOURCE_EVIDENCE: u8 = 5;
 
-// (source kind, statement/source index, unresolved Resource selector).
-type EvidenceReference = (u8, u32, bool);
+// (source kind, statement/source index, unresolved Resource selector,
+// condition resolved true from collected context).
+type EvidenceReference = (u8, u32, bool, bool);
 // Required evidence and alternative Allow evidence for one IAM scope.
 type ScopeEvidence = (Vec<EvidenceReference>, Vec<EvidenceReference>);
 type ConditionalEvidence = Vec<ScopeEvidence>;
@@ -180,6 +181,7 @@ struct Statement {
 
 #[derive(Clone, Deserialize)]
 struct StatementRow {
+    evaluation_type: String,
     evaluation_scope: String,
     #[serde(default)]
     policy_version: Option<String>,
@@ -687,7 +689,7 @@ fn evaluate_scope<'a>(
     match_principal: bool,
 ) -> ScopeDecision {
     let mut has_allow = !require_allow;
-    let mut has_definite_allow = !require_allow;
+    let mut has_evidence_free_allow = !require_allow;
     let mut required_evidence = Vec::new();
     let mut allow_alternatives = Vec::new();
 
@@ -743,12 +745,27 @@ fn evaluate_scope<'a>(
                     evidence_source,
                     statement_index as u32,
                     resource == MatchResult::Unknown,
+                    false,
                 ));
             }
         } else if statement.effect.eq_ignore_ascii_case("allow") {
             if condition == MatchResult::True {
                 has_allow = true;
-                has_definite_allow = true;
+                if row.evaluation_type == "role_trust"
+                    && !statement.conditions.is_empty()
+                {
+                    // Resolved role-trust conditions remain useful relationship
+                    // evidence. Preserve them unless an unconditional trust Allow
+                    // satisfies the same scope.
+                    allow_alternatives.push((
+                        evidence_source,
+                        statement_index as u32,
+                        false,
+                        true,
+                    ));
+                } else {
+                    has_evidence_free_allow = true;
+                }
             } else if condition == MatchResult::Unknown {
                 // When this scope requires an Allow, unresolved Allows are
                 // alternatives: any one of them may satisfy the scope.
@@ -757,21 +774,25 @@ fn evaluate_scope<'a>(
                     evidence_source,
                     statement_index as u32,
                     resource == MatchResult::Unknown,
+                    false,
                 ));
             }
         }
     }
 
-    // Definite Allows need no evidence. Unknown Denies always do; unknown
-    // Allows matter only when no definite Allow satisfied a required scope.
+    // Definite Allows normally need no evidence. Resolved role-trust conditions
+    // remain graph evidence. Unknown Denies always do; unknown Allows matter only
+    // when no evidence-free Allow satisfied a required scope.
     let evidence = if !has_allow {
         None
     } else if !required_evidence.is_empty()
-        || (require_allow && !has_definite_allow && !allow_alternatives.is_empty())
+        || (require_allow
+            && !has_evidence_free_allow
+            && !allow_alternatives.is_empty())
     {
         Some((
             required_evidence,
-            if require_allow && !has_definite_allow {
+            if require_allow && !has_evidence_free_allow {
                 allow_alternatives
             } else {
                 Vec::new()
@@ -1029,7 +1050,7 @@ impl NativeEvaluator {
                 .ok_or_else(|| PyValueError::new_err("unknown authorization source ID"))?;
             if source.has_condition {
                 evidence.push((
-                    vec![(SOURCE_EVIDENCE, authorization_source_id, false)],
+                    vec![(SOURCE_EVIDENCE, authorization_source_id, false, false)],
                     Vec::new(),
                 ));
             }
