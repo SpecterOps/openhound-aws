@@ -153,6 +153,7 @@ CREATE
 OR REPLACE TABLE __SCHEMA__.eks_irsa_role_edges AS
 WITH cluster_issuers AS (
     SELECT arn AS cluster_arn,
+           rtrim(identity ->> '$.oidc.issuer', '/') AS oidc_issuer,
            rtrim(
                replace(identity ->> '$.oidc.issuer', 'https://', ''),
                '/'
@@ -207,6 +208,7 @@ WITH cluster_issuers AS (
 )
 SELECT DISTINCT clusters.cluster_arn,
                 trusts.role_arn,
+                clusters.oidc_issuer,
                 coalesce(trusts.condition::VARCHAR, '') AS conditions
 FROM cluster_issuers clusters
 JOIN federated_trusts trusts
