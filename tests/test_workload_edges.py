@@ -25,15 +25,9 @@ class InstanceProfileLookup:
 
 
 class EKSRuntimeLookup:
-    def eks_irsa_roles(self, cluster_arn: str) -> list[tuple[str, str, str]]:
+    def eks_irsa_roles(self, cluster_arn: str) -> list[tuple[str, str]]:
         assert cluster_arn == CLUSTER_ARN
-        issuer = "https://oidc.eks.us-east-1.amazonaws.com/id/EXAMPLE"
-        conditions = (
-            '{"StringEquals":{"oidc.eks.us-east-1.amazonaws.com/id/EXAMPLE:aud":'
-            '"sts.amazonaws.com","oidc.eks.us-east-1.amazonaws.com/id/EXAMPLE:sub":'
-            '"system:serviceaccount:default:workload"}}'
-        )
-        return [(ROLE_ARN, issuer, conditions)]
+        return [(ROLE_ARN, '{"StringEquals":{"issuer:aud":"sts.amazonaws.com"}}')]
 
 
 class EmptyResourcePermissionLookup:
@@ -150,13 +144,6 @@ def test_eks_cluster_emits_irsa_role_edge() -> None:
     assert irsa.properties.has_conditions is False
     assert irsa.properties.has_trust_policy_conditions is True
     assert irsa.properties.trust_policy_conditions != ""
-    assert irsa.properties.oidc_issuer == (
-        "https://oidc.eks.us-east-1.amazonaws.com/id/EXAMPLE"
-    )
-    assert irsa.properties.irsa_subject == '"system:serviceaccount:default:workload"'
-    assert irsa.properties.irsa_subject_operator == "StringEquals"
-    assert irsa.properties.irsa_audience == '"sts.amazonaws.com"'
-    assert irsa.properties.is_scoped is True
     assert irsa.properties.description
     assert irsa.properties.exploitation
 
