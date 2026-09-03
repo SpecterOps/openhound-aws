@@ -308,12 +308,11 @@ class AWSLookup(LookupManager):
         )
 
     @lru_cache
-    def eks_irsa_roles(self, cluster_arn: str) -> list[tuple[str, str, str]]:
-        """Return structurally matched IRSA roles, issuers, and trust conditions."""
+    def eks_irsa_roles(self, cluster_arn: str) -> list[tuple[str, str]]:
+        """Return structurally matched IRSA roles and trust conditions for a cluster."""
         return self._find_all_objects(
             f"""SELECT
                 role_arn,
-                oidc_issuer,
                 conditions
             FROM {self.schema}.eks_irsa_role_edges
             WHERE cluster_arn = ?
