@@ -83,8 +83,8 @@ class EvaluatedPermission:
 
     @classmethod
     def from_provisional(
-        cls,
-        permission: ProvisionalPermission,
+            cls,
+            permission: ProvisionalPermission,
     ) -> "EvaluatedPermission":
         return cls(
             principal_arn=permission.principal_arn,
@@ -99,8 +99,8 @@ class EvaluatedPermission:
 
     @classmethod
     def from_finalized_lookup_row(
-        cls,
-        row: Self | tuple[Any, ...],
+            cls,
+            row: Self | tuple[Any, ...],
     ) -> Self:
         """Deserialize a DuckDB permission fact that needs no further evaluation."""
         if isinstance(row, tuple):
@@ -283,17 +283,17 @@ class PrincipalConstraintInput:
 
     principal_arn: str
     condition_values: (
-        tuple[
-            str | None,
-            str | None,
-            str | None,
-            str | None,
-            str,
-            bool,
-            str | None,
-            str | None,
-        ]
-        | None
+            tuple[
+                str | None,
+                str | None,
+                str | None,
+                str | None,
+                str,
+                bool,
+                str | None,
+                str | None,
+            ]
+            | None
     )
     has_boundary: bool
     statements: tuple[ConstraintPolicyStatementRow, ...]
@@ -343,3 +343,4 @@ class PermissionEdgeCandidate:
     services: str = ""
     services_via_trust_rewrite: str = ""
     has_trust_rewrite_path: bool = False
+    methods: str | None = None
