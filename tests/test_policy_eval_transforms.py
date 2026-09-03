@@ -4908,12 +4908,13 @@ def test_eks_irsa_relationships_match_cluster_issuer_across_accounts() -> None:
     transforms(con)
 
     relationships = AWSLookup(con).eks_irsa_roles(cluster_arn)
-    assert [role_arn for role_arn, _ in relationships] == [
+    assert [role_arn for role_arn, _, _ in relationships] == [
         same_account_role,
         cross_account_role,
     ]
-    assert json.loads(relationships[0][1]) == condition
-    assert relationships[1][1] == ""
+    assert relationships[0][1] == f"https://{issuer}"
+    assert json.loads(relationships[0][2]) == condition
+    assert relationships[1][2] == ""
 
 
 def test_s3_resource_policy_statements_are_materialized() -> None:
