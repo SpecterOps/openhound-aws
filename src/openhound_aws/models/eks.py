@@ -1,4 +1,3 @@
-import json
 from collections.abc import Iterator
 from dataclasses import dataclass
 from datetime import datetime
@@ -71,60 +70,6 @@ class EKSClusterProperties(NodeProperties):
     platform_version: str | None = None
     oidc_issuer: str | None = None
     tags: list[str] | None = None
-
-
-@dataclass
-class IRSAEdgeProperties(PermissionEdgeProperties):
-    """Properties describing an EKS workload's IRSA role assumption.
-
-    Attributes:
-        oidc_issuer: OIDC issuer matched between the EKS cluster and role trust.
-        irsa_subject: Allowed Kubernetes service-account subject.
-        irsa_subject_operator: Trust-condition operator applied to the subject.
-        irsa_audience: Allowed OIDC audience.
-        is_scoped: Whether the trust includes a Kubernetes service-account subject.
-    """
-
-    oidc_issuer: str | None = None
-    irsa_subject: str | None = None
-    irsa_subject_operator: str | None = None
-    irsa_audience: str | None = None
-    is_scoped: bool = False
-
-
-def _extract_irsa_trust_details(
-        oidc_issuer: str,
-        conditions: str,
-) -> tuple[str, str, str, bool]:
-    """Extract IRSA subject and audience details from role trust conditions."""
-    try:
-        condition_document = json.loads(conditions)
-    except (TypeError, ValueError):
-        condition_document = {}
-
-    subject = None
-    subject_operator = ""
-    audience = None
-    if isinstance(condition_document, dict):
-        issuer_path = oidc_issuer.removeprefix("https://").rstrip("/")
-        for operator, clauses in condition_document.items():
-            if not isinstance(clauses, dict):
-                continue
-            for key, value in clauses.items():
-                if not isinstance(key, str) or issuer_path not in key:
-                    continue
-                if key.endswith(":sub"):
-                    subject = value
-                    subject_operator = operator
-                elif key.endswith(":aud"):
-                    audience = value
-
-    return (
-        json.dumps(subject) if subject else "",
-        subject_operator,
-        json.dumps(audience) if audience else "",
-        bool(subject),
-    )
 
 
 @app.asset(
@@ -221,23 +166,15 @@ class EKSCluster(BaseAsset):
     @property
     def _irsa_role_edges(self) -> Iterator[Edge]:
         start = EdgePath(value=self.as_node.id, match_by="id")
-        for role_arn, oidc_issuer, conditions in self._lookup.eks_irsa_roles(self.arn):
-            subject, subject_operator, audience, is_scoped = (
-                _extract_irsa_trust_details(oidc_issuer, conditions)
-            )
+        for role_arn, conditions in self._lookup.eks_irsa_roles(self.arn):
             yield Edge(
                 kind=ek.CAN_ASSUME_ROLE_VIA_IRSA,
                 start=start,
                 end=EdgePath(value=role_arn, match_by="id"),
-                properties=IRSAEdgeProperties(
+                properties=PermissionEdgeProperties(
                     is_traversable=True,
                     trust_policy_conditions=conditions,
                     has_trust_policy_conditions=bool(conditions),
-                    oidc_issuer=oidc_issuer,
-                    irsa_subject=subject,
-                    irsa_subject_operator=subject_operator,
-                    irsa_audience=audience,
-                    is_scoped=is_scoped,
                 ),
             )
 
