@@ -251,7 +251,7 @@ expectations:
         - { selector: { kind: AWS_CanUpdateAssumeRolePolicyAndAssume, end: { ref: target_role } }, exists: true }
         - { selector: { kind: AWS_CanCreateOIDCProviderAndAssumeRole, end: { ref: target_role } }, exists: true }
         - { selector: { kind: AWS_CanCreateSAMLProviderAndAssumeRole, end: { ref: target_role } }, exists: true }
-        - { selector: { kind: AWS_CanPassRoleToService, end: { ref: target_role }, properties: { is_traversable: { equals: true }, services: { contains: cloudformation } } }, exists: true }
+        - { selector: { kind: AWS_CanPassRoleToService, end: { ref: target_role }, properties: { is_traversable: { equals: true }, services: { contains: cloudformation }, methods: { contains: '"service": "cloudformation"' } } }, exists: true }
         - { selector: { kind: AWS_CanSetDefaultPolicyVersion, end: { ref: managed_policy } }, exists: true }
         - { selector: { kind: AWS_CanCreatePolicyVersion, end: { ref: managed_policy } }, exists: true }
         - { selector: { kind: AWS_CanCreateGroup, end: { ref: primary_account } }, exists: true }
