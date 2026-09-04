@@ -1,4 +1,5 @@
 import pytest
+from dlt.common import json
 
 from openhound_aws.kinds import edges as ek
 from openhound_aws.models.kms import KMSKey
@@ -6,7 +7,10 @@ from openhound_aws.permissions.edges import permission_edge
 from openhound_aws.permissions.evidence import (
     EMPTY_CONDITION_EVIDENCE,
 )
-from openhound_aws.permissions.kms_permissions import KMSPermissionProjector
+from openhound_aws.permissions.kms_permissions import (
+    KMS_GRANTABLE_OPERATIONS,
+    KMSPermissionProjector,
+)
 from openhound_aws.permissions.types import EvaluatedPermission, ProvisionalPermission
 
 ACCOUNT_ID = "123456789012"
@@ -142,6 +146,10 @@ def test_create_grant_emits_primitive_and_kms_self_grant_implication() -> None:
         ek.CAN_SELF_GRANT_KMS_OPS,
     ]
     assert all(edge.properties.composed is False for edge in edges)
+    assert edges[0].properties.grantable_operations is None
+    assert json.loads(edges[1].properties.grantable_operations) == list(
+        KMS_GRANTABLE_OPERATIONS
+    )
 
 
 def test_aws_managed_key_omits_direct_capabilities() -> None:
