@@ -45,6 +45,7 @@ def permission_edge(candidate: PermissionEdgeCandidate) -> Edge:
             services=candidate.services,
             services_via_trust_rewrite=candidate.services_via_trust_rewrite,
             has_trust_rewrite_path=candidate.has_trust_rewrite_path,
+            grantable_operations=candidate.grantable_operations,
             methods=candidate.methods,
         ),
     )
