@@ -198,7 +198,7 @@ expectations:
     selector: { ref: external_user }
     require:
       outgoing:
-        - { selector: { kind: AWS_CanAssumeRole, end: { ref: cross_account_role } }, exists: true }
+        - { selector: { kind: AWS_CanAssumeRole, end: { ref: cross_account_role }, properties: { trusted_roles: { contains: "arn:aws:iam:" } } }, exists: true }
         - { selector: { kind: AWS_CanGetObject, end: { ref: fixture_object } }, exists: true }
         - { selector: { kind: AWS_CanListBucket, end: { ref: bucket } }, exists: false }
 
@@ -382,7 +382,7 @@ expectations:
         - { selector: { kind: AWS_CanEncryptKMSKey, end: { ref: kms_key } }, exists: true }
         - { selector: { kind: AWS_CanModifyKMSKeyPolicy, end: { ref: kms_key } }, exists: true }
         - { selector: { kind: AWS_CanScheduleKMSKeyDeletion, end: { ref: kms_key } }, exists: true }
-        - { selector: { kind: AWS_CanSelfGrantKMSOps, end: { ref: kms_key } }, exists: true }
+        - { selector: { kind: AWS_CanSelfGrantKMSOps, end: { ref: kms_key }, properties: { grantable_operations: { contains: Decrypt } } }, exists: true }
 
   - { id: kms_generate_data_key, type: edge, tags: [ kms ], selector: { kind: AWS_CanGenerateKMSDataKey, start: { ref: kms_generate_user }, end: { ref: kms_key } }, count: { exactly: 1 } }
   - { id: kms_list_keys, type: edge, tags: [ kms ], selector: { kind: AWS_CanListKMSKeys, start: { ref: operator }, end: { ref: primary_account } }, count: { exactly: 1 } }
@@ -473,7 +473,7 @@ expectations:
       outgoing:
         - { selector: { kind: AWS_CanCreateAndAssociateEKSAccessEntry, end: { ref: eks_cluster } }, exists: true }
         - { selector: { kind: AWS_CanCreateEKSNodegroup, end: { ref: primary_account } }, exists: true }
-        - { selector: { kind: AWS_CanCreateEKSPodIdentityAssociation, end: { ref: eks_pod_role } }, exists: true }
+        - { selector: { kind: AWS_CanCreateEKSPodIdentityAssociation, end: { ref: eks_pod_role }, properties: { cluster_arns: { contains: "arn:aws:eks:" } } }, exists: true }
 
   - id: denied_edges_absent
     type: for_each
