@@ -251,7 +251,16 @@ expectations:
         - { selector: { kind: AWS_CanUpdateAssumeRolePolicyAndAssume, end: { ref: target_role } }, exists: true }
         - { selector: { kind: AWS_CanCreateOIDCProviderAndAssumeRole, end: { ref: target_role } }, exists: true }
         - { selector: { kind: AWS_CanCreateSAMLProviderAndAssumeRole, end: { ref: target_role } }, exists: true }
-        - { selector: { kind: AWS_CanPassRoleToService, end: { ref: target_role }, properties: { is_traversable: { equals: true }, services: { contains: cloudformation } } }, exists: true }
+        - selector:
+            kind: AWS_CanPassRoleToService
+            end: { ref: target_role }
+            properties:
+              is_traversable: { equals: true }
+              services: { contains: cloudformation }
+              description: { exists: true }
+              exploitation: { exists: true }
+              required_edges: { exists: true }
+          exists: true
         - { selector: { kind: AWS_CanSetDefaultPolicyVersion, end: { ref: managed_policy } }, exists: true }
         - { selector: { kind: AWS_CanCreatePolicyVersion, end: { ref: managed_policy } }, exists: true }
         - { selector: { kind: AWS_CanCreateGroup, end: { ref: primary_account } }, exists: true }
@@ -260,7 +269,15 @@ expectations:
         - { selector: { kind: AWS_CanCreateUser, end: { ref: primary_account } }, exists: true }
         - { selector: { kind: AWS_CanUpdateSelfPolicy, end: { ref: primary_account } }, exists: true }
         - { selector: { kind: AWS_CanUpdateOtherPolicy, end: { ref: primary_account } }, exists: true }
-        - { selector: { kind: AWS_CanCreateAndAccessAdminUser, end: { ref: primary_account } }, exists: true }
+        - selector:
+            kind: AWS_CanCreateAndAccessAdminUser
+            end: { ref: primary_account }
+            properties:
+              is_traversable: { equals: true }
+              description: { exists: true }
+              exploitation: { exists: true }
+              required_edges: { exists: true }
+          exists: true
         - { selector: { kind: AWS_CanCreateRole, end: { ref: primary_account } }, exists: true }
         - { selector: { kind: AWS_CanCreateSAMLProvider, end: { ref: primary_account } }, exists: true }
         - { selector: { kind: AWS_CanCreateOIDCProvider, end: { ref: primary_account } }, exists: true }
@@ -440,8 +457,22 @@ expectations:
     require:
       outgoing:
         - { selector: { kind: AWS_ClusterHasNodeGroup, end: { ref: eks_nodegroup } }, exists: true }
-        - { selector: { kind: AWS_CanAssumeRoleViaIRSA, end: { ref: eks_irsa_role } }, exists: true }
-        - { selector: { kind: AWS_CanAssumeRoleViaPodIdentity, end: { ref: eks_pod_role } }, exists: true }
+        - selector:
+            kind: AWS_CanAssumeRoleViaIRSA
+            end: { ref: eks_irsa_role }
+            properties:
+              is_traversable: { equals: true }
+              description: { exists: true }
+              exploitation: { exists: true }
+          exists: true
+        - selector:
+            kind: AWS_CanAssumeRoleViaPodIdentity
+            end: { ref: eks_pod_role }
+            properties:
+              is_traversable: { equals: true }
+              description: { exists: true }
+              exploitation: { exists: true }
+          exists: true
 
   - id: operator_eks_capabilities
     type: for_each

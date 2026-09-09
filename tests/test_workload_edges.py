@@ -144,6 +144,8 @@ def test_eks_cluster_emits_irsa_role_edge() -> None:
     assert irsa.properties.has_conditions is False
     assert irsa.properties.has_trust_policy_conditions is True
     assert irsa.properties.trust_policy_conditions != ""
+    assert irsa.properties.description
+    assert irsa.properties.exploitation
 
 
 def test_pod_identity_emits_cluster_to_role_assumption_edge() -> None:
@@ -168,3 +170,5 @@ def test_pod_identity_emits_cluster_to_role_assumption_edge() -> None:
     assert edges[0].start.value == CLUSTER_ARN
     assert edges[0].end.value == ROLE_ARN
     assert edges[0].properties.is_traversable is True
+    assert edges[0].properties.description
+    assert edges[0].properties.exploitation
