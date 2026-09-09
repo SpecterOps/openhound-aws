@@ -147,7 +147,7 @@ expectations:
         - { selector: { kind: AWS_Contains, end: { ref: managed_policy } }, exists: true }
         - { selector: { kind: AWS_Contains, end: { ref: saml_provider } }, exists: true }
         - { selector: { kind: AWS_Contains, end: { ref: oidc_provider } }, exists: true }
-        - { selector: { kind: AWS_HasExternalRoleTrust, end: { ref: secondary_account } }, exists: true }
+        - { selector: { kind: AWS_HasExternalRoleTrust, end: { ref: secondary_account }, properties: { allow_sources: { exists: true }, trust_policy_conditions: { contains: "aws:PrincipalTag/Student" } } }, exists: true }
 
   - id: iam_relationships
     type: for_each

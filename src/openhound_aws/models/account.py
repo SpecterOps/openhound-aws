@@ -11,6 +11,7 @@ from openhound_aws.graph import (
     Edge,
     EdgePath,
     NodeProperties,
+    PermissionEdgeProperties,
     account_arn,
     account_node_id,
 )
@@ -163,14 +164,20 @@ class Account(BaseAsset):
     @property
     def _external_role_trust_edges(self) -> Iterator[Edge]:
         start = EdgePath(value=self.as_node.id, match_by="id")
-        for account_row in self._lookup.external_role_trust_accounts(self.account_id):
-            trusted_account_id = (
-                account_row[0] if isinstance(account_row, tuple) else account_row
-            )
+        for (
+            trusted_account_id,
+            allow_sources,
+            trust_policy_conditions,
+        ) in self._lookup.external_role_trust_accounts(self.account_id):
             yield Edge(
                 kind=ek.HAS_EXTERNAL_ROLE_TRUST,
                 start=start,
                 end=EdgePath(value=account_node_id(trusted_account_id), match_by="id"),
+                properties=PermissionEdgeProperties(
+                    allow_sources=allow_sources,
+                    trust_policy_conditions=trust_policy_conditions,
+                    has_trust_policy_conditions=bool(trust_policy_conditions),
+                ),
             )
 
     @property

@@ -4707,16 +4707,19 @@ def test_external_role_trusts_are_aggregated_by_account() -> None:
             "exact-root",
             "AROAEXACTROOT",
             {"AWS": f"arn:aws:iam::{OTHER_ACCOUNT_ID}:root"},
+            {"StringEquals": {"sts:ExternalId": "vendor-123"}},
         ),
         (
             "exact-role",
             "AROAEXACTROLE",
             {"AWS": f"arn:aws:iam::{OTHER_ACCOUNT_ID}:role/Deploy"},
+            None,
         ),
         (
             "wildcard-role",
             "AROAWILDCARDROLE",
             {"AWS": "arn:aws:iam::*:role/Deploy"},
+            None,
         ),
     ]
     con.executemany(
@@ -4737,20 +4740,35 @@ def test_external_role_trusts_are_aggregated_by_account() -> None:
                             "Effect": "Allow",
                             "Principal": principal,
                             "Action": "sts:AssumeRole",
+                            **({"Condition": condition} if condition else {}),
                         },
                     }
                 ),
                 f"r-{name}",
             )
-            for name, role_id, principal in roles
+            for name, role_id, principal, condition in roles
         ],
     )
 
     transforms(con)
 
     assert AWSLookup(con).external_role_trust_accounts(ACCOUNT_ID) == [
-        (OTHER_ACCOUNT_ID,),
-        (third_account_id,),
+        (
+            OTHER_ACCOUNT_ID,
+            ", ".join(
+                [
+                    f"arn:aws:iam::{ACCOUNT_ID}:role/exact-role:0",
+                    f"arn:aws:iam::{ACCOUNT_ID}:role/exact-root:0",
+                    f"arn:aws:iam::{ACCOUNT_ID}:role/wildcard-role:0",
+                ]
+            ),
+            '[{"StringEquals":{"sts:ExternalId":"vendor-123"}}]',
+        ),
+        (
+            third_account_id,
+            f"arn:aws:iam::{ACCOUNT_ID}:role/wildcard-role:0",
+            "",
+        ),
     ]
 
 

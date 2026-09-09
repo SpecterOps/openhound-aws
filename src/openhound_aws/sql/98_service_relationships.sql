@@ -64,6 +64,8 @@ CREATE
 OR REPLACE TABLE __SCHEMA__.external_role_trust_accounts AS
 WITH trust_principals AS (
     SELECT statements.resource_account_id AS source_account_id,
+           statements.statement_id,
+           statements.condition,
            json_extract_string(principal.value, '$') AS principal_selector
     FROM __SCHEMA__.resource_policy_statements statements
     CROSS JOIN json_each(
@@ -106,8 +108,22 @@ WITH trust_principals AS (
           )
       )
 )
-SELECT DISTINCT trusts.source_account_id,
-                accounts.account_id AS trusted_account_id
+SELECT trusts.source_account_id,
+       accounts.account_id AS trusted_account_id,
+       string_agg(
+           DISTINCT trusts.statement_id,
+           ', '
+           ORDER BY trusts.statement_id
+       ) AS allow_sources,
+       coalesce(
+           to_json(
+               list(
+                   DISTINCT trusts.condition
+                   ORDER BY trusts.condition
+               ) FILTER (WHERE trusts.condition IS NOT NULL)
+           )::VARCHAR,
+           ''
+       ) AS trust_policy_conditions
 FROM trust_principals trusts
 CROSS JOIN __SCHEMA__.accounts accounts
 WHERE trusts.source_account_id != accounts.account_id
@@ -126,7 +142,8 @@ WHERE trusts.source_account_id != accounts.account_id
               5
           )
       )
-  );
+  )
+GROUP BY trusts.source_account_id, accounts.account_id;
 
 -- This query selects the collected EKS input or an empty typed fallback query.
 -- It uses information_schema table inventory.
