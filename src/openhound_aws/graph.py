@@ -1,4 +1,6 @@
+import json
 from dataclasses import dataclass, field
+from importlib.resources import files
 
 from openhound.core.models.entries_dataclass import (
     ConditionalEdgePath,
@@ -9,6 +11,12 @@ from openhound.core.models.entries_dataclass import NodeProperties as BaseProper
 
 from openhound_aws.kinds import edges as ek
 
+TRAVERSABLE_EDGE_METADATA = json.loads(
+    files("openhound_aws")
+    .joinpath("data/traversable_edge_metadata.json")
+    .read_text(encoding="utf-8")
+)
+
 
 @dataclass
 class EdgeProperties:
@@ -17,10 +25,16 @@ class EdgeProperties:
     Attributes:
         composed: Whether the edge combines multiple permissions.
         is_traversable: Whether BloodHound may traverse the edge in a path.
+        description: Analyst-facing explanation of the traversable edge.
+        exploitation: Analyst-facing exploitation guidance for the edge.
+        required_edges: Prerequisite edge kinds for a composite edge.
     """
 
     composed: bool = field(default=False, kw_only=True)
     is_traversable: bool = field(default=False, kw_only=True)
+    description: str = field(default="", kw_only=True)
+    exploitation: str = field(default="", kw_only=True)
+    required_edges: list[str] = field(default_factory=list, kw_only=True)
 
 
 @dataclass
@@ -31,6 +45,19 @@ class Edge:
     start: EdgePath | ConditionalEdgePath
     end: EdgePath | ConditionalEdgePath
     properties: EdgeProperties = field(default_factory=EdgeProperties)
+
+    def __post_init__(self) -> None:
+        """Attach catalogue metadata to traversable edges."""
+        if not self.properties.is_traversable:
+            return
+
+        metadata = TRAVERSABLE_EDGE_METADATA.get(self.kind)
+        if metadata is None:
+            return
+
+        self.properties.description = metadata["description"]
+        self.properties.exploitation = metadata["exploitation"]
+        self.properties.required_edges = list(metadata["required_edges"])
 
 
 def account_arn(account_id: str | None) -> str:
