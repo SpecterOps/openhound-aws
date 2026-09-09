@@ -1,3 +1,4 @@
+import json
 from collections import defaultdict
 from collections.abc import Iterator
 from dataclasses import dataclass, replace
@@ -6,7 +7,10 @@ from typing import TYPE_CHECKING
 
 from openhound_aws.kinds import edges as ek
 from openhound_aws.permissions.edges import composite_permission_candidate
-from openhound_aws.permissions.evidence import alternative_condition_evidence
+from openhound_aws.permissions.evidence import (
+    alternative_condition_evidence,
+    require_condition_evidence,
+)
 from openhound_aws.permissions.principal_index import PrincipalPermissionIndex
 from openhound_aws.permissions.types import (
     PermissionEdgeCandidate,
@@ -33,25 +37,11 @@ class PassRolePath:
     allow_trust_rewrite: bool = False
 
 
-type _PathPermissions = tuple[
-    PassRolePath,
-    tuple[ProvisionalPermission, ...],
-]
 type _MatchedPath = tuple[
     PassRolePath,
     tuple[ProvisionalPermission, ...],
     ProvisionalPermission | None,
 ]
-
-
-@dataclass(frozen=True, slots=True)
-class _ServicePathOptions:
-    """Preselected native and trust-rewrite paths for one service principal."""
-
-    service: str
-    service_principal: str
-    native: _PathPermissions
-    rewrite: _PathPermissions | None
 
 
 PASS_ROLE_PATHS = (
@@ -172,9 +162,7 @@ class PassRoleCompositions:
             return {}
 
         services_by_role: dict[str, set[str]] = defaultdict(set)
-        for role_arn, trusted_service in self.lookup.role_trusted_services(
-            account_id
-        ):
+        for role_arn, trusted_service in self.lookup.role_trusted_services(account_id):
             services_by_role[role_arn].add(trusted_service)
         return {
             role_arn: frozenset(services)
@@ -210,49 +198,6 @@ class PassRoleCompositions:
                 permissions_by_path[path] = tuple(selected)
         return permissions_by_path
 
-    @staticmethod
-    def _path_preference(
-        path_permissions: _PathPermissions,
-    ) -> tuple[int, int, tuple[str, ...]]:
-        """Rank a complete path using the existing path-selection rules."""
-        path, permissions = path_permissions
-        return (
-            sum(bool(permission.condition_evidence) for permission in permissions),
-            len(path.required_actions),
-            path.required_actions,
-        )
-
-    @cached_property
-    def _service_path_options(self) -> tuple[_ServicePathOptions, ...]:
-        """Preselect the best native and rewrite path per service principal."""
-        paths_by_service_principal = defaultdict(list)
-        for path, permissions in self._required_permissions_by_path.items():
-            paths_by_service_principal[
-                (path.service, path.service_principal)
-            ].append((path, permissions))
-
-        options = []
-        for (service, service_principal), paths in (
-            paths_by_service_principal.items()
-        ):
-            options.append(
-                _ServicePathOptions(
-                    service=service,
-                    service_principal=service_principal,
-                    native=min(paths, key=self._path_preference),
-                    rewrite=min(
-                        (
-                            path_permissions
-                            for path_permissions in paths
-                            if path_permissions[0].allow_trust_rewrite
-                        ),
-                        key=self._path_preference,
-                        default=None,
-                    ),
-                )
-            )
-        return tuple(options)
-
     def _matched_paths(
         self,
         role_arn: str,
@@ -266,13 +211,12 @@ class PassRoleCompositions:
         update_trust: ProvisionalPermission | None = None
         update_trust_checked = False
         service_principal_allowed: dict[str, bool] = {}
-        matched_by_service: dict[str, _MatchedPath] = {}
-        for options in self._service_path_options:
-            if options.service_principal in trusted_services:
-                path, action_permissions = options.native
+        matched_paths = []
+        for path, action_permissions in self._required_permissions_by_path.items():
+            if path.service_principal in trusted_services:
                 trust_rewrite = None
             else:
-                if options.rewrite is None:
+                if not path.allow_trust_rewrite:
                     continue
                 if not update_trust_checked:
                     update_trust = self.index.preferred(
@@ -283,31 +227,49 @@ class PassRoleCompositions:
                     update_trust_checked = True
                 if update_trust is None:
                     continue
-                path, action_permissions = options.rewrite
                 trust_rewrite = update_trust
 
-            allowed = service_principal_allowed.get(options.service_principal)
+            allowed = service_principal_allowed.get(path.service_principal)
             if allowed is None:
                 allowed = pass_role.condition_evidence.allows(
                     EvaluationContext(
-                        passed_to_service=options.service_principal,
+                        passed_to_service=path.service_principal,
                     ),
                 )
-                service_principal_allowed[options.service_principal] = allowed
+                service_principal_allowed[path.service_principal] = allowed
             if not allowed:
                 continue
 
-            match = (path, action_permissions, trust_rewrite)
-            current = matched_by_service.get(options.service)
-            if current is None or (
-                trust_rewrite is not None,
-                *self._path_preference((path, action_permissions)),
-            ) < (
-                current[2] is not None,
-                *self._path_preference((current[0], current[1])),
-            ):
-                matched_by_service[options.service] = match
-        return tuple(matched_by_service.values())
+            matched_paths.append((path, action_permissions, trust_rewrite))
+        return tuple(matched_paths)
+
+    @staticmethod
+    def _method(
+        path: PassRolePath,
+        pass_role: ProvisionalPermission,
+        action_permissions: tuple[ProvisionalPermission, ...],
+        trust_rewrite: ProvisionalPermission | None,
+    ) -> dict[str, object]:
+        """Describe one viable API route for passing a role to a service."""
+        evidence = (pass_role, *action_permissions)
+        if trust_rewrite is not None:
+            evidence += (trust_rewrite,)
+        return {
+            "service": path.service,
+            "required_actions": list(path.required_actions),
+            "allow_sources": list(
+                dict.fromkeys(
+                    source
+                    for permission in evidence
+                    for source in permission.allow_sources
+                )
+            ),
+            "pass_role_conditions": pass_role.condition_evidence.to_json(),
+            "service_action_conditions": require_condition_evidence(
+                permission.condition_evidence for permission in action_permissions
+            ).to_json(),
+            "requires_trust_update": trust_rewrite is not None,
+        }
 
     @staticmethod
     def _consolidate_candidates(
@@ -323,6 +285,11 @@ class PassRoleCompositions:
             if candidate.services_via_trust_rewrite
         }
         rewrite_services.difference_update(native_services)
+        methods = [
+            method
+            for candidate in candidates
+            for method in json.loads(candidate.methods or "[]")
+        ]
 
         return replace(
             candidates[0],
@@ -334,6 +301,7 @@ class PassRoleCompositions:
             services=", ".join(sorted(native_services)),
             services_via_trust_rewrite=", ".join(sorted(rewrite_services)),
             has_trust_rewrite_path=bool(rewrite_services),
+            methods=json.dumps(methods, sort_keys=True),
         )
 
     @property
@@ -365,17 +333,30 @@ class PassRoleCompositions:
                 if trust_rewrite is not None:
                     evidence.append(trust_rewrite)
                 candidates.append(
-                    composite_permission_candidate(
-                        self.principal_arn,
-                        role_arn,
-                        "iam:role",
-                        ek.CAN_PASS_ROLE_TO_SERVICE,
-                        evidence,
-                        services=path.service if trust_rewrite is None else "",
-                        services_via_trust_rewrite=(
-                            path.service if trust_rewrite is not None else ""
+                    replace(
+                        composite_permission_candidate(
+                            self.principal_arn,
+                            role_arn,
+                            "iam:role",
+                            ek.CAN_PASS_ROLE_TO_SERVICE,
+                            evidence,
+                            services=path.service if trust_rewrite is None else "",
+                            services_via_trust_rewrite=(
+                                path.service if trust_rewrite is not None else ""
+                            ),
+                            has_trust_rewrite_path=trust_rewrite is not None,
                         ),
-                        has_trust_rewrite_path=trust_rewrite is not None,
+                        methods=json.dumps(
+                            [
+                                self._method(
+                                    path,
+                                    pass_role,
+                                    selected_permissions,
+                                    trust_rewrite,
+                                )
+                            ],
+                            sort_keys=True,
+                        ),
                     )
                 )
 

@@ -529,6 +529,9 @@ def test_pass_role_requires_service_action_and_role_trust() -> None:
     assert edges[0].properties.is_traversable is True
     assert edges[0].properties.services == "lambda"
     assert edges[0].properties.services_via_trust_rewrite == ""
+    methods = json.loads(edges[0].properties.methods or "")
+    assert methods[0]["service"] == "lambda"
+    assert methods[0]["required_actions"] == ["lambda:CreateFunction"]
 
 
 def test_pass_role_can_use_supported_trust_rewrite_path() -> None:
