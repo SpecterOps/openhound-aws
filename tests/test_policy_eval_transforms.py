@@ -2357,6 +2357,65 @@ def test_native_account_root_grants_expand_across_resource_accounts() -> None:
     assert _permissions_for(con, USER_ARN, trusted_role_arn) == []
 
 
+def test_native_exact_cross_account_role_trust_remains_identity_derived() -> None:
+    """An existing exact-principal trust retains its identity-policy route."""
+    con = _setup_connection()
+    _insert_other_account_user(con)
+    trusted_role_arn = f"arn:aws:iam::{ACCOUNT_ID}:role/exact-trusted"
+    con.execute(
+        """
+        INSERT INTO aws.roles VALUES
+            (?, ?, now(), 'exact-trusted', 'AROAEXACTTRUST', json(?),
+             'r-exact-trust', 'l1', json('[]'))
+        """,
+        [
+            trusted_role_arn,
+            ACCOUNT_ID,
+            _json(
+                {
+                    "Statement": {
+                        "Effect": "Allow",
+                        "Principal": {"AWS": OTHER_USER_ARN},
+                        "Action": "sts:AssumeRole",
+                    }
+                }
+            ),
+        ],
+    )
+    con.execute(
+        """
+        INSERT INTO aws.resources_with_identities VALUES
+            (?, ?, 'global', 'iam:role', 'iam')
+        """,
+        [trusted_role_arn, ACCOUNT_ID],
+    )
+    con.execute(
+        """
+        INSERT INTO aws.inline_policies VALUES
+            ('User', 'bob', 'AIDABOB', ?, 'AssumeExactTrusted', json(?), ?)
+        """,
+        [
+            OTHER_USER_ARN,
+            _json(
+                {
+                    "Statement": {
+                        "Effect": "Allow",
+                        "Action": "sts:AssumeRole",
+                        "Resource": trusted_role_arn,
+                    }
+                }
+            ),
+            OTHER_ACCOUNT_ID,
+        ],
+    )
+
+    transforms(con)
+
+    assert _permissions_for(con, OTHER_USER_ARN, trusted_role_arn) == [
+        "sts:AssumeRole"
+    ]
+
+
 def test_native_service_linked_role_direct_grant_bypasses_control_policies() -> None:
     con = _setup_connection()
     con.execute(

@@ -141,7 +141,8 @@ WITH exact_requests AS (
         matches.has_action,
         matches.has_not_action,
         matches.has_resource,
-        matches.has_not_resource
+        matches.has_not_resource,
+        'exact'::VARCHAR AS principal_selector_shape
     FROM direct_resource_policy_action_target_matches matches
     JOIN __SCHEMA__.resource_policy_principal_patterns selectors
       ON selectors.statement_id = matches.constraint_statement_id
@@ -179,7 +180,8 @@ WITH exact_requests AS (
         matches.has_action,
         matches.has_not_action,
         matches.has_resource,
-        matches.has_not_resource
+        matches.has_not_resource,
+        'account_root'::VARCHAR AS principal_selector_shape
     FROM direct_resource_policy_action_target_matches matches
     JOIN __SCHEMA__.resource_policy_principal_patterns selectors
       ON selectors.statement_id = matches.constraint_statement_id
@@ -213,7 +215,8 @@ WITH exact_requests AS (
         matches.has_action,
         matches.has_not_action,
         matches.has_resource,
-        matches.has_not_resource
+        matches.has_not_resource,
+        'broad'::VARCHAR AS principal_selector_shape
     FROM direct_resource_policy_action_target_matches matches
     JOIN __SCHEMA__.principal_condition_context principals
       ON principals.account_id = matches.resource_account_id
@@ -269,7 +272,8 @@ SELECT
     has_action,
     has_not_action,
     has_resource,
-    has_not_resource
+    has_not_resource,
+    principal_selector_shape
 FROM exact_requests
 UNION ALL
 SELECT
@@ -292,7 +296,8 @@ SELECT
     has_action,
     has_not_action,
     has_resource,
-    has_not_resource
+    has_not_resource,
+    principal_selector_shape
 FROM account_root_requests
 UNION ALL
 SELECT
@@ -315,7 +320,8 @@ SELECT
     has_action,
     has_not_action,
     has_resource,
-    has_not_resource
+    has_not_resource,
+    principal_selector_shape
 FROM broad_requests;
 
 -- This query resolves Resource/NotResource after direct principal expansion.
@@ -338,6 +344,7 @@ WITH resolutions AS (
         candidates.resource_has_policy,
         candidates.source_statement_id,
         candidates.has_resource_variables,
+        candidates.principal_selector_shape,
         resource_policy_selector_result(
             candidates.constraint_statement_id,
             candidates.candidate_resource_arn,
@@ -361,6 +368,7 @@ SELECT
     policy_resource_arn,
     resource_has_policy,
     source_statement_id,
+    principal_selector_shape,
     resource_selector_result AS source_selector_result
 FROM resolutions
 WHERE resource_selector_result IS NOT FALSE;
@@ -445,6 +453,7 @@ SELECT DISTINCT
     policy_resource_arn,
     resource_has_policy,
     require_policy_allow,
+    principal_selector_shape,
     source_evaluation_type,
     source_statement_id,
     source_condition
@@ -461,6 +470,7 @@ FROM (
         policy_resource_arn,
         resource_has_policy,
         TRUE AS require_policy_allow,
+        principal_selector_shape,
         NULL::VARCHAR AS source_evaluation_type,
         NULL::VARCHAR AS source_statement_id,
         NULL::JSON AS source_condition
@@ -480,6 +490,7 @@ FROM (
         policy_resource_arn,
         resource_has_policy,
         FALSE,
+        NULL::VARCHAR,
         'kms_grant'::VARCHAR,
         source_statement_id,
         source_condition
