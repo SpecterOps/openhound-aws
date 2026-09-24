@@ -1,5 +1,4 @@
 import logging
-from typing import Union
 from unittest.mock import Mock, call
 
 import pytest
@@ -83,11 +82,11 @@ class SessionFactory:
         return session
 
 
-CredentialTypes = Union[
-    AWSOrganizationProfileCredentials,
-    AWSMultiProfileCredentials,
-    AWSProfileCredentials,
-]
+CredentialTypes = (
+    AWSOrganizationProfileCredentials
+    | AWSMultiProfileCredentials
+    | AWSProfileCredentials
+)
 
 
 def test_dlt_resolves_each_credential_mode() -> None:

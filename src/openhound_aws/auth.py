@@ -1,7 +1,7 @@
 import logging
+from collections.abc import Iterator
 from dataclasses import dataclass
 from threading import RLock
-from typing import Iterator
 
 import boto3
 from boto3.session import Session
