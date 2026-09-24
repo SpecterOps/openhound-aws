@@ -1,5 +1,3 @@
-from dlt.extract import DltResource
-
 from ..auth import AWSAuth
 from ..main import app
 from ..models import Account, AWSRegion
