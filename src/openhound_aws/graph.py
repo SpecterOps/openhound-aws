@@ -110,6 +110,8 @@ class PermissionEdgeProperties(EdgeProperties):
         services: Services the target role already trusts.
         services_via_trust_rewrite: Services reachable after rewriting role trust.
         has_trust_rewrite_path: Whether at least one service requires rewritten trust.
+        grantable_operations: JSON-encoded KMS operations a principal can grant itself.
+        trusted_roles: JSON-encoded roles trusted by an AssumeRole edge.
         methods: JSON-encoded PassRole methods available to the principal.
     """
 
@@ -121,6 +123,8 @@ class PermissionEdgeProperties(EdgeProperties):
     services: str = ""
     services_via_trust_rewrite: str = ""
     has_trust_rewrite_path: bool = False
+    grantable_operations: str | None = None
+    trusted_roles: str | None = None
     methods: str | None = None
 
 

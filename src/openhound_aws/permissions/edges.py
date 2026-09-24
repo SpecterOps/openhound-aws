@@ -1,8 +1,10 @@
 from collections.abc import Iterable, Iterator
 
+from dlt.common import json
 from openhound.core.asset import EdgeDef
 
 from openhound_aws.graph import Edge, EdgePath, PermissionEdgeProperties
+from openhound_aws.kinds import edges as ek
 from openhound_aws.kinds import nodes as nk
 from openhound_aws.kinds.mapping import SERVICE_TO_NODE_KIND
 from openhound_aws.kinds.meta import META_EDGE_DEFINITIONS
@@ -45,6 +47,12 @@ def permission_edge(candidate: PermissionEdgeCandidate) -> Edge:
             services=candidate.services,
             services_via_trust_rewrite=candidate.services_via_trust_rewrite,
             has_trust_rewrite_path=candidate.has_trust_rewrite_path,
+            grantable_operations=candidate.grantable_operations,
+            trusted_roles=(
+                json.dumps([candidate.resource_arn])
+                if candidate.kind == ek.CAN_ASSUME_ROLE
+                else None
+            ),
             methods=candidate.methods,
         ),
     )

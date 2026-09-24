@@ -2,6 +2,7 @@ from collections import defaultdict
 from collections.abc import Iterable, Iterator
 from dataclasses import dataclass
 
+from dlt.common import json
 from openhound.core.asset import EdgeDef
 
 from openhound_aws.graph import (
@@ -40,10 +41,17 @@ EKS_COMPOSITION_ACTIONS = frozenset(
 
 @dataclass
 class EKSAuthorizationEdgeProperties(PermissionEdgeProperties):
-    """EKS-only trace metadata for projected capability endpoints."""
+    """EKS-only trace metadata for projected capability endpoints.
+
+    Attributes:
+        authorization_targets: Resources used to authorize the capability.
+        authorization_actions: Actions required to authorize the capability.
+        cluster_arns: JSON-encoded EKS clusters on which Pod Identity is authorized.
+    """
 
     authorization_targets: str = ""
     authorization_actions: str = ""
+    cluster_arns: str | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -53,6 +61,7 @@ class EKSAuthorizationCandidate:
     permission: PermissionEdgeCandidate
     authorization_targets: str
     authorization_actions: str
+    cluster_arns: tuple[str, ...] | None = None
 
 
 def eks_access_entry_arn(cluster_arn: str) -> str:
@@ -77,6 +86,11 @@ def eks_permission_edge(candidate: EKSAuthorizationCandidate) -> Edge:
             has_conditions=bool(permission.condition_evidence),
             authorization_targets=candidate.authorization_targets,
             authorization_actions=candidate.authorization_actions,
+            cluster_arns=(
+                json.dumps(candidate.cluster_arns)
+                if candidate.cluster_arns is not None
+                else None
+            ),
         ),
     )
 
@@ -206,6 +220,7 @@ class EKSCompositions:
                     ),
                     authorization_targets=authorization_targets,
                     authorization_actions=CREATE_POD_IDENTITY_ASSOCIATION_ACTION,
+                    cluster_arns=tuple(sorted(pod_identity)),
                 )
 
         if nodegroup:

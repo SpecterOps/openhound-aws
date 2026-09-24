@@ -1,6 +1,8 @@
 from collections.abc import Iterable, Iterator
 from functools import cached_property
 
+from dlt.common import json
+
 from openhound_aws.kinds import edges as ek
 from openhound_aws.permissions.base import PermissionProjector
 from openhound_aws.permissions.catalog import actions_for_resource_type
@@ -17,6 +19,22 @@ KMS_CUSTOMER_MANAGED_ACTIONS = frozenset(
 )
 KMS_UNUSABLE_KEY_STATES = frozenset(
     {"PendingDeletion", "PendingReplicaDeletion"}
+)
+KMS_GRANTABLE_OPERATIONS = (
+    "Decrypt",
+    "Encrypt",
+    "GenerateDataKey",
+    "GenerateDataKeyPair",
+    "GenerateDataKeyPairWithoutPlaintext",
+    "GenerateDataKeyWithoutPlaintext",
+    "GenerateMac",
+    "ReEncryptFrom",
+    "ReEncryptTo",
+    "Sign",
+    "Verify",
+    "VerifyMac",
+    "DeriveSharedSecret",
+    "CreateGrant",
 )
 
 
@@ -126,4 +144,5 @@ class KMSPermissionProjector(PermissionProjector):
                     resource_type=permission.resource_type,
                     kind=ek.CAN_SELF_GRANT_KMS_OPS,
                     condition_evidence=permission.condition_evidence,
+                    grantable_operations=json.dumps(KMS_GRANTABLE_OPERATIONS),
                 )
