@@ -2262,39 +2262,99 @@ def test_native_lambda_function_url_public_allow_preserves_direct_grant() -> Non
     ] == [ek.CAN_INVOKE_LAMBDA_FUNCTION]
 
 
-def test_account_and_cross_account_principals_remain_delegation() -> None:
-    principal_cases = (
-        f"arn:aws:iam::{ACCOUNT_ID}:root",
-        OTHER_USER_ARN,
+def test_native_account_root_grants_expand_across_resource_accounts() -> None:
+    """Root grants feed the normal evaluator for only their named account."""
+    con = _setup_connection()
+    _insert_other_account_user(con)
+    other_denied_user_arn = f"arn:aws:iam::{OTHER_ACCOUNT_ID}:user/denied"
+    trusted_role_arn = f"arn:aws:iam::{ACCOUNT_ID}:role/root-trusted"
+    con.execute(
+        """
+        INSERT INTO aws.users VALUES
+            (?, ?, now(), 'denied', 'AIDADENIED', json('[]'), 'u3', 'l1')
+        """,
+        [other_denied_user_arn, OTHER_ACCOUNT_ID],
+    )
+    con.execute(
+        """
+        INSERT INTO aws.roles VALUES
+            (?, ?, now(), 'root-trusted', 'AROAROOTTRUST', json(?),
+             'r-root-trust', 'l1', json('[]'))
+        """,
+        [
+            trusted_role_arn,
+            ACCOUNT_ID,
+            _json(
+                {
+                    "Statement": {
+                        "Effect": "Allow",
+                        "Principal": {
+                            "AWS": f"arn:aws:iam::{OTHER_ACCOUNT_ID}:root"
+                        },
+                        "Action": "sts:AssumeRole",
+                    }
+                }
+            ),
+        ],
+    )
+    con.execute(
+        """
+        INSERT INTO aws.resources_with_identities VALUES
+            (?, ?, 'global', 'iam:role', 'iam')
+        """,
+        [trusted_role_arn, ACCOUNT_ID],
+    )
+    con.execute(
+        """
+        INSERT INTO aws.inline_policies VALUES
+            ('User', 'bob', 'AIDABOB', ?, 'AssumeRootTrusted', json(?), ?)
+        """,
+        [
+            OTHER_USER_ARN,
+            _json(
+                {
+                    "Statement": {
+                        "Effect": "Allow",
+                        "Action": "sts:AssumeRole",
+                        "Resource": trusted_role_arn,
+                    }
+                }
+            ),
+            OTHER_ACCOUNT_ID,
+        ],
+    )
+    con.execute(
+        """
+        INSERT INTO aws.resource_policies VALUES
+            (?, 'lambda:function', json(?))
+        """,
+        [
+            LAMBDA_ARN,
+            _json(
+                {
+                    "Statement": {
+                        "Effect": "Allow",
+                        "Principal": {
+                            "AWS": f"arn:aws:iam::{ACCOUNT_ID}:root"
+                        },
+                        "Action": "lambda:InvokeFunction",
+                        "Resource": LAMBDA_ARN,
+                    }
+                }
+            ),
+        ],
     )
 
-    for principal_arn in principal_cases:
-        con = _setup_connection()
-        if principal_arn == OTHER_USER_ARN:
-            _insert_other_account_user(con)
-        con.execute(
-            """
-            INSERT INTO aws.resource_policies VALUES
-                (?, 'lambda:function', json(?))
-            """,
-            [
-                LAMBDA_ARN,
-                _json(
-                    {
-                        "Statement": {
-                            "Effect": "Allow",
-                            "Principal": {"AWS": principal_arn},
-                            "Action": "lambda:InvokeFunction",
-                            "Resource": LAMBDA_ARN,
-                        }
-                    }
-                ),
-            ],
-        )
+    transforms(con)
 
-        transforms(con)
-
-        assert _native_rows(con, resource_arn=LAMBDA_ARN) == []
+    assert _permissions_for(con, USER_ARN, LAMBDA_ARN) == [
+        "lambda:InvokeFunction"
+    ]
+    assert _permissions_for(con, OTHER_USER_ARN, trusted_role_arn) == [
+        "sts:AssumeRole"
+    ]
+    assert _permissions_for(con, other_denied_user_arn, trusted_role_arn) == []
+    assert _permissions_for(con, USER_ARN, trusted_role_arn) == []
 
 
 def test_native_service_linked_role_direct_grant_bypasses_control_policies() -> None:
