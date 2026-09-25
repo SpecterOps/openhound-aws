@@ -135,6 +135,10 @@ def test_dlt_resolves_each_credential_mode() -> None:
         ),
         AWSOrganizationProfileCredentials,
     )
+    assert isinstance(
+        initialize_credentials(CredentialTypes, {"org_role_name": "CollectorRole"}),
+        AWSOrganizationProfileCredentials,
+    )
 
 
 def test_multi_profile_auth_builds_account_contexts(
@@ -347,6 +351,19 @@ def test_organization_auth_still_assumes_child_account_role(
         assert config.connect_timeout == 15
         assert config.read_timeout == 15
         assert config.retries["max_attempts"] == 3
+
+
+def test_organization_auth_uses_default_credential_chain_without_a_profile(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    sessions = SessionFactory({})
+    monkeypatch.setattr(auth_module.boto3.session, "Session", sessions)
+    auth = AWSAuth(AWSOrganizationProfileCredentials(org_role_name="CollectorRole"))
+
+    context = auth.management_ctx
+
+    assert context.account_id == "assumed-account"
+    assert sessions.sessions[0].profile_name is None
 
 
 def test_organization_accounts_skip_members_without_context() -> None:

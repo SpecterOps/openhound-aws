@@ -87,7 +87,7 @@ class AWSMultiProfileCredentials(AWSCredentials):
 
 @configspec
 class AWSOrganizationProfileCredentials(AWSCredentials):
-    profile_name: str = None  # type: ignore[assignment]
+    profile_name: str | None = None
     org_role_name: str = None  # type: ignore[assignment]
     org_role_session_name: str = "openhound-aws-org-collection"
     include_management_account: bool | None = None

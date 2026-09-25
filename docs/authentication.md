@@ -25,6 +25,12 @@ Set `org_role_name` with a profile that resolves to the AWS Organizations
 management account. The collector reads organization metadata with that
 identity and assumes the named role in each active member account.
 
+For this mode, `profile_name` may be omitted when the runtime provides AWS
+credentials. The AWS SDK default credential chain can use environment
+credentials, ECS container credentials, EKS Pod Identity container credentials,
+or an EC2 instance profile. See [AWS runtime credentials](runtime-credentials.md)
+for an example configuration.
+
 ```toml
 [sources.source.aws.credentials]
 profile_name = "management"

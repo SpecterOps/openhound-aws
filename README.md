@@ -44,6 +44,7 @@ OpenHound is a standardized framework for building OpenGraph collectors and conv
 - [Getting started](https://didactic-adventure-wrzl3gr.pages.github.io/getting-started/)
 - [CLI reference](https://didactic-adventure-wrzl3gr.pages.github.io/cli)
 - [AWS authentication](docs/authentication.md)
+- [AWS runtime credentials](docs/runtime-credentials.md)
 
 
 ## Acknowledgments
