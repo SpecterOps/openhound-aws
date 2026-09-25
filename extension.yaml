@@ -14,7 +14,7 @@ references:
 
 credentials:
   - name: profile_name
-    description: Named AWS SDK profile. Required for single-account collection and optional for organization collection when the runtime provides AWS credentials.
+    description: AWS SDK profile for single-account or organization collection. Optional for organization collection when the runtime provides credentials.
     required: false
   - name: profile_names
     description: AWS SDK profiles for collecting independent accounts. Do not combine with organization settings.
@@ -26,13 +26,22 @@ credentials:
     description: Optional AWS API endpoint override.
     required: false
   - name: org_role_name
-    description: Role assumed in each active member account. Required for organization collection.
+    description: Role assumed in each active member account from the configured profile or source identity. Required for organization collection.
     required: false
   - name: org_role_session_name
     description: STS session name used when assuming member-account roles. Defaults to openhound-aws-org-collection.
     required: false
   - name: include_management_account
     description: Whether to collect resources from the management account in addition to organization metadata and policies. Defaults to false.
+    required: false
+  - name: source_account
+    description: Account ID that owns the configured source identity. When set, the collector assumes the management and member roles directly from this account.
+    required: false
+  - name: management_account_id
+    description: AWS Organizations management account ID. When omitted for dedicated source-account collection, the collector calls organizations:DescribeOrganization to discover it.
+    required: false
+  - name: management_role_name
+    description: Role assumed in the management account for dedicated source-account collection. Defaults to org_role_name.
     required: false
 
 parameters:
