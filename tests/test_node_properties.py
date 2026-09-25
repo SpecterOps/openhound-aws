@@ -225,10 +225,20 @@ def test_account_node_emits_organization_context() -> None:
     assert node.properties.environmentid == node.id
     assert node.properties.arn == f"arn:aws:iam::{ACCOUNT_ID}:root"
     assert node.properties.account_id == ACCOUNT_ID
+    assert node.properties.displayname == ACCOUNT_ID
     assert node.properties.region == "global"
     assert node.properties.org_id == "o-example"
     assert node.properties.org_path == "o-example/r-root/ou-apps/"
     assert node.properties.management_account_id == "111111111111"
+
+
+def test_account_node_uses_organizations_name_as_displayname() -> None:
+    account = Account.model_validate(
+        {"AccountId": ACCOUNT_ID, "Name": "Production"}
+    )
+    account._lookup = PropertyLookup()
+
+    assert account.as_node.properties.displayname == "Production"
 
 
 def test_iam_group_and_organization_emit_compatible_names() -> None:
