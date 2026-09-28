@@ -183,6 +183,23 @@ def test_resolved_non_trust_condition_needs_no_graph_evidence() -> None:
     assert evidence == []
 
 
+def test_direct_kms_request_does_not_match_via_service_condition() -> None:
+    """kms:ViaService only authorizes a request forwarded by that service."""
+    states, evidence = _evaluate(
+        _statement(
+            "Allow",
+            condition={
+                "StringEquals": {
+                    "kms:ViaService": "s3.us-east-1.amazonaws.com"
+                }
+            },
+        )
+    )
+
+    assert states == bytes([DENIED])
+    assert evidence == []
+
+
 def test_matched_role_trust_evidence_survives_python_handoff() -> None:
     statement = _statement(
         "Allow",

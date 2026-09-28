@@ -2357,6 +2357,74 @@ def test_native_account_root_grants_expand_across_resource_accounts() -> None:
     assert _permissions_for(con, USER_ARN, trusted_role_arn) == []
 
 
+def test_native_same_account_root_role_trust_requires_identity_allow() -> None:
+    """An account-root role trust requires each caller's IAM Allow."""
+    con = _setup_connection()
+    denied_user_arn = f"arn:aws:iam::{ACCOUNT_ID}:user/denied"
+    trusted_role_arn = f"arn:aws:iam::{ACCOUNT_ID}:role/root-trusted"
+    con.execute(
+        """
+        INSERT INTO aws.users VALUES
+            (?, ?, now(), 'denied', 'AIDADENIED', json('[]'), 'u3', 'l1')
+        """,
+        [denied_user_arn, ACCOUNT_ID],
+    )
+    con.execute(
+        """
+        INSERT INTO aws.roles VALUES
+            (?, ?, now(), 'root-trusted', 'AROAROOTTRUST', json(?),
+             'r-root-trust', 'l1', json('[]'))
+        """,
+        [
+            trusted_role_arn,
+            ACCOUNT_ID,
+            _json(
+                {
+                    "Statement": {
+                        "Effect": "Allow",
+                        "Principal": {"AWS": f"arn:aws:iam::{ACCOUNT_ID}:root"},
+                        "Action": "sts:AssumeRole",
+                    }
+                }
+            ),
+        ],
+    )
+    con.execute(
+        """
+        INSERT INTO aws.resources_with_identities VALUES
+            (?, ?, 'global', 'iam:role', 'iam')
+        """,
+        [trusted_role_arn, ACCOUNT_ID],
+    )
+    con.execute(
+        """
+        INSERT INTO aws.inline_policies VALUES
+            ('User', 'alice', 'AIDAALICE', ?, 'AssumeRootTrusted', json(?), ?)
+        """,
+        [
+            USER_ARN,
+            _json(
+                {
+                    "Statement": {
+                        "Effect": "Allow",
+                        "Action": "sts:AssumeRole",
+                        "Resource": trusted_role_arn,
+                    }
+                }
+            ),
+            ACCOUNT_ID,
+        ],
+    )
+
+    transforms(con)
+
+    assert _permissions_for(con, USER_ARN, trusted_role_arn) == [
+        "sts:AssumeRole"
+    ]
+    assert _permissions_for(con, denied_user_arn, trusted_role_arn) == []
+    assert _permissions_for(con, trusted_role_arn, trusted_role_arn) == []
+
+
 def test_native_exact_cross_account_role_trust_remains_identity_derived() -> None:
     """An existing exact-principal trust retains its identity-policy route."""
     con = _setup_connection()
