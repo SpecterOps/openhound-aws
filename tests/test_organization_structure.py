@@ -21,18 +21,22 @@ NESTED_OU_ID = "ou-roota-cccccccc"
 
 
 class FakePaginator:
-    def __init__(self, pages):
+    def __init__(self, pages, accounts=None):
         self.pages = pages
+        self.accounts = accounts or []
         self.calls = []
 
     def paginate(self, **kwargs):
         self.calls.append(kwargs)
+        if not kwargs:
+            yield {"Accounts": self.accounts}
+            return
         yield from self.pages.get((kwargs["ParentId"], kwargs["ChildType"]), [])
 
 
 class FakeOrganizationsClient:
-    def __init__(self, pages, organization=None, roots=None):
-        self.paginator = FakePaginator(pages)
+    def __init__(self, pages, organization=None, roots=None, accounts=None):
+        self.paginator = FakePaginator(pages, accounts)
         self.organization = organization
         self.roots = roots or []
 
@@ -43,7 +47,7 @@ class FakeOrganizationsClient:
         return {"Roots": self.roots}
 
     def get_paginator(self, operation_name: str):
-        assert operation_name == "list_children"
+        assert operation_name in {"list_children", "list_accounts"}
         return self.paginator
 
 
@@ -108,6 +112,7 @@ def test_organization_relationship_model_accepts_aws_field_names() -> None:
     assert relationship.parent_type == "ROOT"
     assert relationship.child_id == OU_A_ID
     assert relationship.child_type == "ORGANIZATIONAL_UNIT"
+    assert relationship.child_name is None
 
 
 def test_organization_requires_arn() -> None:
@@ -154,7 +159,13 @@ def test_organization_relationship_rows_collect_complete_tree() -> None:
             {"Children": [{"Id": "555555555555", "Type": "ACCOUNT"}]}
         ],
     }
-    client = FakeOrganizationsClient(pages)
+    client = FakeOrganizationsClient(
+        pages,
+        accounts=[
+            {"Id": "111111111111", "Name": "Production", "State": "ACTIVE"},
+            {"Id": "222222222222", "Name": "Development", "State": "ACTIVE"},
+        ],
+    )
 
     rows = list(_organization_relationship_rows(_organization(), client))
 
@@ -173,7 +184,12 @@ def test_organization_relationship_rows_collect_complete_tree() -> None:
         (ROOT_B_ID, "ROOT", "555555555555", "ACCOUNT"),
     }
     assert {row["OrganizationId"] for row in rows} == {ORGANIZATION_ID}
-    assert len(client.paginator.calls) == 10
+    assert len(client.paginator.calls) == 11
+    assert {
+        row["ChildId"]: row.get("ChildName")
+        for row in rows
+        if row["ChildType"] == "ACCOUNT"
+    }["111111111111"] == "Production"
 
 
 def test_organization_relationship_transformer_emits_validated_rows() -> None:
@@ -182,7 +198,10 @@ def test_organization_relationship_transformer_emits_validated_rows() -> None:
             {"Children": [{"Id": "111111111111", "Type": "ACCOUNT"}]}
         ]
     }
-    client = FakeOrganizationsClient(pages)
+    client = FakeOrganizationsClient(
+        pages,
+        accounts=[{"Id": "111111111111", "Name": "Production", "State": "ACTIVE"}],
+    )
     organization_resource = dlt.resource([_organization()], name="test_organizations")
     relationships_resource = organization_resource | organization_relationships(
         _auth(client)
@@ -197,5 +216,6 @@ def test_organization_relationship_transformer_emits_validated_rows() -> None:
             "ParentType": "ROOT",
             "ChildId": "111111111111",
             "ChildType": "ACCOUNT",
+            "ChildName": "Production",
         }
     ]

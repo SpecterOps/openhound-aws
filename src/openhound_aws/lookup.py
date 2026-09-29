@@ -55,6 +55,17 @@ class AWSLookup(LookupManager):
         )
         return row
 
+    def organization_account_name(self, account_id: str) -> str | None:
+        """Return the Organizations account name when it was collected."""
+        row = self._find_single_row(
+            f"""SELECT max(child_name)
+            FROM {self.schema}.organization_relationships
+            WHERE child_id = ? AND child_type = 'ACCOUNT';
+            """,
+            [account_id],
+        )
+        return row[0] if row else None
+
     # Wildcard resource policies revisit every principal for multiple actions.
     # Cache this small, finite principal inventory to avoid LRU thrashing.
     @lru_cache(maxsize=None)

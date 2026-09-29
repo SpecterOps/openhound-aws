@@ -137,6 +137,7 @@ class Account(BaseAsset):
 
     arn: str | None = Field(alias="Arn", default=None)
     account_id: str = Field(alias="AccountId")
+    account_name: str | None = Field(alias="Name", default=None)
 
     @property
     def as_node(self) -> AWSNode:
@@ -147,9 +148,14 @@ class Account(BaseAsset):
             else None
         )
         org_id, org_path, management_account_id = organization or (None, None, None)
+        account_name = self.account_name
+        account_name_lookup = getattr(self._lookup, "organization_account_name", None)
+        if not account_name and callable(account_name_lookup):
+            account_name = account_name_lookup(self.account_id)
+        account_name = account_name or self.account_id
         properties = AccountProperties(
-            name=self.account_id,
-            displayname=self.account_id,
+            name=account_name,
+            displayname=account_name,
             account_id=self.account_id,
             region="global",
             arn=account_arn(self.account_id),
