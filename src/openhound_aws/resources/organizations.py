@@ -1,3 +1,5 @@
+import logging
+
 from botocore.exceptions import ClientError
 from dlt.common.json import json
 from dlt.extract import DltResource
@@ -11,6 +13,8 @@ from ..models import (
     ServiceControlPolicy,
 )
 from .common import safe_defer
+
+logger = logging.getLogger(__name__)
 
 
 @app.resource(name="organizations", parallelized=True, columns=Organization)
@@ -46,6 +50,24 @@ def _organization_relationship_rows(
     organization: Organization,
     organizations_client,
 ):
+    account_names: dict[str, str] = {}
+    try:
+        account_paginator = organizations_client.get_paginator("list_accounts")
+        for page in account_paginator.paginate():
+            for account in page.get("Accounts", []):
+                account_id = account.get("Id")
+                account_name = account.get("Name")
+                if account_id and account_name:
+                    account_names[account_id] = account_name
+    except ClientError as error:
+        error_code = error.response.get("Error", {}).get("Code")
+        if error_code not in {
+            "AccessDeniedException",
+            "AWSOrganizationsNotInUseException",
+        }:
+            raise
+        logger.info("Organizations account names unavailable: %s", error_code)
+
     children_paginator = organizations_client.get_paginator("list_children")
     pending_parents = [(root["Id"], "ROOT") for root in organization.roots]
 
@@ -63,6 +85,7 @@ def _organization_relationship_rows(
                         "ParentType": parent_type,
                         "ChildId": child["Id"],
                         "ChildType": child["Type"],
+                        "ChildName": account_names.get(child["Id"]),
                     }
                     if child["Type"] == "ORGANIZATIONAL_UNIT":
                         pending_parents.append((child["Id"], child["Type"]))

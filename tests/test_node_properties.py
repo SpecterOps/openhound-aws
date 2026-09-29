@@ -13,8 +13,8 @@ from openhound_aws.models.group import Group
 from openhound_aws.models.kms import KMSKey
 from openhound_aws.models.lambda_function import LambdaFunction
 from openhound_aws.models.oidc_provider import OIDCProvider
-from openhound_aws.models.organizations import Organization
 from openhound_aws.models.org_policy import ServiceControlPolicy
+from openhound_aws.models.organizations import Organization
 from openhound_aws.models.policy import Policy
 from openhound_aws.models.role import Role
 from openhound_aws.models.s3_bucket import S3Bucket
@@ -22,7 +22,6 @@ from openhound_aws.models.s3_objects import S3Object
 from openhound_aws.models.saml_provider import SAMLProvider
 from openhound_aws.models.ssm import SSMParameter
 from openhound_aws.models.user import User
-
 
 ACCOUNT_ID = "123456789012"
 OTHER_ACCOUNT_ID = "210987654321"
@@ -37,6 +36,10 @@ class PropertyLookup:
     ) -> tuple[str | None, str | None, str | None]:
         assert account_id == ACCOUNT_ID
         return "o-example", "o-example/r-root/ou-apps/", "111111111111"
+
+    def organization_account_name(self, account_id: str) -> str | None:
+        assert account_id == ACCOUNT_ID
+        return None
 
     def permission_boundary(self, principal_arn: str) -> str | None:
         return f"arn:aws:iam::{ACCOUNT_ID}:policy/Boundary"
@@ -225,6 +228,7 @@ def test_account_node_emits_organization_context() -> None:
     assert node.properties.environmentid == node.id
     assert node.properties.arn == f"arn:aws:iam::{ACCOUNT_ID}:root"
     assert node.properties.account_id == ACCOUNT_ID
+    assert node.properties.name == ACCOUNT_ID
     assert node.properties.displayname == ACCOUNT_ID
     assert node.properties.region == "global"
     assert node.properties.org_id == "o-example"
@@ -232,13 +236,33 @@ def test_account_node_emits_organization_context() -> None:
     assert node.properties.management_account_id == "111111111111"
 
 
-def test_account_node_uses_organizations_name_as_displayname() -> None:
+def test_account_node_uses_organizations_name_without_changing_id() -> None:
     account = Account.model_validate(
         {"AccountId": ACCOUNT_ID, "Name": "Production"}
     )
     account._lookup = PropertyLookup()
 
-    assert account.as_node.properties.displayname == "Production"
+    node = account.as_node
+
+    assert node.properties.name == "Production"
+    assert node.properties.displayname == "Production"
+    assert node.id == account_node_id(ACCOUNT_ID)
+
+
+def test_account_node_uses_name_from_organization_lookup() -> None:
+    class OrganizationAccountNameLookup(PropertyLookup):
+        def organization_account_name(self, account_id: str) -> str | None:
+            assert account_id == ACCOUNT_ID
+            return "Production"
+
+    account = Account.model_validate({"AccountId": ACCOUNT_ID})
+    account._lookup = OrganizationAccountNameLookup()
+
+    node = account.as_node
+
+    assert node.properties.name == "Production"
+    assert node.properties.displayname == "Production"
+    assert node.id == account_node_id(ACCOUNT_ID)
 
 
 def test_iam_group_and_organization_emit_compatible_names() -> None:

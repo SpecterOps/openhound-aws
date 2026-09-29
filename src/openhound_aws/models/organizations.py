@@ -37,6 +37,7 @@ class OrganizationRelationship(BaseModel):
     parent_type: str = Field(alias="ParentType")
     child_id: str = Field(alias="ChildId")
     child_type: str = Field(alias="ChildType")
+    child_name: str | None = Field(alias="ChildName", default=None)
 
 
 @dataclass
