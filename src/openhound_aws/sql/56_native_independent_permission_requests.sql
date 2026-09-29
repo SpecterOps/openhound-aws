@@ -106,7 +106,8 @@ WHERE policy_action_selectors_match(
 DROP VIEW direct_resource_policy_candidate_statements;
 DROP VIEW direct_resource_policy_targets;
 
--- This query expands exact IAM user and role principals named by direct policies.
+-- This query expands exact IAM user and role principals named by direct policies,
+-- plus every collected principal in an explicitly named account-root delegation.
 -- It uses matched Allow statements, normalized principals, and principal context.
 -- Each output row represents one source Allow/request-grain resource-policy authorization source.
 -- When evaluating access, role trust always requires boundary Allow; other exact roles do
@@ -140,7 +141,8 @@ WITH exact_requests AS (
         matches.has_action,
         matches.has_not_action,
         matches.has_resource,
-        matches.has_not_resource
+        matches.has_not_resource,
+        'exact'::VARCHAR AS principal_selector_shape
     FROM direct_resource_policy_action_target_matches matches
     JOIN __SCHEMA__.resource_policy_principal_patterns selectors
       ON selectors.statement_id = matches.constraint_statement_id
@@ -152,6 +154,46 @@ WITH exact_requests AS (
           strpos(selectors.principal_pattern, ':user/') > 0
           OR strpos(selectors.principal_pattern, ':role/') > 0
       )
+), account_root_requests AS (
+    SELECT DISTINCT
+        principals.principal_arn,
+        principals.account_id AS principal_account_id,
+        matches.action,
+        matches.resource_arn,
+        matches.resource_account_id,
+        matches.resource_type,
+        CASE
+            WHEN matches.resource_type = 'iam:role'
+                OR principals.principal_type = 'AssumedRole'
+                THEN 'require_allow'
+            ELSE 'deny_only'
+        END::VARCHAR AS boundary_mode,
+        matches.evaluation_arn,
+        matches.policy_resource_arn,
+        TRUE AS resource_has_policy,
+        matches.constraint_statement_id AS source_statement_id,
+        matches.candidate_action,
+        matches.candidate_resource_arn,
+        matches.constraint_statement_id,
+        matches.policy_version,
+        matches.has_resource_variables,
+        matches.has_action,
+        matches.has_not_action,
+        matches.has_resource,
+        matches.has_not_resource,
+        'account_root'::VARCHAR AS principal_selector_shape
+    FROM direct_resource_policy_action_target_matches matches
+    JOIN __SCHEMA__.resource_policy_principal_patterns selectors
+      ON selectors.statement_id = matches.constraint_statement_id
+    JOIN __SCHEMA__.principal_condition_context principals
+      ON matches_aws_principal_selector(
+          principals.principal_arn,
+          principals.account_id,
+          selectors.principal_pattern
+      )
+    WHERE ends_with(selectors.principal_pattern, ':root')
+      -- KMS account-root delegation uses its existing evaluator path.
+      AND matches.resource_type != 'kms:key'
 ), broad_requests AS (
     SELECT DISTINCT
         principals.principal_arn,
@@ -173,7 +215,8 @@ WITH exact_requests AS (
         matches.has_action,
         matches.has_not_action,
         matches.has_resource,
-        matches.has_not_resource
+        matches.has_not_resource,
+        'broad'::VARCHAR AS principal_selector_shape
     FROM direct_resource_policy_action_target_matches matches
     JOIN __SCHEMA__.principal_condition_context principals
       ON principals.account_id = matches.resource_account_id
@@ -229,7 +272,8 @@ SELECT
     has_action,
     has_not_action,
     has_resource,
-    has_not_resource
+    has_not_resource,
+    principal_selector_shape
 FROM exact_requests
 UNION ALL
 SELECT
@@ -252,7 +296,32 @@ SELECT
     has_action,
     has_not_action,
     has_resource,
-    has_not_resource
+    has_not_resource,
+    principal_selector_shape
+FROM account_root_requests
+UNION ALL
+SELECT
+    principal_arn,
+    principal_account_id,
+    action,
+    resource_arn,
+    resource_account_id,
+    resource_type,
+    boundary_mode,
+    evaluation_arn,
+    policy_resource_arn,
+    resource_has_policy,
+    source_statement_id,
+    candidate_action,
+    candidate_resource_arn,
+    constraint_statement_id,
+    policy_version,
+    has_resource_variables,
+    has_action,
+    has_not_action,
+    has_resource,
+    has_not_resource,
+    principal_selector_shape
 FROM broad_requests;
 
 -- This query resolves Resource/NotResource after direct principal expansion.
@@ -275,6 +344,7 @@ WITH resolutions AS (
         candidates.resource_has_policy,
         candidates.source_statement_id,
         candidates.has_resource_variables,
+        candidates.principal_selector_shape,
         resource_policy_selector_result(
             candidates.constraint_statement_id,
             candidates.candidate_resource_arn,
@@ -298,6 +368,7 @@ SELECT
     policy_resource_arn,
     resource_has_policy,
     source_statement_id,
+    principal_selector_shape,
     resource_selector_result AS source_selector_result
 FROM resolutions
 WHERE resource_selector_result IS NOT FALSE;
@@ -382,6 +453,7 @@ SELECT DISTINCT
     policy_resource_arn,
     resource_has_policy,
     require_policy_allow,
+    principal_selector_shape,
     source_evaluation_type,
     source_statement_id,
     source_condition
@@ -398,6 +470,7 @@ FROM (
         policy_resource_arn,
         resource_has_policy,
         TRUE AS require_policy_allow,
+        principal_selector_shape,
         NULL::VARCHAR AS source_evaluation_type,
         NULL::VARCHAR AS source_statement_id,
         NULL::JSON AS source_condition
@@ -417,6 +490,7 @@ FROM (
         policy_resource_arn,
         resource_has_policy,
         FALSE,
+        NULL::VARCHAR,
         'kms_grant'::VARCHAR,
         source_statement_id,
         source_condition
