@@ -104,7 +104,7 @@
           "title": "Policies",
           "position": 3,
           "markdown": {
-            "content": "{{- $arn := .Properties.arn | default \"\" | trim -}}\n{{- $escapedArn := $arn | replace \"\\\\\" \"\\\\\\\\\" | replace \"'\" \"\\\\'\" -}}\n{{- if ne $arn \"\" -}}\n{{- $query := printf \"MATCH p = (selected {arn: '%s'})-[:AWS_HasSCP|AWS_HasRCP]->(policy)\\nRETURN p\\nLIMIT 500\" $escapedArn -}}\n{{- $encodedQuery := $query | b64enc | urlquery -}}\n[View attached SCPs and RCPs in Explore](/ui/explore?exploreSearchTab=cypher&searchType=cypher&cypherSearch={{ $encodedQuery }})\n{{- else -}}\nExplore navigation is unavailable because this account has no ARN.\n{{- end -}}"
+            "content": "{{- $arn := .Properties.arn | default \"\" | trim -}}\n{{- $escapedArn := $arn | replace \"\\\\\" \"\\\\\\\\\" | replace \"'\" \"\\\\'\" -}}\n{{- if ne $arn \"\" -}}\n{{- $query := printf \"MATCH p = (organization:AWS_Organization)-[:AWS_Contains]->(selected {arn: '%s'}), (organization)-[:AWS_HasSCP|AWS_HasRCP]->(policy)\\nRETURN p\\nLIMIT 500\" $escapedArn -}}\n{{- $encodedQuery := $query | b64enc | urlquery -}}\n[View attached SCPs and RCPs in Explore](/ui/explore?exploreSearchTab=cypher&searchType=cypher&cypherSearch={{ $encodedQuery }})\n{{- else -}}\nExplore navigation is unavailable because this account has no ARN.\n{{- end -}}"
           }
         }
       }
