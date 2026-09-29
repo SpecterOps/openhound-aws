@@ -2,7 +2,7 @@
   "schema": {
     "name": "SOAWS",
     "display_name": "AWS Extension (by SpecterOps)",
-    "version": "v0.0.2",
+    "version": "v0.0.3",
     "namespace": "AWS"
   },
   "node_kinds": [
@@ -135,7 +135,14 @@
           "title": "Policies",
           "position": 3,
           "markdown": {
-            "content": "{{- $arn := .Properties.arn | default \"\" | trim -}}\n{{- $escapedArn := $arn | replace \"\\\\\" \"\\\\\\\\\" | replace \"'\" \"\\\\'\" -}}\n{{- if ne $arn \"\" -}}\n{{- $query := printf \"MATCH p = (selected {arn: '%s'})-[:AWS_HasPolicy]->(policy:AWS_Policy)\\nRETURN p\\nLIMIT 500\" $escapedArn -}}\n{{- $encodedQuery := $query | b64enc | urlquery -}}\n[View attached managed policies in Explore](/ui/explore?exploreSearchTab=cypher&searchType=cypher&cypherSearch={{ $encodedQuery }})\n{{- else -}}\nExplore navigation is unavailable because this entity has no ARN.\n{{- end }}\n{{- with .Properties.inline_policies }}\n### Inline policies\n{{- range . }}\n{{- $policy := fromJson . }}\n#### {{ get $policy \"policy_name\" }}\n```json\n{{ toPrettyJson (get $policy \"policy_document\") }}\n```\n{{- end }}\n{{- else }}\nNo inline policies are attached to this entity.\n{{- end }}"
+            "content": "{{- $arn := .Properties.arn | default \"\" | trim -}}\n{{- $escapedArn := $arn | replace \"\\\\\" \"\\\\\\\\\" | replace \"'\" \"\\\\'\" -}}\n{{- if ne $arn \"\" -}}\n{{- $query := printf \"MATCH p = (selected {arn: '%s'})-[:AWS_HasPolicy]->(policy:AWS_Policy)\\nRETURN p\\nLIMIT 500\" $escapedArn -}}\n{{- $encodedQuery := $query | b64enc | urlquery -}}\n[View attached managed policies in Explore](/ui/explore?exploreSearchTab=cypher&searchType=cypher&cypherSearch={{ $encodedQuery }})\n{{- else -}}\nExplore navigation is unavailable because this entity has no ARN.\n{{- end }}\n\nInline policy documents are shown in the dedicated Inline Policies panel."
+          }
+        },
+        "aws_inline_policies": {
+          "title": "Inline Policies",
+          "position": 4,
+          "markdown": {
+            "content": "{{- with .Properties.inline_policies }}\n{{- range . }}\n{{- $inline := fromJson . }}\n## {{ get $inline \"policy_name\" }}\n{{- $document := get $inline \"policy_document\" }}\n{{- if $document }}\n{{- with get $document \"Version\" }}\n**Version:** {{ . }}\n{{- end }}\n{{- with get $document \"Id\" }}\n**Policy ID:** {{ . }}\n{{- end }}\n{{- $statements := get $document \"Statement\" -}}\n{{- $statementList := $statements -}}\n{{- if eq (substr 0 1 (toJson $statements)) \"{\" }}\n{{- $statementList = list $statements -}}\n{{- end }}\n{{- if $statements }}\n## Statements\n{{- range $index, $statement := $statementList }}\n### {{ if get $statement \"Sid\" }}{{ get $statement \"Sid\" }}{{ else }}Statement {{ add $index 1 }}{{ end }}\n{{- with get $statement \"Effect\" }}\n- **Effect:** {{ . }}\n{{- end }}\n{{- with get $statement \"Principal\" }}\n- **Principal:**\n```json\n{{ toPrettyJson . }}\n```\n{{- end }}\n{{- with get $statement \"NotPrincipal\" }}\n- **NotPrincipal:**\n```json\n{{ toPrettyJson . }}\n```\n{{- end }}\n{{- with get $statement \"Action\" }}\n- **Action:**\n```json\n{{ toPrettyJson . }}\n```\n{{- end }}\n{{- with get $statement \"NotAction\" }}\n- **NotAction:**\n```json\n{{ toPrettyJson . }}\n```\n{{- end }}\n{{- with get $statement \"Resource\" }}\n- **Resource:**\n```json\n{{ toPrettyJson . }}\n```\n{{- end }}\n{{- with get $statement \"NotResource\" }}\n- **NotResource:**\n```json\n{{ toPrettyJson . }}\n```\n{{- end }}\n{{- with get $statement \"Condition\" }}\n- **Condition:**\n```json\n{{ toPrettyJson . }}\n```\n{{- end }}\n{{- end }}\n{{- else }}\nNo statements are present in this policy document.\n{{- end }}\n{{- else }}\nNo policy document is available.\n{{- end }}\n{{- end }}\n{{- else }}\nNo inline policies are attached to this entity.\n{{- end }}"
           }
         }
       }
@@ -166,7 +173,14 @@
           "title": "Policies",
           "position": 3,
           "markdown": {
-            "content": "{{- $arn := .Properties.arn | default \"\" | trim -}}\n{{- $escapedArn := $arn | replace \"\\\\\" \"\\\\\\\\\" | replace \"'\" \"\\\\'\" -}}\n{{- if ne $arn \"\" -}}\n{{- $query := printf \"MATCH p = (selected {arn: '%s'})-[:AWS_HasPolicy]->(policy:AWS_Policy)\\nRETURN p\\nLIMIT 500\" $escapedArn -}}\n{{- $encodedQuery := $query | b64enc | urlquery -}}\n[View attached managed policies in Explore](/ui/explore?exploreSearchTab=cypher&searchType=cypher&cypherSearch={{ $encodedQuery }})\n{{- else -}}\nExplore navigation is unavailable because this entity has no ARN.\n{{- end }}\n{{- with .Properties.inline_policies }}\n### Inline policies\n{{- range . }}\n{{- $policy := fromJson . }}\n#### {{ get $policy \"policy_name\" }}\n```json\n{{ toPrettyJson (get $policy \"policy_document\") }}\n```\n{{- end }}\n{{- else }}\nNo inline policies are attached to this entity.\n{{- end }}"
+            "content": "{{- $arn := .Properties.arn | default \"\" | trim -}}\n{{- $escapedArn := $arn | replace \"\\\\\" \"\\\\\\\\\" | replace \"'\" \"\\\\'\" -}}\n{{- if ne $arn \"\" -}}\n{{- $query := printf \"MATCH p = (selected {arn: '%s'})-[:AWS_HasPolicy]->(policy:AWS_Policy)\\nRETURN p\\nLIMIT 500\" $escapedArn -}}\n{{- $encodedQuery := $query | b64enc | urlquery -}}\n[View attached managed policies in Explore](/ui/explore?exploreSearchTab=cypher&searchType=cypher&cypherSearch={{ $encodedQuery }})\n{{- else -}}\nExplore navigation is unavailable because this entity has no ARN.\n{{- end }}\n\nInline policy documents are shown in the dedicated Inline Policies panel."
+          }
+        },
+        "aws_inline_policies": {
+          "title": "Inline Policies",
+          "position": 4,
+          "markdown": {
+            "content": "{{- with .Properties.inline_policies }}\n{{- range . }}\n{{- $inline := fromJson . }}\n## {{ get $inline \"policy_name\" }}\n{{- $document := get $inline \"policy_document\" }}\n{{- if $document }}\n{{- with get $document \"Version\" }}\n**Version:** {{ . }}\n{{- end }}\n{{- with get $document \"Id\" }}\n**Policy ID:** {{ . }}\n{{- end }}\n{{- $statements := get $document \"Statement\" -}}\n{{- $statementList := $statements -}}\n{{- if eq (substr 0 1 (toJson $statements)) \"{\" }}\n{{- $statementList = list $statements -}}\n{{- end }}\n{{- if $statements }}\n## Statements\n{{- range $index, $statement := $statementList }}\n### {{ if get $statement \"Sid\" }}{{ get $statement \"Sid\" }}{{ else }}Statement {{ add $index 1 }}{{ end }}\n{{- with get $statement \"Effect\" }}\n- **Effect:** {{ . }}\n{{- end }}\n{{- with get $statement \"Principal\" }}\n- **Principal:**\n```json\n{{ toPrettyJson . }}\n```\n{{- end }}\n{{- with get $statement \"NotPrincipal\" }}\n- **NotPrincipal:**\n```json\n{{ toPrettyJson . }}\n```\n{{- end }}\n{{- with get $statement \"Action\" }}\n- **Action:**\n```json\n{{ toPrettyJson . }}\n```\n{{- end }}\n{{- with get $statement \"NotAction\" }}\n- **NotAction:**\n```json\n{{ toPrettyJson . }}\n```\n{{- end }}\n{{- with get $statement \"Resource\" }}\n- **Resource:**\n```json\n{{ toPrettyJson . }}\n```\n{{- end }}\n{{- with get $statement \"NotResource\" }}\n- **NotResource:**\n```json\n{{ toPrettyJson . }}\n```\n{{- end }}\n{{- with get $statement \"Condition\" }}\n- **Condition:**\n```json\n{{ toPrettyJson . }}\n```\n{{- end }}\n{{- end }}\n{{- else }}\nNo statements are present in this policy document.\n{{- end }}\n{{- else }}\nNo policy document is available.\n{{- end }}\n{{- end }}\n{{- else }}\nNo inline policies are attached to this entity.\n{{- end }}"
           }
         }
       }
@@ -197,7 +211,21 @@
           "title": "Policies",
           "position": 3,
           "markdown": {
-            "content": "{{- $arn := .Properties.arn | default \"\" | trim -}}\n{{- $escapedArn := $arn | replace \"\\\\\" \"\\\\\\\\\" | replace \"'\" \"\\\\'\" -}}\n{{- if ne $arn \"\" -}}\n{{- $query := printf \"MATCH p = (selected {arn: '%s'})-[:AWS_HasPolicy]->(policy:AWS_Policy)\\nRETURN p\\nLIMIT 500\" $escapedArn -}}\n{{- $encodedQuery := $query | b64enc | urlquery -}}\n[View attached managed policies in Explore](/ui/explore?exploreSearchTab=cypher&searchType=cypher&cypherSearch={{ $encodedQuery }})\n{{- else -}}\nExplore navigation is unavailable because this entity has no ARN.\n{{- end }}\n{{- with .Properties.inline_policies }}\n### Inline policies\n{{- range . }}\n{{- $policy := fromJson . }}\n#### {{ get $policy \"policy_name\" }}\n```json\n{{ toPrettyJson (get $policy \"policy_document\") }}\n```\n{{- end }}\n{{- else }}\nNo inline policies are attached to this entity.\n{{- end }}\n{{- with .Properties.assume_role_policy_document }}\n### Trust policy\n```json\n{{ . }}\n```\n{{- else }}\nNo trust policy document is available.\n{{- end }}"
+            "content": "{{- $arn := .Properties.arn | default \"\" | trim -}}\n{{- $escapedArn := $arn | replace \"\\\\\" \"\\\\\\\\\" | replace \"'\" \"\\\\'\" -}}\n{{- if ne $arn \"\" -}}\n{{- $query := printf \"MATCH p = (selected {arn: '%s'})-[:AWS_HasPolicy]->(policy:AWS_Policy)\\nRETURN p\\nLIMIT 500\" $escapedArn -}}\n{{- $encodedQuery := $query | b64enc | urlquery -}}\n[View attached managed policies in Explore](/ui/explore?exploreSearchTab=cypher&searchType=cypher&cypherSearch={{ $encodedQuery }})\n{{- else -}}\nExplore navigation is unavailable because this entity has no ARN.\n{{- end }}\n\nPolicy documents are shown in the dedicated Inline Policies and Trust Policy panels."
+          }
+        },
+        "aws_inline_policies": {
+          "title": "Inline Policies",
+          "position": 4,
+          "markdown": {
+            "content": "{{- with .Properties.inline_policies }}\n{{- range . }}\n{{- $inline := fromJson . }}\n## {{ get $inline \"policy_name\" }}\n{{- $document := get $inline \"policy_document\" }}\n{{- if $document }}\n{{- with get $document \"Version\" }}\n**Version:** {{ . }}\n{{- end }}\n{{- with get $document \"Id\" }}\n**Policy ID:** {{ . }}\n{{- end }}\n{{- $statements := get $document \"Statement\" -}}\n{{- $statementList := $statements -}}\n{{- if eq (substr 0 1 (toJson $statements)) \"{\" }}\n{{- $statementList = list $statements -}}\n{{- end }}\n{{- if $statements }}\n## Statements\n{{- range $index, $statement := $statementList }}\n### {{ if get $statement \"Sid\" }}{{ get $statement \"Sid\" }}{{ else }}Statement {{ add $index 1 }}{{ end }}\n{{- with get $statement \"Effect\" }}\n- **Effect:** {{ . }}\n{{- end }}\n{{- with get $statement \"Principal\" }}\n- **Principal:**\n```json\n{{ toPrettyJson . }}\n```\n{{- end }}\n{{- with get $statement \"NotPrincipal\" }}\n- **NotPrincipal:**\n```json\n{{ toPrettyJson . }}\n```\n{{- end }}\n{{- with get $statement \"Action\" }}\n- **Action:**\n```json\n{{ toPrettyJson . }}\n```\n{{- end }}\n{{- with get $statement \"NotAction\" }}\n- **NotAction:**\n```json\n{{ toPrettyJson . }}\n```\n{{- end }}\n{{- with get $statement \"Resource\" }}\n- **Resource:**\n```json\n{{ toPrettyJson . }}\n```\n{{- end }}\n{{- with get $statement \"NotResource\" }}\n- **NotResource:**\n```json\n{{ toPrettyJson . }}\n```\n{{- end }}\n{{- with get $statement \"Condition\" }}\n- **Condition:**\n```json\n{{ toPrettyJson . }}\n```\n{{- end }}\n{{- end }}\n{{- else }}\nNo statements are present in this policy document.\n{{- end }}\n{{- else }}\nNo policy document is available.\n{{- end }}\n{{- end }}\n{{- else }}\nNo inline policies are attached to this entity.\n{{- end }}"
+          }
+        },
+        "aws_trust_policy": {
+          "title": "Trust Policy",
+          "position": 5,
+          "markdown": {
+            "content": "{{- with .Properties.assume_role_policy_document }}\n{{- $document := fromJson . }}\n{{- if $document }}\n{{- with get $document \"Version\" }}\n**Version:** {{ . }}\n{{- end }}\n{{- with get $document \"Id\" }}\n**Policy ID:** {{ . }}\n{{- end }}\n{{- $statements := get $document \"Statement\" -}}\n{{- $statementList := $statements -}}\n{{- if eq (substr 0 1 (toJson $statements)) \"{\" }}\n{{- $statementList = list $statements -}}\n{{- end }}\n{{- if $statements }}\n## Statements\n{{- range $index, $statement := $statementList }}\n### {{ if get $statement \"Sid\" }}{{ get $statement \"Sid\" }}{{ else }}Statement {{ add $index 1 }}{{ end }}\n{{- with get $statement \"Effect\" }}\n- **Effect:** {{ . }}\n{{- end }}\n{{- with get $statement \"Principal\" }}\n- **Principal:**\n```json\n{{ toPrettyJson . }}\n```\n{{- end }}\n{{- with get $statement \"NotPrincipal\" }}\n- **NotPrincipal:**\n```json\n{{ toPrettyJson . }}\n```\n{{- end }}\n{{- with get $statement \"Action\" }}\n- **Action:**\n```json\n{{ toPrettyJson . }}\n```\n{{- end }}\n{{- with get $statement \"NotAction\" }}\n- **NotAction:**\n```json\n{{ toPrettyJson . }}\n```\n{{- end }}\n{{- with get $statement \"Resource\" }}\n- **Resource:**\n```json\n{{ toPrettyJson . }}\n```\n{{- end }}\n{{- with get $statement \"NotResource\" }}\n- **NotResource:**\n```json\n{{ toPrettyJson . }}\n```\n{{- end }}\n{{- with get $statement \"Condition\" }}\n- **Condition:**\n```json\n{{ toPrettyJson . }}\n```\n{{- end }}\n{{- end }}\n{{- else }}\nNo statements are present in this policy document.\n{{- end }}\n{{- else }}\nNo policy document is available.\n{{- end }}\n{{- else }}\nNo policy document is available.\n{{- end }}"
           }
         }
       }
@@ -223,6 +251,13 @@
           "markdown": {
             "content": "{{- $arn := .Properties.arn | default \"\" | trim -}}\n{{- $escapedArn := $arn | replace \"\\\\\" \"\\\\\\\\\" | replace \"'\" \"\\\\'\" -}}\n{{- if ne $arn \"\" -}}\n{{- $query := printf \"MATCH p = (selected {arn: '%s'})-[:AWS_CanAssumeRole|AWS_CanAssumeRoleViaIRSA|AWS_CanAssumeRoleViaPodIdentity|AWS_CanAssumeRoleWithSAML|AWS_CanAssumeRoleWithWebIdentity|AWS_CanCreateAccessKey|AWS_CanCreateAndAccessAdminUser|AWS_CanCreateAndAssociateEKSAccessEntry|AWS_CanCreateAndAssumeAdminRole|AWS_CanCreateAndPassAdminRole|AWS_CanCreateEKSPodIdentityAssociation|AWS_CanCreateLoginProfile|AWS_CanCreateOIDCProviderAndAssumeRole|AWS_CanCreateSAMLProviderAndAssumeRole|AWS_CanExecuteCloudFormationChangeSet|AWS_CanModifyEC2InstanceAttribute|AWS_CanPassRoleToService|AWS_CanUpdateAssumeRolePolicyAndAssume|AWS_CanUpdateCloudFormationStack|AWS_CanUpdateLambdaCode|AWS_CanUpdateLambdaConfiguration|AWS_CanUpdateLoginProfile|AWS_CanUpdateOIDCProviderThumbprint|AWS_CanUpdateOtherPolicy|AWS_CanUpdateSAMLProvider|AWS_CanUpdateSelfPolicy|AWS_ClusterHasNodeGroup|AWS_Contains|AWS_EC2CanVolumeSwap|AWS_LambdaFunctionAll|AWS_LambdaFunctionWrite|AWS_NodeGroupHasRole|AWS_RunsAs|AWS_S3BucketAll|AWS_SSMCanSendCommand|AWS_SSMCanStartSession*1..5]->()\\nRETURN p\\nLIMIT 500\" $escapedArn -}}\n{{- $encodedQuery := $query | b64enc | urlquery -}}\n[View outbound traversable paths (up to 5 edges) in Explore](/ui/explore?exploreSearchTab=cypher&searchType=cypher&cypherSearch={{ $encodedQuery }})\n{{- else -}}\nPath exploration is unavailable because this entity has no ARN.\n{{- end -}}"
           }
+        },
+        "aws_policy_document": {
+          "title": "Policy Document",
+          "position": 3,
+          "markdown": {
+            "content": "{{- with .Properties.policy_document }}\n{{- $document := fromJson . }}\n{{- if $document }}\n{{- with get $document \"Version\" }}\n**Version:** {{ . }}\n{{- end }}\n{{- with get $document \"Id\" }}\n**Policy ID:** {{ . }}\n{{- end }}\n{{- $statements := get $document \"Statement\" -}}\n{{- $statementList := $statements -}}\n{{- if eq (substr 0 1 (toJson $statements)) \"{\" }}\n{{- $statementList = list $statements -}}\n{{- end }}\n{{- if $statements }}\n## Statements\n{{- range $index, $statement := $statementList }}\n### {{ if get $statement \"Sid\" }}{{ get $statement \"Sid\" }}{{ else }}Statement {{ add $index 1 }}{{ end }}\n{{- with get $statement \"Effect\" }}\n- **Effect:** {{ . }}\n{{- end }}\n{{- with get $statement \"Principal\" }}\n- **Principal:**\n```json\n{{ toPrettyJson . }}\n```\n{{- end }}\n{{- with get $statement \"NotPrincipal\" }}\n- **NotPrincipal:**\n```json\n{{ toPrettyJson . }}\n```\n{{- end }}\n{{- with get $statement \"Action\" }}\n- **Action:**\n```json\n{{ toPrettyJson . }}\n```\n{{- end }}\n{{- with get $statement \"NotAction\" }}\n- **NotAction:**\n```json\n{{ toPrettyJson . }}\n```\n{{- end }}\n{{- with get $statement \"Resource\" }}\n- **Resource:**\n```json\n{{ toPrettyJson . }}\n```\n{{- end }}\n{{- with get $statement \"NotResource\" }}\n- **NotResource:**\n```json\n{{ toPrettyJson . }}\n```\n{{- end }}\n{{- with get $statement \"Condition\" }}\n- **Condition:**\n```json\n{{ toPrettyJson . }}\n```\n{{- end }}\n{{- end }}\n{{- else }}\nNo statements are present in this policy document.\n{{- end }}\n{{- else }}\nNo policy document is available.\n{{- end }}\n{{- else }}\nNo policy document is available.\n{{- end }}"
+          }
         }
       }
     },
@@ -247,6 +282,13 @@
           "markdown": {
             "content": "{{- $arn := .Properties.arn | default \"\" | trim -}}\n{{- $escapedArn := $arn | replace \"\\\\\" \"\\\\\\\\\" | replace \"'\" \"\\\\'\" -}}\n{{- if ne $arn \"\" -}}\n{{- $query := printf \"MATCH p = (selected {arn: '%s'})-[:AWS_CanAssumeRole|AWS_CanAssumeRoleViaIRSA|AWS_CanAssumeRoleViaPodIdentity|AWS_CanAssumeRoleWithSAML|AWS_CanAssumeRoleWithWebIdentity|AWS_CanCreateAccessKey|AWS_CanCreateAndAccessAdminUser|AWS_CanCreateAndAssociateEKSAccessEntry|AWS_CanCreateAndAssumeAdminRole|AWS_CanCreateAndPassAdminRole|AWS_CanCreateEKSPodIdentityAssociation|AWS_CanCreateLoginProfile|AWS_CanCreateOIDCProviderAndAssumeRole|AWS_CanCreateSAMLProviderAndAssumeRole|AWS_CanExecuteCloudFormationChangeSet|AWS_CanModifyEC2InstanceAttribute|AWS_CanPassRoleToService|AWS_CanUpdateAssumeRolePolicyAndAssume|AWS_CanUpdateCloudFormationStack|AWS_CanUpdateLambdaCode|AWS_CanUpdateLambdaConfiguration|AWS_CanUpdateLoginProfile|AWS_CanUpdateOIDCProviderThumbprint|AWS_CanUpdateOtherPolicy|AWS_CanUpdateSAMLProvider|AWS_CanUpdateSelfPolicy|AWS_ClusterHasNodeGroup|AWS_Contains|AWS_EC2CanVolumeSwap|AWS_LambdaFunctionAll|AWS_LambdaFunctionWrite|AWS_NodeGroupHasRole|AWS_RunsAs|AWS_S3BucketAll|AWS_SSMCanSendCommand|AWS_SSMCanStartSession*1..5]->()\\nRETURN p\\nLIMIT 500\" $escapedArn -}}\n{{- $encodedQuery := $query | b64enc | urlquery -}}\n[View outbound traversable paths (up to 5 edges) in Explore](/ui/explore?exploreSearchTab=cypher&searchType=cypher&cypherSearch={{ $encodedQuery }})\n{{- else -}}\nPath exploration is unavailable because this entity has no ARN.\n{{- end -}}"
           }
+        },
+        "aws_policy_document": {
+          "title": "Policy Document",
+          "position": 3,
+          "markdown": {
+            "content": "{{- with .Properties.content }}\n{{- $document := fromJson . }}\n{{- if $document }}\n{{- with get $document \"Version\" }}\n**Version:** {{ . }}\n{{- end }}\n{{- with get $document \"Id\" }}\n**Policy ID:** {{ . }}\n{{- end }}\n{{- $statements := get $document \"Statement\" -}}\n{{- $statementList := $statements -}}\n{{- if eq (substr 0 1 (toJson $statements)) \"{\" }}\n{{- $statementList = list $statements -}}\n{{- end }}\n{{- if $statements }}\n## Statements\n{{- range $index, $statement := $statementList }}\n### {{ if get $statement \"Sid\" }}{{ get $statement \"Sid\" }}{{ else }}Statement {{ add $index 1 }}{{ end }}\n{{- with get $statement \"Effect\" }}\n- **Effect:** {{ . }}\n{{- end }}\n{{- with get $statement \"Principal\" }}\n- **Principal:**\n```json\n{{ toPrettyJson . }}\n```\n{{- end }}\n{{- with get $statement \"NotPrincipal\" }}\n- **NotPrincipal:**\n```json\n{{ toPrettyJson . }}\n```\n{{- end }}\n{{- with get $statement \"Action\" }}\n- **Action:**\n```json\n{{ toPrettyJson . }}\n```\n{{- end }}\n{{- with get $statement \"NotAction\" }}\n- **NotAction:**\n```json\n{{ toPrettyJson . }}\n```\n{{- end }}\n{{- with get $statement \"Resource\" }}\n- **Resource:**\n```json\n{{ toPrettyJson . }}\n```\n{{- end }}\n{{- with get $statement \"NotResource\" }}\n- **NotResource:**\n```json\n{{ toPrettyJson . }}\n```\n{{- end }}\n{{- with get $statement \"Condition\" }}\n- **Condition:**\n```json\n{{ toPrettyJson . }}\n```\n{{- end }}\n{{- end }}\n{{- else }}\nNo statements are present in this policy document.\n{{- end }}\n{{- else }}\nNo policy document is available.\n{{- end }}\n{{- else }}\nNo policy document is available.\n{{- end }}"
+          }
         }
       }
     },
@@ -270,6 +312,13 @@
           "position": 2,
           "markdown": {
             "content": "{{- $arn := .Properties.arn | default \"\" | trim -}}\n{{- $escapedArn := $arn | replace \"\\\\\" \"\\\\\\\\\" | replace \"'\" \"\\\\'\" -}}\n{{- if ne $arn \"\" -}}\n{{- $query := printf \"MATCH p = (selected {arn: '%s'})-[:AWS_CanAssumeRole|AWS_CanAssumeRoleViaIRSA|AWS_CanAssumeRoleViaPodIdentity|AWS_CanAssumeRoleWithSAML|AWS_CanAssumeRoleWithWebIdentity|AWS_CanCreateAccessKey|AWS_CanCreateAndAccessAdminUser|AWS_CanCreateAndAssociateEKSAccessEntry|AWS_CanCreateAndAssumeAdminRole|AWS_CanCreateAndPassAdminRole|AWS_CanCreateEKSPodIdentityAssociation|AWS_CanCreateLoginProfile|AWS_CanCreateOIDCProviderAndAssumeRole|AWS_CanCreateSAMLProviderAndAssumeRole|AWS_CanExecuteCloudFormationChangeSet|AWS_CanModifyEC2InstanceAttribute|AWS_CanPassRoleToService|AWS_CanUpdateAssumeRolePolicyAndAssume|AWS_CanUpdateCloudFormationStack|AWS_CanUpdateLambdaCode|AWS_CanUpdateLambdaConfiguration|AWS_CanUpdateLoginProfile|AWS_CanUpdateOIDCProviderThumbprint|AWS_CanUpdateOtherPolicy|AWS_CanUpdateSAMLProvider|AWS_CanUpdateSelfPolicy|AWS_ClusterHasNodeGroup|AWS_Contains|AWS_EC2CanVolumeSwap|AWS_LambdaFunctionAll|AWS_LambdaFunctionWrite|AWS_NodeGroupHasRole|AWS_RunsAs|AWS_S3BucketAll|AWS_SSMCanSendCommand|AWS_SSMCanStartSession*1..5]->()\\nRETURN p\\nLIMIT 500\" $escapedArn -}}\n{{- $encodedQuery := $query | b64enc | urlquery -}}\n[View outbound traversable paths (up to 5 edges) in Explore](/ui/explore?exploreSearchTab=cypher&searchType=cypher&cypherSearch={{ $encodedQuery }})\n{{- else -}}\nPath exploration is unavailable because this entity has no ARN.\n{{- end -}}"
+          }
+        },
+        "aws_policy_document": {
+          "title": "Policy Document",
+          "position": 3,
+          "markdown": {
+            "content": "{{- with .Properties.content }}\n{{- $document := fromJson . }}\n{{- if $document }}\n{{- with get $document \"Version\" }}\n**Version:** {{ . }}\n{{- end }}\n{{- with get $document \"Id\" }}\n**Policy ID:** {{ . }}\n{{- end }}\n{{- $statements := get $document \"Statement\" -}}\n{{- $statementList := $statements -}}\n{{- if eq (substr 0 1 (toJson $statements)) \"{\" }}\n{{- $statementList = list $statements -}}\n{{- end }}\n{{- if $statements }}\n## Statements\n{{- range $index, $statement := $statementList }}\n### {{ if get $statement \"Sid\" }}{{ get $statement \"Sid\" }}{{ else }}Statement {{ add $index 1 }}{{ end }}\n{{- with get $statement \"Effect\" }}\n- **Effect:** {{ . }}\n{{- end }}\n{{- with get $statement \"Principal\" }}\n- **Principal:**\n```json\n{{ toPrettyJson . }}\n```\n{{- end }}\n{{- with get $statement \"NotPrincipal\" }}\n- **NotPrincipal:**\n```json\n{{ toPrettyJson . }}\n```\n{{- end }}\n{{- with get $statement \"Action\" }}\n- **Action:**\n```json\n{{ toPrettyJson . }}\n```\n{{- end }}\n{{- with get $statement \"NotAction\" }}\n- **NotAction:**\n```json\n{{ toPrettyJson . }}\n```\n{{- end }}\n{{- with get $statement \"Resource\" }}\n- **Resource:**\n```json\n{{ toPrettyJson . }}\n```\n{{- end }}\n{{- with get $statement \"NotResource\" }}\n- **NotResource:**\n```json\n{{ toPrettyJson . }}\n```\n{{- end }}\n{{- with get $statement \"Condition\" }}\n- **Condition:**\n```json\n{{ toPrettyJson . }}\n```\n{{- end }}\n{{- end }}\n{{- else }}\nNo statements are present in this policy document.\n{{- end }}\n{{- else }}\nNo policy document is available.\n{{- end }}\n{{- else }}\nNo policy document is available.\n{{- end }}"
           }
         }
       }
@@ -296,11 +345,32 @@
             "content": "{{- $arn := .Properties.arn | default \"\" | trim -}}\n{{- $escapedArn := $arn | replace \"\\\\\" \"\\\\\\\\\" | replace \"'\" \"\\\\'\" -}}\n{{- if ne $arn \"\" -}}\n{{- $query := printf \"MATCH p = (selected {arn: '%s'})-[:AWS_CanAssumeRole|AWS_CanAssumeRoleViaIRSA|AWS_CanAssumeRoleViaPodIdentity|AWS_CanAssumeRoleWithSAML|AWS_CanAssumeRoleWithWebIdentity|AWS_CanCreateAccessKey|AWS_CanCreateAndAccessAdminUser|AWS_CanCreateAndAssociateEKSAccessEntry|AWS_CanCreateAndAssumeAdminRole|AWS_CanCreateAndPassAdminRole|AWS_CanCreateEKSPodIdentityAssociation|AWS_CanCreateLoginProfile|AWS_CanCreateOIDCProviderAndAssumeRole|AWS_CanCreateSAMLProviderAndAssumeRole|AWS_CanExecuteCloudFormationChangeSet|AWS_CanModifyEC2InstanceAttribute|AWS_CanPassRoleToService|AWS_CanUpdateAssumeRolePolicyAndAssume|AWS_CanUpdateCloudFormationStack|AWS_CanUpdateLambdaCode|AWS_CanUpdateLambdaConfiguration|AWS_CanUpdateLoginProfile|AWS_CanUpdateOIDCProviderThumbprint|AWS_CanUpdateOtherPolicy|AWS_CanUpdateSAMLProvider|AWS_CanUpdateSelfPolicy|AWS_ClusterHasNodeGroup|AWS_Contains|AWS_EC2CanVolumeSwap|AWS_LambdaFunctionAll|AWS_LambdaFunctionWrite|AWS_NodeGroupHasRole|AWS_RunsAs|AWS_S3BucketAll|AWS_SSMCanSendCommand|AWS_SSMCanStartSession*1..5]->()\\nRETURN p\\nLIMIT 500\" $escapedArn -}}\n{{- $encodedQuery := $query | b64enc | urlquery -}}\n[View outbound traversable paths (up to 5 edges) in Explore](/ui/explore?exploreSearchTab=cypher&searchType=cypher&cypherSearch={{ $encodedQuery }})\n{{- else -}}\nPath exploration is unavailable because this entity has no ARN.\n{{- end -}}"
           }
         },
-        "aws_policies": {
-          "title": "Policies",
-          "position": 3,
+        "aws_resource_policy": {
+          "title": "Bucket Policy",
+          "position": 4,
           "markdown": {
-            "content": "{{- with .Properties.bucket_policy }}\n### Bucket policy\n```json\n{{ . }}\n```\n{{- else }}\nNo bucket policy is represented for this bucket.\n{{- end }}"
+            "content": "{{- with .Properties.bucket_policy }}\n{{- $document := fromJson . }}\n{{- if $document }}\n{{- with get $document \"Version\" }}\n**Version:** {{ . }}\n{{- end }}\n{{- with get $document \"Id\" }}\n**Policy ID:** {{ . }}\n{{- end }}\n{{- $statements := get $document \"Statement\" -}}\n{{- $statementList := $statements -}}\n{{- if eq (substr 0 1 (toJson $statements)) \"{\" }}\n{{- $statementList = list $statements -}}\n{{- end }}\n{{- if $statements }}\n## Statements\n{{- range $index, $statement := $statementList }}\n### {{ if get $statement \"Sid\" }}{{ get $statement \"Sid\" }}{{ else }}Statement {{ add $index 1 }}{{ end }}\n{{- with get $statement \"Effect\" }}\n- **Effect:** {{ . }}\n{{- end }}\n{{- with get $statement \"Principal\" }}\n- **Principal:**\n```json\n{{ toPrettyJson . }}\n```\n{{- end }}\n{{- with get $statement \"NotPrincipal\" }}\n- **NotPrincipal:**\n```json\n{{ toPrettyJson . }}\n```\n{{- end }}\n{{- with get $statement \"Action\" }}\n- **Action:**\n```json\n{{ toPrettyJson . }}\n```\n{{- end }}\n{{- with get $statement \"NotAction\" }}\n- **NotAction:**\n```json\n{{ toPrettyJson . }}\n```\n{{- end }}\n{{- with get $statement \"Resource\" }}\n- **Resource:**\n```json\n{{ toPrettyJson . }}\n```\n{{- end }}\n{{- with get $statement \"NotResource\" }}\n- **NotResource:**\n```json\n{{ toPrettyJson . }}\n```\n{{- end }}\n{{- with get $statement \"Condition\" }}\n- **Condition:**\n```json\n{{ toPrettyJson . }}\n```\n{{- end }}\n{{- end }}\n{{- else }}\nNo statements are present in this policy document.\n{{- end }}\n{{- else }}\nNo policy document is available.\n{{- end }}\n{{- else }}\nNo policy document is available.\n{{- end }}"
+          }
+        },
+        "aws_bucket_acl": {
+          "title": "Access Control List",
+          "position": 5,
+          "markdown": {
+            "content": "{{- with .Properties.acl }}\n```json\n{{ toPrettyJson (fromJson .) }}\n```\n{{- else }}\nNo structured data is available for this property.\n{{- end }}"
+          }
+        },
+        "aws_public_access_block": {
+          "title": "Public Access Block",
+          "position": 6,
+          "markdown": {
+            "content": "{{- with .Properties.public_access_block }}\n```json\n{{ toPrettyJson (fromJson .) }}\n```\n{{- else }}\nNo structured data is available for this property.\n{{- end }}"
+          }
+        },
+        "aws_ownership_controls": {
+          "title": "Ownership Controls",
+          "position": 7,
+          "markdown": {
+            "content": "{{- with .Properties.ownership_controls }}\n```json\n{{ toPrettyJson (fromJson .) }}\n```\n{{- else }}\nNo structured data is available for this property.\n{{- end }}"
           }
         }
       }
@@ -453,6 +523,13 @@
           "markdown": {
             "content": "{{- $arn := .Properties.arn | default \"\" | trim -}}\n{{- $escapedArn := $arn | replace \"\\\\\" \"\\\\\\\\\" | replace \"'\" \"\\\\'\" -}}\n{{- if ne $arn \"\" -}}\n{{- $query := printf \"MATCH p = (selected {arn: '%s'})-[:AWS_CanAssumeRole|AWS_CanAssumeRoleViaIRSA|AWS_CanAssumeRoleViaPodIdentity|AWS_CanAssumeRoleWithSAML|AWS_CanAssumeRoleWithWebIdentity|AWS_CanCreateAccessKey|AWS_CanCreateAndAccessAdminUser|AWS_CanCreateAndAssociateEKSAccessEntry|AWS_CanCreateAndAssumeAdminRole|AWS_CanCreateAndPassAdminRole|AWS_CanCreateEKSPodIdentityAssociation|AWS_CanCreateLoginProfile|AWS_CanCreateOIDCProviderAndAssumeRole|AWS_CanCreateSAMLProviderAndAssumeRole|AWS_CanExecuteCloudFormationChangeSet|AWS_CanModifyEC2InstanceAttribute|AWS_CanPassRoleToService|AWS_CanUpdateAssumeRolePolicyAndAssume|AWS_CanUpdateCloudFormationStack|AWS_CanUpdateLambdaCode|AWS_CanUpdateLambdaConfiguration|AWS_CanUpdateLoginProfile|AWS_CanUpdateOIDCProviderThumbprint|AWS_CanUpdateOtherPolicy|AWS_CanUpdateSAMLProvider|AWS_CanUpdateSelfPolicy|AWS_ClusterHasNodeGroup|AWS_Contains|AWS_EC2CanVolumeSwap|AWS_LambdaFunctionAll|AWS_LambdaFunctionWrite|AWS_NodeGroupHasRole|AWS_RunsAs|AWS_S3BucketAll|AWS_SSMCanSendCommand|AWS_SSMCanStartSession*1..5]->()\\nRETURN p\\nLIMIT 500\" $escapedArn -}}\n{{- $encodedQuery := $query | b64enc | urlquery -}}\n[View outbound traversable paths (up to 5 edges) in Explore](/ui/explore?exploreSearchTab=cypher&searchType=cypher&cypherSearch={{ $encodedQuery }})\n{{- else -}}\nPath exploration is unavailable because this entity has no ARN.\n{{- end -}}"
           }
+        },
+        "aws_security_groups": {
+          "title": "Security Groups",
+          "position": 3,
+          "markdown": {
+            "content": "{{- with .Properties.security_groups }}\n```json\n{{ toPrettyJson (fromJson .) }}\n```\n{{- else }}\nNo structured data is available for this property.\n{{- end }}"
+          }
         }
       }
     },
@@ -526,11 +603,25 @@
             "content": "{{- $arn := .Properties.arn | default \"\" | trim -}}\n{{- $escapedArn := $arn | replace \"\\\\\" \"\\\\\\\\\" | replace \"'\" \"\\\\'\" -}}\n{{- if ne $arn \"\" -}}\n{{- $query := printf \"MATCH p = (selected {arn: '%s'})-[:AWS_CanAssumeRole|AWS_CanAssumeRoleViaIRSA|AWS_CanAssumeRoleViaPodIdentity|AWS_CanAssumeRoleWithSAML|AWS_CanAssumeRoleWithWebIdentity|AWS_CanCreateAccessKey|AWS_CanCreateAndAccessAdminUser|AWS_CanCreateAndAssociateEKSAccessEntry|AWS_CanCreateAndAssumeAdminRole|AWS_CanCreateAndPassAdminRole|AWS_CanCreateEKSPodIdentityAssociation|AWS_CanCreateLoginProfile|AWS_CanCreateOIDCProviderAndAssumeRole|AWS_CanCreateSAMLProviderAndAssumeRole|AWS_CanExecuteCloudFormationChangeSet|AWS_CanModifyEC2InstanceAttribute|AWS_CanPassRoleToService|AWS_CanUpdateAssumeRolePolicyAndAssume|AWS_CanUpdateCloudFormationStack|AWS_CanUpdateLambdaCode|AWS_CanUpdateLambdaConfiguration|AWS_CanUpdateLoginProfile|AWS_CanUpdateOIDCProviderThumbprint|AWS_CanUpdateOtherPolicy|AWS_CanUpdateSAMLProvider|AWS_CanUpdateSelfPolicy|AWS_ClusterHasNodeGroup|AWS_Contains|AWS_EC2CanVolumeSwap|AWS_LambdaFunctionAll|AWS_LambdaFunctionWrite|AWS_NodeGroupHasRole|AWS_RunsAs|AWS_S3BucketAll|AWS_SSMCanSendCommand|AWS_SSMCanStartSession*1..5]->()\\nRETURN p\\nLIMIT 500\" $escapedArn -}}\n{{- $encodedQuery := $query | b64enc | urlquery -}}\n[View outbound traversable paths (up to 5 edges) in Explore](/ui/explore?exploreSearchTab=cypher&searchType=cypher&cypherSearch={{ $encodedQuery }})\n{{- else -}}\nPath exploration is unavailable because this entity has no ARN.\n{{- end -}}"
           }
         },
-        "aws_policies": {
-          "title": "Policies",
-          "position": 3,
+        "aws_resource_policy": {
+          "title": "Key Policy",
+          "position": 4,
           "markdown": {
-            "content": "{{- with .Properties.key_policy }}\n### Key policy\n```json\n{{ . }}\n```\n{{- else }}\nNo key policy is represented for this key.\n{{- end }}"
+            "content": "{{- with .Properties.key_policy }}\n{{- $document := fromJson . }}\n{{- if $document }}\n{{- with get $document \"Version\" }}\n**Version:** {{ . }}\n{{- end }}\n{{- with get $document \"Id\" }}\n**Policy ID:** {{ . }}\n{{- end }}\n{{- $statements := get $document \"Statement\" -}}\n{{- $statementList := $statements -}}\n{{- if eq (substr 0 1 (toJson $statements)) \"{\" }}\n{{- $statementList = list $statements -}}\n{{- end }}\n{{- if $statements }}\n## Statements\n{{- range $index, $statement := $statementList }}\n### {{ if get $statement \"Sid\" }}{{ get $statement \"Sid\" }}{{ else }}Statement {{ add $index 1 }}{{ end }}\n{{- with get $statement \"Effect\" }}\n- **Effect:** {{ . }}\n{{- end }}\n{{- with get $statement \"Principal\" }}\n- **Principal:**\n```json\n{{ toPrettyJson . }}\n```\n{{- end }}\n{{- with get $statement \"NotPrincipal\" }}\n- **NotPrincipal:**\n```json\n{{ toPrettyJson . }}\n```\n{{- end }}\n{{- with get $statement \"Action\" }}\n- **Action:**\n```json\n{{ toPrettyJson . }}\n```\n{{- end }}\n{{- with get $statement \"NotAction\" }}\n- **NotAction:**\n```json\n{{ toPrettyJson . }}\n```\n{{- end }}\n{{- with get $statement \"Resource\" }}\n- **Resource:**\n```json\n{{ toPrettyJson . }}\n```\n{{- end }}\n{{- with get $statement \"NotResource\" }}\n- **NotResource:**\n```json\n{{ toPrettyJson . }}\n```\n{{- end }}\n{{- with get $statement \"Condition\" }}\n- **Condition:**\n```json\n{{ toPrettyJson . }}\n```\n{{- end }}\n{{- end }}\n{{- else }}\nNo statements are present in this policy document.\n{{- end }}\n{{- else }}\nNo policy document is available.\n{{- end }}\n{{- else }}\nNo policy document is available.\n{{- end }}"
+          }
+        },
+        "aws_key_aliases": {
+          "title": "Aliases",
+          "position": 5,
+          "markdown": {
+            "content": "{{- with .Properties.aliases }}\n```json\n{{ toPrettyJson (fromJson .) }}\n```\n{{- else }}\nNo structured data is available for this property.\n{{- end }}"
+          }
+        },
+        "aws_grants": {
+          "title": "Grants",
+          "position": 6,
+          "markdown": {
+            "content": "{{- with .Properties.grants }}\n```json\n{{ toPrettyJson (fromJson .) }}\n```\n{{- else }}\nNo structured data is available for this property.\n{{- end }}"
           }
         }
       }
@@ -557,11 +648,18 @@
             "content": "{{- $arn := .Properties.arn | default \"\" | trim -}}\n{{- $escapedArn := $arn | replace \"\\\\\" \"\\\\\\\\\" | replace \"'\" \"\\\\'\" -}}\n{{- if ne $arn \"\" -}}\n{{- $query := printf \"MATCH p = (selected {arn: '%s'})-[:AWS_CanAssumeRole|AWS_CanAssumeRoleViaIRSA|AWS_CanAssumeRoleViaPodIdentity|AWS_CanAssumeRoleWithSAML|AWS_CanAssumeRoleWithWebIdentity|AWS_CanCreateAccessKey|AWS_CanCreateAndAccessAdminUser|AWS_CanCreateAndAssociateEKSAccessEntry|AWS_CanCreateAndAssumeAdminRole|AWS_CanCreateAndPassAdminRole|AWS_CanCreateEKSPodIdentityAssociation|AWS_CanCreateLoginProfile|AWS_CanCreateOIDCProviderAndAssumeRole|AWS_CanCreateSAMLProviderAndAssumeRole|AWS_CanExecuteCloudFormationChangeSet|AWS_CanModifyEC2InstanceAttribute|AWS_CanPassRoleToService|AWS_CanUpdateAssumeRolePolicyAndAssume|AWS_CanUpdateCloudFormationStack|AWS_CanUpdateLambdaCode|AWS_CanUpdateLambdaConfiguration|AWS_CanUpdateLoginProfile|AWS_CanUpdateOIDCProviderThumbprint|AWS_CanUpdateOtherPolicy|AWS_CanUpdateSAMLProvider|AWS_CanUpdateSelfPolicy|AWS_ClusterHasNodeGroup|AWS_Contains|AWS_EC2CanVolumeSwap|AWS_LambdaFunctionAll|AWS_LambdaFunctionWrite|AWS_NodeGroupHasRole|AWS_RunsAs|AWS_S3BucketAll|AWS_SSMCanSendCommand|AWS_SSMCanStartSession*1..5]->()\\nRETURN p\\nLIMIT 500\" $escapedArn -}}\n{{- $encodedQuery := $query | b64enc | urlquery -}}\n[View outbound traversable paths (up to 5 edges) in Explore](/ui/explore?exploreSearchTab=cypher&searchType=cypher&cypherSearch={{ $encodedQuery }})\n{{- else -}}\nPath exploration is unavailable because this entity has no ARN.\n{{- end -}}"
           }
         },
-        "aws_policies": {
-          "title": "Policies",
-          "position": 3,
+        "aws_resource_policy": {
+          "title": "Resource Policy",
+          "position": 4,
           "markdown": {
-            "content": "{{- with .Properties.resource_policy }}\n### Resource policy\n```json\n{{ . }}\n```\n{{- else }}\nNo resource policy is represented for this function.\n{{- end }}"
+            "content": "{{- with .Properties.resource_policy }}\n{{- $document := fromJson . }}\n{{- if $document }}\n{{- with get $document \"Version\" }}\n**Version:** {{ . }}\n{{- end }}\n{{- with get $document \"Id\" }}\n**Policy ID:** {{ . }}\n{{- end }}\n{{- $statements := get $document \"Statement\" -}}\n{{- $statementList := $statements -}}\n{{- if eq (substr 0 1 (toJson $statements)) \"{\" }}\n{{- $statementList = list $statements -}}\n{{- end }}\n{{- if $statements }}\n## Statements\n{{- range $index, $statement := $statementList }}\n### {{ if get $statement \"Sid\" }}{{ get $statement \"Sid\" }}{{ else }}Statement {{ add $index 1 }}{{ end }}\n{{- with get $statement \"Effect\" }}\n- **Effect:** {{ . }}\n{{- end }}\n{{- with get $statement \"Principal\" }}\n- **Principal:**\n```json\n{{ toPrettyJson . }}\n```\n{{- end }}\n{{- with get $statement \"NotPrincipal\" }}\n- **NotPrincipal:**\n```json\n{{ toPrettyJson . }}\n```\n{{- end }}\n{{- with get $statement \"Action\" }}\n- **Action:**\n```json\n{{ toPrettyJson . }}\n```\n{{- end }}\n{{- with get $statement \"NotAction\" }}\n- **NotAction:**\n```json\n{{ toPrettyJson . }}\n```\n{{- end }}\n{{- with get $statement \"Resource\" }}\n- **Resource:**\n```json\n{{ toPrettyJson . }}\n```\n{{- end }}\n{{- with get $statement \"NotResource\" }}\n- **NotResource:**\n```json\n{{ toPrettyJson . }}\n```\n{{- end }}\n{{- with get $statement \"Condition\" }}\n- **Condition:**\n```json\n{{ toPrettyJson . }}\n```\n{{- end }}\n{{- end }}\n{{- else }}\nNo statements are present in this policy document.\n{{- end }}\n{{- else }}\nNo policy document is available.\n{{- end }}\n{{- else }}\nNo policy document is available.\n{{- end }}"
+          }
+        },
+        "aws_layers": {
+          "title": "Lambda Layers",
+          "position": 5,
+          "markdown": {
+            "content": "{{- with .Properties.layers }}\n```json\n{{ toPrettyJson (fromJson .) }}\n```\n{{- else }}\nNo structured data is available for this property.\n{{- end }}"
           }
         }
       }
