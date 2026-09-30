@@ -2425,6 +2425,175 @@ def test_native_same_account_root_role_trust_requires_identity_allow() -> None:
     assert _permissions_for(con, trusted_role_arn, trusted_role_arn) == []
 
 
+@pytest.mark.parametrize(
+    "trust,identity,boundary,cross_account,expected",
+    [
+        pytest.param("root", None, None, False, False, id="reported-role-pair"),
+        pytest.param("root", "Allow", None, False, True, id="root-with-identity"),
+        pytest.param("root", "Deny", None, False, False, id="root-identity-deny"),
+        pytest.param(
+            "root-conditioned",
+            None,
+            None,
+            False,
+            False,
+            id="root-arn-condition-still-needs-identity",
+        ),
+        pytest.param(
+            "root-conditioned",
+            "Allow",
+            None,
+            False,
+            True,
+            id="root-arn-condition-with-identity",
+        ),
+        pytest.param(
+            "exact", None, None, False, True, id="direct-role-arn-without-identity"
+        ),
+        pytest.param(
+            "exact", "Deny", None, False, False, id="direct-role-arn-identity-deny"
+        ),
+        pytest.param(
+            "exact", None, "Allow", False, True, id="direct-role-arn-boundary-allows"
+        ),
+        pytest.param(
+            "exact",
+            None,
+            "implicit-deny",
+            False,
+            False,
+            id="direct-role-arn-boundary-implicit-deny",
+        ),
+        pytest.param(
+            "exact",
+            None,
+            "Deny",
+            False,
+            False,
+            id="direct-role-arn-boundary-explicit-deny",
+        ),
+        pytest.param(
+            "root",
+            "Allow",
+            "implicit-deny",
+            False,
+            False,
+            id="root-boundary-implicit-deny",
+        ),
+        pytest.param(
+            "root", "Allow", "Deny", False, False, id="root-boundary-explicit-deny"
+        ),
+        pytest.param(
+            "root-and-exact",
+            None,
+            None,
+            False,
+            True,
+            id="direct-grant-independent-of-root-delegation",
+        ),
+        pytest.param(
+            "root", None, None, True, False, id="cross-account-root-without-identity"
+        ),
+        pytest.param(
+            "root", "Allow", None, True, True, id="cross-account-root-with-identity"
+        ),
+        pytest.param(
+            "exact", None, None, True, False, id="cross-account-exact-without-identity"
+        ),
+        pytest.param(
+            "exact", "Allow", None, True, True, id="cross-account-exact-with-identity"
+        ),
+    ],
+)
+def test_role_assumption_distinguishes_account_delegation_from_direct_trust(
+    trust: str,
+    identity: str | None,
+    boundary: str | None,
+    cross_account: bool,
+    expected: bool,
+) -> None:
+    """BED-9890: a policy-free role must not inherit account-root trust."""
+    con = _setup_connection()
+    source = f"arn:aws:iam::{ACCOUNT_ID}:role/inttest-eval-prn-targeted-role"
+    target_account = OTHER_ACCOUNT_ID if cross_account else ACCOUNT_ID
+    target = f"arn:aws:iam::{target_account}:role/inttest-ds-iam-pivot"
+    if cross_account:
+        con.execute(
+            "INSERT INTO aws.accounts VALUES (?, ?)",
+            [target_account, f"arn:aws:iam::{target_account}:root"],
+        )
+    root = f"arn:aws:iam::{ACCOUNT_ID}:root"
+    principal = {
+        "root": root,
+        "root-conditioned": root,
+        "exact": source,
+        "root-and-exact": [root, source],
+    }[trust]
+    trust_statement = {
+        "Effect": "Allow",
+        "Principal": {"AWS": principal},
+        "Action": "sts:AssumeRole",
+    }
+    if trust == "root-conditioned":
+        trust_statement["Condition"] = {"ArnEquals": {"aws:PrincipalArn": source}}
+    for arn, account, name, policy in (
+        (source, ACCOUNT_ID, "inttest-eval-prn-targeted-role", {"Statement": []}),
+        (
+            target,
+            target_account,
+            "inttest-ds-iam-pivot",
+            {"Statement": [trust_statement]},
+        ),
+    ):
+        con.execute(
+            """INSERT INTO aws.roles VALUES
+                (?, ?, now(), ?, ?, json(?), ?, 'l1', json('[]'))""",
+            [arn, account, name, f"AROA{name}", _json(policy), name],
+        )
+        con.execute(
+            """INSERT INTO aws.resources_with_identities VALUES
+                (?, ?, 'global', 'iam:role', 'iam')""",
+            [arn, account],
+        )
+    if identity is not None:
+        statements = [
+            {"Effect": "Allow", "Action": "sts:AssumeRole", "Resource": target}
+        ]
+        if identity == "Deny":
+            statements.append(
+                {"Effect": "Deny", "Action": "sts:AssumeRole", "Resource": target}
+            )
+        con.execute(
+            """INSERT INTO aws.inline_policies VALUES
+                ('Role', 'inttest-eval-prn-targeted-role', 'AROASOURCE', ?,
+                 'AssumePivot', json(?), ?)""",
+            [source, _json({"Statement": statements}), ACCOUNT_ID],
+        )
+    if boundary is not None:
+        _insert_permission_boundary(
+            con,
+            source,
+            {
+                "Statement": {
+                    "Effect": "Deny" if boundary == "Deny" else "Allow",
+                    "Action": "s3:ListBucket"
+                    if boundary == "implicit-deny"
+                    else "sts:AssumeRole",
+                    "Resource": "*",
+                }
+            },
+        )
+
+    transforms(con)
+
+    edges = [
+        edge.kind
+        for edge in account_permission_edges(target_account, AWSLookup(con))
+        if edge.start.value == source and edge.end.value == target
+    ]
+    assert edges == ([ek.CAN_ASSUME_ROLE] if expected else [])
+
+
 def test_native_exact_cross_account_role_trust_remains_identity_derived() -> None:
     """An existing exact-principal trust retains its identity-policy route."""
     con = _setup_connection()
