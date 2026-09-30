@@ -13,6 +13,7 @@ from openhound_aws.permissions.edges import composite_permission_candidate
 from openhound_aws.permissions.pass_role import (
     ASSUME_ROLE_ACTION,
     PASS_ROLE_ACTION,
+    PASS_ROLE_PATH_EDGE_KINDS,
     UPDATE_ASSUME_ROLE_POLICY_ACTION,
     PassRoleCompositions,
 )
@@ -105,6 +106,7 @@ PRINCIPAL_COMPOSITE_EDGE_TARGETS = (
     (nk.ROLE, ek.CAN_CREATE_SAML_PROVIDER_AND_ASSUME_ROLE),
     (nk.ROLE, ek.CAN_UPDATE_ASSUME_ROLE_POLICY_AND_ASSUME),
     (nk.ROLE, ek.CAN_PASS_ROLE_TO_SERVICE),
+    *((nk.ROLE, kind) for kind in PASS_ROLE_PATH_EDGE_KINDS),
 )
 
 
@@ -433,9 +435,7 @@ class PrincipalCompositions:
                     repermission[target_arn].append(permission)
 
         for permission in self.index.by_action.get(CREATE_POLICY_VERSION_ACTION, ()):
-            for target_arn in self._managed_policy_principals(
-                permission.resource_arn
-            ):
+            for target_arn in self._managed_policy_principals(permission.resource_arn):
                 if target_arn != self.principal_arn:
                     repermission[target_arn].append(permission)
 

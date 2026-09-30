@@ -1261,7 +1261,7 @@
           "title": "Composite View",
           "position": 1,
           "markdown": {
-            "content": "**Original edge:** `{{ .Kind.Name }}`\n\n**Possible constituent edges and permissions:**\n- `AWS_CanUpdateAssumeRolePolicy`\n- `AWS_CanPassRoleViaEC2` (computed service route; no separate graph edge)\n- `AWS_CanPassRoleViaEC2SpotInstances` (computed service route; no separate graph edge)\n- `AWS_CanPassRoleViaEC2Association` (computed service route; no separate graph edge)\n- `AWS_CanPassRoleViaLambda` (computed service route; no separate graph edge)\n- `AWS_CanPassRoleViaLambdaUpdate` (computed service route; no separate graph edge)\n- `AWS_CanPassRoleViaCloudFormation` (computed service route; no separate graph edge)\n- `AWS_CanPassRoleViaCloudFormationUpdate` (computed service route; no separate graph edge)\n- `AWS_CanPassRoleViaCloudFormationStackSet` (computed service route; no separate graph edge)\n- `AWS_CanPassRoleViaCloudFormationStackSetUpdate` (computed service route; no separate graph edge)\n- `AWS_CanPassRoleViaSSMAssociation` (computed service route; no separate graph edge)\n- `AWS_CanPassRoleViaSSMAssociationExisting` (computed service route; no separate graph edge)\n- `AWS_CanPassRoleViaSSMAutomation` (computed service route; no separate graph edge)\n- `AWS_CanPassRoleViaEKSNodeGroup` (computed service route; no separate graph edge)\n\n{{ with .Properties.methods }}\n**Observed service methods:**\n\n```json\n{{ . | fromJson | toPrettyJson }}\n```\n{{ end }}\n\nComputed permissions are included in the edge above. They may not be present as separate graph relationships.\n\n{{ with .Properties.composite_components }}\n**Observed constituent permissions:**\n\n```json\n{{ toPrettyJson (fromJson .) }}\n```\n{{ end }}\n\n{{ $sourceArn := .Source.Properties.arn | default \"\" | trim }}\n{{ $targetArn := .Target.Properties.arn | default \"\" | trim }}\n{{ $escapedSourceArn := $sourceArn | replace \"\\\\\" \"\\\\\\\\\" | replace \"'\" \"\\\\'\" }}\n{{ $escapedTargetArn := $targetArn | replace \"\\\\\" \"\\\\\\\\\" | replace \"'\" \"\\\\'\" }}\n{{ if and (ne $sourceArn \"\") (ne $targetArn \"\") }}\n{{ $query := printf `MATCH (source {arn: '%s'})-[original:AWS_CanPassRoleToService]->(target {arn: '%s'})\nOPTIONAL MATCH (source)-[component:AWS_CanUpdateAssumeRolePolicy]-(component_target)\nRETURN source, original, target, component, component_target LIMIT 500` $escapedSourceArn $escapedTargetArn }}\n{{ $encodedQuery := $query | b64enc | urlquery }}\n[View Composite Graph In New Tab](/ui/explore?exploreSearchTab=cypher&searchType=cypher&cypherSearch={{ $encodedQuery }})\n{{ else }}\nComposite view is unavailable because this relationship endpoint has no ARN.\n{{ end }}"
+            "content": "**Original edge:** `{{ .Kind.Name }}`\n\n**Observed service routes:**\n{{ with .Properties.methods }}\n```json\n{{ . | fromJson | toPrettyJson }}\n```\n{{ end }}\n\n**Permissions used by those routes:**\n{{ with .Properties.composite_components }}\n```json\n{{ . | fromJson | toPrettyJson }}\n```\n{{ end }}\n\nEach `AWS_CanPassRoleVia*` edge in the graph is an observed service route between this principal and role. Routes needing a trust rewrite also require `AWS_CanUpdateAssumeRolePolicy`.\n\n{{ $sourceArn := .Source.Properties.arn | default \"\" | trim }}\n{{ $targetArn := .Target.Properties.arn | default \"\" | trim }}\n{{ $escapedSourceArn := $sourceArn | replace \"\\\\\" \"\\\\\\\\\" | replace \"'\" \"\\\\'\" }}\n{{ $escapedTargetArn := $targetArn | replace \"\\\\\" \"\\\\\\\\\" | replace \"'\" \"\\\\'\" }}\n{{ if and (ne $sourceArn \"\") (ne $targetArn \"\") }}\n{{ $query := printf `MATCH (source {arn: '%s'})-[original:AWS_CanPassRoleToService]->(target {arn: '%s'})\nOPTIONAL MATCH (source)-[service_route:AWS_CanPassRoleViaCloudFormation|AWS_CanPassRoleViaCloudFormationStackSet|AWS_CanPassRoleViaCloudFormationUpdate|AWS_CanPassRoleViaCloudFormationStackSetUpdate|AWS_CanPassRoleViaEC2|AWS_CanPassRoleViaEC2SpotInstances|AWS_CanPassRoleViaEC2Association|AWS_CanPassRoleViaEKSNodeGroup|AWS_CanPassRoleViaLambda|AWS_CanPassRoleViaLambdaUpdate|AWS_CanPassRoleViaSSMAssociation|AWS_CanPassRoleViaSSMAssociationExisting|AWS_CanPassRoleViaSSMAutomation]->(target)\nOPTIONAL MATCH (source)-[trust_rewrite:AWS_CanUpdateAssumeRolePolicy]->(target)\nWHERE original.has_trust_rewrite_path = true\nRETURN source, original, target, service_route, trust_rewrite LIMIT 500` $escapedSourceArn $escapedTargetArn }}\n{{ $encodedQuery := $query | b64enc | urlquery }}\n[View Composite Graph In New Tab](/ui/explore?exploreSearchTab=cypher&searchType=cypher&cypherSearch={{ $encodedQuery }})\n{{ else }}\nComposite view is unavailable because this relationship endpoint has no ARN.\n{{ end }}"
           }
         }
       }
@@ -1793,6 +1793,71 @@
           }
         }
       }
+    },
+    {
+      "name": "AWS_CanPassRoleViaCloudFormation",
+      "description": "Observed CloudFormation service route contributing to AWS_CanPassRoleToService. This evidence edge is not independently traversable.",
+      "is_traversable": false
+    },
+    {
+      "name": "AWS_CanPassRoleViaCloudFormationStackSet",
+      "description": "Observed CloudFormationStackSet service route contributing to AWS_CanPassRoleToService. This evidence edge is not independently traversable.",
+      "is_traversable": false
+    },
+    {
+      "name": "AWS_CanPassRoleViaCloudFormationUpdate",
+      "description": "Observed CloudFormationUpdate service route contributing to AWS_CanPassRoleToService. This evidence edge is not independently traversable.",
+      "is_traversable": false
+    },
+    {
+      "name": "AWS_CanPassRoleViaCloudFormationStackSetUpdate",
+      "description": "Observed CloudFormationStackSetUpdate service route contributing to AWS_CanPassRoleToService. This evidence edge is not independently traversable.",
+      "is_traversable": false
+    },
+    {
+      "name": "AWS_CanPassRoleViaEC2",
+      "description": "Observed EC2 service route contributing to AWS_CanPassRoleToService. This evidence edge is not independently traversable.",
+      "is_traversable": false
+    },
+    {
+      "name": "AWS_CanPassRoleViaEC2SpotInstances",
+      "description": "Observed EC2SpotInstances service route contributing to AWS_CanPassRoleToService. This evidence edge is not independently traversable.",
+      "is_traversable": false
+    },
+    {
+      "name": "AWS_CanPassRoleViaEC2Association",
+      "description": "Observed EC2Association service route contributing to AWS_CanPassRoleToService. This evidence edge is not independently traversable.",
+      "is_traversable": false
+    },
+    {
+      "name": "AWS_CanPassRoleViaEKSNodeGroup",
+      "description": "Observed EKSNodeGroup service route contributing to AWS_CanPassRoleToService. This evidence edge is not independently traversable.",
+      "is_traversable": false
+    },
+    {
+      "name": "AWS_CanPassRoleViaLambda",
+      "description": "Observed Lambda service route contributing to AWS_CanPassRoleToService. This evidence edge is not independently traversable.",
+      "is_traversable": false
+    },
+    {
+      "name": "AWS_CanPassRoleViaLambdaUpdate",
+      "description": "Observed LambdaUpdate service route contributing to AWS_CanPassRoleToService. This evidence edge is not independently traversable.",
+      "is_traversable": false
+    },
+    {
+      "name": "AWS_CanPassRoleViaSSMAssociation",
+      "description": "Observed SSMAssociation service route contributing to AWS_CanPassRoleToService. This evidence edge is not independently traversable.",
+      "is_traversable": false
+    },
+    {
+      "name": "AWS_CanPassRoleViaSSMAssociationExisting",
+      "description": "Observed SSMAssociationExisting service route contributing to AWS_CanPassRoleToService. This evidence edge is not independently traversable.",
+      "is_traversable": false
+    },
+    {
+      "name": "AWS_CanPassRoleViaSSMAutomation",
+      "description": "Observed SSMAutomation service route contributing to AWS_CanPassRoleToService. This evidence edge is not independently traversable.",
+      "is_traversable": false
     }
   ],
   "environments": [

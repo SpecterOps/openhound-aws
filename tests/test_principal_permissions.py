@@ -23,7 +23,6 @@ from openhound_aws.permissions.types import (
 )
 from openhound_aws.statements import EvaluationContext
 
-
 ACCOUNT_ID = "123456789012"
 PRINCIPAL_ARN = f"arn:aws:iam::{ACCOUNT_ID}:user/alice"
 ROLE_ARN = f"arn:aws:iam::{ACCOUNT_ID}:role/target"
@@ -126,9 +125,7 @@ class BatchedRoleTrustLookup(PrincipalLookup):
         account_id: str,
     ) -> tuple[tuple[str, str], ...]:
         self.trust_loads += 1
-        return tuple(
-            (role_arn, "lambda.amazonaws.com") for role_arn in self.role_arns
-        )
+        return tuple((role_arn, "lambda.amazonaws.com") for role_arn in self.role_arns)
 
     def role_trusted_services(
         self,
@@ -144,9 +141,7 @@ class BatchedPolicyRelationshipLookup(PrincipalLookup):
         super().__init__()
         self.relationship_loads = 0
         self.relationships: tuple[tuple[str, str, str], ...] = ()
-        self._cached_relationships = lru_cache(maxsize=2)(
-            self._load_relationships
-        )
+        self._cached_relationships = lru_cache(maxsize=2)(self._load_relationships)
 
     def _load_relationships(
         self,
@@ -160,6 +155,7 @@ class BatchedPolicyRelationshipLookup(PrincipalLookup):
         account_id: str,
     ) -> tuple[tuple[str, str, str], ...]:
         return self._cached_relationships(account_id)
+
 
 def _permission(
     action: str,
@@ -198,6 +194,8 @@ def _condition_evidence_json(
 def _edges(
     permissions: tuple[ProvisionalPermission, ...],
     lookup: PrincipalLookup | None = None,
+    *,
+    include_pass_role_routes: bool = False,
 ) -> list:
     compositions = PrincipalCompositions(
         lookup or PrincipalLookup(),
@@ -205,7 +203,10 @@ def _edges(
         permissions,
     )
     return [
-        permission_edge(candidate) for candidate in compositions.permission_candidates
+        permission_edge(candidate)
+        for candidate in compositions.permission_candidates
+        if include_pass_role_routes
+        or candidate.kind not in {path.edge_kind for path in PASS_ROLE_PATHS}
     ]
 
 
@@ -252,9 +253,7 @@ def _pass_role_stress_edges(
     lookup.role_arns = role_arns
     edges = []
     for principal_index in range(principal_count):
-        principal_arn = (
-            f"arn:aws:iam::{ACCOUNT_ID}:role/operator-{principal_index}"
-        )
+        principal_arn = f"arn:aws:iam::{ACCOUNT_ID}:role/operator-{principal_index}"
         compositions = PrincipalCompositions(
             lookup,
             principal_arn,
@@ -263,6 +262,7 @@ def _pass_role_stress_edges(
         edges.extend(
             permission_edge(candidate)
             for candidate in compositions.permission_candidates
+            if candidate.kind == ek.CAN_PASS_ROLE_TO_SERVICE
         )
     return edges
 
@@ -316,7 +316,11 @@ def test_pass_role_precomputes_service_path_prerequisites(
 
     candidates = tuple(compositions.permission_candidates)
 
-    assert len(candidates) == target_count
+    assert len(candidates) == target_count * 2
+    assert {candidate.kind for candidate in candidates} == {
+        ek.CAN_PASS_ROLE_TO_SERVICE,
+        ek.CAN_PASS_ROLE_VIA_LAMBDA,
+    }
     assert preferred_calls < target_count * 4
 
 
@@ -534,6 +538,38 @@ def test_pass_role_requires_service_action_and_role_trust() -> None:
     assert methods[0]["required_actions"] == ["lambda:CreateFunction"]
 
 
+def test_pass_role_emits_only_observed_service_route_edges() -> None:
+    account_arn = f"arn:aws:iam::{ACCOUNT_ID}:root"
+    permissions = (
+        _permission("iam:PassRole", ROLE_ARN, "iam:role"),
+        _permission("ec2:RunInstances", account_arn, "aws:account"),
+        _permission("lambda:CreateFunction", account_arn, "aws:account"),
+    )
+    lookup = PrincipalLookup(
+        trusted_services={ROLE_ARN: frozenset({"ec2.amazonaws.com"})}
+    )
+
+    edges = _edges(permissions, lookup, include_pass_role_routes=True)
+
+    assert [edge.kind for edge in edges] == [
+        ek.CAN_PASS_ROLE_TO_SERVICE,
+        ek.CAN_PASS_ROLE_VIA_EC2,
+    ]
+    assert edges[0].properties.is_traversable is True
+    assert edges[1].properties.is_traversable is False
+    assert edges[1].end.value == ROLE_ARN
+    assert [
+        method["edge_kind"] for method in json.loads(edges[0].properties.methods)
+    ] == [ek.CAN_PASS_ROLE_VIA_EC2]
+    assert [
+        component["action"]
+        for component in json.loads(edges[0].properties.composite_components)
+    ] == [
+        "iam:PassRole",
+        "ec2:RunInstances",
+    ]
+
+
 def test_pass_role_can_use_supported_trust_rewrite_path() -> None:
     function_arn = f"arn:aws:lambda:eu-west-1:{ACCOUNT_ID}:function:target"
     permissions = (
@@ -581,9 +617,7 @@ def test_service_linked_role_keeps_native_pass_role_path() -> None:
         _permission("lambda:CreateFunction", account_arn, "aws:account"),
     )
     lookup = PrincipalLookup(
-        trusted_services={
-            SERVICE_LINKED_ROLE_ARN: frozenset({"lambda.amazonaws.com"})
-        }
+        trusted_services={SERVICE_LINKED_ROLE_ARN: frozenset({"lambda.amazonaws.com"})}
     )
 
     edges = _edges(permissions, lookup)
@@ -613,9 +647,7 @@ def test_pass_role_combines_conditional_service_paths_as_alternatives() -> None:
     )
     lookup = PrincipalLookup(
         trusted_services={
-            ROLE_ARN: frozenset(
-                {"ec2.amazonaws.com", "lambda.amazonaws.com"}
-            )
+            ROLE_ARN: frozenset({"ec2.amazonaws.com", "lambda.amazonaws.com"})
         }
     )
 
@@ -644,9 +676,7 @@ def test_pass_role_is_unconditional_when_any_service_path_is_unconditional() -> 
     )
     lookup = PrincipalLookup(
         trusted_services={
-            ROLE_ARN: frozenset(
-                {"ec2.amazonaws.com", "lambda.amazonaws.com"}
-            )
+            ROLE_ARN: frozenset({"ec2.amazonaws.com", "lambda.amazonaws.com"})
         }
     )
 
