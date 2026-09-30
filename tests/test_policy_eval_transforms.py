@@ -2594,6 +2594,64 @@ def test_role_assumption_distinguishes_account_delegation_from_direct_trust(
     assert edges == ([ek.CAN_ASSUME_ROLE] if expected else [])
 
 
+@pytest.mark.parametrize(
+    "boundary_action,boundary_effect,expected",
+    [
+        ("s3:ListBucket", "Allow", True),
+        ("sts:AssumeRole", "Allow", True),
+        ("sts:AssumeRole", "Deny", False),
+    ],
+)
+def test_direct_user_role_trust_ignores_only_implicit_boundary_denies(
+    boundary_action: str, boundary_effect: str, expected: bool
+) -> None:
+    """A directly named user needs no identity or boundary Allow."""
+    con = _setup_connection()
+    target = f"arn:aws:iam::{ACCOUNT_ID}:role/direct-user-trust"
+    con.execute(
+        """INSERT INTO aws.roles VALUES
+            (?, ?, now(), 'direct-user-trust', 'AROADIRECTUSER', json(?),
+             'direct-user-trust', 'l1', json('[]'))""",
+        [
+            target,
+            ACCOUNT_ID,
+            _json(
+                {
+                    "Statement": {
+                        "Effect": "Allow",
+                        "Principal": {"AWS": USER_ARN},
+                        "Action": "sts:AssumeRole",
+                    }
+                }
+            ),
+        ],
+    )
+    con.execute(
+        """INSERT INTO aws.resources_with_identities VALUES
+            (?, ?, 'global', 'iam:role', 'iam')""",
+        [target, ACCOUNT_ID],
+    )
+    _insert_permission_boundary(
+        con,
+        USER_ARN,
+        {
+            "Statement": {
+                "Effect": boundary_effect,
+                "Action": boundary_action,
+                "Resource": "*",
+            }
+        },
+    )
+
+    transforms(con)
+
+    assert [
+        edge.kind
+        for edge in account_permission_edges(ACCOUNT_ID, AWSLookup(con))
+        if edge.start.value == USER_ARN and edge.end.value == target
+    ] == ([ek.CAN_ASSUME_ROLE] if expected else [])
+
+
 def test_native_exact_cross_account_role_trust_remains_identity_derived() -> None:
     """An existing exact-principal trust retains its identity-policy route."""
     con = _setup_connection()

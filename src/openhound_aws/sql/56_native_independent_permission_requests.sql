@@ -123,10 +123,10 @@ WITH exact_requests AS (
         matches.resource_arn,
         matches.resource_account_id,
         matches.resource_type,
+        -- A direct user-ARN grant bypasses implicit boundary denies; a direct
+        -- role-ARN grant still needs its boundary Allow, including role trusts.
         CASE
-            WHEN matches.resource_type = 'iam:role'
-                OR principals.principal_type = 'AssumedRole'
-                THEN 'require_allow'
+            WHEN principals.principal_type = 'AssumedRole' THEN 'require_allow'
             ELSE 'deny_only'
         END::VARCHAR AS boundary_mode,
         matches.evaluation_arn,
