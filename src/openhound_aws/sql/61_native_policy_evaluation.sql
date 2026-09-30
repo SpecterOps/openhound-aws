@@ -461,10 +461,10 @@ SEMI JOIN __SCHEMA__.principal_evaluation_actions actions
 WHERE requests.consumer = 'primary';
 
 -- Add requests authorized by an independent resource-policy or direct-grant source.
--- A cross-account account-root role trust still requires the caller's
--- sts:AssumeRole identity Allow. Existing exact and broad direct-grant behavior
--- remains resource-policy-only. Boundaries and resource-policy requirements are
--- explicit booleans consumed generically by Rust.
+-- Every account-root role trust requires the caller's sts:AssumeRole identity
+-- Allow. Existing exact and broad direct-grant behavior remains
+-- resource-policy-only. Boundaries and resource-policy requirements are explicit
+-- booleans consumed generically by Rust.
 INSERT INTO __SCHEMA__.native_permission_requests
 SELECT
     requests.principal_account_id,
@@ -490,8 +490,7 @@ SELECT
     'primary'::VARCHAR AS consumer,
     requests.resource_type = 'iam:role'
         AND requests.principal_selector_shape = 'account_root'
-        AND requests.principal_account_id
-            IS DISTINCT FROM requests.resource_account_id AS require_identity_allow,
+        AS require_identity_allow,
     TRUE AS evaluate_resource_policy,
     requests.require_policy_allow AS require_resource_policy_allow,
     requests.boundary_mode = 'require_allow' AS require_boundary_allow
