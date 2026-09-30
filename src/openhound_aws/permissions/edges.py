@@ -54,6 +54,7 @@ def permission_edge(candidate: PermissionEdgeCandidate) -> Edge:
                 else None
             ),
             methods=candidate.methods,
+            composite_components=candidate.composite_components,
         ),
     )
 
@@ -120,6 +121,20 @@ def composite_permission_candidate(
         services=services,
         services_via_trust_rewrite=services_via_trust_rewrite,
         has_trust_rewrite_path=has_trust_rewrite_path,
+        composite_components=json.dumps(
+            [
+                {
+                    "action": permission.action,
+                    "source_arn": permission.principal_arn,
+                    "target_arn": permission.resource_arn,
+                    "granting_policy_sources": list(permission.allow_sources),
+                    "conditions": json.loads(
+                        permission.condition_evidence.to_json() or "[]"
+                    ),
+                }
+                for permission in permissions
+            ]
+        ),
     )
 
 

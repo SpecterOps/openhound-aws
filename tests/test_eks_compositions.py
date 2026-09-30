@@ -78,6 +78,12 @@ def test_access_entry_requires_both_actions_on_the_same_cluster() -> None:
         "eks:CreateAccessEntry,eks:AssociateAccessPolicy"
     )
     assert edges[0].properties.cluster_arns is None
+    components = json.loads(edges[0].properties.composite_components)
+    assert {component["action"] for component in components} == {
+        "eks:CreateAccessEntry",
+        "eks:AssociateAccessPolicy",
+    }
+    assert all(component["target_arn"] == CLUSTER_A_ARN for component in components)
 
 
 def test_access_entry_preserves_required_condition_paths() -> None:

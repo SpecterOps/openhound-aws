@@ -345,3 +345,4 @@ class PermissionEdgeCandidate:
     has_trust_rewrite_path: bool = False
     grantable_operations: str | None = None
     methods: str | None = None
+    composite_components: str | None = None

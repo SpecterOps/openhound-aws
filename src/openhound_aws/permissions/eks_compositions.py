@@ -91,6 +91,7 @@ def eks_permission_edge(candidate: EKSAuthorizationCandidate) -> Edge:
                 if candidate.cluster_arns is not None
                 else None
             ),
+            composite_components=permission.composite_components,
         ),
     )
 
@@ -190,6 +191,25 @@ class EKSCompositions:
                     ),
                     composed=True,
                     traversable=True,
+                    composite_components=json.dumps(
+                        [
+                            {
+                                "action": permission.action,
+                                "source_arn": permission.principal_arn,
+                                "target_arn": permission.resource_arn,
+                                "granting_policy_sources": list(
+                                    permission.allow_sources
+                                ),
+                                "conditions": json.loads(
+                                    permission.condition_evidence.to_json() or "[]"
+                                ),
+                            }
+                            for permission in (
+                                *create_access[cluster_arn],
+                                *associate_access[cluster_arn],
+                            )
+                        ]
+                    ),
                 ),
                 authorization_targets=(
                     f"{cluster_arn},{eks_access_entry_arn(cluster_arn)}"
