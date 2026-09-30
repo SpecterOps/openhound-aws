@@ -110,8 +110,9 @@ DROP VIEW direct_resource_policy_targets;
 -- plus every collected principal in an explicitly named account-root delegation.
 -- It uses matched Allow statements, normalized principals, and principal context.
 -- Each output row represents one source Allow/request-grain resource-policy authorization source.
--- When evaluating access, role trust always requires boundary Allow; other exact roles do
--- the same, while exact users use deny-only boundary behavior.
+-- Direct role-ARN grants require boundary Allow; direct user-ARN grants use
+-- deny-only boundary behavior. Account-root role trust requires identity and
+-- boundary authorization rather than inheriting a direct user's exception.
 -- These rows feed the native independent-request relation below.
 CREATE
 OR REPLACE TEMP TABLE direct_resource_policy_principal_candidates AS
