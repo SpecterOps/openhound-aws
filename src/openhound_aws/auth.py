@@ -1,7 +1,7 @@
 import logging
+from collections.abc import Iterator
 from dataclasses import dataclass
 from threading import RLock
-from typing import Iterator
 
 import boto3
 from boto3.session import Session
@@ -87,10 +87,17 @@ class AWSMultiProfileCredentials(AWSCredentials):
 
 @configspec
 class AWSOrganizationProfileCredentials(AWSCredentials):
-    profile_name: str = None  # type: ignore[assignment]
+    profile_name: str | None = None
     org_role_name: str = None  # type: ignore[assignment]
     org_role_session_name: str = "openhound-aws-org-collection"
-    include_management_account: bool = False
+    include_management_account: bool | None = None
+    # Collect from a dedicated source account instead of the management
+    # account: the profile credentials live in ``source_account``, which
+    # assumes into the management account (org enumeration + its own
+    # collection) and then into each child account.
+    source_account: str | None = None
+    management_account_id: str | None = None
+    management_role_name: str | None = None
 
     @property
     def session(self) -> Session:
@@ -98,6 +105,27 @@ class AWSOrganizationProfileCredentials(AWSCredentials):
             profile_name=self.profile_name,
             region_name=self.region_name,
         )
+
+    @property
+    def uses_source_account(self) -> bool:
+        return self.source_account is not None
+
+    @property
+    def management_assume_role_name(self) -> str:
+        """Role assumed in the management account (defaults to the org role)."""
+        return self.management_role_name or self.org_role_name
+
+    @property
+    def collect_management_account(self) -> bool:
+        """Whether the management account is itself a collection target.
+
+        Source-account collection reaches the management account through the
+        same assume-role path as every child, so it is collected by default;
+        management-profile collection keeps the historical opt-in.
+        """
+        if self.include_management_account is None:
+            return self.uses_source_account
+        return self.include_management_account
 
 
 class AWSAuth:
@@ -124,6 +152,7 @@ class AWSAuth:
         self._profile_contexts: dict[str | None, SourceContext] = {}
         self._profiles_by_account: dict[str, str | None] = {}
         self._contexts: dict[str, SourceContext] = {}
+        self._management_ctx: SourceContext | None = None
         self._context_lock = RLock()
 
     @property
@@ -149,8 +178,36 @@ class AWSAuth:
                 ) from error
 
     @property
+    def source_ctx(self) -> SourceContext:
+        """Context holding the configured credentials.
+
+        This is the identity every cross-account ``sts:AssumeRole`` is made
+        from: the management account by default, or the configured
+        ``source_account``.
+        """
+        context = self._context_for_profile(self._profile_names[0])
+        credentials = self.organization_credentials
+        if (
+            credentials is not None
+            and credentials.source_account
+            and context.account_id != credentials.source_account
+        ):
+            raise ValueError(
+                f"AWS profile {credentials.profile_name!r} resolves to account "
+                f"{context.account_id}, not the configured source_account "
+                f"{credentials.source_account}"
+            )
+
+        return context
+
+    @property
     def management_ctx(self) -> SourceContext:
-        return self._context_for_profile(self._profile_names[0])
+        """Context for the organization's management account."""
+        credentials = self.organization_credentials
+        if credentials is None or not credentials.uses_source_account:
+            return self.source_ctx
+
+        return self._management_ctx_from_source(credentials)
 
     @property
     def organization_ctx(self) -> SourceContext | None:
@@ -222,8 +279,14 @@ class AWSAuth:
         if account_id in self._contexts:
             return self._contexts[account_id]
 
-        if not self.is_org:
+        credentials = self.organization_credentials
+        if credentials is None:
             return None
+
+        # The management account may carry its own role name, so never let it
+        # fall through to the child-account assume-role path.
+        if credentials.management_account_id == account_id:
+            return self.management_ctx
 
         ctx = self._assume_org_account_context(account_id)
         if ctx is not None:
@@ -231,15 +294,86 @@ class AWSAuth:
 
         return ctx
 
+    def _management_ctx_from_source(
+        self,
+        credentials: AWSOrganizationProfileCredentials,
+    ) -> SourceContext:
+        """Assume into the management account from the source account."""
+        with self._context_lock:
+            if self._management_ctx is not None:
+                return self._management_ctx
+
+            source = self.source_ctx
+            account_id = self._management_account_id(credentials, source)
+            context: SourceContext | None
+            if account_id == source.account_id:
+                context = source
+            else:
+                context = self._assume_account_context(
+                    account_id, credentials.management_assume_role_name
+                )
+
+            if context is None:
+                raise RuntimeError(
+                    f"Failed to assume {credentials.management_assume_role_name!r} "
+                    f"in management account {account_id} from source account "
+                    f"{source.account_id}: organization collection cannot continue"
+                )
+
+            self._contexts[account_id] = context
+            self._management_ctx = context
+            return context
+
+    def _management_account_id(
+        self,
+        credentials: AWSOrganizationProfileCredentials,
+        source: SourceContext,
+    ) -> str:
+        """Return the management account ID, discovering it when unconfigured."""
+        if credentials.management_account_id:
+            return credentials.management_account_id
+
+        organizations = source.session.client(
+            "organizations", endpoint_url=source.endpoint_url
+        )
+        try:
+            organization = organizations.describe_organization().get("Organization")
+        except (BotoCoreError, ClientError) as error:
+            raise RuntimeError(
+                "Failed to discover the organization's management account from "
+                f"source account {source.account_id}: {error}. Set "
+                "management_account_id to skip discovery"
+            ) from error
+
+        account_id = (organization or {}).get("MasterAccountId")
+        if not account_id:
+            raise RuntimeError(
+                f"Source account {source.account_id} is not part of an AWS "
+                "Organization; set management_account_id to name the "
+                "management account explicitly"
+            )
+
+        return account_id
+
     def _assume_org_account_context(self, account_id: str) -> SourceContext | None:
         credentials = self.organization_credentials
         if credentials is None:
             return None
 
-        sts = self.management_ctx.session.client(
-            "sts", endpoint_url=self.management_ctx.endpoint_url
-        )
-        role_arn = f"arn:aws:iam::{account_id}:role/{credentials.org_role_name}"
+        return self._assume_account_context(account_id, credentials.org_role_name)
+
+    def _assume_account_context(
+        self,
+        account_id: str,
+        role_name: str,
+    ) -> SourceContext | None:
+        credentials = self.organization_credentials
+        if credentials is None:
+            return None
+
+        source = self.source_ctx
+        sts = source.session.client("sts", endpoint_url=source.endpoint_url)
+        role_arn = f"arn:aws:iam::{account_id}:role/{role_name}"
         try:
             response = sts.assume_role(
                 RoleArn=role_arn,

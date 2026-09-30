@@ -1,5 +1,3 @@
-from dlt.extract import DltResource
-
 from ..auth import AWSAuth
 from ..main import app
 from ..models import Account, AWSRegion
@@ -18,7 +16,7 @@ def accounts(auth: AWSAuth):
             yield {"AccountId": context.account_id}
         return
 
-    if organization_credentials.include_management_account:
+    if organization_credentials.collect_management_account:
         yield {
             "AccountId": auth.management_ctx.account_id,
         }

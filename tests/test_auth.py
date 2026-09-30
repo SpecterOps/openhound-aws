@@ -1,5 +1,4 @@
 import logging
-from typing import Union
 from unittest.mock import Mock, call
 
 import pytest
@@ -36,19 +35,36 @@ class FakeSTSClient:
         }
 
 
+class FakeOrganizationsClient:
+    def __init__(self, management_account_id: str | None) -> None:
+        self.management_account_id = management_account_id
+        self.describe_organization_calls = 0
+
+    def describe_organization(self) -> dict:
+        self.describe_organization_calls += 1
+        if self.management_account_id is None:
+            return {}
+        return {"Organization": {"MasterAccountId": self.management_account_id}}
+
+
 class FakeSession:
     def __init__(
         self,
         profile_name: str | None,
         account_id: str,
         region_name: str | None,
+        management_account_id: str | None = None,
     ) -> None:
         self.profile_name = profile_name
         self.region_name = region_name
         self.sts = FakeSTSClient(account_id)
+        self.organizations = FakeOrganizationsClient(management_account_id)
         self._session = FakeBotocoreSession()
 
     def client(self, service_name: str, **kwargs):
+        if service_name == "organizations":
+            return self.organizations
+
         assert service_name == "sts"
         return self.sts
 
@@ -62,8 +78,13 @@ class FakeBotocoreSession:
 
 
 class SessionFactory:
-    def __init__(self, profile_accounts: dict[str, str]) -> None:
+    def __init__(
+        self,
+        profile_accounts: dict[str, str],
+        management_account_id: str | None = None,
+    ) -> None:
         self.profile_accounts = profile_accounts
+        self.management_account_id = management_account_id
         self.sessions: list[FakeSession] = []
 
     def __call__(
@@ -78,16 +99,21 @@ class SessionFactory:
             if profile_name is not None
             else "assumed-account"
         )
-        session = FakeSession(profile_name, account_id, region_name)
+        session = FakeSession(
+            profile_name,
+            account_id,
+            region_name,
+            management_account_id=self.management_account_id,
+        )
         self.sessions.append(session)
         return session
 
 
-CredentialTypes = Union[
-    AWSOrganizationProfileCredentials,
-    AWSMultiProfileCredentials,
-    AWSProfileCredentials,
-]
+CredentialTypes = (
+    AWSOrganizationProfileCredentials
+    | AWSMultiProfileCredentials
+    | AWSProfileCredentials
+)
 
 
 def test_dlt_resolves_each_credential_mode() -> None:
@@ -107,6 +133,10 @@ def test_dlt_resolves_each_credential_mode() -> None:
             CredentialTypes,
             {"profile_name": "management", "org_role_name": "CollectorRole"},
         ),
+        AWSOrganizationProfileCredentials,
+    )
+    assert isinstance(
+        initialize_credentials(CredentialTypes, {"org_role_name": "CollectorRole"}),
         AWSOrganizationProfileCredentials,
     )
 
@@ -323,6 +353,19 @@ def test_organization_auth_still_assumes_child_account_role(
         assert config.retries["max_attempts"] == 3
 
 
+def test_organization_auth_uses_default_credential_chain_without_a_profile(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    sessions = SessionFactory({})
+    monkeypatch.setattr(auth_module.boto3.session, "Session", sessions)
+    auth = AWSAuth(AWSOrganizationProfileCredentials(org_role_name="CollectorRole"))
+
+    context = auth.management_ctx
+
+    assert context.account_id == "assumed-account"
+    assert sessions.sessions[0].profile_name is None
+
+
 def test_organization_accounts_skip_members_without_context() -> None:
     denied_account_id = "222222222222"
     accessible_account_id = "333333333333"
@@ -336,7 +379,7 @@ def test_organization_accounts_skip_members_without_context() -> None:
         }
     ]
     auth = Mock()
-    auth.organization_credentials.include_management_account = False
+    auth.organization_credentials.collect_management_account = False
     auth.management_ctx.account_id = "111111111111"
     auth.management_ctx.endpoint_url = None
     auth.management_ctx.session.client.return_value = organizations
@@ -413,3 +456,295 @@ def test_single_profile_source_preserves_organization_resources(
     assert "service_control_policies" in resource_names
     assert "resource_control_policies" in resource_names
     assert sessions.sessions == []
+
+
+def test_dlt_resolves_source_account_organization_mode() -> None:
+    credentials = initialize_credentials(
+        CredentialTypes,
+        {
+            "profile_name": "security-tooling",
+            "org_role_name": "CollectorRole",
+            "source_account": "999999999999",
+        },
+    )
+
+    assert isinstance(credentials, AWSOrganizationProfileCredentials)
+    assert credentials.uses_source_account
+    assert credentials.management_assume_role_name == "CollectorRole"
+    # The management account is reached through the same assume-role path as
+    # every child account, so it is collected without an extra opt-in.
+    assert credentials.collect_management_account
+
+
+def test_management_profile_mode_keeps_management_account_opt_in() -> None:
+    credentials = initialize_credentials(
+        CredentialTypes,
+        {"profile_name": "management", "org_role_name": "CollectorRole"},
+    )
+
+    assert isinstance(credentials, AWSOrganizationProfileCredentials)
+    assert not credentials.uses_source_account
+    assert not credentials.collect_management_account
+
+    credentials.include_management_account = True
+    assert credentials.collect_management_account
+
+
+def test_source_account_mode_can_exclude_the_management_account() -> None:
+    credentials = AWSOrganizationProfileCredentials(
+        profile_name="security-tooling",
+        org_role_name="CollectorRole",
+        source_account="999999999999",
+        include_management_account=False,
+    )
+
+    assert not credentials.collect_management_account
+
+
+def test_source_account_assumes_management_then_child_accounts(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    sessions = SessionFactory({"security-tooling": "999999999999"})
+    monkeypatch.setattr(auth_module.boto3.session, "Session", sessions)
+    auth = AWSAuth(
+        AWSOrganizationProfileCredentials(
+            profile_name="security-tooling",
+            org_role_name="CollectorRole",
+            source_account="999999999999",
+            management_account_id="111111111111",
+        )
+    )
+
+    management = auth.management_ctx
+    child = auth.context_for_account("222222222222")
+
+    assert management.account_id == "111111111111"
+    assert management.session is not auth.source_ctx.session
+    assert child is not None
+    assert child.account_id == "222222222222"
+    assert auth.organization_ctx is management
+    assert auth["111111111111"] is management
+
+    # Both hops are assumed from the source account, never from the
+    # management account's assumed session.
+    source_session = sessions.sessions[0]
+    assert source_session.profile_name == "security-tooling"
+    assert source_session.sts.assume_role_calls == [
+        {
+            "RoleArn": "arn:aws:iam::111111111111:role/CollectorRole",
+            "RoleSessionName": "openhound-aws-org-collection",
+        },
+        {
+            "RoleArn": "arn:aws:iam::222222222222:role/CollectorRole",
+            "RoleSessionName": "openhound-aws-org-collection",
+        },
+    ]
+    assert management.session.sts.assume_role_calls == []
+
+
+def test_source_account_reuses_the_resolved_management_context(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    sessions = SessionFactory({"security-tooling": "999999999999"})
+    monkeypatch.setattr(auth_module.boto3.session, "Session", sessions)
+    auth = AWSAuth(
+        AWSOrganizationProfileCredentials(
+            profile_name="security-tooling",
+            org_role_name="CollectorRole",
+            source_account="999999999999",
+            management_account_id="111111111111",
+        )
+    )
+
+    assert auth.management_ctx is auth.management_ctx
+    assert len(sessions.sessions[0].sts.assume_role_calls) == 1
+
+
+def test_source_account_assumes_a_dedicated_management_role(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    sessions = SessionFactory({"security-tooling": "999999999999"})
+    monkeypatch.setattr(auth_module.boto3.session, "Session", sessions)
+    auth = AWSAuth(
+        AWSOrganizationProfileCredentials(
+            profile_name="security-tooling",
+            org_role_name="CollectorRole",
+            source_account="999999999999",
+            management_account_id="111111111111",
+            management_role_name="ManagementCollectorRole",
+        )
+    )
+
+    assert auth.management_ctx.account_id == "111111111111"
+    assert sessions.sessions[0].sts.assume_role_calls == [
+        {
+            "RoleArn": "arn:aws:iam::111111111111:role/ManagementCollectorRole",
+            "RoleSessionName": "openhound-aws-org-collection",
+        }
+    ]
+
+
+def test_source_account_discovers_the_management_account(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    sessions = SessionFactory(
+        {"security-tooling": "999999999999"},
+        management_account_id="111111111111",
+    )
+    monkeypatch.setattr(auth_module.boto3.session, "Session", sessions)
+    auth = AWSAuth(
+        AWSOrganizationProfileCredentials(
+            profile_name="security-tooling",
+            org_role_name="CollectorRole",
+            source_account="999999999999",
+        )
+    )
+
+    assert auth.management_ctx.account_id == "111111111111"
+    assert sessions.sessions[0].organizations.describe_organization_calls == 1
+
+
+def test_source_account_without_an_organization_raises(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    sessions = SessionFactory({"security-tooling": "999999999999"})
+    monkeypatch.setattr(auth_module.boto3.session, "Session", sessions)
+    auth = AWSAuth(
+        AWSOrganizationProfileCredentials(
+            profile_name="security-tooling",
+            org_role_name="CollectorRole",
+            source_account="999999999999",
+        )
+    )
+
+    with pytest.raises(RuntimeError, match="set management_account_id"):
+        _ = auth.management_ctx
+
+
+def test_source_account_that_is_the_management_account_skips_assume_role(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    sessions = SessionFactory({"management": "111111111111"})
+    monkeypatch.setattr(auth_module.boto3.session, "Session", sessions)
+    auth = AWSAuth(
+        AWSOrganizationProfileCredentials(
+            profile_name="management",
+            org_role_name="CollectorRole",
+            source_account="111111111111",
+            management_account_id="111111111111",
+        )
+    )
+
+    assert auth.management_ctx is auth.source_ctx
+    assert sessions.sessions[0].sts.assume_role_calls == []
+
+
+def test_source_account_mismatch_is_rejected(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    sessions = SessionFactory({"security-tooling": "999999999999"})
+    monkeypatch.setattr(auth_module.boto3.session, "Session", sessions)
+    auth = AWSAuth(
+        AWSOrganizationProfileCredentials(
+            profile_name="security-tooling",
+            org_role_name="CollectorRole",
+            source_account="888888888888",
+            management_account_id="111111111111",
+        )
+    )
+
+    with pytest.raises(ValueError, match="not the configured source_account"):
+        _ = auth.management_ctx
+
+
+def test_unreachable_management_account_raises(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    sessions = SessionFactory({"security-tooling": "999999999999"})
+    denied = ClientError(
+        {
+            "Error": {
+                "Code": "AccessDenied",
+                "Message": "not authorized to perform: sts:AssumeRole",
+            }
+        },
+        "AssumeRole",
+    )
+
+    def assume_role(**kwargs):
+        raise denied
+
+    monkeypatch.setattr(auth_module.boto3.session, "Session", sessions)
+    auth = AWSAuth(
+        AWSOrganizationProfileCredentials(
+            profile_name="security-tooling",
+            org_role_name="CollectorRole",
+            source_account="999999999999",
+            management_account_id="111111111111",
+        )
+    )
+    monkeypatch.setattr(auth.source_ctx.session.sts, "assume_role", assume_role)
+
+    with pytest.raises(RuntimeError, match="organization collection cannot continue"):
+        _ = auth.management_ctx
+
+
+def test_source_account_accounts_resource_collects_management_and_children(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    sessions = SessionFactory({"security-tooling": "999999999999"})
+    monkeypatch.setattr(auth_module.boto3.session, "Session", sessions)
+    auth = AWSAuth(
+        AWSOrganizationProfileCredentials(
+            profile_name="security-tooling",
+            org_role_name="CollectorRole",
+            source_account="999999999999",
+            management_account_id="111111111111",
+        )
+    )
+    management_organizations = Mock()
+    management_organizations.get_paginator.return_value.paginate.return_value = [
+        {
+            "Accounts": [
+                {"Id": "111111111111", "Status": "ACTIVE", "Arn": "mgmt-arn"},
+                {"Id": "222222222222", "Status": "ACTIVE", "Arn": "child-arn"},
+                {"Id": "333333333333", "Status": "SUSPENDED", "Arn": "closed-arn"},
+            ]
+        }
+    ]
+    monkeypatch.setattr(
+        auth.management_ctx.session, "client", lambda *a, **k: management_organizations
+    )
+
+    assert list(accounts.__wrapped__(auth)) == [
+        {"AccountId": "111111111111"},
+        {"AccountId": "222222222222", "Arn": "child-arn"},
+    ]
+
+
+def test_management_account_lookup_uses_the_management_role(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    sessions = SessionFactory({"security-tooling": "999999999999"})
+    monkeypatch.setattr(auth_module.boto3.session, "Session", sessions)
+    auth = AWSAuth(
+        AWSOrganizationProfileCredentials(
+            profile_name="security-tooling",
+            org_role_name="CollectorRole",
+            source_account="999999999999",
+            management_account_id="111111111111",
+            management_role_name="ManagementCollectorRole",
+        )
+    )
+
+    # Reached through the generic account lookup before management_ctx is
+    # resolved, the management account still uses its own role.
+    context = auth.context_for_account("111111111111")
+
+    assert context is auth.management_ctx
+    assert sessions.sessions[0].sts.assume_role_calls == [
+        {
+            "RoleArn": "arn:aws:iam::111111111111:role/ManagementCollectorRole",
+            "RoleSessionName": "openhound-aws-org-collection",
+        }
+    ]

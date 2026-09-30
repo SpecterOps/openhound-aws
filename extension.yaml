@@ -13,14 +13,56 @@ references:
     url: https://github.com/specterops/openhound
 
 credentials:
-  - name: example
-    description: Example credential, not actually used.
+  - name: profile_name
+    description: AWS SDK profile for single-account or organization collection. Optional for organization collection when the runtime provides credentials.
+    required: false
+  - name: profile_names
+    description: AWS SDK profiles for collecting independent accounts. Do not combine with organization settings.
+    required: false
+  - name: region_name
+    description: AWS region used by the SDK session. Defaults to us-east-1.
+    required: false
+  - name: endpoint_url
+    description: Optional AWS API endpoint override.
+    required: false
+  - name: org_role_name
+    description: Role assumed in each active member account from the configured profile or source identity. Required for organization collection.
+    required: false
+  - name: org_role_session_name
+    description: STS session name used when assuming member-account roles. Defaults to openhound-aws-org-collection.
+    required: false
+  - name: include_management_account
+    description: Whether to collect resources from the management account in addition to organization metadata and policies. Defaults to false.
+    required: false
+  - name: source_account
+    description: Account ID that owns the configured source identity. When set, the collector assumes the management and member roles directly from this account.
+    required: false
+  - name: management_account_id
+    description: AWS Organizations management account ID. When omitted for dedicated source-account collection, the collector calls organizations:DescribeOrganization to discover it.
+    required: false
+  - name: management_role_name
+    description: Role assumed in the management account for dedicated source-account collection. Defaults to org_role_name.
     required: false
 
 parameters:
-  - name: size
-    description: The amount of assets to generate
+  - name: max_pool_connections
+    description: Maximum concurrent AWS SDK connections. Defaults to 50.
     required: false
-    default: 10000
+    default: 50
+  - name: connect_timeout
+    description: AWS SDK connection timeout in seconds. Defaults to 5.
+    required: false
+    default: 5
+  - name: read_timeout
+    description: AWS SDK read timeout in seconds. Defaults to 15.
+    required: false
+    default: 15
+  - name: max_attempts
+    description: Maximum AWS SDK retry attempts. Defaults to 3.
+    required: false
+    default: 3
+  - name: bucket_policy
+    description: Optional S3 bucket and object collection settings. Bucket collection is disabled by default.
+    required: false
 
 tags: ["aws", "source", "opengraph"]

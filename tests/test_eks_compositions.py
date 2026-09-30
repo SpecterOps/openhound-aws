@@ -1,3 +1,5 @@
+from dlt.common import json
+
 from openhound_aws.graph import account_node_id
 from openhound_aws.kinds import edges as ek
 from openhound_aws.permissions.dispatcher import (
@@ -75,6 +77,7 @@ def test_access_entry_requires_both_actions_on_the_same_cluster() -> None:
     assert edges[0].properties.authorization_actions == (
         "eks:CreateAccessEntry,eks:AssociateAccessPolicy"
     )
+    assert edges[0].properties.cluster_arns is None
 
 
 def test_access_entry_preserves_required_condition_paths() -> None:
@@ -122,6 +125,21 @@ def test_pod_identity_targets_only_roles_trusting_the_pod_service() -> None:
     assert edges[0].properties.authorization_actions == (
         "eks:CreatePodIdentityAssociation"
     )
+    assert json.loads(edges[0].properties.cluster_arns) == [CLUSTER_A_ARN]
+
+
+def test_pod_identity_serializes_all_authorized_clusters() -> None:
+    rows = (
+        permission_row("eks:CreatePodIdentityAssociation", CLUSTER_B_ARN),
+        permission_row("eks:CreatePodIdentityAssociation", CLUSTER_A_ARN),
+    )
+
+    edge = next(iter(account_eks_permission_edges(ACCOUNT_ID, Lookup(rows), rows)))
+
+    assert json.loads(edge.properties.cluster_arns) == [
+        CLUSTER_A_ARN,
+        CLUSTER_B_ARN,
+    ]
 
 
 def test_pod_identity_deduplicates_wildcard_and_service_trust() -> None:
@@ -201,6 +219,7 @@ def test_nodegroup_collapses_cluster_alternatives_to_one_account_edge() -> None:
     assert edges[0].properties.authorization_targets == (
         f"{CLUSTER_A_ARN},{CLUSTER_B_ARN}"
     )
+    assert edges[0].properties.cluster_arns is None
 
 
 def test_nodegroup_emits_nothing_without_an_authorized_collected_cluster() -> None:

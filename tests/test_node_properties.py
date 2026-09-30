@@ -41,17 +41,9 @@ class PropertyLookup:
     def permission_boundary(self, principal_arn: str) -> str | None:
         return f"arn:aws:iam::{ACCOUNT_ID}:policy/Boundary"
 
-    def external_role_trust_accounts(
-        self, account_id: str
-    ) -> list[tuple[str, str, str]]:
+    def external_role_trust_accounts(self, account_id: str) -> list[str]:
         assert account_id == ACCOUNT_ID
-        return [
-            (
-                OTHER_ACCOUNT_ID,
-                f"arn:aws:iam::{ACCOUNT_ID}:role/External:0",
-                '[{"StringEquals":{"sts:ExternalId":"vendor-123"}}]',
-            )
-        ]
+        return [OTHER_ACCOUNT_ID]
 
 def test_iam_gaad_models_retain_node_metadata() -> None:
     user = AADUser.model_validate(
@@ -237,25 +229,6 @@ def test_account_node_emits_organization_context() -> None:
     assert node.properties.org_id == "o-example"
     assert node.properties.org_path == "o-example/r-root/ou-apps/"
     assert node.properties.management_account_id == "111111111111"
-
-
-def test_account_external_role_trust_edge_retains_evidence() -> None:
-    account = Account.model_validate({"AccountId": ACCOUNT_ID})
-    account._lookup = PropertyLookup()
-
-    edge = next(
-        edge for edge in account.edges if edge.kind == "AWS_HasExternalRoleTrust"
-    )
-
-    assert edge.properties.allow_sources == (
-        f"arn:aws:iam::{ACCOUNT_ID}:role/External:0"
-    )
-    assert json.loads(edge.properties.trust_policy_conditions) == [
-        {"StringEquals": {"sts:ExternalId": "vendor-123"}}
-    ]
-    assert edge.properties.has_trust_policy_conditions is True
-    assert edge.properties.conditions == ""
-    assert edge.properties.has_conditions is False
 
 
 def test_iam_group_and_organization_emit_compatible_names() -> None:

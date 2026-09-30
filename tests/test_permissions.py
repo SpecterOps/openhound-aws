@@ -1,5 +1,7 @@
 from dataclasses import asdict, replace
 
+from dlt.common import json
+
 from openhound_aws.kinds import edges as ek
 from openhound_aws.kinds import nodes as nk
 from openhound_aws.kinds.meta import META_EDGE_DEFINITIONS, S3_BUCKET_ALL
@@ -364,6 +366,7 @@ def test_permission_candidate_projects_to_exact_arn_edge() -> None:
     assert edge.properties.conditions == candidate.condition_evidence.to_json()
     assert edge.properties.has_trust_policy_conditions is False
     assert edge.properties.trust_policy_conditions == ""
+    assert edge.properties.trusted_roles is None
     serialized_properties = asdict(edge)["properties"]
     assert serialized_properties["is_traversable"] is False
     assert "traversable" not in serialized_properties
@@ -403,6 +406,7 @@ def test_permission_candidate_separates_policy_and_trust_conditions() -> None:
         for path in trust_conditions.any_of
         for scope in path.all_of
     } == {"role_trust"}
+    assert json.loads(edge.properties.trusted_roles) == [candidate.resource_arn]
 
 
 def test_permission_edge_definitions_cover_user_and_role_principals() -> None:

@@ -247,15 +247,11 @@ class AWSLookup(LookupManager):
             cursor.close()
 
     @lru_cache
-    def external_role_trust_accounts(
-        self, account_id: str
-    ) -> list[tuple[str, str, str]]:
-        """Return external accounts and their retained role-trust evidence."""
+    def external_role_trust_accounts(self, account_id: str) -> list[tuple[str]]:
+        """Return collected external accounts structurally trusted by this account."""
         return self._find_all_objects(
             f"""SELECT
-                trusted_account_id,
-                allow_sources,
-                trust_policy_conditions
+                trusted_account_id
             FROM {self.schema}.external_role_trust_accounts
             WHERE source_account_id = ?
             ORDER BY trusted_account_id;
@@ -312,11 +308,12 @@ class AWSLookup(LookupManager):
         )
 
     @lru_cache
-    def eks_irsa_roles(self, cluster_arn: str) -> list[tuple[str, str]]:
-        """Return structurally matched IRSA roles and trust conditions for a cluster."""
+    def eks_irsa_roles(self, cluster_arn: str) -> list[tuple[str, str, str]]:
+        """Return structurally matched IRSA roles, issuers, and trust conditions."""
         return self._find_all_objects(
             f"""SELECT
                 role_arn,
+                oidc_issuer,
                 conditions
             FROM {self.schema}.eks_irsa_role_edges
             WHERE cluster_arn = ?
