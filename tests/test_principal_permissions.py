@@ -111,6 +111,24 @@ class PrincipalLookup:
         )
 
 
+class RoleBoundaryLookup(PrincipalLookup):
+    def __init__(self, policy_document: str) -> None:
+        super().__init__(boundaries=frozenset({ROLE_ARN}))
+        self._boundary_policy_document = policy_document
+
+    def permission_boundary(self, principal_arn: str) -> str | None:
+        return POLICY_ARN if principal_arn == ROLE_ARN else None
+
+    def policy_document(self, policy_arn: str) -> str | None:
+        return self._boundary_policy_document if policy_arn == POLICY_ARN else None
+
+    def principal_condition_values(self, principal_arn: str) -> tuple:
+        return (ACCOUNT_ID, "role", "target", None, None, None, None, None)
+
+    def account_organization(self, account_id: str) -> None:
+        return None
+
+
 class BatchedRoleTrustLookup(PrincipalLookup):
     """Model the production account-batched trusted-service lookup."""
 
@@ -189,6 +207,43 @@ def _condition_evidence_json(
             }
         ]
     )
+
+
+@pytest.mark.parametrize(
+    "allow_assume,expected",
+    [(False, False), (True, True)],
+)
+def test_role_boundary_requires_assuming_created_admin_role(
+    allow_assume: bool,
+    expected: bool,
+) -> None:
+    actions = ["iam:CreateRole", "iam:PutRolePolicy"]
+    if allow_assume:
+        actions.append("sts:AssumeRole")
+    lookup = RoleBoundaryLookup(
+        json.dumps(
+            {
+                "Version": "2012-10-17",
+                "Statement": [
+                    {"Effect": "Allow", "Action": actions, "Resource": "*"}
+                ],
+            }
+        )
+    )
+
+    edges = _edges(
+        (
+            _permission("sts:AssumeRole", ROLE_ARN, "iam:role"),
+            _permission("iam:PutRolePolicy", ROLE_ARN, "iam:role"),
+        ),
+        lookup,
+    )
+
+    assert any(
+        edge.kind == ek.CAN_UPDATE_OTHER_POLICY
+        and edge.end.value == f"arn:aws:iam::{ACCOUNT_ID}:root"
+        for edge in edges
+    ) is expected
 
 
 def _edges(

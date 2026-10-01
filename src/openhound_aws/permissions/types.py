@@ -203,6 +203,18 @@ class AccountPermissionRows:
     all: tuple[tuple, ...] = ()
 
 
+PermissionLookupRow = tuple[
+    str,
+    str,
+    str,
+    str,
+    str | None,
+    str,
+    bool,
+    str,
+]
+
+
 @dataclass(frozen=True, slots=True)
 class S3ObjectPermissionRequestRow:
     """Principal/action request routed to one bucket's bounded object inventory."""

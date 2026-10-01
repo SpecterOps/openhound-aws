@@ -13,13 +13,15 @@ PRINCIPAL_ARN = f"arn:aws:iam::{ACCOUNT_ID}:user/alice"
 CLUSTER_A_ARN = f"arn:aws:eks:us-east-1:{ACCOUNT_ID}:cluster/a"
 CLUSTER_B_ARN = f"arn:aws:eks:us-east-1:{ACCOUNT_ID}:cluster/b"
 POD_ROLE_ARN = f"arn:aws:iam::{ACCOUNT_ID}:role/pod"
+OTHER_POD_ROLE_ARN = f"arn:aws:iam::{ACCOUNT_ID}:role/other-pod"
 OTHER_ROLE_ARN = f"arn:aws:iam::{ACCOUNT_ID}:role/other"
 
 
 def permission_row(
     action: str,
-    cluster_arn: str,
+    resource_arn: str,
     *,
+    resource_type: str = "eks:cluster",
     conditions: str = "",
     principal_arn: str = PRINCIPAL_ARN,
 ) -> tuple:
@@ -27,9 +29,9 @@ def permission_row(
         principal_arn,
         ACCOUNT_ID,
         action,
-        cluster_arn,
+        resource_arn,
         ACCOUNT_ID,
-        "eks:cluster",
+        resource_type,
         False,
         conditions,
     )
@@ -47,6 +49,7 @@ class Lookup:
         return (
             (OTHER_ROLE_ARN, "ec2.amazonaws.com"),
             (POD_ROLE_ARN, "pods.eks.amazonaws.com"),
+            (OTHER_POD_ROLE_ARN, "pods.eks.amazonaws.com"),
         )
 
 
@@ -56,6 +59,15 @@ def _condition(statement_id: str) -> str:
         evaluation_scope="inline",
         statement_id=statement_id,
         condition={"StringEquals": {"aws:RequestedRegion": "us-east-1"}},
+    ).to_json()
+
+
+def _pass_role_condition(service: str) -> str:
+    return ConditionEvidence.from_scope(
+        evaluation_type="identity",
+        evaluation_scope="inline",
+        statement_id="pass-role-service",
+        condition={"StringEquals": {"iam:PassedToService": service}},
     ).to_json()
 
 
@@ -120,6 +132,12 @@ def test_pod_identity_targets_only_roles_trusting_the_pod_service() -> None:
             "eks:CreatePodIdentityAssociation",
             CLUSTER_A_ARN,
         ),
+        permission_row(
+            "iam:PassRole",
+            POD_ROLE_ARN,
+            resource_type="iam:role",
+            conditions=_pass_role_condition("pods.eks.amazonaws.com"),
+        ),
     )
 
     edges = list(account_eks_permission_edges(ACCOUNT_ID, Lookup(rows), rows))
@@ -129,15 +147,22 @@ def test_pod_identity_targets_only_roles_trusting_the_pod_service() -> None:
     ]
     assert edges[0].properties.authorization_targets == CLUSTER_A_ARN
     assert edges[0].properties.authorization_actions == (
-        "eks:CreatePodIdentityAssociation"
+        "eks:CreatePodIdentityAssociation,iam:PassRole"
     )
     assert json.loads(edges[0].properties.cluster_arns) == [CLUSTER_A_ARN]
+
+
+def test_pod_identity_requires_pass_role() -> None:
+    rows = (permission_row("eks:CreatePodIdentityAssociation", CLUSTER_A_ARN),)
+
+    assert list(account_eks_permission_edges(ACCOUNT_ID, Lookup(rows), rows)) == []
 
 
 def test_pod_identity_serializes_all_authorized_clusters() -> None:
     rows = (
         permission_row("eks:CreatePodIdentityAssociation", CLUSTER_B_ARN),
         permission_row("eks:CreatePodIdentityAssociation", CLUSTER_A_ARN),
+        permission_row("iam:PassRole", POD_ROLE_ARN, resource_type="iam:role"),
     )
 
     edge = next(iter(account_eks_permission_edges(ACCOUNT_ID, Lookup(rows), rows)))
@@ -146,6 +171,17 @@ def test_pod_identity_serializes_all_authorized_clusters() -> None:
         CLUSTER_A_ARN,
         CLUSTER_B_ARN,
     ]
+
+
+def test_pod_identity_pass_role_on_one_role_does_not_authorize_another() -> None:
+    rows = (
+        permission_row("eks:CreatePodIdentityAssociation", CLUSTER_A_ARN),
+        permission_row("iam:PassRole", POD_ROLE_ARN, resource_type="iam:role"),
+    )
+
+    edges = list(account_eks_permission_edges(ACCOUNT_ID, Lookup(rows), rows))
+
+    assert [edge.end.value for edge in edges] == [POD_ROLE_ARN]
 
 
 def test_pod_identity_deduplicates_wildcard_and_service_trust() -> None:
@@ -165,6 +201,7 @@ def test_pod_identity_deduplicates_wildcard_and_service_trust() -> None:
             "eks:CreatePodIdentityAssociation",
             CLUSTER_A_ARN,
         ),
+        permission_row("iam:PassRole", POD_ROLE_ARN, resource_type="iam:role"),
     )
 
     edges = list(
@@ -182,6 +219,35 @@ def test_pod_identity_excludes_the_source_role_as_a_target() -> None:
             "eks:CreatePodIdentityAssociation",
             CLUSTER_A_ARN,
             principal_arn=POD_ROLE_ARN,
+        ),
+        permission_row(
+            "iam:PassRole",
+            POD_ROLE_ARN,
+            resource_type="iam:role",
+            principal_arn=POD_ROLE_ARN,
+        ),
+    )
+
+    assert list(account_eks_permission_edges(ACCOUNT_ID, Lookup(rows), rows)) == []
+
+
+def test_pod_identity_requires_pass_role_on_the_target_role() -> None:
+    rows = (
+        permission_row("eks:CreatePodIdentityAssociation", CLUSTER_A_ARN),
+        permission_row("iam:PassRole", OTHER_ROLE_ARN, resource_type="iam:role"),
+    )
+
+    assert list(account_eks_permission_edges(ACCOUNT_ID, Lookup(rows), rows)) == []
+
+
+def test_pod_identity_requires_pass_role_to_the_pod_identity_service() -> None:
+    rows = (
+        permission_row("eks:CreatePodIdentityAssociation", CLUSTER_A_ARN),
+        permission_row(
+            "iam:PassRole",
+            POD_ROLE_ARN,
+            resource_type="iam:role",
+            conditions=_pass_role_condition("ec2.amazonaws.com"),
         ),
     )
 

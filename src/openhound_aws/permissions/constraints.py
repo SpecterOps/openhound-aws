@@ -1,9 +1,8 @@
+import json
 from collections import defaultdict
 from collections.abc import Iterable, MutableMapping
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Literal
-
-from dlt.common import json
 
 from openhound_aws.permissions.evidence import (
     ConditionEvidence,
@@ -295,6 +294,53 @@ def _evaluate_scope(
         request,
         context,
         require_allow=require_allow,
+    )
+
+
+def evaluate_policy_document(
+    policy_document: str,
+    policy_identifier: str,
+    request: PermissionRequest,
+    context: EvaluationContext,
+    *,
+    evaluation_type: str = "permissions_boundary",
+) -> AuthorizationDecision:
+    """Evaluate one collected policy document as an authorization ceiling."""
+    try:
+        document = json.loads(policy_document)
+    except (json.JSONDecodeError, TypeError):
+        return AuthorizationDecision(allowed=False)
+
+    if not isinstance(document, dict):
+        return AuthorizationDecision(allowed=False)
+    statements = document.get("Statement", ())
+    if isinstance(statements, dict):
+        statements = (statements,)
+    if not isinstance(statements, (list, tuple)):
+        return AuthorizationDecision(allowed=False)
+
+    rows = tuple(
+        ConstraintPolicyStatementRow(
+            statement_id=f"{policy_identifier}:{index}",
+            evaluation_type=evaluation_type,
+            evaluation_scope=policy_identifier,
+            policy_identifier=policy_identifier,
+            statement_json=json.dumps(statement),
+            condition=(
+                json.dumps(statement.get("Condition"))
+                if isinstance(statement, dict) and statement.get("Condition")
+                else None
+            ),
+            policy_version=document.get("Version"),
+        )
+        for index, statement in enumerate(statements)
+        if isinstance(statement, dict)
+    )
+    return _evaluate_scope(
+        rows,
+        request,
+        context,
+        require_allow=True,
     )
 
 

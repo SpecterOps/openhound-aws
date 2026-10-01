@@ -375,6 +375,16 @@ class AWSLookup(LookupManager):
             [principal_arn],
         )
 
+    @lru_cache(maxsize=256)
+    def policy_document(self, policy_arn: str) -> str | None:
+        """Return a collected managed-policy document by ARN."""
+        return self._find_single_object(
+            f"""SELECT policy_document::VARCHAR
+            FROM {self.schema}.policies
+            WHERE arn = ? AND policy_document IS NOT NULL;""",
+            [policy_arn],
+        )
+
     @lru_cache(maxsize=2)
     def principal_policy_relationships(
             self,

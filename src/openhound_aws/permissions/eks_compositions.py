@@ -1,6 +1,7 @@
 from collections import defaultdict
 from collections.abc import Iterable, Iterator
 from dataclasses import dataclass
+from fnmatch import fnmatchcase
 
 from dlt.common import json
 from openhound.core.asset import EdgeDef
@@ -22,11 +23,13 @@ from openhound_aws.permissions.types import (
     PermissionEdgeCandidate,
     ProvisionalPermission,
 )
+from openhound_aws.statements import EvaluationContext
 
 ASSOCIATE_ACCESS_POLICY_ACTION = "eks:AssociateAccessPolicy"
 CREATE_ACCESS_ENTRY_ACTION = "eks:CreateAccessEntry"
 CREATE_NODEGROUP_ACTION = "eks:CreateNodegroup"
 CREATE_POD_IDENTITY_ASSOCIATION_ACTION = "eks:CreatePodIdentityAssociation"
+PASS_ROLE_ACTION = "iam:PassRole"
 POD_IDENTITY_SERVICE = "pods.eks.amazonaws.com"
 
 EKS_COMPOSITION_ACTIONS = frozenset(
@@ -141,6 +144,13 @@ class EKSCompositions:
             and permission.resource_account_id == account_id
             and permission.resource_type == "eks:cluster"
         )
+        self.pass_role_permissions = tuple(
+            permission
+            for permission in permissions
+            if permission.action == PASS_ROLE_ACTION
+            and permission.resource_type == "iam:role"
+            and permission.resource_account_id in (None, account_id)
+        )
         self.pod_identity_roles = pod_identity_roles
 
     @staticmethod
@@ -220,7 +230,7 @@ class EKSCompositions:
             )
 
         if pod_identity:
-            evidence = self._evidence(
+            cluster_evidence = self._evidence(
                 permission
                 for cluster_permissions in pod_identity.values()
                 for permission in cluster_permissions
@@ -229,17 +239,34 @@ class EKSCompositions:
             for role_arn in self.pod_identity_roles:
                 if role_arn == self.principal_arn:
                     continue
+                pass_role_permissions = tuple(
+                    permission
+                    for permission in self.pass_role_permissions
+                    if fnmatchcase(role_arn, permission.resource_arn)
+                    and permission.condition_evidence.allows(
+                        EvaluationContext(passed_to_service=POD_IDENTITY_SERVICE)
+                    )
+                )
+                if not pass_role_permissions:
+                    continue
                 yield EKSAuthorizationCandidate(
                     permission=PermissionEdgeCandidate(
                         principal_arn=self.principal_arn,
                         resource_arn=role_arn,
                         resource_type="iam:role",
                         kind=ek.CAN_CREATE_EKS_POD_IDENTITY_ASSOCIATION,
-                        condition_evidence=evidence,
+                        condition_evidence=require_condition_evidence(
+                            (
+                                cluster_evidence,
+                                self._evidence(pass_role_permissions),
+                            )
+                        ),
                         traversable=True,
                     ),
                     authorization_targets=authorization_targets,
-                    authorization_actions=CREATE_POD_IDENTITY_ASSOCIATION_ACTION,
+                    authorization_actions=(
+                        f"{CREATE_POD_IDENTITY_ASSOCIATION_ACTION},{PASS_ROLE_ACTION}"
+                    ),
                     cluster_arns=tuple(sorted(pod_identity)),
                 )
 

@@ -3,6 +3,7 @@ from __future__ import annotations
 from collections import defaultdict
 from collections.abc import Callable, Iterable, Iterator
 from dataclasses import dataclass, fields, replace
+from heapq import merge
 from itertools import chain, groupby
 from typing import TYPE_CHECKING
 
@@ -40,6 +41,7 @@ from openhound_aws.permissions.targets import (
 )
 from openhound_aws.permissions.types import (
     AccountPermissionRows,
+    PermissionLookupRow,
     ProvisionalPermission,
     S3PermissionCandidateRow,
 )
@@ -175,11 +177,17 @@ def account_principal_permission_edges(
 def account_eks_permission_edges(
     principal_account_id: str,
     lookup: AWSLookup,
-    rows: Iterable[tuple],
+    rows: Iterable[PermissionLookupRow],
+    pass_role_rows: Iterable[PermissionLookupRow] = (),
 ) -> Iterator[Edge]:
-    """Compose EKS capabilities from one account-scoped permission stream."""
+    """Compose EKS capabilities from one account-scoped permission stream.
+
+    PassRole rows come from the principal projection because IAM owns that action;
+    merge them by principal so Pod Identity authorization can pair them with EKS rows.
+    """
     trusted_roles: tuple[str, ...] | None = None
-    for principal_arn, principal_rows in groupby(rows, key=_principal_arn):
+    account_rows = merge(rows, pass_role_rows, key=_principal_arn)
+    for principal_arn, principal_rows in groupby(account_rows, key=_principal_arn):
         permissions = tuple(
             ProvisionalPermission.from_lookup_row(row) for row in principal_rows
         )
@@ -464,6 +472,9 @@ def account_permission_edges(
                 account_id,
                 lookup,
                 iter(shared.eks),
+                pass_role_rows=(
+                    row for row in shared.principal if row[2] == "iam:PassRole"
+                ),
             )
 
 

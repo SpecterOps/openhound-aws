@@ -9,7 +9,6 @@ from openhound_aws.lookup import AWSLookup
 from openhound_aws.models.lambda_function import LambdaFunction
 from openhound_aws.permissions.dispatcher import (
     AccountProjectionContext,
-    account_eks_permission_edges,
     account_final_permission_edges,
     account_permission_edges,
     account_principal_permission_edges,
@@ -780,7 +779,8 @@ def test_eks_compositions_use_collected_cluster_authorization_targets() -> None:
         INSERT INTO aws.resources_with_identities VALUES
             (?, ?, 'us-east-1', 'eks:cluster', 'eks'),
             (?, ?, 'us-east-1', 'eks:cluster', 'eks'),
-            (?, ?, 'us-east-1', 'eks:cluster', 'eks')
+            (?, ?, 'us-east-1', 'eks:cluster', 'eks'),
+            (?, ?, 'global', 'iam:role', 'iam')
         """,
         [
             cluster_a,
@@ -788,6 +788,8 @@ def test_eks_compositions_use_collected_cluster_authorization_targets() -> None:
             cluster_b,
             ACCOUNT_ID,
             cluster_c,
+            ACCOUNT_ID,
+            pod_role,
             ACCOUNT_ID,
         ],
     )
@@ -814,7 +816,7 @@ def test_eks_compositions_use_collected_cluster_authorization_targets() -> None:
                     "Version": "2012-10-17",
                     "Statement": {
                         "Effect": "Allow",
-                        "Principal": "*",
+                        "Principal": {"Service": "pods.eks.amazonaws.com"},
                         "Action": "sts:AssumeRole",
                     },
                 }
@@ -859,6 +861,16 @@ def test_eks_compositions_use_collected_cluster_authorization_targets() -> None:
                             "Action": "eks:AssociateAccessPolicy",
                             "Resource": cluster_c,
                         },
+                        {
+                            "Effect": "Allow",
+                            "Action": "iam:PassRole",
+                            "Resource": pod_role,
+                            "Condition": {
+                                "StringEquals": {
+                                    "iam:PassedToService": "pods.eks.amazonaws.com"
+                                }
+                            },
+                        },
                     ],
                 }
             ),
@@ -889,7 +901,21 @@ def test_eks_compositions_use_collected_cluster_authorization_targets() -> None:
         ("eks:CreatePodIdentityAssociation", cluster_c, "eks:cluster"),
     ]
 
-    edges = list(account_eks_permission_edges(ACCOUNT_ID, lookup, shared.eks))
+    pass_role_rows = [row for row in shared.principal if row[2] == "iam:PassRole"]
+    assert [(row[2], row[3], row[5]) for row in pass_role_rows] == [
+        ("iam:PassRole", pod_role, "iam:role")
+    ]
+
+    edges = [
+        edge
+        for edge in account_permission_edges(ACCOUNT_ID, lookup)
+        if edge.kind
+        in {
+            ek.CAN_CREATE_AND_ASSOCIATE_EKS_ACCESS_ENTRY,
+            ek.CAN_CREATE_EKS_POD_IDENTITY_ASSOCIATION,
+            ek.CAN_CREATE_EKS_NODEGROUP,
+        }
+    ]
     assert {(edge.kind, edge.start.value, edge.end.value) for edge in edges} == {
         (
             ek.CAN_CREATE_AND_ASSOCIATE_EKS_ACCESS_ENTRY,
