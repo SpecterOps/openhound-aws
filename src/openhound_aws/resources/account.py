@@ -16,10 +16,12 @@ def accounts(auth: AWSAuth):
             yield {"AccountId": context.account_id}
         return
 
-    if organization_credentials.collect_management_account:
-        yield {
-            "AccountId": auth.management_ctx.account_id,
-        }
+    management_account = (
+        {"AccountId": auth.management_ctx.account_id}
+        if organization_credentials.collect_management_account
+        else None
+    )
+    member_accounts: list[dict[str, str | None]] = []
 
     organizations_client = auth.management_ctx.session.client(
         "organizations", endpoint_url=auth.management_ctx.endpoint_url
@@ -29,11 +31,28 @@ def accounts(auth: AWSAuth):
         for account in page.get("Accounts", []):
             account_id = account.get("Id")
             status = account.get("Status") or account.get("State")
-            if status != "ACTIVE" or account_id == auth.management_ctx.account_id:
+            if status != "ACTIVE":
+                continue
+            if account_id == auth.management_ctx.account_id:
+                if management_account is not None:
+                    account_name = account.get("Name")
+                    if account_name:
+                        management_account["Name"] = account_name
                 continue
             if auth.context_for_account(account_id) is None:
                 continue
-            yield {"AccountId": account_id, "Arn": account.get("Arn")}
+            member_account = {
+                "AccountId": account_id,
+                "Arn": account.get("Arn"),
+            }
+            account_name = account.get("Name")
+            if account_name:
+                member_account["Name"] = account_name
+            member_accounts.append(member_account)
+
+    if management_account is not None:
+        yield management_account
+    yield from member_accounts
 
 
 @app.transformer(name="regions", parallelized=True, columns=AWSRegion)

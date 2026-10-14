@@ -145,6 +145,24 @@ def test_account_organization_and_permission_boundary_lookups() -> None:
     assert lookup.permission_boundary("arn:aws:iam::123456789012:user/alice") is None
 
 
+def test_organization_account_name_lookup() -> None:
+    con = duckdb.connect(":memory:")
+    con.execute(
+        """CREATE SCHEMA aws;
+        CREATE TABLE aws.organization_relationships (
+            child_id VARCHAR,
+            child_type VARCHAR,
+            child_name VARCHAR
+        );
+        INSERT INTO aws.organization_relationships VALUES
+            ('123456789012', 'ACCOUNT', 'Production'),
+            ('123456789012', 'ACCOUNT', NULL);
+        """
+    )
+
+    assert AWSLookup(con).organization_account_name("123456789012") == "Production"
+
+
 def test_role_trusted_services_lookup_is_account_batched() -> None:
     con = duckdb.connect(":memory:")
     con.execute(
