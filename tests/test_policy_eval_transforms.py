@@ -2262,39 +2262,453 @@ def test_native_lambda_function_url_public_allow_preserves_direct_grant() -> Non
     ] == [ek.CAN_INVOKE_LAMBDA_FUNCTION]
 
 
-def test_account_and_cross_account_principals_remain_delegation() -> None:
-    principal_cases = (
-        f"arn:aws:iam::{ACCOUNT_ID}:root",
-        OTHER_USER_ARN,
+def test_native_account_root_grants_expand_across_resource_accounts() -> None:
+    """Root grants feed the normal evaluator for only their named account."""
+    con = _setup_connection()
+    _insert_other_account_user(con)
+    other_denied_user_arn = f"arn:aws:iam::{OTHER_ACCOUNT_ID}:user/denied"
+    trusted_role_arn = f"arn:aws:iam::{ACCOUNT_ID}:role/root-trusted"
+    con.execute(
+        """
+        INSERT INTO aws.users VALUES
+            (?, ?, now(), 'denied', 'AIDADENIED', json('[]'), 'u3', 'l1')
+        """,
+        [other_denied_user_arn, OTHER_ACCOUNT_ID],
+    )
+    con.execute(
+        """
+        INSERT INTO aws.roles VALUES
+            (?, ?, now(), 'root-trusted', 'AROAROOTTRUST', json(?),
+             'r-root-trust', 'l1', json('[]'))
+        """,
+        [
+            trusted_role_arn,
+            ACCOUNT_ID,
+            _json(
+                {
+                    "Statement": {
+                        "Effect": "Allow",
+                        "Principal": {
+                            "AWS": f"arn:aws:iam::{OTHER_ACCOUNT_ID}:root"
+                        },
+                        "Action": "sts:AssumeRole",
+                    }
+                }
+            ),
+        ],
+    )
+    con.execute(
+        """
+        INSERT INTO aws.resources_with_identities VALUES
+            (?, ?, 'global', 'iam:role', 'iam')
+        """,
+        [trusted_role_arn, ACCOUNT_ID],
+    )
+    con.execute(
+        """
+        INSERT INTO aws.inline_policies VALUES
+            ('User', 'bob', 'AIDABOB', ?, 'AssumeRootTrusted', json(?), ?)
+        """,
+        [
+            OTHER_USER_ARN,
+            _json(
+                {
+                    "Statement": {
+                        "Effect": "Allow",
+                        "Action": "sts:AssumeRole",
+                        "Resource": trusted_role_arn,
+                    }
+                }
+            ),
+            OTHER_ACCOUNT_ID,
+        ],
+    )
+    con.execute(
+        """
+        INSERT INTO aws.resource_policies VALUES
+            (?, 'lambda:function', json(?))
+        """,
+        [
+            LAMBDA_ARN,
+            _json(
+                {
+                    "Statement": {
+                        "Effect": "Allow",
+                        "Principal": {
+                            "AWS": f"arn:aws:iam::{ACCOUNT_ID}:root"
+                        },
+                        "Action": "lambda:InvokeFunction",
+                        "Resource": LAMBDA_ARN,
+                    }
+                }
+            ),
+        ],
     )
 
-    for principal_arn in principal_cases:
-        con = _setup_connection()
-        if principal_arn == OTHER_USER_ARN:
-            _insert_other_account_user(con)
-        con.execute(
-            """
-            INSERT INTO aws.resource_policies VALUES
-                (?, 'lambda:function', json(?))
-            """,
-            [
-                LAMBDA_ARN,
-                _json(
-                    {
-                        "Statement": {
-                            "Effect": "Allow",
-                            "Principal": {"AWS": principal_arn},
-                            "Action": "lambda:InvokeFunction",
-                            "Resource": LAMBDA_ARN,
-                        }
+    transforms(con)
+
+    assert _permissions_for(con, USER_ARN, LAMBDA_ARN) == [
+        "lambda:InvokeFunction"
+    ]
+    assert _permissions_for(con, OTHER_USER_ARN, trusted_role_arn) == [
+        "sts:AssumeRole"
+    ]
+    assert _permissions_for(con, other_denied_user_arn, trusted_role_arn) == []
+    assert _permissions_for(con, USER_ARN, trusted_role_arn) == []
+
+
+def test_native_same_account_root_role_trust_requires_identity_allow() -> None:
+    """An account-root role trust requires each caller's IAM Allow."""
+    con = _setup_connection()
+    denied_user_arn = f"arn:aws:iam::{ACCOUNT_ID}:user/denied"
+    trusted_role_arn = f"arn:aws:iam::{ACCOUNT_ID}:role/root-trusted"
+    con.execute(
+        """
+        INSERT INTO aws.users VALUES
+            (?, ?, now(), 'denied', 'AIDADENIED', json('[]'), 'u3', 'l1')
+        """,
+        [denied_user_arn, ACCOUNT_ID],
+    )
+    con.execute(
+        """
+        INSERT INTO aws.roles VALUES
+            (?, ?, now(), 'root-trusted', 'AROAROOTTRUST', json(?),
+             'r-root-trust', 'l1', json('[]'))
+        """,
+        [
+            trusted_role_arn,
+            ACCOUNT_ID,
+            _json(
+                {
+                    "Statement": {
+                        "Effect": "Allow",
+                        "Principal": {"AWS": f"arn:aws:iam::{ACCOUNT_ID}:root"},
+                        "Action": "sts:AssumeRole",
                     }
-                ),
-            ],
+                }
+            ),
+        ],
+    )
+    con.execute(
+        """
+        INSERT INTO aws.resources_with_identities VALUES
+            (?, ?, 'global', 'iam:role', 'iam')
+        """,
+        [trusted_role_arn, ACCOUNT_ID],
+    )
+    con.execute(
+        """
+        INSERT INTO aws.inline_policies VALUES
+            ('User', 'alice', 'AIDAALICE', ?, 'AssumeRootTrusted', json(?), ?)
+        """,
+        [
+            USER_ARN,
+            _json(
+                {
+                    "Statement": {
+                        "Effect": "Allow",
+                        "Action": "sts:AssumeRole",
+                        "Resource": trusted_role_arn,
+                    }
+                }
+            ),
+            ACCOUNT_ID,
+        ],
+    )
+
+    transforms(con)
+
+    assert _permissions_for(con, USER_ARN, trusted_role_arn) == [
+        "sts:AssumeRole"
+    ]
+    assert _permissions_for(con, denied_user_arn, trusted_role_arn) == []
+    assert _permissions_for(con, trusted_role_arn, trusted_role_arn) == []
+
+
+@pytest.mark.parametrize(
+    "trust,identity,boundary,cross_account,expected",
+    [
+        pytest.param("root", None, None, False, False, id="reported-role-pair"),
+        pytest.param("root", "Allow", None, False, True, id="root-with-identity"),
+        pytest.param("root", "Deny", None, False, False, id="root-identity-deny"),
+        pytest.param(
+            "root-conditioned",
+            None,
+            None,
+            False,
+            False,
+            id="root-arn-condition-still-needs-identity",
+        ),
+        pytest.param(
+            "root-conditioned",
+            "Allow",
+            None,
+            False,
+            True,
+            id="root-arn-condition-with-identity",
+        ),
+        pytest.param(
+            "exact", None, None, False, True, id="direct-role-arn-without-identity"
+        ),
+        pytest.param(
+            "exact", "Deny", None, False, False, id="direct-role-arn-identity-deny"
+        ),
+        pytest.param(
+            "exact", None, "Allow", False, True, id="direct-role-arn-boundary-allows"
+        ),
+        pytest.param(
+            "exact",
+            None,
+            "implicit-deny",
+            False,
+            False,
+            id="direct-role-arn-boundary-implicit-deny",
+        ),
+        pytest.param(
+            "exact",
+            None,
+            "Deny",
+            False,
+            False,
+            id="direct-role-arn-boundary-explicit-deny",
+        ),
+        pytest.param(
+            "root",
+            "Allow",
+            "implicit-deny",
+            False,
+            False,
+            id="root-boundary-implicit-deny",
+        ),
+        pytest.param(
+            "root", "Allow", "Deny", False, False, id="root-boundary-explicit-deny"
+        ),
+        pytest.param(
+            "root-and-exact",
+            None,
+            None,
+            False,
+            True,
+            id="direct-grant-independent-of-root-delegation",
+        ),
+        pytest.param(
+            "root", None, None, True, False, id="cross-account-root-without-identity"
+        ),
+        pytest.param(
+            "root", "Allow", None, True, True, id="cross-account-root-with-identity"
+        ),
+        pytest.param(
+            "exact", None, None, True, False, id="cross-account-exact-without-identity"
+        ),
+        pytest.param(
+            "exact", "Allow", None, True, True, id="cross-account-exact-with-identity"
+        ),
+    ],
+)
+def test_role_assumption_distinguishes_account_delegation_from_direct_trust(
+    trust: str,
+    identity: str | None,
+    boundary: str | None,
+    cross_account: bool,
+    expected: bool,
+) -> None:
+    """BED-9890: a policy-free role must not inherit account-root trust."""
+    con = _setup_connection()
+    source = f"arn:aws:iam::{ACCOUNT_ID}:role/inttest-eval-prn-targeted-role"
+    target_account = OTHER_ACCOUNT_ID if cross_account else ACCOUNT_ID
+    target = f"arn:aws:iam::{target_account}:role/inttest-ds-iam-pivot"
+    if cross_account:
+        con.execute(
+            "INSERT INTO aws.accounts VALUES (?, ?)",
+            [target_account, f"arn:aws:iam::{target_account}:root"],
+        )
+    root = f"arn:aws:iam::{ACCOUNT_ID}:root"
+    principal = {
+        "root": root,
+        "root-conditioned": root,
+        "exact": source,
+        "root-and-exact": [root, source],
+    }[trust]
+    trust_statement = {
+        "Effect": "Allow",
+        "Principal": {"AWS": principal},
+        "Action": "sts:AssumeRole",
+    }
+    if trust == "root-conditioned":
+        trust_statement["Condition"] = {"ArnEquals": {"aws:PrincipalArn": source}}
+    for arn, account, name, policy in (
+        (source, ACCOUNT_ID, "inttest-eval-prn-targeted-role", {"Statement": []}),
+        (
+            target,
+            target_account,
+            "inttest-ds-iam-pivot",
+            {"Statement": [trust_statement]},
+        ),
+    ):
+        con.execute(
+            """INSERT INTO aws.roles VALUES
+                (?, ?, now(), ?, ?, json(?), ?, 'l1', json('[]'))""",
+            [arn, account, name, f"AROA{name}", _json(policy), name],
+        )
+        con.execute(
+            """INSERT INTO aws.resources_with_identities VALUES
+                (?, ?, 'global', 'iam:role', 'iam')""",
+            [arn, account],
+        )
+    if identity is not None:
+        statements = [
+            {"Effect": "Allow", "Action": "sts:AssumeRole", "Resource": target}
+        ]
+        if identity == "Deny":
+            statements.append(
+                {"Effect": "Deny", "Action": "sts:AssumeRole", "Resource": target}
+            )
+        con.execute(
+            """INSERT INTO aws.inline_policies VALUES
+                ('Role', 'inttest-eval-prn-targeted-role', 'AROASOURCE', ?,
+                 'AssumePivot', json(?), ?)""",
+            [source, _json({"Statement": statements}), ACCOUNT_ID],
+        )
+    if boundary is not None:
+        _insert_permission_boundary(
+            con,
+            source,
+            {
+                "Statement": {
+                    "Effect": "Deny" if boundary == "Deny" else "Allow",
+                    "Action": "s3:ListBucket"
+                    if boundary == "implicit-deny"
+                    else "sts:AssumeRole",
+                    "Resource": "*",
+                }
+            },
         )
 
-        transforms(con)
+    transforms(con)
 
-        assert _native_rows(con, resource_arn=LAMBDA_ARN) == []
+    edges = [
+        edge.kind
+        for edge in account_permission_edges(target_account, AWSLookup(con))
+        if edge.start.value == source and edge.end.value == target
+    ]
+    assert edges == ([ek.CAN_ASSUME_ROLE] if expected else [])
+
+
+@pytest.mark.parametrize(
+    "boundary_action,boundary_effect,expected",
+    [
+        ("s3:ListBucket", "Allow", True),
+        ("sts:AssumeRole", "Allow", True),
+        ("sts:AssumeRole", "Deny", False),
+    ],
+)
+def test_direct_user_role_trust_ignores_only_implicit_boundary_denies(
+    boundary_action: str, boundary_effect: str, expected: bool
+) -> None:
+    """A directly named user needs no identity or boundary Allow."""
+    con = _setup_connection()
+    target = f"arn:aws:iam::{ACCOUNT_ID}:role/direct-user-trust"
+    con.execute(
+        """INSERT INTO aws.roles VALUES
+            (?, ?, now(), 'direct-user-trust', 'AROADIRECTUSER', json(?),
+             'direct-user-trust', 'l1', json('[]'))""",
+        [
+            target,
+            ACCOUNT_ID,
+            _json(
+                {
+                    "Statement": {
+                        "Effect": "Allow",
+                        "Principal": {"AWS": USER_ARN},
+                        "Action": "sts:AssumeRole",
+                    }
+                }
+            ),
+        ],
+    )
+    con.execute(
+        """INSERT INTO aws.resources_with_identities VALUES
+            (?, ?, 'global', 'iam:role', 'iam')""",
+        [target, ACCOUNT_ID],
+    )
+    _insert_permission_boundary(
+        con,
+        USER_ARN,
+        {
+            "Statement": {
+                "Effect": boundary_effect,
+                "Action": boundary_action,
+                "Resource": "*",
+            }
+        },
+    )
+
+    transforms(con)
+
+    assert [
+        edge.kind
+        for edge in account_permission_edges(ACCOUNT_ID, AWSLookup(con))
+        if edge.start.value == USER_ARN and edge.end.value == target
+    ] == ([ek.CAN_ASSUME_ROLE] if expected else [])
+
+
+def test_native_exact_cross_account_role_trust_remains_identity_derived() -> None:
+    """An existing exact-principal trust retains its identity-policy route."""
+    con = _setup_connection()
+    _insert_other_account_user(con)
+    trusted_role_arn = f"arn:aws:iam::{ACCOUNT_ID}:role/exact-trusted"
+    con.execute(
+        """
+        INSERT INTO aws.roles VALUES
+            (?, ?, now(), 'exact-trusted', 'AROAEXACTTRUST', json(?),
+             'r-exact-trust', 'l1', json('[]'))
+        """,
+        [
+            trusted_role_arn,
+            ACCOUNT_ID,
+            _json(
+                {
+                    "Statement": {
+                        "Effect": "Allow",
+                        "Principal": {"AWS": OTHER_USER_ARN},
+                        "Action": "sts:AssumeRole",
+                    }
+                }
+            ),
+        ],
+    )
+    con.execute(
+        """
+        INSERT INTO aws.resources_with_identities VALUES
+            (?, ?, 'global', 'iam:role', 'iam')
+        """,
+        [trusted_role_arn, ACCOUNT_ID],
+    )
+    con.execute(
+        """
+        INSERT INTO aws.inline_policies VALUES
+            ('User', 'bob', 'AIDABOB', ?, 'AssumeExactTrusted', json(?), ?)
+        """,
+        [
+            OTHER_USER_ARN,
+            _json(
+                {
+                    "Statement": {
+                        "Effect": "Allow",
+                        "Action": "sts:AssumeRole",
+                        "Resource": trusted_role_arn,
+                    }
+                }
+            ),
+            OTHER_ACCOUNT_ID,
+        ],
+    )
+
+    transforms(con)
+
+    assert _permissions_for(con, OTHER_USER_ARN, trusted_role_arn) == [
+        "sts:AssumeRole"
+    ]
 
 
 def test_native_service_linked_role_direct_grant_bypasses_control_policies() -> None:
