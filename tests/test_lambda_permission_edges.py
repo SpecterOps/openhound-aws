@@ -1,3 +1,5 @@
+from dlt.common import json
+
 from openhound_aws.kinds import edges as ek
 from openhound_aws.models.lambda_function import LambdaFunction
 from openhound_aws.permissions.edges import permission_edge
@@ -97,6 +99,15 @@ def test_lambda_management_and_invoke_paths_are_replaced_by_meta_edge() -> None:
     assert [edge.kind for edge in _permission_edges(function)] == [
         ek.LAMBDA_FUNCTION_WRITE
     ]
+    components = json.loads(
+        _permission_edges(function)[0].properties.composite_components
+    )
+    assert {component["kind"] for component in components} == {
+        ek.CAN_UPDATE_LAMBDA_CODE,
+        ek.CAN_UPDATE_LAMBDA_CONFIGURATION,
+        ek.CAN_INVOKE_LAMBDA_FUNCTION,
+    }
+    assert all(component["target_arn"] == FUNCTION_ARN for component in components)
 
 
 def test_native_finalized_same_account_invoke_is_projected() -> None:

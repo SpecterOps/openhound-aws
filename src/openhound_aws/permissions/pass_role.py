@@ -34,6 +34,7 @@ class PassRolePath:
     service: str
     service_principal: str
     required_actions: tuple[str, ...]
+    edge_kind: str
     allow_trust_rewrite: bool = False
 
 
@@ -49,87 +50,122 @@ PASS_ROLE_PATHS = (
         "cloudformation",
         "cloudformation.amazonaws.com",
         ("cloudformation:CreateStack",),
+        ek.CAN_PASS_ROLE_VIA_CLOUDFORMATION,
     ),
     PassRolePath(
         "cloudformation",
         "cloudformation.amazonaws.com",
         ("cloudformation:CreateStackSet", "cloudformation:CreateStackInstances"),
+        ek.CAN_PASS_ROLE_VIA_CLOUDFORMATION_STACK_SET,
     ),
     PassRolePath(
         "cloudformation",
         "cloudformation.amazonaws.com",
         ("cloudformation:UpdateStack",),
+        ek.CAN_PASS_ROLE_VIA_CLOUDFORMATION_UPDATE,
         allow_trust_rewrite=True,
     ),
     PassRolePath(
         "cloudformation",
         "cloudformation.amazonaws.com",
         ("cloudformation:UpdateStackSet",),
+        ek.CAN_PASS_ROLE_VIA_CLOUDFORMATION_STACK_SET_UPDATE,
     ),
-    PassRolePath("ec2", "ec2.amazonaws.com", ("ec2:RunInstances",)),
-    PassRolePath("ec2", "ec2.amazonaws.com", ("ec2:RequestSpotInstances",)),
+    PassRolePath(
+        "ec2", "ec2.amazonaws.com", ("ec2:RunInstances",), ek.CAN_PASS_ROLE_VIA_EC2
+    ),
+    PassRolePath(
+        "ec2",
+        "ec2.amazonaws.com",
+        ("ec2:RequestSpotInstances",),
+        ek.CAN_PASS_ROLE_VIA_EC2_SPOT_INSTANCES,
+    ),
     PassRolePath(
         "ec2",
         "ec2.amazonaws.com",
         ("ec2:AssociateIamInstanceProfile",),
+        ek.CAN_PASS_ROLE_VIA_EC2_ASSOCIATION,
         allow_trust_rewrite=True,
     ),
     PassRolePath(
         "ec2",
         "ec2.amazonaws.com",
         ("ec2:ReplaceIamInstanceProfileAssociation",),
+        ek.CAN_PASS_ROLE_VIA_EC2_ASSOCIATION,
         allow_trust_rewrite=True,
     ),
-    PassRolePath("eks", "ec2.amazonaws.com", ("eks:CreateNodegroup",)),
-    PassRolePath("lambda", "lambda.amazonaws.com", ("lambda:CreateFunction",)),
+    PassRolePath(
+        "eks",
+        "ec2.amazonaws.com",
+        ("eks:CreateNodegroup",),
+        ek.CAN_PASS_ROLE_VIA_EKS_NODE_GROUP,
+    ),
+    PassRolePath(
+        "lambda",
+        "lambda.amazonaws.com",
+        ("lambda:CreateFunction",),
+        ek.CAN_PASS_ROLE_VIA_LAMBDA,
+    ),
     PassRolePath(
         "lambda",
         "lambda.amazonaws.com",
         ("lambda:UpdateFunctionConfiguration",),
+        ek.CAN_PASS_ROLE_VIA_LAMBDA_UPDATE,
         allow_trust_rewrite=True,
     ),
     PassRolePath(
         "ssm",
         "ssm.amazonaws.com",
         ("ssm:CreateDocument", "ssm:CreateAssociation"),
+        ek.CAN_PASS_ROLE_VIA_SSM_ASSOCIATION,
         allow_trust_rewrite=True,
     ),
     PassRolePath(
         "ssm",
         "ssm.amazonaws.com",
         ("ssm:CreateAssociation", "ec2:AssociateIamInstanceProfile"),
+        ek.CAN_PASS_ROLE_VIA_SSM_ASSOCIATION_EXISTING,
         allow_trust_rewrite=True,
     ),
     PassRolePath(
         "ssm",
         "ssm.amazonaws.com",
         ("ssm:CreateAssociation", "ec2:ModifyInstanceAttribute"),
+        ek.CAN_PASS_ROLE_VIA_SSM_ASSOCIATION_EXISTING,
         allow_trust_rewrite=True,
     ),
     PassRolePath(
         "ssm",
         "ssm.amazonaws.com",
         ("ssm:CreateAssociation", "ec2:ReplaceIamInstanceProfileAssociation"),
+        ek.CAN_PASS_ROLE_VIA_SSM_ASSOCIATION_EXISTING,
         allow_trust_rewrite=True,
     ),
     PassRolePath(
         "ssm",
         "ssm.amazonaws.com",
         ("ssm:CreateAssociation", "ssm:SendCommand"),
+        ek.CAN_PASS_ROLE_VIA_SSM_ASSOCIATION_EXISTING,
         allow_trust_rewrite=True,
     ),
     PassRolePath(
         "ssm",
         "ssm.amazonaws.com",
         ("ssm:CreateAssociation", "ssm:StartSession"),
+        ek.CAN_PASS_ROLE_VIA_SSM_ASSOCIATION_EXISTING,
         allow_trust_rewrite=True,
     ),
     PassRolePath(
         "ssm",
         "ssm.amazonaws.com",
         ("ssm:CreateDocument", "ssm:StartAutomationExecution"),
+        ek.CAN_PASS_ROLE_VIA_SSM_AUTOMATION,
         allow_trust_rewrite=True,
     ),
+)
+
+PASS_ROLE_PATH_EDGE_KINDS = tuple(
+    dict.fromkeys(path.edge_kind for path in PASS_ROLE_PATHS)
 )
 
 PASS_ROLE_EVALUATION_ACTIONS = frozenset(
@@ -255,6 +291,7 @@ class PassRoleCompositions:
         if trust_rewrite is not None:
             evidence += (trust_rewrite,)
         return {
+            "edge_kind": path.edge_kind,
             "service": path.service,
             "required_actions": list(path.required_actions),
             "allow_sources": list(
@@ -290,6 +327,17 @@ class PassRoleCompositions:
             for candidate in candidates
             for method in json.loads(candidate.methods or "[]")
         ]
+        components = [
+            component
+            for candidate in candidates
+            for component in json.loads(candidate.composite_components or "[]")
+        ]
+        unique_components = list(
+            {
+                json.dumps(component, sort_keys=True): component
+                for component in components
+            }.values()
+        )
 
         return replace(
             candidates[0],
@@ -302,6 +350,14 @@ class PassRoleCompositions:
             services_via_trust_rewrite=", ".join(sorted(rewrite_services)),
             has_trust_rewrite_path=bool(rewrite_services),
             methods=json.dumps(methods, sort_keys=True),
+            allow_sources=tuple(
+                dict.fromkeys(
+                    source
+                    for candidate in candidates
+                    for source in candidate.allow_sources
+                )
+            ),
+            composite_components=json.dumps(unique_components, sort_keys=True),
         )
 
     @property
@@ -328,36 +384,50 @@ class PassRoleCompositions:
                 continue
 
             candidates = []
+            route_candidates: dict[str, list[PermissionEdgeCandidate]] = defaultdict(
+                list
+            )
             for path, selected_permissions, trust_rewrite in selected_paths:
                 evidence = [pass_role, *selected_permissions]
                 if trust_rewrite is not None:
                     evidence.append(trust_rewrite)
-                candidates.append(
-                    replace(
-                        composite_permission_candidate(
-                            self.principal_arn,
-                            role_arn,
-                            "iam:role",
-                            ek.CAN_PASS_ROLE_TO_SERVICE,
-                            evidence,
-                            services=path.service if trust_rewrite is None else "",
-                            services_via_trust_rewrite=(
-                                path.service if trust_rewrite is not None else ""
-                            ),
-                            has_trust_rewrite_path=trust_rewrite is not None,
+                candidate = replace(
+                    composite_permission_candidate(
+                        self.principal_arn,
+                        role_arn,
+                        "iam:role",
+                        path.edge_kind,
+                        evidence,
+                        traversable=False,
+                        services=path.service if trust_rewrite is None else "",
+                        services_via_trust_rewrite=(
+                            path.service if trust_rewrite is not None else ""
                         ),
-                        methods=json.dumps(
-                            [
-                                self._method(
-                                    path,
-                                    pass_role,
-                                    selected_permissions,
-                                    trust_rewrite,
-                                )
-                            ],
-                            sort_keys=True,
-                        ),
-                    )
+                        has_trust_rewrite_path=trust_rewrite is not None,
+                    ),
+                    methods=json.dumps(
+                        [
+                            self._method(
+                                path,
+                                pass_role,
+                                selected_permissions,
+                                trust_rewrite,
+                            )
+                        ],
+                        sort_keys=True,
+                    ),
                 )
+                candidates.append(candidate)
+                route_candidates[path.edge_kind].append(candidate)
 
-            yield self._consolidate_candidates(tuple(candidates))
+            yield replace(
+                self._consolidate_candidates(tuple(candidates)),
+                kind=ek.CAN_PASS_ROLE_TO_SERVICE,
+                traversable=True,
+            )
+            for route_kind, route_alternatives in route_candidates.items():
+                yield replace(
+                    self._consolidate_candidates(tuple(route_alternatives)),
+                    kind=route_kind,
+                    traversable=False,
+                )

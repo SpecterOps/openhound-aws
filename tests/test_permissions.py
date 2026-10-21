@@ -295,6 +295,14 @@ def test_finalizer_suppresses_primitives_consumed_by_highest_priority_meta() -> 
 
     assert kinds == {ek.KMS_KEY_ALL}
     assert finalized[0].composed is True
+    components = json.loads(finalized[0].composite_components)
+    kms_all = next(
+        definition
+        for definition in META_EDGE_DEFINITIONS
+        if definition.kind == ek.KMS_KEY_ALL
+    )
+    assert {component["kind"] for component in components} == kms_all.constituents
+    assert all(component["target_arn"] == KEY_ARN for component in components)
 
 
 def test_finalizer_keeps_incomplete_meta_constituents() -> None:
@@ -341,6 +349,10 @@ def test_meta_candidates_preserve_consolidated_condition_evidence() -> None:
     assert len(primitives) == len(S3_BUCKET_ALL.constituents) + 1
     assert bucket_all.composed is True
     assert bucket_all.traversable is True
+    components = json.loads(bucket_all.composite_components)
+    assert {component["kind"] for component in components} == set(
+        S3_BUCKET_ALL.constituents
+    )
     assert _statement_ids(bucket_all.condition_evidence) == {
         "conditional-1",
         "conditional-2",

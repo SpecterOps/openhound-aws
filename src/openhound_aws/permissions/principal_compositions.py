@@ -1,3 +1,4 @@
+import json
 from collections import defaultdict
 from collections.abc import Iterator
 from fnmatch import fnmatchcase
@@ -9,16 +10,23 @@ from openhound.core.asset import EdgeDef
 from openhound_aws.graph import account_node_id
 from openhound_aws.kinds import edges as ek
 from openhound_aws.kinds import nodes as nk
+from openhound_aws.permissions.constraints import (
+    evaluate_direct_grant_constraints,
+    evaluate_policy_document,
+)
 from openhound_aws.permissions.edges import composite_permission_candidate
 from openhound_aws.permissions.pass_role import (
     ASSUME_ROLE_ACTION,
     PASS_ROLE_ACTION,
+    PASS_ROLE_PATH_EDGE_KINDS,
     UPDATE_ASSUME_ROLE_POLICY_ACTION,
     PassRoleCompositions,
 )
 from openhound_aws.permissions.principal_index import PrincipalPermissionIndex
 from openhound_aws.permissions.types import (
+    BoundaryMode,
     PermissionEdgeCandidate,
+    PermissionRequest,
     ProvisionalPermission,
 )
 from openhound_aws.statements import EvaluationContext
@@ -67,6 +75,23 @@ ADMIN_ROLE_SERVICE_ACTIONS = {
     "ec2.amazonaws.com": frozenset({"ec2:RunInstances", "eks:CreateNodegroup"}),
     "lambda.amazonaws.com": frozenset({"lambda:CreateFunction"}),
 }
+ADMIN_BOUNDARY_PROBES = (
+    (
+        ("iam:CreateRole", "role"),
+        ("iam:PutRolePolicy", "role"),
+        (ASSUME_ROLE_ACTION, "role"),
+    ),
+    (
+        ("iam:CreateUser", "user"),
+        ("iam:PutUserPolicy", "user"),
+        (CREATE_ACCESS_KEY_ACTION, "user"),
+    ),
+    (
+        ("iam:CreateUser", "user"),
+        ("iam:AttachUserPolicy", "user"),
+        (CREATE_ACCESS_KEY_ACTION, "user"),
+    ),
+)
 WILDCARD_POLICY_EDGE_KINDS = (
     (ATTACH_ROLE_POLICY_ACTION, ek.CAN_ATTACH_ROLE_POLICY_WILDCARD),
     (PUT_ROLE_POLICY_ACTION, ek.CAN_PUT_ROLE_POLICY_WILDCARD),
@@ -105,6 +130,7 @@ PRINCIPAL_COMPOSITE_EDGE_TARGETS = (
     (nk.ROLE, ek.CAN_CREATE_SAML_PROVIDER_AND_ASSUME_ROLE),
     (nk.ROLE, ek.CAN_UPDATE_ASSUME_ROLE_POLICY_AND_ASSUME),
     (nk.ROLE, ek.CAN_PASS_ROLE_TO_SERVICE),
+    *((nk.ROLE, kind) for kind in PASS_ROLE_PATH_EDGE_KINDS),
 )
 
 
@@ -173,6 +199,132 @@ class PrincipalCompositions:
         """Return whether the account snapshot contains a boundary."""
         return principal_arn in self._policy_relationships[1]
 
+    def _boundary_allows_admin_probe(
+        self,
+        policy_arn: str,
+        principal_arn: str,
+    ) -> bool:
+        """Check whether a boundary leaves an IAM account-control route open."""
+        document_loader = getattr(self.lookup, "policy_document", None)
+        policy_document = document_loader(policy_arn) if document_loader else None
+        account_id = self.index.account_id
+        if policy_document is None or account_id is None:
+            return False
+
+        context = EvaluationContext.from_principal(
+            self.lookup,
+            principal_arn,
+        ).with_resource_account(self.lookup, account_id)
+        for probe in ADMIN_BOUNDARY_PROBES:
+            if all(
+                evaluate_policy_document(
+                    policy_document,
+                    policy_arn,
+                    PermissionRequest(
+                        principal_arn=principal_arn,
+                        principal_account_id=account_id,
+                        action=action,
+                        resource_arn=(
+                            f"arn:aws:iam::{account_id}:{resource_type}/"
+                            "openhound-admin-probe"
+                        ),
+                        resource_account_id=account_id,
+                    ),
+                    context,
+                ).allowed
+                for action, resource_type in probe
+            ):
+                return True
+        return False
+
+    def _target_boundary_allows_admin(self, principal_arn: str) -> bool:
+        boundary_lookup = getattr(self.lookup, "permission_boundary", None)
+        if boundary_lookup is None:
+            return not self._has_permission_boundary(principal_arn)
+        policy_arn = boundary_lookup(principal_arn)
+        return policy_arn is None or self._boundary_allows_admin_probe(
+            policy_arn,
+            principal_arn,
+        )
+
+    def _create_role_boundary_allows_admin(
+        self,
+        permission: ProvisionalPermission,
+    ) -> bool:
+        """Reject only when every CreateRole path requires a capping boundary."""
+        boundary_paths: list[set[str]] = []
+        for path in permission.condition_evidence.any_of:
+            path_boundaries: set[str] = set()
+            for scope in path.all_of:
+                for alternative in scope.alternatives:
+                    condition = alternative.condition
+                    if isinstance(condition, str):
+                        try:
+                            condition = json.loads(condition)
+                        except json.JSONDecodeError:
+                            continue
+                    if not isinstance(condition, dict):
+                        continue
+                    for operator_values in condition.values():
+                        if not isinstance(operator_values, dict):
+                            continue
+                        for key, values in operator_values.items():
+                            if key.casefold() != "iam:permissionsboundary":
+                                continue
+                            if isinstance(values, str):
+                                path_boundaries.add(values)
+                            elif isinstance(values, list):
+                                path_boundaries.update(
+                                    value for value in values if isinstance(value, str)
+                                )
+            boundary_paths.append(path_boundaries)
+
+        # An unbounded alternative is enough to create a role without a ceiling.
+        if not boundary_paths or any(not path for path in boundary_paths):
+            return True
+        account_id = self.index.account_id
+        if account_id is None:
+            return False
+        hypothetical_role = f"arn:aws:iam::{account_id}:role/openhound-admin-probe"
+        return any(
+            self._boundary_allows_admin_probe(policy_arn, hypothetical_role)
+            for path in boundary_paths
+            for policy_arn in path
+        )
+
+    def _can_assume_new_role(self) -> bool:
+        """Evaluate direct same-account trust against caller policy ceilings."""
+        account_id = self.index.account_id
+        if account_id is None:
+            return False
+        if not hasattr(self.lookup, "principal_constraint_statements"):
+            # Lightweight composition test doubles model only collected grants.
+            return True
+        request = PermissionRequest(
+            principal_arn=self.principal_arn,
+            principal_account_id=account_id,
+            action=ASSUME_ROLE_ACTION,
+            resource_arn=(
+                f"arn:aws:iam::{account_id}:role/openhound-admin-probe"
+            ),
+            resource_account_id=account_id,
+        )
+        context = EvaluationContext.from_principal(
+            self.lookup,
+            self.principal_arn,
+        ).with_resource_account(self.lookup, account_id)
+        boundary_mode = (
+            BoundaryMode.DENY_ONLY
+            if ":user/" in self.principal_arn
+            else BoundaryMode.REQUIRE_ALLOW
+        )
+        return evaluate_direct_grant_constraints(
+            self.lookup,
+            request,
+            boundary_mode,
+            context=context,
+        ).allowed
+
     @staticmethod
     def _permissions_by_action(
         permissions: tuple[ProvisionalPermission, ...],
@@ -237,18 +389,18 @@ class PrincipalCompositions:
             grant_policy = permissions_by_action.get(
                 ATTACH_ROLE_POLICY_ACTION
             ) or permissions_by_action.get(PUT_ROLE_POLICY_ACTION)
-            assume_role = permissions_by_action.get(ASSUME_ROLE_ACTION)
             if (
                 create_role is not None
                 and grant_policy is not None
-                and assume_role is not None
+                and self._can_assume_new_role()
+                and self._create_role_boundary_allows_admin(create_role)
             ):
                 yield composite_permission_candidate(
                     self.principal_arn,
                     account_arn,
                     "aws:account",
                     ek.CAN_CREATE_AND_ASSUME_ADMIN_ROLE,
-                    (create_role, grant_policy, assume_role),
+                    (create_role, grant_policy),
                 )
 
             pass_role = permissions_by_action.get(PASS_ROLE_ACTION)
@@ -380,7 +532,9 @@ class PrincipalCompositions:
     def self_policy_candidates(self) -> Iterator[PermissionEdgeCandidate]:
         """Derive the ability to modify the caller's own effective permissions."""
         account_id = self.index.account_id
-        if account_id is None or self._has_permission_boundary(self.principal_arn):
+        if account_id is None or not self._target_boundary_allows_admin(
+            self.principal_arn
+        ):
             return
         create_policy_versions = self.index.by_action.get(
             CREATE_POLICY_VERSION_ACTION, ()
@@ -433,15 +587,13 @@ class PrincipalCompositions:
                     repermission[target_arn].append(permission)
 
         for permission in self.index.by_action.get(CREATE_POLICY_VERSION_ACTION, ()):
-            for target_arn in self._managed_policy_principals(
-                permission.resource_arn
-            ):
+            for target_arn in self._managed_policy_principals(permission.resource_arn):
                 if target_arn != self.principal_arn:
                     repermission[target_arn].append(permission)
 
         evidence: list[ProvisionalPermission] = []
         for target_arn in control.keys() & repermission.keys():
-            if not self._has_permission_boundary(target_arn):
+            if self._target_boundary_allows_admin(target_arn):
                 evidence.extend(control[target_arn])
                 evidence.extend(repermission[target_arn])
         if evidence:

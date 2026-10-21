@@ -113,6 +113,7 @@ class PermissionEdgeProperties(EdgeProperties):
         grantable_operations: JSON-encoded KMS operations a principal can grant itself.
         trusted_roles: JSON-encoded roles trusted by an AssumeRole edge.
         methods: JSON-encoded PassRole methods available to the principal.
+        composite_components: JSON-encoded permissions used to derive this edge.
     """
 
     conditions: str = ""
@@ -126,6 +127,7 @@ class PermissionEdgeProperties(EdgeProperties):
     grantable_operations: str | None = None
     trusted_roles: str | None = None
     methods: str | None = None
+    composite_components: str | None = None
 
 
 @dataclass

@@ -1,8 +1,8 @@
 {
   "schema": {
     "name": "SOAWS",
-    "display_name": "AWS Extension (by SpecterOps)",
-    "version": "v0.0.1",
+    "display_name": "AWS",
+    "version": "v0.0.3",
     "namespace": "AWS"
   },
   "node_kinds": [
@@ -12,7 +12,23 @@
       "description": "An inline IAM policy attached to an AWS IAM user, group, or role",
       "is_display_kind": true,
       "icon": "file-contract",
-      "color": "#FB923C"
+      "color": "#FB923C",
+      "info": {
+        "aws_inbound_paths": {
+          "title": "Inbound Paths",
+          "position": 1,
+          "markdown": {
+            "content": "{{- $arn := .Properties.arn | default \"\" | trim -}}\n{{- $escapedArn := $arn | replace \"\\\\\" \"\\\\\\\\\" | replace \"'\" \"\\\\'\" -}}\n{{- if ne $arn \"\" -}}\n{{- $query := printf \"MATCH p = ()-[:AWS_CanAssumeRole|AWS_CanAssumeRoleViaIRSA|AWS_CanAssumeRoleViaPodIdentity|AWS_CanAssumeRoleWithSAML|AWS_CanAssumeRoleWithWebIdentity|AWS_CanCreateAccessKey|AWS_CanCreateAndAccessAdminUser|AWS_CanCreateAndAssociateEKSAccessEntry|AWS_CanCreateAndAssumeAdminRole|AWS_CanCreateAndPassAdminRole|AWS_CanCreateEKSPodIdentityAssociation|AWS_CanCreateLoginProfile|AWS_CanCreateOIDCProviderAndAssumeRole|AWS_CanCreateSAMLProviderAndAssumeRole|AWS_CanExecuteCloudFormationChangeSet|AWS_CanModifyEC2InstanceAttribute|AWS_CanPassRoleToService|AWS_CanUpdateAssumeRolePolicyAndAssume|AWS_CanUpdateCloudFormationStack|AWS_CanUpdateLambdaCode|AWS_CanUpdateLambdaConfiguration|AWS_CanUpdateLoginProfile|AWS_CanUpdateOIDCProviderThumbprint|AWS_CanUpdateOtherPolicy|AWS_CanUpdateSAMLProvider|AWS_CanUpdateSelfPolicy|AWS_ClusterHasNodeGroup|AWS_Contains|AWS_EC2CanVolumeSwap|AWS_LambdaFunctionAll|AWS_LambdaFunctionWrite|AWS_NodeGroupHasRole|AWS_RunsAs|AWS_S3BucketAll|AWS_SSMCanSendCommand|AWS_SSMCanStartSession*1..3]->(selected {arn: '%s'})\\nRETURN p\\nLIMIT 500\" $escapedArn -}}\n{{- $encodedQuery := $query | b64enc | urlquery -}}\n[View Inbound Paths In New Tab](/ui/explore?exploreSearchTab=cypher&searchType=cypher&cypherSearch={{ $encodedQuery }})\n{{- else -}}\nPath exploration is unavailable because this entity has no ARN.\n{{- end -}}"
+          }
+        },
+        "aws_outbound_paths": {
+          "title": "Outbound Paths",
+          "position": 2,
+          "markdown": {
+            "content": "{{- $arn := .Properties.arn | default \"\" | trim -}}\n{{- $escapedArn := $arn | replace \"\\\\\" \"\\\\\\\\\" | replace \"'\" \"\\\\'\" -}}\n{{- if ne $arn \"\" -}}\n{{- $query := printf \"MATCH p = (selected {arn: '%s'})-[:AWS_CanAssumeRole|AWS_CanAssumeRoleViaIRSA|AWS_CanAssumeRoleViaPodIdentity|AWS_CanAssumeRoleWithSAML|AWS_CanAssumeRoleWithWebIdentity|AWS_CanCreateAccessKey|AWS_CanCreateAndAccessAdminUser|AWS_CanCreateAndAssociateEKSAccessEntry|AWS_CanCreateAndAssumeAdminRole|AWS_CanCreateAndPassAdminRole|AWS_CanCreateEKSPodIdentityAssociation|AWS_CanCreateLoginProfile|AWS_CanCreateOIDCProviderAndAssumeRole|AWS_CanCreateSAMLProviderAndAssumeRole|AWS_CanExecuteCloudFormationChangeSet|AWS_CanModifyEC2InstanceAttribute|AWS_CanPassRoleToService|AWS_CanUpdateAssumeRolePolicyAndAssume|AWS_CanUpdateCloudFormationStack|AWS_CanUpdateLambdaCode|AWS_CanUpdateLambdaConfiguration|AWS_CanUpdateLoginProfile|AWS_CanUpdateOIDCProviderThumbprint|AWS_CanUpdateOtherPolicy|AWS_CanUpdateSAMLProvider|AWS_CanUpdateSelfPolicy|AWS_ClusterHasNodeGroup|AWS_Contains|AWS_EC2CanVolumeSwap|AWS_LambdaFunctionAll|AWS_LambdaFunctionWrite|AWS_NodeGroupHasRole|AWS_RunsAs|AWS_S3BucketAll|AWS_SSMCanSendCommand|AWS_SSMCanStartSession*1..3]->()\\nRETURN p\\nLIMIT 500\" $escapedArn -}}\n{{- $encodedQuery := $query | b64enc | urlquery -}}\n[View Outbound Paths In New Tab](/ui/explore?exploreSearchTab=cypher&searchType=cypher&cypherSearch={{ $encodedQuery }})\n{{- else -}}\nPath exploration is unavailable because this entity has no ARN.\n{{- end -}}"
+          }
+        }
+      }
     },
     {
       "name": "AWS_Resource",
@@ -20,7 +36,23 @@
       "description": "A generic AWS resource discovered through AWS Resource Explorer",
       "is_display_kind": true,
       "icon": "cubes",
-      "color": "#94A3B8"
+      "color": "#94A3B8",
+      "info": {
+        "aws_inbound_paths": {
+          "title": "Inbound Paths",
+          "position": 1,
+          "markdown": {
+            "content": "{{- $arn := .Properties.arn | default \"\" | trim -}}\n{{- $escapedArn := $arn | replace \"\\\\\" \"\\\\\\\\\" | replace \"'\" \"\\\\'\" -}}\n{{- if ne $arn \"\" -}}\n{{- $query := printf \"MATCH p = ()-[:AWS_CanAssumeRole|AWS_CanAssumeRoleViaIRSA|AWS_CanAssumeRoleViaPodIdentity|AWS_CanAssumeRoleWithSAML|AWS_CanAssumeRoleWithWebIdentity|AWS_CanCreateAccessKey|AWS_CanCreateAndAccessAdminUser|AWS_CanCreateAndAssociateEKSAccessEntry|AWS_CanCreateAndAssumeAdminRole|AWS_CanCreateAndPassAdminRole|AWS_CanCreateEKSPodIdentityAssociation|AWS_CanCreateLoginProfile|AWS_CanCreateOIDCProviderAndAssumeRole|AWS_CanCreateSAMLProviderAndAssumeRole|AWS_CanExecuteCloudFormationChangeSet|AWS_CanModifyEC2InstanceAttribute|AWS_CanPassRoleToService|AWS_CanUpdateAssumeRolePolicyAndAssume|AWS_CanUpdateCloudFormationStack|AWS_CanUpdateLambdaCode|AWS_CanUpdateLambdaConfiguration|AWS_CanUpdateLoginProfile|AWS_CanUpdateOIDCProviderThumbprint|AWS_CanUpdateOtherPolicy|AWS_CanUpdateSAMLProvider|AWS_CanUpdateSelfPolicy|AWS_ClusterHasNodeGroup|AWS_Contains|AWS_EC2CanVolumeSwap|AWS_LambdaFunctionAll|AWS_LambdaFunctionWrite|AWS_NodeGroupHasRole|AWS_RunsAs|AWS_S3BucketAll|AWS_SSMCanSendCommand|AWS_SSMCanStartSession*1..3]->(selected {arn: '%s'})\\nRETURN p\\nLIMIT 500\" $escapedArn -}}\n{{- $encodedQuery := $query | b64enc | urlquery -}}\n[View Inbound Paths In New Tab](/ui/explore?exploreSearchTab=cypher&searchType=cypher&cypherSearch={{ $encodedQuery }})\n{{- else -}}\nPath exploration is unavailable because this entity has no ARN.\n{{- end -}}"
+          }
+        },
+        "aws_outbound_paths": {
+          "title": "Outbound Paths",
+          "position": 2,
+          "markdown": {
+            "content": "{{- $arn := .Properties.arn | default \"\" | trim -}}\n{{- $escapedArn := $arn | replace \"\\\\\" \"\\\\\\\\\" | replace \"'\" \"\\\\'\" -}}\n{{- if ne $arn \"\" -}}\n{{- $query := printf \"MATCH p = (selected {arn: '%s'})-[:AWS_CanAssumeRole|AWS_CanAssumeRoleViaIRSA|AWS_CanAssumeRoleViaPodIdentity|AWS_CanAssumeRoleWithSAML|AWS_CanAssumeRoleWithWebIdentity|AWS_CanCreateAccessKey|AWS_CanCreateAndAccessAdminUser|AWS_CanCreateAndAssociateEKSAccessEntry|AWS_CanCreateAndAssumeAdminRole|AWS_CanCreateAndPassAdminRole|AWS_CanCreateEKSPodIdentityAssociation|AWS_CanCreateLoginProfile|AWS_CanCreateOIDCProviderAndAssumeRole|AWS_CanCreateSAMLProviderAndAssumeRole|AWS_CanExecuteCloudFormationChangeSet|AWS_CanModifyEC2InstanceAttribute|AWS_CanPassRoleToService|AWS_CanUpdateAssumeRolePolicyAndAssume|AWS_CanUpdateCloudFormationStack|AWS_CanUpdateLambdaCode|AWS_CanUpdateLambdaConfiguration|AWS_CanUpdateLoginProfile|AWS_CanUpdateOIDCProviderThumbprint|AWS_CanUpdateOtherPolicy|AWS_CanUpdateSAMLProvider|AWS_CanUpdateSelfPolicy|AWS_ClusterHasNodeGroup|AWS_Contains|AWS_EC2CanVolumeSwap|AWS_LambdaFunctionAll|AWS_LambdaFunctionWrite|AWS_NodeGroupHasRole|AWS_RunsAs|AWS_S3BucketAll|AWS_SSMCanSendCommand|AWS_SSMCanStartSession*1..3]->()\\nRETURN p\\nLIMIT 500\" $escapedArn -}}\n{{- $encodedQuery := $query | b64enc | urlquery -}}\n[View Outbound Paths In New Tab](/ui/explore?exploreSearchTab=cypher&searchType=cypher&cypherSearch={{ $encodedQuery }})\n{{- else -}}\nPath exploration is unavailable because this entity has no ARN.\n{{- end -}}"
+          }
+        }
+      }
     },
     {
       "name": "AWS_Organization",
@@ -28,7 +60,23 @@
       "description": "An AWS Organization—top-level container for accounts, SCPs, and RCPs",
       "is_display_kind": true,
       "icon": "building",
-      "color": "#FF9900"
+      "color": "#FF9900",
+      "info": {
+        "aws_inbound_paths": {
+          "title": "Inbound Paths",
+          "position": 1,
+          "markdown": {
+            "content": "{{- $arn := .Properties.arn | default \"\" | trim -}}\n{{- $escapedArn := $arn | replace \"\\\\\" \"\\\\\\\\\" | replace \"'\" \"\\\\'\" -}}\n{{- if ne $arn \"\" -}}\n{{- $query := printf \"MATCH p = ()-[:AWS_CanAssumeRole|AWS_CanAssumeRoleViaIRSA|AWS_CanAssumeRoleViaPodIdentity|AWS_CanAssumeRoleWithSAML|AWS_CanAssumeRoleWithWebIdentity|AWS_CanCreateAccessKey|AWS_CanCreateAndAccessAdminUser|AWS_CanCreateAndAssociateEKSAccessEntry|AWS_CanCreateAndAssumeAdminRole|AWS_CanCreateAndPassAdminRole|AWS_CanCreateEKSPodIdentityAssociation|AWS_CanCreateLoginProfile|AWS_CanCreateOIDCProviderAndAssumeRole|AWS_CanCreateSAMLProviderAndAssumeRole|AWS_CanExecuteCloudFormationChangeSet|AWS_CanModifyEC2InstanceAttribute|AWS_CanPassRoleToService|AWS_CanUpdateAssumeRolePolicyAndAssume|AWS_CanUpdateCloudFormationStack|AWS_CanUpdateLambdaCode|AWS_CanUpdateLambdaConfiguration|AWS_CanUpdateLoginProfile|AWS_CanUpdateOIDCProviderThumbprint|AWS_CanUpdateOtherPolicy|AWS_CanUpdateSAMLProvider|AWS_CanUpdateSelfPolicy|AWS_ClusterHasNodeGroup|AWS_Contains|AWS_EC2CanVolumeSwap|AWS_LambdaFunctionAll|AWS_LambdaFunctionWrite|AWS_NodeGroupHasRole|AWS_RunsAs|AWS_S3BucketAll|AWS_SSMCanSendCommand|AWS_SSMCanStartSession*1..3]->(selected {arn: '%s'})\\nRETURN p\\nLIMIT 500\" $escapedArn -}}\n{{- $encodedQuery := $query | b64enc | urlquery -}}\n[View Inbound Paths In New Tab](/ui/explore?exploreSearchTab=cypher&searchType=cypher&cypherSearch={{ $encodedQuery }})\n{{- else -}}\nPath exploration is unavailable because this entity has no ARN.\n{{- end -}}"
+          }
+        },
+        "aws_outbound_paths": {
+          "title": "Outbound Paths",
+          "position": 2,
+          "markdown": {
+            "content": "{{- $arn := .Properties.arn | default \"\" | trim -}}\n{{- $escapedArn := $arn | replace \"\\\\\" \"\\\\\\\\\" | replace \"'\" \"\\\\'\" -}}\n{{- if ne $arn \"\" -}}\n{{- $query := printf \"MATCH p = (selected {arn: '%s'})-[:AWS_CanAssumeRole|AWS_CanAssumeRoleViaIRSA|AWS_CanAssumeRoleViaPodIdentity|AWS_CanAssumeRoleWithSAML|AWS_CanAssumeRoleWithWebIdentity|AWS_CanCreateAccessKey|AWS_CanCreateAndAccessAdminUser|AWS_CanCreateAndAssociateEKSAccessEntry|AWS_CanCreateAndAssumeAdminRole|AWS_CanCreateAndPassAdminRole|AWS_CanCreateEKSPodIdentityAssociation|AWS_CanCreateLoginProfile|AWS_CanCreateOIDCProviderAndAssumeRole|AWS_CanCreateSAMLProviderAndAssumeRole|AWS_CanExecuteCloudFormationChangeSet|AWS_CanModifyEC2InstanceAttribute|AWS_CanPassRoleToService|AWS_CanUpdateAssumeRolePolicyAndAssume|AWS_CanUpdateCloudFormationStack|AWS_CanUpdateLambdaCode|AWS_CanUpdateLambdaConfiguration|AWS_CanUpdateLoginProfile|AWS_CanUpdateOIDCProviderThumbprint|AWS_CanUpdateOtherPolicy|AWS_CanUpdateSAMLProvider|AWS_CanUpdateSelfPolicy|AWS_ClusterHasNodeGroup|AWS_Contains|AWS_EC2CanVolumeSwap|AWS_LambdaFunctionAll|AWS_LambdaFunctionWrite|AWS_NodeGroupHasRole|AWS_RunsAs|AWS_S3BucketAll|AWS_SSMCanSendCommand|AWS_SSMCanStartSession*1..3]->()\\nRETURN p\\nLIMIT 500\" $escapedArn -}}\n{{- $encodedQuery := $query | b64enc | urlquery -}}\n[View Outbound Paths In New Tab](/ui/explore?exploreSearchTab=cypher&searchType=cypher&cypherSearch={{ $encodedQuery }})\n{{- else -}}\nPath exploration is unavailable because this entity has no ARN.\n{{- end -}}"
+          }
+        }
+      }
     },
     {
       "name": "AWS_Account",
@@ -36,7 +84,30 @@
       "description": "An AWS account within an organization or standalone",
       "is_display_kind": true,
       "icon": "cloud",
-      "color": "#232F3E"
+      "color": "#232F3E",
+      "info": {
+        "aws_inbound_paths": {
+          "title": "Inbound Paths",
+          "position": 1,
+          "markdown": {
+            "content": "{{- $arn := .Properties.arn | default \"\" | trim -}}\n{{- $escapedArn := $arn | replace \"\\\\\" \"\\\\\\\\\" | replace \"'\" \"\\\\'\" -}}\n{{- if ne $arn \"\" -}}\n{{- $query := printf \"MATCH p = ()-[:AWS_CanAssumeRole|AWS_CanAssumeRoleViaIRSA|AWS_CanAssumeRoleViaPodIdentity|AWS_CanAssumeRoleWithSAML|AWS_CanAssumeRoleWithWebIdentity|AWS_CanCreateAccessKey|AWS_CanCreateAndAccessAdminUser|AWS_CanCreateAndAssociateEKSAccessEntry|AWS_CanCreateAndAssumeAdminRole|AWS_CanCreateAndPassAdminRole|AWS_CanCreateEKSPodIdentityAssociation|AWS_CanCreateLoginProfile|AWS_CanCreateOIDCProviderAndAssumeRole|AWS_CanCreateSAMLProviderAndAssumeRole|AWS_CanExecuteCloudFormationChangeSet|AWS_CanModifyEC2InstanceAttribute|AWS_CanPassRoleToService|AWS_CanUpdateAssumeRolePolicyAndAssume|AWS_CanUpdateCloudFormationStack|AWS_CanUpdateLambdaCode|AWS_CanUpdateLambdaConfiguration|AWS_CanUpdateLoginProfile|AWS_CanUpdateOIDCProviderThumbprint|AWS_CanUpdateOtherPolicy|AWS_CanUpdateSAMLProvider|AWS_CanUpdateSelfPolicy|AWS_ClusterHasNodeGroup|AWS_Contains|AWS_EC2CanVolumeSwap|AWS_LambdaFunctionAll|AWS_LambdaFunctionWrite|AWS_NodeGroupHasRole|AWS_RunsAs|AWS_S3BucketAll|AWS_SSMCanSendCommand|AWS_SSMCanStartSession*1..3]->(selected {arn: '%s'})\\nRETURN p\\nLIMIT 500\" $escapedArn -}}\n{{- $encodedQuery := $query | b64enc | urlquery -}}\n[View Inbound Paths In New Tab](/ui/explore?exploreSearchTab=cypher&searchType=cypher&cypherSearch={{ $encodedQuery }})\n{{- else -}}\nPath exploration is unavailable because this entity has no ARN.\n{{- end -}}"
+          }
+        },
+        "aws_outbound_paths": {
+          "title": "Outbound Paths",
+          "position": 2,
+          "markdown": {
+            "content": "{{- $arn := .Properties.arn | default \"\" | trim -}}\n{{- $escapedArn := $arn | replace \"\\\\\" \"\\\\\\\\\" | replace \"'\" \"\\\\'\" -}}\n{{- if ne $arn \"\" -}}\n{{- $query := printf \"MATCH p = (selected {arn: '%s'})-[:AWS_CanAssumeRole|AWS_CanAssumeRoleViaIRSA|AWS_CanAssumeRoleViaPodIdentity|AWS_CanAssumeRoleWithSAML|AWS_CanAssumeRoleWithWebIdentity|AWS_CanCreateAccessKey|AWS_CanCreateAndAccessAdminUser|AWS_CanCreateAndAssociateEKSAccessEntry|AWS_CanCreateAndAssumeAdminRole|AWS_CanCreateAndPassAdminRole|AWS_CanCreateEKSPodIdentityAssociation|AWS_CanCreateLoginProfile|AWS_CanCreateOIDCProviderAndAssumeRole|AWS_CanCreateSAMLProviderAndAssumeRole|AWS_CanExecuteCloudFormationChangeSet|AWS_CanModifyEC2InstanceAttribute|AWS_CanPassRoleToService|AWS_CanUpdateAssumeRolePolicyAndAssume|AWS_CanUpdateCloudFormationStack|AWS_CanUpdateLambdaCode|AWS_CanUpdateLambdaConfiguration|AWS_CanUpdateLoginProfile|AWS_CanUpdateOIDCProviderThumbprint|AWS_CanUpdateOtherPolicy|AWS_CanUpdateSAMLProvider|AWS_CanUpdateSelfPolicy|AWS_ClusterHasNodeGroup|AWS_Contains|AWS_EC2CanVolumeSwap|AWS_LambdaFunctionAll|AWS_LambdaFunctionWrite|AWS_NodeGroupHasRole|AWS_RunsAs|AWS_S3BucketAll|AWS_SSMCanSendCommand|AWS_SSMCanStartSession*1..3]->()\\nRETURN p\\nLIMIT 500\" $escapedArn -}}\n{{- $encodedQuery := $query | b64enc | urlquery -}}\n[View Outbound Paths In New Tab](/ui/explore?exploreSearchTab=cypher&searchType=cypher&cypherSearch={{ $encodedQuery }})\n{{- else -}}\nPath exploration is unavailable because this entity has no ARN.\n{{- end -}}"
+          }
+        },
+        "aws_policies": {
+          "title": "Policies",
+          "position": 3,
+          "markdown": {
+            "content": "{{- $arn := .Properties.arn | default \"\" | trim -}}\n{{- $escapedArn := $arn | replace \"\\\\\" \"\\\\\\\\\" | replace \"'\" \"\\\\'\" -}}\n{{- if ne $arn \"\" -}}\n{{- $query := printf \"MATCH p = (organization:AWS_Organization)-[:AWS_Contains]->(selected {arn: '%s'}), (organization)-[:AWS_HasSCP|AWS_HasRCP]->(policy)\\nRETURN p\\nLIMIT 500\" $escapedArn -}}\n{{- $encodedQuery := $query | b64enc | urlquery -}}\n[View attached SCPs and RCPs in Explore](/ui/explore?exploreSearchTab=cypher&searchType=cypher&cypherSearch={{ $encodedQuery }})\n{{- else -}}\nExplore navigation is unavailable because this account has no ARN.\n{{- end -}}"
+          }
+        }
+      }
     },
     {
       "name": "AWS_User",
@@ -44,7 +115,44 @@
       "description": "An IAM user principal with long-term credentials",
       "is_display_kind": true,
       "icon": "user",
-      "color": "#4CAF50"
+      "color": "#4CAF50",
+      "info": {
+        "aws_outbound_role_assumptions": {
+          "title": "Outbound Role Assumptions",
+          "position": 1,
+          "markdown": {
+            "content": "All outbound chains of traversable role-assumption relationships, at any depth. The graph returns up to 500 paths.\n\n{{- $query := printf \"MATCH p = (selected:AWS_User)-[:AWS_CanAssumeRole*1..]->()\\nWHERE id(selected) = %v\\nRETURN p\\nLIMIT 500\" .NodeID -}}\n{{- $encodedQuery := $query | b64enc | urlquery -}}\n[View Outbound Role Assumptions In New Tab](/ui/explore?exploreSearchTab=cypher&searchType=cypher&cypherSearch={{ $encodedQuery }})"
+          }
+        },
+        "aws_inbound_paths": {
+          "title": "Inbound Paths",
+          "position": 2,
+          "markdown": {
+            "content": "{{- $arn := .Properties.arn | default \"\" | trim -}}\n{{- $escapedArn := $arn | replace \"\\\\\" \"\\\\\\\\\" | replace \"'\" \"\\\\'\" -}}\n{{- if ne $arn \"\" -}}\n{{- $query := printf \"MATCH p = ()-[:AWS_CanAssumeRole|AWS_CanAssumeRoleViaIRSA|AWS_CanAssumeRoleViaPodIdentity|AWS_CanAssumeRoleWithSAML|AWS_CanAssumeRoleWithWebIdentity|AWS_CanCreateAccessKey|AWS_CanCreateAndAccessAdminUser|AWS_CanCreateAndAssociateEKSAccessEntry|AWS_CanCreateAndAssumeAdminRole|AWS_CanCreateAndPassAdminRole|AWS_CanCreateEKSPodIdentityAssociation|AWS_CanCreateLoginProfile|AWS_CanCreateOIDCProviderAndAssumeRole|AWS_CanCreateSAMLProviderAndAssumeRole|AWS_CanExecuteCloudFormationChangeSet|AWS_CanModifyEC2InstanceAttribute|AWS_CanPassRoleToService|AWS_CanUpdateAssumeRolePolicyAndAssume|AWS_CanUpdateCloudFormationStack|AWS_CanUpdateLambdaCode|AWS_CanUpdateLambdaConfiguration|AWS_CanUpdateLoginProfile|AWS_CanUpdateOIDCProviderThumbprint|AWS_CanUpdateOtherPolicy|AWS_CanUpdateSAMLProvider|AWS_CanUpdateSelfPolicy|AWS_ClusterHasNodeGroup|AWS_Contains|AWS_EC2CanVolumeSwap|AWS_LambdaFunctionAll|AWS_LambdaFunctionWrite|AWS_NodeGroupHasRole|AWS_RunsAs|AWS_S3BucketAll|AWS_SSMCanSendCommand|AWS_SSMCanStartSession*1..3]->(selected {arn: '%s'})\\nRETURN p\\nLIMIT 500\" $escapedArn -}}\n{{- $encodedQuery := $query | b64enc | urlquery -}}\n[View Inbound Paths In New Tab](/ui/explore?exploreSearchTab=cypher&searchType=cypher&cypherSearch={{ $encodedQuery }})\n{{- else -}}\nPath exploration is unavailable because this entity has no ARN.\n{{- end -}}"
+          }
+        },
+        "aws_outbound_paths": {
+          "title": "Outbound Paths",
+          "position": 3,
+          "markdown": {
+            "content": "{{- $arn := .Properties.arn | default \"\" | trim -}}\n{{- $escapedArn := $arn | replace \"\\\\\" \"\\\\\\\\\" | replace \"'\" \"\\\\'\" -}}\n{{- if ne $arn \"\" -}}\n{{- $query := printf \"MATCH p = (selected {arn: '%s'})-[:AWS_CanAssumeRole|AWS_CanAssumeRoleViaIRSA|AWS_CanAssumeRoleViaPodIdentity|AWS_CanAssumeRoleWithSAML|AWS_CanAssumeRoleWithWebIdentity|AWS_CanCreateAccessKey|AWS_CanCreateAndAccessAdminUser|AWS_CanCreateAndAssociateEKSAccessEntry|AWS_CanCreateAndAssumeAdminRole|AWS_CanCreateAndPassAdminRole|AWS_CanCreateEKSPodIdentityAssociation|AWS_CanCreateLoginProfile|AWS_CanCreateOIDCProviderAndAssumeRole|AWS_CanCreateSAMLProviderAndAssumeRole|AWS_CanExecuteCloudFormationChangeSet|AWS_CanModifyEC2InstanceAttribute|AWS_CanPassRoleToService|AWS_CanUpdateAssumeRolePolicyAndAssume|AWS_CanUpdateCloudFormationStack|AWS_CanUpdateLambdaCode|AWS_CanUpdateLambdaConfiguration|AWS_CanUpdateLoginProfile|AWS_CanUpdateOIDCProviderThumbprint|AWS_CanUpdateOtherPolicy|AWS_CanUpdateSAMLProvider|AWS_CanUpdateSelfPolicy|AWS_ClusterHasNodeGroup|AWS_Contains|AWS_EC2CanVolumeSwap|AWS_LambdaFunctionAll|AWS_LambdaFunctionWrite|AWS_NodeGroupHasRole|AWS_RunsAs|AWS_S3BucketAll|AWS_SSMCanSendCommand|AWS_SSMCanStartSession*1..3]->()\\nRETURN p\\nLIMIT 500\" $escapedArn -}}\n{{- $encodedQuery := $query | b64enc | urlquery -}}\n[View Outbound Paths In New Tab](/ui/explore?exploreSearchTab=cypher&searchType=cypher&cypherSearch={{ $encodedQuery }})\n{{- else -}}\nPath exploration is unavailable because this entity has no ARN.\n{{- end -}}"
+          }
+        },
+        "aws_policies": {
+          "title": "Policies",
+          "position": 4,
+          "markdown": {
+            "content": "{{- $arn := .Properties.arn | default \"\" | trim -}}\n{{- $escapedArn := $arn | replace \"\\\\\" \"\\\\\\\\\" | replace \"'\" \"\\\\'\" -}}\n{{- if ne $arn \"\" -}}\n{{- $query := printf \"MATCH p = (selected {arn: '%s'})-[:AWS_HasPolicy]->(policy:AWS_Policy)\\nRETURN p\\nLIMIT 500\" $escapedArn -}}\n{{- $encodedQuery := $query | b64enc | urlquery -}}\n[View attached managed policies in Explore](/ui/explore?exploreSearchTab=cypher&searchType=cypher&cypherSearch={{ $encodedQuery }})\n{{- else -}}\nExplore navigation is unavailable because this entity has no ARN.\n{{- end }}\n\nInline policy documents are shown in the dedicated Inline Policies panel."
+          }
+        },
+        "aws_inline_policies": {
+          "title": "Inline Policies",
+          "position": 5,
+          "markdown": {
+            "content": "{{- with .Properties.inline_policies }}\n{{- range . }}\n{{- $inline := fromJson . }}\n## {{ get $inline \"policy_name\" }}\n{{- with get $inline \"policy_document\" }}\n```json\n{{ toPrettyJson . }}\n```\n{{- else }}\nNo policy document is available.\n{{- end }}\n{{- end }}\n{{- else }}\nNo inline policies are attached to this entity.\n{{- end }}"
+          }
+        }
+      }
     },
     {
       "name": "AWS_Group",
@@ -52,7 +160,37 @@
       "description": "An IAM group that aggregates users for shared policy attachment",
       "is_display_kind": true,
       "icon": "user-group",
-      "color": "#2196F3"
+      "color": "#2196F3",
+      "info": {
+        "aws_inbound_paths": {
+          "title": "Inbound Paths",
+          "position": 1,
+          "markdown": {
+            "content": "{{- $arn := .Properties.arn | default \"\" | trim -}}\n{{- $escapedArn := $arn | replace \"\\\\\" \"\\\\\\\\\" | replace \"'\" \"\\\\'\" -}}\n{{- if ne $arn \"\" -}}\n{{- $query := printf \"MATCH p = ()-[:AWS_CanAssumeRole|AWS_CanAssumeRoleViaIRSA|AWS_CanAssumeRoleViaPodIdentity|AWS_CanAssumeRoleWithSAML|AWS_CanAssumeRoleWithWebIdentity|AWS_CanCreateAccessKey|AWS_CanCreateAndAccessAdminUser|AWS_CanCreateAndAssociateEKSAccessEntry|AWS_CanCreateAndAssumeAdminRole|AWS_CanCreateAndPassAdminRole|AWS_CanCreateEKSPodIdentityAssociation|AWS_CanCreateLoginProfile|AWS_CanCreateOIDCProviderAndAssumeRole|AWS_CanCreateSAMLProviderAndAssumeRole|AWS_CanExecuteCloudFormationChangeSet|AWS_CanModifyEC2InstanceAttribute|AWS_CanPassRoleToService|AWS_CanUpdateAssumeRolePolicyAndAssume|AWS_CanUpdateCloudFormationStack|AWS_CanUpdateLambdaCode|AWS_CanUpdateLambdaConfiguration|AWS_CanUpdateLoginProfile|AWS_CanUpdateOIDCProviderThumbprint|AWS_CanUpdateOtherPolicy|AWS_CanUpdateSAMLProvider|AWS_CanUpdateSelfPolicy|AWS_ClusterHasNodeGroup|AWS_Contains|AWS_EC2CanVolumeSwap|AWS_LambdaFunctionAll|AWS_LambdaFunctionWrite|AWS_NodeGroupHasRole|AWS_RunsAs|AWS_S3BucketAll|AWS_SSMCanSendCommand|AWS_SSMCanStartSession*1..3]->(selected {arn: '%s'})\\nRETURN p\\nLIMIT 500\" $escapedArn -}}\n{{- $encodedQuery := $query | b64enc | urlquery -}}\n[View Inbound Paths In New Tab](/ui/explore?exploreSearchTab=cypher&searchType=cypher&cypherSearch={{ $encodedQuery }})\n{{- else -}}\nPath exploration is unavailable because this entity has no ARN.\n{{- end -}}"
+          }
+        },
+        "aws_outbound_paths": {
+          "title": "Outbound Paths",
+          "position": 2,
+          "markdown": {
+            "content": "{{- $arn := .Properties.arn | default \"\" | trim -}}\n{{- $escapedArn := $arn | replace \"\\\\\" \"\\\\\\\\\" | replace \"'\" \"\\\\'\" -}}\n{{- if ne $arn \"\" -}}\n{{- $query := printf \"MATCH p = (selected {arn: '%s'})-[:AWS_CanAssumeRole|AWS_CanAssumeRoleViaIRSA|AWS_CanAssumeRoleViaPodIdentity|AWS_CanAssumeRoleWithSAML|AWS_CanAssumeRoleWithWebIdentity|AWS_CanCreateAccessKey|AWS_CanCreateAndAccessAdminUser|AWS_CanCreateAndAssociateEKSAccessEntry|AWS_CanCreateAndAssumeAdminRole|AWS_CanCreateAndPassAdminRole|AWS_CanCreateEKSPodIdentityAssociation|AWS_CanCreateLoginProfile|AWS_CanCreateOIDCProviderAndAssumeRole|AWS_CanCreateSAMLProviderAndAssumeRole|AWS_CanExecuteCloudFormationChangeSet|AWS_CanModifyEC2InstanceAttribute|AWS_CanPassRoleToService|AWS_CanUpdateAssumeRolePolicyAndAssume|AWS_CanUpdateCloudFormationStack|AWS_CanUpdateLambdaCode|AWS_CanUpdateLambdaConfiguration|AWS_CanUpdateLoginProfile|AWS_CanUpdateOIDCProviderThumbprint|AWS_CanUpdateOtherPolicy|AWS_CanUpdateSAMLProvider|AWS_CanUpdateSelfPolicy|AWS_ClusterHasNodeGroup|AWS_Contains|AWS_EC2CanVolumeSwap|AWS_LambdaFunctionAll|AWS_LambdaFunctionWrite|AWS_NodeGroupHasRole|AWS_RunsAs|AWS_S3BucketAll|AWS_SSMCanSendCommand|AWS_SSMCanStartSession*1..3]->()\\nRETURN p\\nLIMIT 500\" $escapedArn -}}\n{{- $encodedQuery := $query | b64enc | urlquery -}}\n[View Outbound Paths In New Tab](/ui/explore?exploreSearchTab=cypher&searchType=cypher&cypherSearch={{ $encodedQuery }})\n{{- else -}}\nPath exploration is unavailable because this entity has no ARN.\n{{- end -}}"
+          }
+        },
+        "aws_policies": {
+          "title": "Policies",
+          "position": 3,
+          "markdown": {
+            "content": "{{- $arn := .Properties.arn | default \"\" | trim -}}\n{{- $escapedArn := $arn | replace \"\\\\\" \"\\\\\\\\\" | replace \"'\" \"\\\\'\" -}}\n{{- if ne $arn \"\" -}}\n{{- $query := printf \"MATCH p = (selected {arn: '%s'})-[:AWS_HasPolicy]->(policy:AWS_Policy)\\nRETURN p\\nLIMIT 500\" $escapedArn -}}\n{{- $encodedQuery := $query | b64enc | urlquery -}}\n[View attached managed policies in Explore](/ui/explore?exploreSearchTab=cypher&searchType=cypher&cypherSearch={{ $encodedQuery }})\n{{- else -}}\nExplore navigation is unavailable because this entity has no ARN.\n{{- end }}\n\nInline policy documents are shown in the dedicated Inline Policies panel."
+          }
+        },
+        "aws_inline_policies": {
+          "title": "Inline Policies",
+          "position": 4,
+          "markdown": {
+            "content": "{{- with .Properties.inline_policies }}\n{{- range . }}\n{{- $inline := fromJson . }}\n## {{ get $inline \"policy_name\" }}\n{{- with get $inline \"policy_document\" }}\n```json\n{{ toPrettyJson . }}\n```\n{{- else }}\nNo policy document is available.\n{{- end }}\n{{- end }}\n{{- else }}\nNo inline policies are attached to this entity.\n{{- end }}"
+          }
+        }
+      }
     },
     {
       "name": "AWS_Role",
@@ -60,7 +198,58 @@
       "description": "An IAM role that can be assumed by trusted principals via STS",
       "is_display_kind": true,
       "icon": "user-tie",
-      "color": "#E91E63"
+      "color": "#E91E63",
+      "info": {
+        "aws_role_assumptions": {
+          "title": "Inbound Role Assumptions",
+          "position": 1,
+          "markdown": {
+            "content": "All inbound chains of traversable role-assumption relationships, at any depth. The graph returns up to 500 paths.\n\n{{- $query := printf \"MATCH p = ()-[:AWS_CanAssumeRole|AWS_CanAssumeRoleViaIRSA|AWS_CanAssumeRoleViaPodIdentity|AWS_CanAssumeRoleWithSAML|AWS_CanAssumeRoleWithWebIdentity|AWS_CanUpdateAssumeRolePolicyAndAssume|AWS_CanCreateOIDCProviderAndAssumeRole|AWS_CanCreateSAMLProviderAndAssumeRole*1..]->(selected:AWS_Role)\\nWHERE id(selected) = %v\\nRETURN p\\nLIMIT 500\" .NodeID -}}\n{{- $encodedQuery := $query | b64enc | urlquery -}}\n[View Inbound Role Assumptions In New Tab](/ui/explore?exploreSearchTab=cypher&searchType=cypher&cypherSearch={{ $encodedQuery }})"
+          }
+        },
+        "aws_outbound_role_assumptions": {
+          "title": "Outbound Role Assumptions",
+          "position": 2,
+          "markdown": {
+            "content": "All outbound chains of traversable role-assumption relationships, at any depth. The graph returns up to 500 paths.\n\n{{- $query := printf \"MATCH p = (selected:AWS_Role)-[:AWS_CanAssumeRole*1..]->()\\nWHERE id(selected) = %v\\nRETURN p\\nLIMIT 500\" .NodeID -}}\n{{- $encodedQuery := $query | b64enc | urlquery -}}\n[View Outbound Role Assumptions In New Tab](/ui/explore?exploreSearchTab=cypher&searchType=cypher&cypherSearch={{ $encodedQuery }})"
+          }
+        },
+        "aws_inbound_paths": {
+          "title": "Inbound Paths",
+          "position": 3,
+          "markdown": {
+            "content": "{{- $arn := .Properties.arn | default \"\" | trim -}}\n{{- $escapedArn := $arn | replace \"\\\\\" \"\\\\\\\\\" | replace \"'\" \"\\\\'\" -}}\n{{- if ne $arn \"\" -}}\n{{- $query := printf \"MATCH p = ()-[:AWS_CanAssumeRole|AWS_CanAssumeRoleViaIRSA|AWS_CanAssumeRoleViaPodIdentity|AWS_CanAssumeRoleWithSAML|AWS_CanAssumeRoleWithWebIdentity|AWS_CanCreateAccessKey|AWS_CanCreateAndAccessAdminUser|AWS_CanCreateAndAssociateEKSAccessEntry|AWS_CanCreateAndAssumeAdminRole|AWS_CanCreateAndPassAdminRole|AWS_CanCreateEKSPodIdentityAssociation|AWS_CanCreateLoginProfile|AWS_CanCreateOIDCProviderAndAssumeRole|AWS_CanCreateSAMLProviderAndAssumeRole|AWS_CanExecuteCloudFormationChangeSet|AWS_CanModifyEC2InstanceAttribute|AWS_CanPassRoleToService|AWS_CanUpdateAssumeRolePolicyAndAssume|AWS_CanUpdateCloudFormationStack|AWS_CanUpdateLambdaCode|AWS_CanUpdateLambdaConfiguration|AWS_CanUpdateLoginProfile|AWS_CanUpdateOIDCProviderThumbprint|AWS_CanUpdateOtherPolicy|AWS_CanUpdateSAMLProvider|AWS_CanUpdateSelfPolicy|AWS_ClusterHasNodeGroup|AWS_Contains|AWS_EC2CanVolumeSwap|AWS_LambdaFunctionAll|AWS_LambdaFunctionWrite|AWS_NodeGroupHasRole|AWS_RunsAs|AWS_S3BucketAll|AWS_SSMCanSendCommand|AWS_SSMCanStartSession*1..3]->(selected {arn: '%s'})\\nRETURN p\\nLIMIT 500\" $escapedArn -}}\n{{- $encodedQuery := $query | b64enc | urlquery -}}\n[View Inbound Paths In New Tab](/ui/explore?exploreSearchTab=cypher&searchType=cypher&cypherSearch={{ $encodedQuery }})\n{{- else -}}\nPath exploration is unavailable because this entity has no ARN.\n{{- end -}}"
+          }
+        },
+        "aws_outbound_paths": {
+          "title": "Outbound Paths",
+          "position": 4,
+          "markdown": {
+            "content": "{{- $arn := .Properties.arn | default \"\" | trim -}}\n{{- $escapedArn := $arn | replace \"\\\\\" \"\\\\\\\\\" | replace \"'\" \"\\\\'\" -}}\n{{- if ne $arn \"\" -}}\n{{- $query := printf \"MATCH p = (selected {arn: '%s'})-[:AWS_CanAssumeRole|AWS_CanAssumeRoleViaIRSA|AWS_CanAssumeRoleViaPodIdentity|AWS_CanAssumeRoleWithSAML|AWS_CanAssumeRoleWithWebIdentity|AWS_CanCreateAccessKey|AWS_CanCreateAndAccessAdminUser|AWS_CanCreateAndAssociateEKSAccessEntry|AWS_CanCreateAndAssumeAdminRole|AWS_CanCreateAndPassAdminRole|AWS_CanCreateEKSPodIdentityAssociation|AWS_CanCreateLoginProfile|AWS_CanCreateOIDCProviderAndAssumeRole|AWS_CanCreateSAMLProviderAndAssumeRole|AWS_CanExecuteCloudFormationChangeSet|AWS_CanModifyEC2InstanceAttribute|AWS_CanPassRoleToService|AWS_CanUpdateAssumeRolePolicyAndAssume|AWS_CanUpdateCloudFormationStack|AWS_CanUpdateLambdaCode|AWS_CanUpdateLambdaConfiguration|AWS_CanUpdateLoginProfile|AWS_CanUpdateOIDCProviderThumbprint|AWS_CanUpdateOtherPolicy|AWS_CanUpdateSAMLProvider|AWS_CanUpdateSelfPolicy|AWS_ClusterHasNodeGroup|AWS_Contains|AWS_EC2CanVolumeSwap|AWS_LambdaFunctionAll|AWS_LambdaFunctionWrite|AWS_NodeGroupHasRole|AWS_RunsAs|AWS_S3BucketAll|AWS_SSMCanSendCommand|AWS_SSMCanStartSession*1..3]->()\\nRETURN p\\nLIMIT 500\" $escapedArn -}}\n{{- $encodedQuery := $query | b64enc | urlquery -}}\n[View Outbound Paths In New Tab](/ui/explore?exploreSearchTab=cypher&searchType=cypher&cypherSearch={{ $encodedQuery }})\n{{- else -}}\nPath exploration is unavailable because this entity has no ARN.\n{{- end -}}"
+          }
+        },
+        "aws_policies": {
+          "title": "Policies",
+          "position": 5,
+          "markdown": {
+            "content": "{{- $arn := .Properties.arn | default \"\" | trim -}}\n{{- $escapedArn := $arn | replace \"\\\\\" \"\\\\\\\\\" | replace \"'\" \"\\\\'\" -}}\n{{- if ne $arn \"\" -}}\n{{- $query := printf \"MATCH p = (selected {arn: '%s'})-[:AWS_HasPolicy]->(policy:AWS_Policy)\\nRETURN p\\nLIMIT 500\" $escapedArn -}}\n{{- $encodedQuery := $query | b64enc | urlquery -}}\n[View attached managed policies in Explore](/ui/explore?exploreSearchTab=cypher&searchType=cypher&cypherSearch={{ $encodedQuery }})\n{{- else -}}\nExplore navigation is unavailable because this entity has no ARN.\n{{- end }}\n\nPolicy documents are shown in the dedicated Inline Policies and Trust Policy panels."
+          }
+        },
+        "aws_inline_policies": {
+          "title": "Inline Policies",
+          "position": 6,
+          "markdown": {
+            "content": "{{- with .Properties.inline_policies }}\n{{- range . }}\n{{- $inline := fromJson . }}\n## {{ get $inline \"policy_name\" }}\n{{- with get $inline \"policy_document\" }}\n```json\n{{ toPrettyJson . }}\n```\n{{- else }}\nNo policy document is available.\n{{- end }}\n{{- end }}\n{{- else }}\nNo inline policies are attached to this entity.\n{{- end }}"
+          }
+        },
+        "aws_trust_policy": {
+          "title": "Trust Policy",
+          "position": 7,
+          "markdown": {
+            "content": "{{- with .Properties.assume_role_policy_document }}\n```json\n{{ toPrettyJson (fromJson .) }}\n```\n{{- else }}\nNo trust policy document is available.\n{{- end }}"
+          }
+        }
+      }
     },
     {
       "name": "AWS_Policy",
@@ -68,7 +257,30 @@
       "description": "A standalone (AWS-managed or customer-managed) IAM policy that can be attached to principals",
       "is_display_kind": true,
       "icon": "file-shield",
-      "color": "#9C27B0"
+      "color": "#9C27B0",
+      "info": {
+        "aws_inbound_paths": {
+          "title": "Inbound Paths",
+          "position": 1,
+          "markdown": {
+            "content": "{{- $arn := .Properties.arn | default \"\" | trim -}}\n{{- $escapedArn := $arn | replace \"\\\\\" \"\\\\\\\\\" | replace \"'\" \"\\\\'\" -}}\n{{- if ne $arn \"\" -}}\n{{- $query := printf \"MATCH p = ()-[:AWS_CanAssumeRole|AWS_CanAssumeRoleViaIRSA|AWS_CanAssumeRoleViaPodIdentity|AWS_CanAssumeRoleWithSAML|AWS_CanAssumeRoleWithWebIdentity|AWS_CanCreateAccessKey|AWS_CanCreateAndAccessAdminUser|AWS_CanCreateAndAssociateEKSAccessEntry|AWS_CanCreateAndAssumeAdminRole|AWS_CanCreateAndPassAdminRole|AWS_CanCreateEKSPodIdentityAssociation|AWS_CanCreateLoginProfile|AWS_CanCreateOIDCProviderAndAssumeRole|AWS_CanCreateSAMLProviderAndAssumeRole|AWS_CanExecuteCloudFormationChangeSet|AWS_CanModifyEC2InstanceAttribute|AWS_CanPassRoleToService|AWS_CanUpdateAssumeRolePolicyAndAssume|AWS_CanUpdateCloudFormationStack|AWS_CanUpdateLambdaCode|AWS_CanUpdateLambdaConfiguration|AWS_CanUpdateLoginProfile|AWS_CanUpdateOIDCProviderThumbprint|AWS_CanUpdateOtherPolicy|AWS_CanUpdateSAMLProvider|AWS_CanUpdateSelfPolicy|AWS_ClusterHasNodeGroup|AWS_Contains|AWS_EC2CanVolumeSwap|AWS_LambdaFunctionAll|AWS_LambdaFunctionWrite|AWS_NodeGroupHasRole|AWS_RunsAs|AWS_S3BucketAll|AWS_SSMCanSendCommand|AWS_SSMCanStartSession*1..3]->(selected {arn: '%s'})\\nRETURN p\\nLIMIT 500\" $escapedArn -}}\n{{- $encodedQuery := $query | b64enc | urlquery -}}\n[View Inbound Paths In New Tab](/ui/explore?exploreSearchTab=cypher&searchType=cypher&cypherSearch={{ $encodedQuery }})\n{{- else -}}\nPath exploration is unavailable because this entity has no ARN.\n{{- end -}}"
+          }
+        },
+        "aws_outbound_paths": {
+          "title": "Outbound Paths",
+          "position": 2,
+          "markdown": {
+            "content": "{{- $arn := .Properties.arn | default \"\" | trim -}}\n{{- $escapedArn := $arn | replace \"\\\\\" \"\\\\\\\\\" | replace \"'\" \"\\\\'\" -}}\n{{- if ne $arn \"\" -}}\n{{- $query := printf \"MATCH p = (selected {arn: '%s'})-[:AWS_CanAssumeRole|AWS_CanAssumeRoleViaIRSA|AWS_CanAssumeRoleViaPodIdentity|AWS_CanAssumeRoleWithSAML|AWS_CanAssumeRoleWithWebIdentity|AWS_CanCreateAccessKey|AWS_CanCreateAndAccessAdminUser|AWS_CanCreateAndAssociateEKSAccessEntry|AWS_CanCreateAndAssumeAdminRole|AWS_CanCreateAndPassAdminRole|AWS_CanCreateEKSPodIdentityAssociation|AWS_CanCreateLoginProfile|AWS_CanCreateOIDCProviderAndAssumeRole|AWS_CanCreateSAMLProviderAndAssumeRole|AWS_CanExecuteCloudFormationChangeSet|AWS_CanModifyEC2InstanceAttribute|AWS_CanPassRoleToService|AWS_CanUpdateAssumeRolePolicyAndAssume|AWS_CanUpdateCloudFormationStack|AWS_CanUpdateLambdaCode|AWS_CanUpdateLambdaConfiguration|AWS_CanUpdateLoginProfile|AWS_CanUpdateOIDCProviderThumbprint|AWS_CanUpdateOtherPolicy|AWS_CanUpdateSAMLProvider|AWS_CanUpdateSelfPolicy|AWS_ClusterHasNodeGroup|AWS_Contains|AWS_EC2CanVolumeSwap|AWS_LambdaFunctionAll|AWS_LambdaFunctionWrite|AWS_NodeGroupHasRole|AWS_RunsAs|AWS_S3BucketAll|AWS_SSMCanSendCommand|AWS_SSMCanStartSession*1..3]->()\\nRETURN p\\nLIMIT 500\" $escapedArn -}}\n{{- $encodedQuery := $query | b64enc | urlquery -}}\n[View Outbound Paths In New Tab](/ui/explore?exploreSearchTab=cypher&searchType=cypher&cypherSearch={{ $encodedQuery }})\n{{- else -}}\nPath exploration is unavailable because this entity has no ARN.\n{{- end -}}"
+          }
+        },
+        "aws_policy_document": {
+          "title": "Policy Document",
+          "position": 3,
+          "markdown": {
+            "content": "{{- with .Properties.policy_document }}\n```json\n{{ toPrettyJson (fromJson .) }}\n```\n{{- else }}\nNo policy document is available.\n{{- end }}"
+          }
+        }
+      }
     },
     {
       "name": "AWS_ServiceControlPolicy",
@@ -76,7 +288,30 @@
       "description": "An Organizations SCP that restricts permissions across member accounts",
       "is_display_kind": true,
       "icon": "shield",
-      "color": "#FF5722"
+      "color": "#FF5722",
+      "info": {
+        "aws_inbound_paths": {
+          "title": "Inbound Paths",
+          "position": 1,
+          "markdown": {
+            "content": "{{- $arn := .Properties.arn | default \"\" | trim -}}\n{{- $escapedArn := $arn | replace \"\\\\\" \"\\\\\\\\\" | replace \"'\" \"\\\\'\" -}}\n{{- if ne $arn \"\" -}}\n{{- $query := printf \"MATCH p = ()-[:AWS_CanAssumeRole|AWS_CanAssumeRoleViaIRSA|AWS_CanAssumeRoleViaPodIdentity|AWS_CanAssumeRoleWithSAML|AWS_CanAssumeRoleWithWebIdentity|AWS_CanCreateAccessKey|AWS_CanCreateAndAccessAdminUser|AWS_CanCreateAndAssociateEKSAccessEntry|AWS_CanCreateAndAssumeAdminRole|AWS_CanCreateAndPassAdminRole|AWS_CanCreateEKSPodIdentityAssociation|AWS_CanCreateLoginProfile|AWS_CanCreateOIDCProviderAndAssumeRole|AWS_CanCreateSAMLProviderAndAssumeRole|AWS_CanExecuteCloudFormationChangeSet|AWS_CanModifyEC2InstanceAttribute|AWS_CanPassRoleToService|AWS_CanUpdateAssumeRolePolicyAndAssume|AWS_CanUpdateCloudFormationStack|AWS_CanUpdateLambdaCode|AWS_CanUpdateLambdaConfiguration|AWS_CanUpdateLoginProfile|AWS_CanUpdateOIDCProviderThumbprint|AWS_CanUpdateOtherPolicy|AWS_CanUpdateSAMLProvider|AWS_CanUpdateSelfPolicy|AWS_ClusterHasNodeGroup|AWS_Contains|AWS_EC2CanVolumeSwap|AWS_LambdaFunctionAll|AWS_LambdaFunctionWrite|AWS_NodeGroupHasRole|AWS_RunsAs|AWS_S3BucketAll|AWS_SSMCanSendCommand|AWS_SSMCanStartSession*1..3]->(selected {arn: '%s'})\\nRETURN p\\nLIMIT 500\" $escapedArn -}}\n{{- $encodedQuery := $query | b64enc | urlquery -}}\n[View Inbound Paths In New Tab](/ui/explore?exploreSearchTab=cypher&searchType=cypher&cypherSearch={{ $encodedQuery }})\n{{- else -}}\nPath exploration is unavailable because this entity has no ARN.\n{{- end -}}"
+          }
+        },
+        "aws_outbound_paths": {
+          "title": "Outbound Paths",
+          "position": 2,
+          "markdown": {
+            "content": "{{- $arn := .Properties.arn | default \"\" | trim -}}\n{{- $escapedArn := $arn | replace \"\\\\\" \"\\\\\\\\\" | replace \"'\" \"\\\\'\" -}}\n{{- if ne $arn \"\" -}}\n{{- $query := printf \"MATCH p = (selected {arn: '%s'})-[:AWS_CanAssumeRole|AWS_CanAssumeRoleViaIRSA|AWS_CanAssumeRoleViaPodIdentity|AWS_CanAssumeRoleWithSAML|AWS_CanAssumeRoleWithWebIdentity|AWS_CanCreateAccessKey|AWS_CanCreateAndAccessAdminUser|AWS_CanCreateAndAssociateEKSAccessEntry|AWS_CanCreateAndAssumeAdminRole|AWS_CanCreateAndPassAdminRole|AWS_CanCreateEKSPodIdentityAssociation|AWS_CanCreateLoginProfile|AWS_CanCreateOIDCProviderAndAssumeRole|AWS_CanCreateSAMLProviderAndAssumeRole|AWS_CanExecuteCloudFormationChangeSet|AWS_CanModifyEC2InstanceAttribute|AWS_CanPassRoleToService|AWS_CanUpdateAssumeRolePolicyAndAssume|AWS_CanUpdateCloudFormationStack|AWS_CanUpdateLambdaCode|AWS_CanUpdateLambdaConfiguration|AWS_CanUpdateLoginProfile|AWS_CanUpdateOIDCProviderThumbprint|AWS_CanUpdateOtherPolicy|AWS_CanUpdateSAMLProvider|AWS_CanUpdateSelfPolicy|AWS_ClusterHasNodeGroup|AWS_Contains|AWS_EC2CanVolumeSwap|AWS_LambdaFunctionAll|AWS_LambdaFunctionWrite|AWS_NodeGroupHasRole|AWS_RunsAs|AWS_S3BucketAll|AWS_SSMCanSendCommand|AWS_SSMCanStartSession*1..3]->()\\nRETURN p\\nLIMIT 500\" $escapedArn -}}\n{{- $encodedQuery := $query | b64enc | urlquery -}}\n[View Outbound Paths In New Tab](/ui/explore?exploreSearchTab=cypher&searchType=cypher&cypherSearch={{ $encodedQuery }})\n{{- else -}}\nPath exploration is unavailable because this entity has no ARN.\n{{- end -}}"
+          }
+        },
+        "aws_policy_document": {
+          "title": "Policy Document",
+          "position": 3,
+          "markdown": {
+            "content": "{{- with .Properties.content }}\n```json\n{{ toPrettyJson (fromJson .) }}\n```\n{{- else }}\nNo policy document is available.\n{{- end }}"
+          }
+        }
+      }
     },
     {
       "name": "AWS_ResourceControlPolicy",
@@ -84,7 +319,30 @@
       "description": "An Organizations RCP that restricts resource-level permissions across member accounts",
       "is_display_kind": true,
       "icon": "shield-halved",
-      "color": "#FF7043"
+      "color": "#FF7043",
+      "info": {
+        "aws_inbound_paths": {
+          "title": "Inbound Paths",
+          "position": 1,
+          "markdown": {
+            "content": "{{- $arn := .Properties.arn | default \"\" | trim -}}\n{{- $escapedArn := $arn | replace \"\\\\\" \"\\\\\\\\\" | replace \"'\" \"\\\\'\" -}}\n{{- if ne $arn \"\" -}}\n{{- $query := printf \"MATCH p = ()-[:AWS_CanAssumeRole|AWS_CanAssumeRoleViaIRSA|AWS_CanAssumeRoleViaPodIdentity|AWS_CanAssumeRoleWithSAML|AWS_CanAssumeRoleWithWebIdentity|AWS_CanCreateAccessKey|AWS_CanCreateAndAccessAdminUser|AWS_CanCreateAndAssociateEKSAccessEntry|AWS_CanCreateAndAssumeAdminRole|AWS_CanCreateAndPassAdminRole|AWS_CanCreateEKSPodIdentityAssociation|AWS_CanCreateLoginProfile|AWS_CanCreateOIDCProviderAndAssumeRole|AWS_CanCreateSAMLProviderAndAssumeRole|AWS_CanExecuteCloudFormationChangeSet|AWS_CanModifyEC2InstanceAttribute|AWS_CanPassRoleToService|AWS_CanUpdateAssumeRolePolicyAndAssume|AWS_CanUpdateCloudFormationStack|AWS_CanUpdateLambdaCode|AWS_CanUpdateLambdaConfiguration|AWS_CanUpdateLoginProfile|AWS_CanUpdateOIDCProviderThumbprint|AWS_CanUpdateOtherPolicy|AWS_CanUpdateSAMLProvider|AWS_CanUpdateSelfPolicy|AWS_ClusterHasNodeGroup|AWS_Contains|AWS_EC2CanVolumeSwap|AWS_LambdaFunctionAll|AWS_LambdaFunctionWrite|AWS_NodeGroupHasRole|AWS_RunsAs|AWS_S3BucketAll|AWS_SSMCanSendCommand|AWS_SSMCanStartSession*1..3]->(selected {arn: '%s'})\\nRETURN p\\nLIMIT 500\" $escapedArn -}}\n{{- $encodedQuery := $query | b64enc | urlquery -}}\n[View Inbound Paths In New Tab](/ui/explore?exploreSearchTab=cypher&searchType=cypher&cypherSearch={{ $encodedQuery }})\n{{- else -}}\nPath exploration is unavailable because this entity has no ARN.\n{{- end -}}"
+          }
+        },
+        "aws_outbound_paths": {
+          "title": "Outbound Paths",
+          "position": 2,
+          "markdown": {
+            "content": "{{- $arn := .Properties.arn | default \"\" | trim -}}\n{{- $escapedArn := $arn | replace \"\\\\\" \"\\\\\\\\\" | replace \"'\" \"\\\\'\" -}}\n{{- if ne $arn \"\" -}}\n{{- $query := printf \"MATCH p = (selected {arn: '%s'})-[:AWS_CanAssumeRole|AWS_CanAssumeRoleViaIRSA|AWS_CanAssumeRoleViaPodIdentity|AWS_CanAssumeRoleWithSAML|AWS_CanAssumeRoleWithWebIdentity|AWS_CanCreateAccessKey|AWS_CanCreateAndAccessAdminUser|AWS_CanCreateAndAssociateEKSAccessEntry|AWS_CanCreateAndAssumeAdminRole|AWS_CanCreateAndPassAdminRole|AWS_CanCreateEKSPodIdentityAssociation|AWS_CanCreateLoginProfile|AWS_CanCreateOIDCProviderAndAssumeRole|AWS_CanCreateSAMLProviderAndAssumeRole|AWS_CanExecuteCloudFormationChangeSet|AWS_CanModifyEC2InstanceAttribute|AWS_CanPassRoleToService|AWS_CanUpdateAssumeRolePolicyAndAssume|AWS_CanUpdateCloudFormationStack|AWS_CanUpdateLambdaCode|AWS_CanUpdateLambdaConfiguration|AWS_CanUpdateLoginProfile|AWS_CanUpdateOIDCProviderThumbprint|AWS_CanUpdateOtherPolicy|AWS_CanUpdateSAMLProvider|AWS_CanUpdateSelfPolicy|AWS_ClusterHasNodeGroup|AWS_Contains|AWS_EC2CanVolumeSwap|AWS_LambdaFunctionAll|AWS_LambdaFunctionWrite|AWS_NodeGroupHasRole|AWS_RunsAs|AWS_S3BucketAll|AWS_SSMCanSendCommand|AWS_SSMCanStartSession*1..3]->()\\nRETURN p\\nLIMIT 500\" $escapedArn -}}\n{{- $encodedQuery := $query | b64enc | urlquery -}}\n[View Outbound Paths In New Tab](/ui/explore?exploreSearchTab=cypher&searchType=cypher&cypherSearch={{ $encodedQuery }})\n{{- else -}}\nPath exploration is unavailable because this entity has no ARN.\n{{- end -}}"
+          }
+        },
+        "aws_policy_document": {
+          "title": "Policy Document",
+          "position": 3,
+          "markdown": {
+            "content": "{{- with .Properties.content }}\n```json\n{{ toPrettyJson (fromJson .) }}\n```\n{{- else }}\nNo policy document is available.\n{{- end }}"
+          }
+        }
+      }
     },
     {
       "name": "AWS_S3Bucket",
@@ -92,7 +350,51 @@
       "description": "An Amazon S3 bucket with bucket policy, ACL, and public access settings",
       "is_display_kind": true,
       "icon": "bucket",
-      "color": "#569A31"
+      "color": "#569A31",
+      "info": {
+        "aws_inbound_paths": {
+          "title": "Inbound Paths",
+          "position": 1,
+          "markdown": {
+            "content": "{{- $arn := .Properties.arn | default \"\" | trim -}}\n{{- $escapedArn := $arn | replace \"\\\\\" \"\\\\\\\\\" | replace \"'\" \"\\\\'\" -}}\n{{- if ne $arn \"\" -}}\n{{- $query := printf \"MATCH p = ()-[:AWS_CanAssumeRole|AWS_CanAssumeRoleViaIRSA|AWS_CanAssumeRoleViaPodIdentity|AWS_CanAssumeRoleWithSAML|AWS_CanAssumeRoleWithWebIdentity|AWS_CanCreateAccessKey|AWS_CanCreateAndAccessAdminUser|AWS_CanCreateAndAssociateEKSAccessEntry|AWS_CanCreateAndAssumeAdminRole|AWS_CanCreateAndPassAdminRole|AWS_CanCreateEKSPodIdentityAssociation|AWS_CanCreateLoginProfile|AWS_CanCreateOIDCProviderAndAssumeRole|AWS_CanCreateSAMLProviderAndAssumeRole|AWS_CanExecuteCloudFormationChangeSet|AWS_CanModifyEC2InstanceAttribute|AWS_CanPassRoleToService|AWS_CanUpdateAssumeRolePolicyAndAssume|AWS_CanUpdateCloudFormationStack|AWS_CanUpdateLambdaCode|AWS_CanUpdateLambdaConfiguration|AWS_CanUpdateLoginProfile|AWS_CanUpdateOIDCProviderThumbprint|AWS_CanUpdateOtherPolicy|AWS_CanUpdateSAMLProvider|AWS_CanUpdateSelfPolicy|AWS_ClusterHasNodeGroup|AWS_Contains|AWS_EC2CanVolumeSwap|AWS_LambdaFunctionAll|AWS_LambdaFunctionWrite|AWS_NodeGroupHasRole|AWS_RunsAs|AWS_S3BucketAll|AWS_SSMCanSendCommand|AWS_SSMCanStartSession*1..3]->(selected {arn: '%s'})\\nRETURN p\\nLIMIT 500\" $escapedArn -}}\n{{- $encodedQuery := $query | b64enc | urlquery -}}\n[View Inbound Paths In New Tab](/ui/explore?exploreSearchTab=cypher&searchType=cypher&cypherSearch={{ $encodedQuery }})\n{{- else -}}\nPath exploration is unavailable because this entity has no ARN.\n{{- end -}}"
+          }
+        },
+        "aws_outbound_paths": {
+          "title": "Outbound Paths",
+          "position": 2,
+          "markdown": {
+            "content": "{{- $arn := .Properties.arn | default \"\" | trim -}}\n{{- $escapedArn := $arn | replace \"\\\\\" \"\\\\\\\\\" | replace \"'\" \"\\\\'\" -}}\n{{- if ne $arn \"\" -}}\n{{- $query := printf \"MATCH p = (selected {arn: '%s'})-[:AWS_CanAssumeRole|AWS_CanAssumeRoleViaIRSA|AWS_CanAssumeRoleViaPodIdentity|AWS_CanAssumeRoleWithSAML|AWS_CanAssumeRoleWithWebIdentity|AWS_CanCreateAccessKey|AWS_CanCreateAndAccessAdminUser|AWS_CanCreateAndAssociateEKSAccessEntry|AWS_CanCreateAndAssumeAdminRole|AWS_CanCreateAndPassAdminRole|AWS_CanCreateEKSPodIdentityAssociation|AWS_CanCreateLoginProfile|AWS_CanCreateOIDCProviderAndAssumeRole|AWS_CanCreateSAMLProviderAndAssumeRole|AWS_CanExecuteCloudFormationChangeSet|AWS_CanModifyEC2InstanceAttribute|AWS_CanPassRoleToService|AWS_CanUpdateAssumeRolePolicyAndAssume|AWS_CanUpdateCloudFormationStack|AWS_CanUpdateLambdaCode|AWS_CanUpdateLambdaConfiguration|AWS_CanUpdateLoginProfile|AWS_CanUpdateOIDCProviderThumbprint|AWS_CanUpdateOtherPolicy|AWS_CanUpdateSAMLProvider|AWS_CanUpdateSelfPolicy|AWS_ClusterHasNodeGroup|AWS_Contains|AWS_EC2CanVolumeSwap|AWS_LambdaFunctionAll|AWS_LambdaFunctionWrite|AWS_NodeGroupHasRole|AWS_RunsAs|AWS_S3BucketAll|AWS_SSMCanSendCommand|AWS_SSMCanStartSession*1..3]->()\\nRETURN p\\nLIMIT 500\" $escapedArn -}}\n{{- $encodedQuery := $query | b64enc | urlquery -}}\n[View Outbound Paths In New Tab](/ui/explore?exploreSearchTab=cypher&searchType=cypher&cypherSearch={{ $encodedQuery }})\n{{- else -}}\nPath exploration is unavailable because this entity has no ARN.\n{{- end -}}"
+          }
+        },
+        "aws_resource_policy": {
+          "title": "Bucket Policy",
+          "position": 4,
+          "markdown": {
+            "content": "{{- with .Properties.bucket_policy }}\n```json\n{{ toPrettyJson (fromJson .) }}\n```\n{{- else }}\nNo bucket policy is available.\n{{- end }}"
+          }
+        },
+        "aws_bucket_acl": {
+          "title": "Access Control List",
+          "position": 5,
+          "markdown": {
+            "content": "{{- with .Properties.acl }}\n```json\n{{ toPrettyJson (fromJson .) }}\n```\n{{- else }}\nNo structured data is available for this property.\n{{- end }}"
+          }
+        },
+        "aws_public_access_block": {
+          "title": "Public Access Block",
+          "position": 6,
+          "markdown": {
+            "content": "{{- with .Properties.public_access_block }}\n```json\n{{ toPrettyJson (fromJson .) }}\n```\n{{- else }}\nNo structured data is available for this property.\n{{- end }}"
+          }
+        },
+        "aws_ownership_controls": {
+          "title": "Ownership Controls",
+          "position": 7,
+          "markdown": {
+            "content": "{{- with .Properties.ownership_controls }}\n```json\n{{ toPrettyJson (fromJson .) }}\n```\n{{- else }}\nNo structured data is available for this property.\n{{- end }}"
+          }
+        }
+      }
     },
     {
       "name": "AWS_S3Object",
@@ -100,7 +402,30 @@
       "description": "An object (key) stored within an S3 bucket, identified by its s3:::bucket/key ARN and carrying size, storage class, ETag, and last-modified metadata.",
       "is_display_kind": true,
       "icon": "file",
-      "color": "#7CB342"
+      "color": "#7CB342",
+      "info": {
+        "aws_inbound_paths": {
+          "title": "Inbound Paths",
+          "position": 1,
+          "markdown": {
+            "content": "{{- $arn := .Properties.arn | default \"\" | trim -}}\n{{- $escapedArn := $arn | replace \"\\\\\" \"\\\\\\\\\" | replace \"'\" \"\\\\'\" -}}\n{{- if ne $arn \"\" -}}\n{{- $query := printf \"MATCH p = ()-[:AWS_CanAssumeRole|AWS_CanAssumeRoleViaIRSA|AWS_CanAssumeRoleViaPodIdentity|AWS_CanAssumeRoleWithSAML|AWS_CanAssumeRoleWithWebIdentity|AWS_CanCreateAccessKey|AWS_CanCreateAndAccessAdminUser|AWS_CanCreateAndAssociateEKSAccessEntry|AWS_CanCreateAndAssumeAdminRole|AWS_CanCreateAndPassAdminRole|AWS_CanCreateEKSPodIdentityAssociation|AWS_CanCreateLoginProfile|AWS_CanCreateOIDCProviderAndAssumeRole|AWS_CanCreateSAMLProviderAndAssumeRole|AWS_CanExecuteCloudFormationChangeSet|AWS_CanModifyEC2InstanceAttribute|AWS_CanPassRoleToService|AWS_CanUpdateAssumeRolePolicyAndAssume|AWS_CanUpdateCloudFormationStack|AWS_CanUpdateLambdaCode|AWS_CanUpdateLambdaConfiguration|AWS_CanUpdateLoginProfile|AWS_CanUpdateOIDCProviderThumbprint|AWS_CanUpdateOtherPolicy|AWS_CanUpdateSAMLProvider|AWS_CanUpdateSelfPolicy|AWS_ClusterHasNodeGroup|AWS_Contains|AWS_EC2CanVolumeSwap|AWS_LambdaFunctionAll|AWS_LambdaFunctionWrite|AWS_NodeGroupHasRole|AWS_RunsAs|AWS_S3BucketAll|AWS_SSMCanSendCommand|AWS_SSMCanStartSession*1..3]->(selected {arn: '%s'})\\nRETURN p\\nLIMIT 500\" $escapedArn -}}\n{{- $encodedQuery := $query | b64enc | urlquery -}}\n[View Inbound Paths In New Tab](/ui/explore?exploreSearchTab=cypher&searchType=cypher&cypherSearch={{ $encodedQuery }})\n{{- else -}}\nPath exploration is unavailable because this entity has no ARN.\n{{- end -}}"
+          }
+        },
+        "aws_outbound_paths": {
+          "title": "Outbound Paths",
+          "position": 2,
+          "markdown": {
+            "content": "{{- $arn := .Properties.arn | default \"\" | trim -}}\n{{- $escapedArn := $arn | replace \"\\\\\" \"\\\\\\\\\" | replace \"'\" \"\\\\'\" -}}\n{{- if ne $arn \"\" -}}\n{{- $query := printf \"MATCH p = (selected {arn: '%s'})-[:AWS_CanAssumeRole|AWS_CanAssumeRoleViaIRSA|AWS_CanAssumeRoleViaPodIdentity|AWS_CanAssumeRoleWithSAML|AWS_CanAssumeRoleWithWebIdentity|AWS_CanCreateAccessKey|AWS_CanCreateAndAccessAdminUser|AWS_CanCreateAndAssociateEKSAccessEntry|AWS_CanCreateAndAssumeAdminRole|AWS_CanCreateAndPassAdminRole|AWS_CanCreateEKSPodIdentityAssociation|AWS_CanCreateLoginProfile|AWS_CanCreateOIDCProviderAndAssumeRole|AWS_CanCreateSAMLProviderAndAssumeRole|AWS_CanExecuteCloudFormationChangeSet|AWS_CanModifyEC2InstanceAttribute|AWS_CanPassRoleToService|AWS_CanUpdateAssumeRolePolicyAndAssume|AWS_CanUpdateCloudFormationStack|AWS_CanUpdateLambdaCode|AWS_CanUpdateLambdaConfiguration|AWS_CanUpdateLoginProfile|AWS_CanUpdateOIDCProviderThumbprint|AWS_CanUpdateOtherPolicy|AWS_CanUpdateSAMLProvider|AWS_CanUpdateSelfPolicy|AWS_ClusterHasNodeGroup|AWS_Contains|AWS_EC2CanVolumeSwap|AWS_LambdaFunctionAll|AWS_LambdaFunctionWrite|AWS_NodeGroupHasRole|AWS_RunsAs|AWS_S3BucketAll|AWS_SSMCanSendCommand|AWS_SSMCanStartSession*1..3]->()\\nRETURN p\\nLIMIT 500\" $escapedArn -}}\n{{- $encodedQuery := $query | b64enc | urlquery -}}\n[View Outbound Paths In New Tab](/ui/explore?exploreSearchTab=cypher&searchType=cypher&cypherSearch={{ $encodedQuery }})\n{{- else -}}\nPath exploration is unavailable because this entity has no ARN.\n{{- end -}}"
+          }
+        },
+        "aws_policies": {
+          "title": "Policies",
+          "position": 3,
+          "markdown": {
+            "content": "{{- $arn := .Properties.arn | default \"\" | trim -}}\n{{- $escapedArn := $arn | replace \"\\\\\" \"\\\\\\\\\" | replace \"'\" \"\\\\'\" -}}\n{{- if ne $arn \"\" -}}\n{{- $query := printf \"MATCH p = (bucket:AWS_S3Bucket)-[:AWS_Contains]->(selected {arn: '%s'})\\nRETURN p\\nLIMIT 500\" $escapedArn -}}\n{{- $encodedQuery := $query | b64enc | urlquery -}}\n[View the containing bucket and its bucket policy in Explore](/ui/explore?exploreSearchTab=cypher&searchType=cypher&cypherSearch={{ $encodedQuery }})\n{{- else -}}\nPolicy navigation is unavailable because this object has no ARN.\n{{- end -}}"
+          }
+        }
+      }
     },
     {
       "name": "AWS_CloudFormationStack",
@@ -108,7 +433,23 @@
       "description": "An AWS CloudFormation stack that provisions and manages a collection of AWS resources",
       "is_display_kind": true,
       "icon": "layer-group",
-      "color": "#E7157B"
+      "color": "#E7157B",
+      "info": {
+        "aws_inbound_paths": {
+          "title": "Inbound Paths",
+          "position": 1,
+          "markdown": {
+            "content": "{{- $arn := .Properties.arn | default \"\" | trim -}}\n{{- $escapedArn := $arn | replace \"\\\\\" \"\\\\\\\\\" | replace \"'\" \"\\\\'\" -}}\n{{- if ne $arn \"\" -}}\n{{- $query := printf \"MATCH p = ()-[:AWS_CanAssumeRole|AWS_CanAssumeRoleViaIRSA|AWS_CanAssumeRoleViaPodIdentity|AWS_CanAssumeRoleWithSAML|AWS_CanAssumeRoleWithWebIdentity|AWS_CanCreateAccessKey|AWS_CanCreateAndAccessAdminUser|AWS_CanCreateAndAssociateEKSAccessEntry|AWS_CanCreateAndAssumeAdminRole|AWS_CanCreateAndPassAdminRole|AWS_CanCreateEKSPodIdentityAssociation|AWS_CanCreateLoginProfile|AWS_CanCreateOIDCProviderAndAssumeRole|AWS_CanCreateSAMLProviderAndAssumeRole|AWS_CanExecuteCloudFormationChangeSet|AWS_CanModifyEC2InstanceAttribute|AWS_CanPassRoleToService|AWS_CanUpdateAssumeRolePolicyAndAssume|AWS_CanUpdateCloudFormationStack|AWS_CanUpdateLambdaCode|AWS_CanUpdateLambdaConfiguration|AWS_CanUpdateLoginProfile|AWS_CanUpdateOIDCProviderThumbprint|AWS_CanUpdateOtherPolicy|AWS_CanUpdateSAMLProvider|AWS_CanUpdateSelfPolicy|AWS_ClusterHasNodeGroup|AWS_Contains|AWS_EC2CanVolumeSwap|AWS_LambdaFunctionAll|AWS_LambdaFunctionWrite|AWS_NodeGroupHasRole|AWS_RunsAs|AWS_S3BucketAll|AWS_SSMCanSendCommand|AWS_SSMCanStartSession*1..3]->(selected {arn: '%s'})\\nRETURN p\\nLIMIT 500\" $escapedArn -}}\n{{- $encodedQuery := $query | b64enc | urlquery -}}\n[View Inbound Paths In New Tab](/ui/explore?exploreSearchTab=cypher&searchType=cypher&cypherSearch={{ $encodedQuery }})\n{{- else -}}\nPath exploration is unavailable because this entity has no ARN.\n{{- end -}}"
+          }
+        },
+        "aws_outbound_paths": {
+          "title": "Outbound Paths",
+          "position": 2,
+          "markdown": {
+            "content": "{{- $arn := .Properties.arn | default \"\" | trim -}}\n{{- $escapedArn := $arn | replace \"\\\\\" \"\\\\\\\\\" | replace \"'\" \"\\\\'\" -}}\n{{- if ne $arn \"\" -}}\n{{- $query := printf \"MATCH p = (selected {arn: '%s'})-[:AWS_CanAssumeRole|AWS_CanAssumeRoleViaIRSA|AWS_CanAssumeRoleViaPodIdentity|AWS_CanAssumeRoleWithSAML|AWS_CanAssumeRoleWithWebIdentity|AWS_CanCreateAccessKey|AWS_CanCreateAndAccessAdminUser|AWS_CanCreateAndAssociateEKSAccessEntry|AWS_CanCreateAndAssumeAdminRole|AWS_CanCreateAndPassAdminRole|AWS_CanCreateEKSPodIdentityAssociation|AWS_CanCreateLoginProfile|AWS_CanCreateOIDCProviderAndAssumeRole|AWS_CanCreateSAMLProviderAndAssumeRole|AWS_CanExecuteCloudFormationChangeSet|AWS_CanModifyEC2InstanceAttribute|AWS_CanPassRoleToService|AWS_CanUpdateAssumeRolePolicyAndAssume|AWS_CanUpdateCloudFormationStack|AWS_CanUpdateLambdaCode|AWS_CanUpdateLambdaConfiguration|AWS_CanUpdateLoginProfile|AWS_CanUpdateOIDCProviderThumbprint|AWS_CanUpdateOtherPolicy|AWS_CanUpdateSAMLProvider|AWS_CanUpdateSelfPolicy|AWS_ClusterHasNodeGroup|AWS_Contains|AWS_EC2CanVolumeSwap|AWS_LambdaFunctionAll|AWS_LambdaFunctionWrite|AWS_NodeGroupHasRole|AWS_RunsAs|AWS_S3BucketAll|AWS_SSMCanSendCommand|AWS_SSMCanStartSession*1..3]->()\\nRETURN p\\nLIMIT 500\" $escapedArn -}}\n{{- $encodedQuery := $query | b64enc | urlquery -}}\n[View Outbound Paths In New Tab](/ui/explore?exploreSearchTab=cypher&searchType=cypher&cypherSearch={{ $encodedQuery }})\n{{- else -}}\nPath exploration is unavailable because this entity has no ARN.\n{{- end -}}"
+          }
+        }
+      }
     },
     {
       "name": "AWS_CloudFormationStackSet",
@@ -116,7 +457,23 @@
       "description": "An AWS CloudFormation StackSet that deploys stacks across multiple accounts and regions via an administration/execution role pair",
       "is_display_kind": true,
       "icon": "layer-group",
-      "color": "#E7157B"
+      "color": "#E7157B",
+      "info": {
+        "aws_inbound_paths": {
+          "title": "Inbound Paths",
+          "position": 1,
+          "markdown": {
+            "content": "{{- $arn := .Properties.arn | default \"\" | trim -}}\n{{- $escapedArn := $arn | replace \"\\\\\" \"\\\\\\\\\" | replace \"'\" \"\\\\'\" -}}\n{{- if ne $arn \"\" -}}\n{{- $query := printf \"MATCH p = ()-[:AWS_CanAssumeRole|AWS_CanAssumeRoleViaIRSA|AWS_CanAssumeRoleViaPodIdentity|AWS_CanAssumeRoleWithSAML|AWS_CanAssumeRoleWithWebIdentity|AWS_CanCreateAccessKey|AWS_CanCreateAndAccessAdminUser|AWS_CanCreateAndAssociateEKSAccessEntry|AWS_CanCreateAndAssumeAdminRole|AWS_CanCreateAndPassAdminRole|AWS_CanCreateEKSPodIdentityAssociation|AWS_CanCreateLoginProfile|AWS_CanCreateOIDCProviderAndAssumeRole|AWS_CanCreateSAMLProviderAndAssumeRole|AWS_CanExecuteCloudFormationChangeSet|AWS_CanModifyEC2InstanceAttribute|AWS_CanPassRoleToService|AWS_CanUpdateAssumeRolePolicyAndAssume|AWS_CanUpdateCloudFormationStack|AWS_CanUpdateLambdaCode|AWS_CanUpdateLambdaConfiguration|AWS_CanUpdateLoginProfile|AWS_CanUpdateOIDCProviderThumbprint|AWS_CanUpdateOtherPolicy|AWS_CanUpdateSAMLProvider|AWS_CanUpdateSelfPolicy|AWS_ClusterHasNodeGroup|AWS_Contains|AWS_EC2CanVolumeSwap|AWS_LambdaFunctionAll|AWS_LambdaFunctionWrite|AWS_NodeGroupHasRole|AWS_RunsAs|AWS_S3BucketAll|AWS_SSMCanSendCommand|AWS_SSMCanStartSession*1..3]->(selected {arn: '%s'})\\nRETURN p\\nLIMIT 500\" $escapedArn -}}\n{{- $encodedQuery := $query | b64enc | urlquery -}}\n[View Inbound Paths In New Tab](/ui/explore?exploreSearchTab=cypher&searchType=cypher&cypherSearch={{ $encodedQuery }})\n{{- else -}}\nPath exploration is unavailable because this entity has no ARN.\n{{- end -}}"
+          }
+        },
+        "aws_outbound_paths": {
+          "title": "Outbound Paths",
+          "position": 2,
+          "markdown": {
+            "content": "{{- $arn := .Properties.arn | default \"\" | trim -}}\n{{- $escapedArn := $arn | replace \"\\\\\" \"\\\\\\\\\" | replace \"'\" \"\\\\'\" -}}\n{{- if ne $arn \"\" -}}\n{{- $query := printf \"MATCH p = (selected {arn: '%s'})-[:AWS_CanAssumeRole|AWS_CanAssumeRoleViaIRSA|AWS_CanAssumeRoleViaPodIdentity|AWS_CanAssumeRoleWithSAML|AWS_CanAssumeRoleWithWebIdentity|AWS_CanCreateAccessKey|AWS_CanCreateAndAccessAdminUser|AWS_CanCreateAndAssociateEKSAccessEntry|AWS_CanCreateAndAssumeAdminRole|AWS_CanCreateAndPassAdminRole|AWS_CanCreateEKSPodIdentityAssociation|AWS_CanCreateLoginProfile|AWS_CanCreateOIDCProviderAndAssumeRole|AWS_CanCreateSAMLProviderAndAssumeRole|AWS_CanExecuteCloudFormationChangeSet|AWS_CanModifyEC2InstanceAttribute|AWS_CanPassRoleToService|AWS_CanUpdateAssumeRolePolicyAndAssume|AWS_CanUpdateCloudFormationStack|AWS_CanUpdateLambdaCode|AWS_CanUpdateLambdaConfiguration|AWS_CanUpdateLoginProfile|AWS_CanUpdateOIDCProviderThumbprint|AWS_CanUpdateOtherPolicy|AWS_CanUpdateSAMLProvider|AWS_CanUpdateSelfPolicy|AWS_ClusterHasNodeGroup|AWS_Contains|AWS_EC2CanVolumeSwap|AWS_LambdaFunctionAll|AWS_LambdaFunctionWrite|AWS_NodeGroupHasRole|AWS_RunsAs|AWS_S3BucketAll|AWS_SSMCanSendCommand|AWS_SSMCanStartSession*1..3]->()\\nRETURN p\\nLIMIT 500\" $escapedArn -}}\n{{- $encodedQuery := $query | b64enc | urlquery -}}\n[View Outbound Paths In New Tab](/ui/explore?exploreSearchTab=cypher&searchType=cypher&cypherSearch={{ $encodedQuery }})\n{{- else -}}\nPath exploration is unavailable because this entity has no ARN.\n{{- end -}}"
+          }
+        }
+      }
     },
     {
       "name": "AWS_SAMLProvider",
@@ -124,7 +481,23 @@
       "description": "A SAML 2.0 identity provider configured for federated access to AWS",
       "is_display_kind": true,
       "icon": "id-badge",
-      "color": "#3F51B5"
+      "color": "#3F51B5",
+      "info": {
+        "aws_inbound_paths": {
+          "title": "Inbound Paths",
+          "position": 1,
+          "markdown": {
+            "content": "{{- $arn := .Properties.arn | default \"\" | trim -}}\n{{- $escapedArn := $arn | replace \"\\\\\" \"\\\\\\\\\" | replace \"'\" \"\\\\'\" -}}\n{{- if ne $arn \"\" -}}\n{{- $query := printf \"MATCH p = ()-[:AWS_CanAssumeRole|AWS_CanAssumeRoleViaIRSA|AWS_CanAssumeRoleViaPodIdentity|AWS_CanAssumeRoleWithSAML|AWS_CanAssumeRoleWithWebIdentity|AWS_CanCreateAccessKey|AWS_CanCreateAndAccessAdminUser|AWS_CanCreateAndAssociateEKSAccessEntry|AWS_CanCreateAndAssumeAdminRole|AWS_CanCreateAndPassAdminRole|AWS_CanCreateEKSPodIdentityAssociation|AWS_CanCreateLoginProfile|AWS_CanCreateOIDCProviderAndAssumeRole|AWS_CanCreateSAMLProviderAndAssumeRole|AWS_CanExecuteCloudFormationChangeSet|AWS_CanModifyEC2InstanceAttribute|AWS_CanPassRoleToService|AWS_CanUpdateAssumeRolePolicyAndAssume|AWS_CanUpdateCloudFormationStack|AWS_CanUpdateLambdaCode|AWS_CanUpdateLambdaConfiguration|AWS_CanUpdateLoginProfile|AWS_CanUpdateOIDCProviderThumbprint|AWS_CanUpdateOtherPolicy|AWS_CanUpdateSAMLProvider|AWS_CanUpdateSelfPolicy|AWS_ClusterHasNodeGroup|AWS_Contains|AWS_EC2CanVolumeSwap|AWS_LambdaFunctionAll|AWS_LambdaFunctionWrite|AWS_NodeGroupHasRole|AWS_RunsAs|AWS_S3BucketAll|AWS_SSMCanSendCommand|AWS_SSMCanStartSession*1..3]->(selected {arn: '%s'})\\nRETURN p\\nLIMIT 500\" $escapedArn -}}\n{{- $encodedQuery := $query | b64enc | urlquery -}}\n[View Inbound Paths In New Tab](/ui/explore?exploreSearchTab=cypher&searchType=cypher&cypherSearch={{ $encodedQuery }})\n{{- else -}}\nPath exploration is unavailable because this entity has no ARN.\n{{- end -}}"
+          }
+        },
+        "aws_outbound_paths": {
+          "title": "Outbound Paths",
+          "position": 2,
+          "markdown": {
+            "content": "{{- $arn := .Properties.arn | default \"\" | trim -}}\n{{- $escapedArn := $arn | replace \"\\\\\" \"\\\\\\\\\" | replace \"'\" \"\\\\'\" -}}\n{{- if ne $arn \"\" -}}\n{{- $query := printf \"MATCH p = (selected {arn: '%s'})-[:AWS_CanAssumeRole|AWS_CanAssumeRoleViaIRSA|AWS_CanAssumeRoleViaPodIdentity|AWS_CanAssumeRoleWithSAML|AWS_CanAssumeRoleWithWebIdentity|AWS_CanCreateAccessKey|AWS_CanCreateAndAccessAdminUser|AWS_CanCreateAndAssociateEKSAccessEntry|AWS_CanCreateAndAssumeAdminRole|AWS_CanCreateAndPassAdminRole|AWS_CanCreateEKSPodIdentityAssociation|AWS_CanCreateLoginProfile|AWS_CanCreateOIDCProviderAndAssumeRole|AWS_CanCreateSAMLProviderAndAssumeRole|AWS_CanExecuteCloudFormationChangeSet|AWS_CanModifyEC2InstanceAttribute|AWS_CanPassRoleToService|AWS_CanUpdateAssumeRolePolicyAndAssume|AWS_CanUpdateCloudFormationStack|AWS_CanUpdateLambdaCode|AWS_CanUpdateLambdaConfiguration|AWS_CanUpdateLoginProfile|AWS_CanUpdateOIDCProviderThumbprint|AWS_CanUpdateOtherPolicy|AWS_CanUpdateSAMLProvider|AWS_CanUpdateSelfPolicy|AWS_ClusterHasNodeGroup|AWS_Contains|AWS_EC2CanVolumeSwap|AWS_LambdaFunctionAll|AWS_LambdaFunctionWrite|AWS_NodeGroupHasRole|AWS_RunsAs|AWS_S3BucketAll|AWS_SSMCanSendCommand|AWS_SSMCanStartSession*1..3]->()\\nRETURN p\\nLIMIT 500\" $escapedArn -}}\n{{- $encodedQuery := $query | b64enc | urlquery -}}\n[View Outbound Paths In New Tab](/ui/explore?exploreSearchTab=cypher&searchType=cypher&cypherSearch={{ $encodedQuery }})\n{{- else -}}\nPath exploration is unavailable because this entity has no ARN.\n{{- end -}}"
+          }
+        }
+      }
     },
     {
       "name": "AWS_OIDCProvider",
@@ -132,7 +505,23 @@
       "description": "An OpenID Connect identity provider for web identity federation",
       "is_display_kind": true,
       "icon": "arrows-left-right",
-      "color": "#5C6BC0"
+      "color": "#5C6BC0",
+      "info": {
+        "aws_inbound_paths": {
+          "title": "Inbound Paths",
+          "position": 1,
+          "markdown": {
+            "content": "{{- $arn := .Properties.arn | default \"\" | trim -}}\n{{- $escapedArn := $arn | replace \"\\\\\" \"\\\\\\\\\" | replace \"'\" \"\\\\'\" -}}\n{{- if ne $arn \"\" -}}\n{{- $query := printf \"MATCH p = ()-[:AWS_CanAssumeRole|AWS_CanAssumeRoleViaIRSA|AWS_CanAssumeRoleViaPodIdentity|AWS_CanAssumeRoleWithSAML|AWS_CanAssumeRoleWithWebIdentity|AWS_CanCreateAccessKey|AWS_CanCreateAndAccessAdminUser|AWS_CanCreateAndAssociateEKSAccessEntry|AWS_CanCreateAndAssumeAdminRole|AWS_CanCreateAndPassAdminRole|AWS_CanCreateEKSPodIdentityAssociation|AWS_CanCreateLoginProfile|AWS_CanCreateOIDCProviderAndAssumeRole|AWS_CanCreateSAMLProviderAndAssumeRole|AWS_CanExecuteCloudFormationChangeSet|AWS_CanModifyEC2InstanceAttribute|AWS_CanPassRoleToService|AWS_CanUpdateAssumeRolePolicyAndAssume|AWS_CanUpdateCloudFormationStack|AWS_CanUpdateLambdaCode|AWS_CanUpdateLambdaConfiguration|AWS_CanUpdateLoginProfile|AWS_CanUpdateOIDCProviderThumbprint|AWS_CanUpdateOtherPolicy|AWS_CanUpdateSAMLProvider|AWS_CanUpdateSelfPolicy|AWS_ClusterHasNodeGroup|AWS_Contains|AWS_EC2CanVolumeSwap|AWS_LambdaFunctionAll|AWS_LambdaFunctionWrite|AWS_NodeGroupHasRole|AWS_RunsAs|AWS_S3BucketAll|AWS_SSMCanSendCommand|AWS_SSMCanStartSession*1..3]->(selected {arn: '%s'})\\nRETURN p\\nLIMIT 500\" $escapedArn -}}\n{{- $encodedQuery := $query | b64enc | urlquery -}}\n[View Inbound Paths In New Tab](/ui/explore?exploreSearchTab=cypher&searchType=cypher&cypherSearch={{ $encodedQuery }})\n{{- else -}}\nPath exploration is unavailable because this entity has no ARN.\n{{- end -}}"
+          }
+        },
+        "aws_outbound_paths": {
+          "title": "Outbound Paths",
+          "position": 2,
+          "markdown": {
+            "content": "{{- $arn := .Properties.arn | default \"\" | trim -}}\n{{- $escapedArn := $arn | replace \"\\\\\" \"\\\\\\\\\" | replace \"'\" \"\\\\'\" -}}\n{{- if ne $arn \"\" -}}\n{{- $query := printf \"MATCH p = (selected {arn: '%s'})-[:AWS_CanAssumeRole|AWS_CanAssumeRoleViaIRSA|AWS_CanAssumeRoleViaPodIdentity|AWS_CanAssumeRoleWithSAML|AWS_CanAssumeRoleWithWebIdentity|AWS_CanCreateAccessKey|AWS_CanCreateAndAccessAdminUser|AWS_CanCreateAndAssociateEKSAccessEntry|AWS_CanCreateAndAssumeAdminRole|AWS_CanCreateAndPassAdminRole|AWS_CanCreateEKSPodIdentityAssociation|AWS_CanCreateLoginProfile|AWS_CanCreateOIDCProviderAndAssumeRole|AWS_CanCreateSAMLProviderAndAssumeRole|AWS_CanExecuteCloudFormationChangeSet|AWS_CanModifyEC2InstanceAttribute|AWS_CanPassRoleToService|AWS_CanUpdateAssumeRolePolicyAndAssume|AWS_CanUpdateCloudFormationStack|AWS_CanUpdateLambdaCode|AWS_CanUpdateLambdaConfiguration|AWS_CanUpdateLoginProfile|AWS_CanUpdateOIDCProviderThumbprint|AWS_CanUpdateOtherPolicy|AWS_CanUpdateSAMLProvider|AWS_CanUpdateSelfPolicy|AWS_ClusterHasNodeGroup|AWS_Contains|AWS_EC2CanVolumeSwap|AWS_LambdaFunctionAll|AWS_LambdaFunctionWrite|AWS_NodeGroupHasRole|AWS_RunsAs|AWS_S3BucketAll|AWS_SSMCanSendCommand|AWS_SSMCanStartSession*1..3]->()\\nRETURN p\\nLIMIT 500\" $escapedArn -}}\n{{- $encodedQuery := $query | b64enc | urlquery -}}\n[View Outbound Paths In New Tab](/ui/explore?exploreSearchTab=cypher&searchType=cypher&cypherSearch={{ $encodedQuery }})\n{{- else -}}\nPath exploration is unavailable because this entity has no ARN.\n{{- end -}}"
+          }
+        }
+      }
     },
     {
       "name": "AWS_EC2Instance",
@@ -140,7 +529,30 @@
       "description": "An Amazon EC2 virtual machine instance, with its instance type, state, VPC/subnet placement, security groups, and attached IAM instance profile.",
       "is_display_kind": true,
       "icon": "server",
-      "color": "#F48120"
+      "color": "#F48120",
+      "info": {
+        "aws_inbound_paths": {
+          "title": "Inbound Paths",
+          "position": 1,
+          "markdown": {
+            "content": "{{- $arn := .Properties.arn | default \"\" | trim -}}\n{{- $escapedArn := $arn | replace \"\\\\\" \"\\\\\\\\\" | replace \"'\" \"\\\\'\" -}}\n{{- if ne $arn \"\" -}}\n{{- $query := printf \"MATCH p = ()-[:AWS_CanAssumeRole|AWS_CanAssumeRoleViaIRSA|AWS_CanAssumeRoleViaPodIdentity|AWS_CanAssumeRoleWithSAML|AWS_CanAssumeRoleWithWebIdentity|AWS_CanCreateAccessKey|AWS_CanCreateAndAccessAdminUser|AWS_CanCreateAndAssociateEKSAccessEntry|AWS_CanCreateAndAssumeAdminRole|AWS_CanCreateAndPassAdminRole|AWS_CanCreateEKSPodIdentityAssociation|AWS_CanCreateLoginProfile|AWS_CanCreateOIDCProviderAndAssumeRole|AWS_CanCreateSAMLProviderAndAssumeRole|AWS_CanExecuteCloudFormationChangeSet|AWS_CanModifyEC2InstanceAttribute|AWS_CanPassRoleToService|AWS_CanUpdateAssumeRolePolicyAndAssume|AWS_CanUpdateCloudFormationStack|AWS_CanUpdateLambdaCode|AWS_CanUpdateLambdaConfiguration|AWS_CanUpdateLoginProfile|AWS_CanUpdateOIDCProviderThumbprint|AWS_CanUpdateOtherPolicy|AWS_CanUpdateSAMLProvider|AWS_CanUpdateSelfPolicy|AWS_ClusterHasNodeGroup|AWS_Contains|AWS_EC2CanVolumeSwap|AWS_LambdaFunctionAll|AWS_LambdaFunctionWrite|AWS_NodeGroupHasRole|AWS_RunsAs|AWS_S3BucketAll|AWS_SSMCanSendCommand|AWS_SSMCanStartSession*1..3]->(selected {arn: '%s'})\\nRETURN p\\nLIMIT 500\" $escapedArn -}}\n{{- $encodedQuery := $query | b64enc | urlquery -}}\n[View Inbound Paths In New Tab](/ui/explore?exploreSearchTab=cypher&searchType=cypher&cypherSearch={{ $encodedQuery }})\n{{- else -}}\nPath exploration is unavailable because this entity has no ARN.\n{{- end -}}"
+          }
+        },
+        "aws_outbound_paths": {
+          "title": "Outbound Paths",
+          "position": 2,
+          "markdown": {
+            "content": "{{- $arn := .Properties.arn | default \"\" | trim -}}\n{{- $escapedArn := $arn | replace \"\\\\\" \"\\\\\\\\\" | replace \"'\" \"\\\\'\" -}}\n{{- if ne $arn \"\" -}}\n{{- $query := printf \"MATCH p = (selected {arn: '%s'})-[:AWS_CanAssumeRole|AWS_CanAssumeRoleViaIRSA|AWS_CanAssumeRoleViaPodIdentity|AWS_CanAssumeRoleWithSAML|AWS_CanAssumeRoleWithWebIdentity|AWS_CanCreateAccessKey|AWS_CanCreateAndAccessAdminUser|AWS_CanCreateAndAssociateEKSAccessEntry|AWS_CanCreateAndAssumeAdminRole|AWS_CanCreateAndPassAdminRole|AWS_CanCreateEKSPodIdentityAssociation|AWS_CanCreateLoginProfile|AWS_CanCreateOIDCProviderAndAssumeRole|AWS_CanCreateSAMLProviderAndAssumeRole|AWS_CanExecuteCloudFormationChangeSet|AWS_CanModifyEC2InstanceAttribute|AWS_CanPassRoleToService|AWS_CanUpdateAssumeRolePolicyAndAssume|AWS_CanUpdateCloudFormationStack|AWS_CanUpdateLambdaCode|AWS_CanUpdateLambdaConfiguration|AWS_CanUpdateLoginProfile|AWS_CanUpdateOIDCProviderThumbprint|AWS_CanUpdateOtherPolicy|AWS_CanUpdateSAMLProvider|AWS_CanUpdateSelfPolicy|AWS_ClusterHasNodeGroup|AWS_Contains|AWS_EC2CanVolumeSwap|AWS_LambdaFunctionAll|AWS_LambdaFunctionWrite|AWS_NodeGroupHasRole|AWS_RunsAs|AWS_S3BucketAll|AWS_SSMCanSendCommand|AWS_SSMCanStartSession*1..3]->()\\nRETURN p\\nLIMIT 500\" $escapedArn -}}\n{{- $encodedQuery := $query | b64enc | urlquery -}}\n[View Outbound Paths In New Tab](/ui/explore?exploreSearchTab=cypher&searchType=cypher&cypherSearch={{ $encodedQuery }})\n{{- else -}}\nPath exploration is unavailable because this entity has no ARN.\n{{- end -}}"
+          }
+        },
+        "aws_security_groups": {
+          "title": "Security Groups",
+          "position": 3,
+          "markdown": {
+            "content": "{{- with .Properties.security_groups }}\n```json\n{{ toPrettyJson (fromJson .) }}\n```\n{{- else }}\nNo structured data is available for this property.\n{{- end }}"
+          }
+        }
+      }
     },
     {
       "name": "AWS_EKSCluster",
@@ -148,7 +560,23 @@
       "description": "An Amazon EKS (managed Kubernetes) cluster, including its Kubernetes version, API endpoint, cluster IAM role, and OIDC issuer used for IRSA.",
       "is_display_kind": true,
       "icon": "circle-nodes",
-      "color": "#F68D11"
+      "color": "#F68D11",
+      "info": {
+        "aws_inbound_paths": {
+          "title": "Inbound Paths",
+          "position": 1,
+          "markdown": {
+            "content": "{{- $arn := .Properties.arn | default \"\" | trim -}}\n{{- $escapedArn := $arn | replace \"\\\\\" \"\\\\\\\\\" | replace \"'\" \"\\\\'\" -}}\n{{- if ne $arn \"\" -}}\n{{- $query := printf \"MATCH p = ()-[:AWS_CanAssumeRole|AWS_CanAssumeRoleViaIRSA|AWS_CanAssumeRoleViaPodIdentity|AWS_CanAssumeRoleWithSAML|AWS_CanAssumeRoleWithWebIdentity|AWS_CanCreateAccessKey|AWS_CanCreateAndAccessAdminUser|AWS_CanCreateAndAssociateEKSAccessEntry|AWS_CanCreateAndAssumeAdminRole|AWS_CanCreateAndPassAdminRole|AWS_CanCreateEKSPodIdentityAssociation|AWS_CanCreateLoginProfile|AWS_CanCreateOIDCProviderAndAssumeRole|AWS_CanCreateSAMLProviderAndAssumeRole|AWS_CanExecuteCloudFormationChangeSet|AWS_CanModifyEC2InstanceAttribute|AWS_CanPassRoleToService|AWS_CanUpdateAssumeRolePolicyAndAssume|AWS_CanUpdateCloudFormationStack|AWS_CanUpdateLambdaCode|AWS_CanUpdateLambdaConfiguration|AWS_CanUpdateLoginProfile|AWS_CanUpdateOIDCProviderThumbprint|AWS_CanUpdateOtherPolicy|AWS_CanUpdateSAMLProvider|AWS_CanUpdateSelfPolicy|AWS_ClusterHasNodeGroup|AWS_Contains|AWS_EC2CanVolumeSwap|AWS_LambdaFunctionAll|AWS_LambdaFunctionWrite|AWS_NodeGroupHasRole|AWS_RunsAs|AWS_S3BucketAll|AWS_SSMCanSendCommand|AWS_SSMCanStartSession*1..3]->(selected {arn: '%s'})\\nRETURN p\\nLIMIT 500\" $escapedArn -}}\n{{- $encodedQuery := $query | b64enc | urlquery -}}\n[View Inbound Paths In New Tab](/ui/explore?exploreSearchTab=cypher&searchType=cypher&cypherSearch={{ $encodedQuery }})\n{{- else -}}\nPath exploration is unavailable because this entity has no ARN.\n{{- end -}}"
+          }
+        },
+        "aws_outbound_paths": {
+          "title": "Outbound Paths",
+          "position": 2,
+          "markdown": {
+            "content": "{{- $arn := .Properties.arn | default \"\" | trim -}}\n{{- $escapedArn := $arn | replace \"\\\\\" \"\\\\\\\\\" | replace \"'\" \"\\\\'\" -}}\n{{- if ne $arn \"\" -}}\n{{- $query := printf \"MATCH p = (selected {arn: '%s'})-[:AWS_CanAssumeRole|AWS_CanAssumeRoleViaIRSA|AWS_CanAssumeRoleViaPodIdentity|AWS_CanAssumeRoleWithSAML|AWS_CanAssumeRoleWithWebIdentity|AWS_CanCreateAccessKey|AWS_CanCreateAndAccessAdminUser|AWS_CanCreateAndAssociateEKSAccessEntry|AWS_CanCreateAndAssumeAdminRole|AWS_CanCreateAndPassAdminRole|AWS_CanCreateEKSPodIdentityAssociation|AWS_CanCreateLoginProfile|AWS_CanCreateOIDCProviderAndAssumeRole|AWS_CanCreateSAMLProviderAndAssumeRole|AWS_CanExecuteCloudFormationChangeSet|AWS_CanModifyEC2InstanceAttribute|AWS_CanPassRoleToService|AWS_CanUpdateAssumeRolePolicyAndAssume|AWS_CanUpdateCloudFormationStack|AWS_CanUpdateLambdaCode|AWS_CanUpdateLambdaConfiguration|AWS_CanUpdateLoginProfile|AWS_CanUpdateOIDCProviderThumbprint|AWS_CanUpdateOtherPolicy|AWS_CanUpdateSAMLProvider|AWS_CanUpdateSelfPolicy|AWS_ClusterHasNodeGroup|AWS_Contains|AWS_EC2CanVolumeSwap|AWS_LambdaFunctionAll|AWS_LambdaFunctionWrite|AWS_NodeGroupHasRole|AWS_RunsAs|AWS_S3BucketAll|AWS_SSMCanSendCommand|AWS_SSMCanStartSession*1..3]->()\\nRETURN p\\nLIMIT 500\" $escapedArn -}}\n{{- $encodedQuery := $query | b64enc | urlquery -}}\n[View Outbound Paths In New Tab](/ui/explore?exploreSearchTab=cypher&searchType=cypher&cypherSearch={{ $encodedQuery }})\n{{- else -}}\nPath exploration is unavailable because this entity has no ARN.\n{{- end -}}"
+          }
+        }
+      }
     },
     {
       "name": "AWS_EKSNodeGroup",
@@ -156,7 +584,23 @@
       "description": "An EKS managed node group — a pool of EC2 worker instances backing a cluster, sharing a node IAM role, AMI type, capacity type, and scaling configuration.",
       "is_display_kind": true,
       "icon": "cubes",
-      "color": "#F68D11"
+      "color": "#F68D11",
+      "info": {
+        "aws_inbound_paths": {
+          "title": "Inbound Paths",
+          "position": 1,
+          "markdown": {
+            "content": "{{- $arn := .Properties.arn | default \"\" | trim -}}\n{{- $escapedArn := $arn | replace \"\\\\\" \"\\\\\\\\\" | replace \"'\" \"\\\\'\" -}}\n{{- if ne $arn \"\" -}}\n{{- $query := printf \"MATCH p = ()-[:AWS_CanAssumeRole|AWS_CanAssumeRoleViaIRSA|AWS_CanAssumeRoleViaPodIdentity|AWS_CanAssumeRoleWithSAML|AWS_CanAssumeRoleWithWebIdentity|AWS_CanCreateAccessKey|AWS_CanCreateAndAccessAdminUser|AWS_CanCreateAndAssociateEKSAccessEntry|AWS_CanCreateAndAssumeAdminRole|AWS_CanCreateAndPassAdminRole|AWS_CanCreateEKSPodIdentityAssociation|AWS_CanCreateLoginProfile|AWS_CanCreateOIDCProviderAndAssumeRole|AWS_CanCreateSAMLProviderAndAssumeRole|AWS_CanExecuteCloudFormationChangeSet|AWS_CanModifyEC2InstanceAttribute|AWS_CanPassRoleToService|AWS_CanUpdateAssumeRolePolicyAndAssume|AWS_CanUpdateCloudFormationStack|AWS_CanUpdateLambdaCode|AWS_CanUpdateLambdaConfiguration|AWS_CanUpdateLoginProfile|AWS_CanUpdateOIDCProviderThumbprint|AWS_CanUpdateOtherPolicy|AWS_CanUpdateSAMLProvider|AWS_CanUpdateSelfPolicy|AWS_ClusterHasNodeGroup|AWS_Contains|AWS_EC2CanVolumeSwap|AWS_LambdaFunctionAll|AWS_LambdaFunctionWrite|AWS_NodeGroupHasRole|AWS_RunsAs|AWS_S3BucketAll|AWS_SSMCanSendCommand|AWS_SSMCanStartSession*1..3]->(selected {arn: '%s'})\\nRETURN p\\nLIMIT 500\" $escapedArn -}}\n{{- $encodedQuery := $query | b64enc | urlquery -}}\n[View Inbound Paths In New Tab](/ui/explore?exploreSearchTab=cypher&searchType=cypher&cypherSearch={{ $encodedQuery }})\n{{- else -}}\nPath exploration is unavailable because this entity has no ARN.\n{{- end -}}"
+          }
+        },
+        "aws_outbound_paths": {
+          "title": "Outbound Paths",
+          "position": 2,
+          "markdown": {
+            "content": "{{- $arn := .Properties.arn | default \"\" | trim -}}\n{{- $escapedArn := $arn | replace \"\\\\\" \"\\\\\\\\\" | replace \"'\" \"\\\\'\" -}}\n{{- if ne $arn \"\" -}}\n{{- $query := printf \"MATCH p = (selected {arn: '%s'})-[:AWS_CanAssumeRole|AWS_CanAssumeRoleViaIRSA|AWS_CanAssumeRoleViaPodIdentity|AWS_CanAssumeRoleWithSAML|AWS_CanAssumeRoleWithWebIdentity|AWS_CanCreateAccessKey|AWS_CanCreateAndAccessAdminUser|AWS_CanCreateAndAssociateEKSAccessEntry|AWS_CanCreateAndAssumeAdminRole|AWS_CanCreateAndPassAdminRole|AWS_CanCreateEKSPodIdentityAssociation|AWS_CanCreateLoginProfile|AWS_CanCreateOIDCProviderAndAssumeRole|AWS_CanCreateSAMLProviderAndAssumeRole|AWS_CanExecuteCloudFormationChangeSet|AWS_CanModifyEC2InstanceAttribute|AWS_CanPassRoleToService|AWS_CanUpdateAssumeRolePolicyAndAssume|AWS_CanUpdateCloudFormationStack|AWS_CanUpdateLambdaCode|AWS_CanUpdateLambdaConfiguration|AWS_CanUpdateLoginProfile|AWS_CanUpdateOIDCProviderThumbprint|AWS_CanUpdateOtherPolicy|AWS_CanUpdateSAMLProvider|AWS_CanUpdateSelfPolicy|AWS_ClusterHasNodeGroup|AWS_Contains|AWS_EC2CanVolumeSwap|AWS_LambdaFunctionAll|AWS_LambdaFunctionWrite|AWS_NodeGroupHasRole|AWS_RunsAs|AWS_S3BucketAll|AWS_SSMCanSendCommand|AWS_SSMCanStartSession*1..3]->()\\nRETURN p\\nLIMIT 500\" $escapedArn -}}\n{{- $encodedQuery := $query | b64enc | urlquery -}}\n[View Outbound Paths In New Tab](/ui/explore?exploreSearchTab=cypher&searchType=cypher&cypherSearch={{ $encodedQuery }})\n{{- else -}}\nPath exploration is unavailable because this entity has no ARN.\n{{- end -}}"
+          }
+        }
+      }
     },
     {
       "name": "AWS_KMSKey",
@@ -164,7 +608,44 @@
       "description": "An AWS KMS customer master key used for encryption, decryption, and key management",
       "is_display_kind": true,
       "icon": "lock",
-      "color": "#DD3522"
+      "color": "#DD3522",
+      "info": {
+        "aws_inbound_paths": {
+          "title": "Inbound Paths",
+          "position": 1,
+          "markdown": {
+            "content": "{{- $arn := .Properties.arn | default \"\" | trim -}}\n{{- $escapedArn := $arn | replace \"\\\\\" \"\\\\\\\\\" | replace \"'\" \"\\\\'\" -}}\n{{- if ne $arn \"\" -}}\n{{- $query := printf \"MATCH p = ()-[:AWS_CanAssumeRole|AWS_CanAssumeRoleViaIRSA|AWS_CanAssumeRoleViaPodIdentity|AWS_CanAssumeRoleWithSAML|AWS_CanAssumeRoleWithWebIdentity|AWS_CanCreateAccessKey|AWS_CanCreateAndAccessAdminUser|AWS_CanCreateAndAssociateEKSAccessEntry|AWS_CanCreateAndAssumeAdminRole|AWS_CanCreateAndPassAdminRole|AWS_CanCreateEKSPodIdentityAssociation|AWS_CanCreateLoginProfile|AWS_CanCreateOIDCProviderAndAssumeRole|AWS_CanCreateSAMLProviderAndAssumeRole|AWS_CanExecuteCloudFormationChangeSet|AWS_CanModifyEC2InstanceAttribute|AWS_CanPassRoleToService|AWS_CanUpdateAssumeRolePolicyAndAssume|AWS_CanUpdateCloudFormationStack|AWS_CanUpdateLambdaCode|AWS_CanUpdateLambdaConfiguration|AWS_CanUpdateLoginProfile|AWS_CanUpdateOIDCProviderThumbprint|AWS_CanUpdateOtherPolicy|AWS_CanUpdateSAMLProvider|AWS_CanUpdateSelfPolicy|AWS_ClusterHasNodeGroup|AWS_Contains|AWS_EC2CanVolumeSwap|AWS_LambdaFunctionAll|AWS_LambdaFunctionWrite|AWS_NodeGroupHasRole|AWS_RunsAs|AWS_S3BucketAll|AWS_SSMCanSendCommand|AWS_SSMCanStartSession*1..3]->(selected {arn: '%s'})\\nRETURN p\\nLIMIT 500\" $escapedArn -}}\n{{- $encodedQuery := $query | b64enc | urlquery -}}\n[View Inbound Paths In New Tab](/ui/explore?exploreSearchTab=cypher&searchType=cypher&cypherSearch={{ $encodedQuery }})\n{{- else -}}\nPath exploration is unavailable because this entity has no ARN.\n{{- end -}}"
+          }
+        },
+        "aws_outbound_paths": {
+          "title": "Outbound Paths",
+          "position": 2,
+          "markdown": {
+            "content": "{{- $arn := .Properties.arn | default \"\" | trim -}}\n{{- $escapedArn := $arn | replace \"\\\\\" \"\\\\\\\\\" | replace \"'\" \"\\\\'\" -}}\n{{- if ne $arn \"\" -}}\n{{- $query := printf \"MATCH p = (selected {arn: '%s'})-[:AWS_CanAssumeRole|AWS_CanAssumeRoleViaIRSA|AWS_CanAssumeRoleViaPodIdentity|AWS_CanAssumeRoleWithSAML|AWS_CanAssumeRoleWithWebIdentity|AWS_CanCreateAccessKey|AWS_CanCreateAndAccessAdminUser|AWS_CanCreateAndAssociateEKSAccessEntry|AWS_CanCreateAndAssumeAdminRole|AWS_CanCreateAndPassAdminRole|AWS_CanCreateEKSPodIdentityAssociation|AWS_CanCreateLoginProfile|AWS_CanCreateOIDCProviderAndAssumeRole|AWS_CanCreateSAMLProviderAndAssumeRole|AWS_CanExecuteCloudFormationChangeSet|AWS_CanModifyEC2InstanceAttribute|AWS_CanPassRoleToService|AWS_CanUpdateAssumeRolePolicyAndAssume|AWS_CanUpdateCloudFormationStack|AWS_CanUpdateLambdaCode|AWS_CanUpdateLambdaConfiguration|AWS_CanUpdateLoginProfile|AWS_CanUpdateOIDCProviderThumbprint|AWS_CanUpdateOtherPolicy|AWS_CanUpdateSAMLProvider|AWS_CanUpdateSelfPolicy|AWS_ClusterHasNodeGroup|AWS_Contains|AWS_EC2CanVolumeSwap|AWS_LambdaFunctionAll|AWS_LambdaFunctionWrite|AWS_NodeGroupHasRole|AWS_RunsAs|AWS_S3BucketAll|AWS_SSMCanSendCommand|AWS_SSMCanStartSession*1..3]->()\\nRETURN p\\nLIMIT 500\" $escapedArn -}}\n{{- $encodedQuery := $query | b64enc | urlquery -}}\n[View Outbound Paths In New Tab](/ui/explore?exploreSearchTab=cypher&searchType=cypher&cypherSearch={{ $encodedQuery }})\n{{- else -}}\nPath exploration is unavailable because this entity has no ARN.\n{{- end -}}"
+          }
+        },
+        "aws_resource_policy": {
+          "title": "Key Policy",
+          "position": 4,
+          "markdown": {
+            "content": "{{- with .Properties.key_policy }}\n```json\n{{ toPrettyJson (fromJson .) }}\n```\n{{- else }}\nNo key policy is available.\n{{- end }}"
+          }
+        },
+        "aws_key_aliases": {
+          "title": "Aliases",
+          "position": 5,
+          "markdown": {
+            "content": "{{- with .Properties.aliases }}\n```json\n{{ toPrettyJson (fromJson .) }}\n```\n{{- else }}\nNo structured data is available for this property.\n{{- end }}"
+          }
+        },
+        "aws_grants": {
+          "title": "Grants",
+          "position": 6,
+          "markdown": {
+            "content": "{{- with .Properties.grants }}\n```json\n{{ toPrettyJson (fromJson .) }}\n```\n{{- else }}\nNo structured data is available for this property.\n{{- end }}"
+          }
+        }
+      }
     },
     {
       "name": "AWS_LambdaFunction",
@@ -172,7 +653,37 @@
       "description": "An AWS Lambda function with code, configuration, execution role, and resource policy",
       "is_display_kind": true,
       "icon": "bolt",
-      "color": "#F58536"
+      "color": "#F58536",
+      "info": {
+        "aws_inbound_paths": {
+          "title": "Inbound Paths",
+          "position": 1,
+          "markdown": {
+            "content": "{{- $arn := .Properties.arn | default \"\" | trim -}}\n{{- $escapedArn := $arn | replace \"\\\\\" \"\\\\\\\\\" | replace \"'\" \"\\\\'\" -}}\n{{- if ne $arn \"\" -}}\n{{- $query := printf \"MATCH p = ()-[:AWS_CanAssumeRole|AWS_CanAssumeRoleViaIRSA|AWS_CanAssumeRoleViaPodIdentity|AWS_CanAssumeRoleWithSAML|AWS_CanAssumeRoleWithWebIdentity|AWS_CanCreateAccessKey|AWS_CanCreateAndAccessAdminUser|AWS_CanCreateAndAssociateEKSAccessEntry|AWS_CanCreateAndAssumeAdminRole|AWS_CanCreateAndPassAdminRole|AWS_CanCreateEKSPodIdentityAssociation|AWS_CanCreateLoginProfile|AWS_CanCreateOIDCProviderAndAssumeRole|AWS_CanCreateSAMLProviderAndAssumeRole|AWS_CanExecuteCloudFormationChangeSet|AWS_CanModifyEC2InstanceAttribute|AWS_CanPassRoleToService|AWS_CanUpdateAssumeRolePolicyAndAssume|AWS_CanUpdateCloudFormationStack|AWS_CanUpdateLambdaCode|AWS_CanUpdateLambdaConfiguration|AWS_CanUpdateLoginProfile|AWS_CanUpdateOIDCProviderThumbprint|AWS_CanUpdateOtherPolicy|AWS_CanUpdateSAMLProvider|AWS_CanUpdateSelfPolicy|AWS_ClusterHasNodeGroup|AWS_Contains|AWS_EC2CanVolumeSwap|AWS_LambdaFunctionAll|AWS_LambdaFunctionWrite|AWS_NodeGroupHasRole|AWS_RunsAs|AWS_S3BucketAll|AWS_SSMCanSendCommand|AWS_SSMCanStartSession*1..3]->(selected {arn: '%s'})\\nRETURN p\\nLIMIT 500\" $escapedArn -}}\n{{- $encodedQuery := $query | b64enc | urlquery -}}\n[View Inbound Paths In New Tab](/ui/explore?exploreSearchTab=cypher&searchType=cypher&cypherSearch={{ $encodedQuery }})\n{{- else -}}\nPath exploration is unavailable because this entity has no ARN.\n{{- end -}}"
+          }
+        },
+        "aws_outbound_paths": {
+          "title": "Outbound Paths",
+          "position": 2,
+          "markdown": {
+            "content": "{{- $arn := .Properties.arn | default \"\" | trim -}}\n{{- $escapedArn := $arn | replace \"\\\\\" \"\\\\\\\\\" | replace \"'\" \"\\\\'\" -}}\n{{- if ne $arn \"\" -}}\n{{- $query := printf \"MATCH p = (selected {arn: '%s'})-[:AWS_CanAssumeRole|AWS_CanAssumeRoleViaIRSA|AWS_CanAssumeRoleViaPodIdentity|AWS_CanAssumeRoleWithSAML|AWS_CanAssumeRoleWithWebIdentity|AWS_CanCreateAccessKey|AWS_CanCreateAndAccessAdminUser|AWS_CanCreateAndAssociateEKSAccessEntry|AWS_CanCreateAndAssumeAdminRole|AWS_CanCreateAndPassAdminRole|AWS_CanCreateEKSPodIdentityAssociation|AWS_CanCreateLoginProfile|AWS_CanCreateOIDCProviderAndAssumeRole|AWS_CanCreateSAMLProviderAndAssumeRole|AWS_CanExecuteCloudFormationChangeSet|AWS_CanModifyEC2InstanceAttribute|AWS_CanPassRoleToService|AWS_CanUpdateAssumeRolePolicyAndAssume|AWS_CanUpdateCloudFormationStack|AWS_CanUpdateLambdaCode|AWS_CanUpdateLambdaConfiguration|AWS_CanUpdateLoginProfile|AWS_CanUpdateOIDCProviderThumbprint|AWS_CanUpdateOtherPolicy|AWS_CanUpdateSAMLProvider|AWS_CanUpdateSelfPolicy|AWS_ClusterHasNodeGroup|AWS_Contains|AWS_EC2CanVolumeSwap|AWS_LambdaFunctionAll|AWS_LambdaFunctionWrite|AWS_NodeGroupHasRole|AWS_RunsAs|AWS_S3BucketAll|AWS_SSMCanSendCommand|AWS_SSMCanStartSession*1..3]->()\\nRETURN p\\nLIMIT 500\" $escapedArn -}}\n{{- $encodedQuery := $query | b64enc | urlquery -}}\n[View Outbound Paths In New Tab](/ui/explore?exploreSearchTab=cypher&searchType=cypher&cypherSearch={{ $encodedQuery }})\n{{- else -}}\nPath exploration is unavailable because this entity has no ARN.\n{{- end -}}"
+          }
+        },
+        "aws_resource_policy": {
+          "title": "Resource Policy",
+          "position": 4,
+          "markdown": {
+            "content": "{{- with .Properties.resource_policy }}\n```json\n{{ toPrettyJson (fromJson .) }}\n```\n{{- else }}\nNo resource policy is available.\n{{- end }}"
+          }
+        },
+        "aws_layers": {
+          "title": "Lambda Layers",
+          "position": 5,
+          "markdown": {
+            "content": "{{- with .Properties.layers }}\n```json\n{{ toPrettyJson (fromJson .) }}\n```\n{{- else }}\nNo structured data is available for this property.\n{{- end }}"
+          }
+        }
+      }
     },
     {
       "name": "AWS_SSMParameter",
@@ -180,14 +691,39 @@
       "description": "An AWS Systems Manager Parameter Store parameter containing configuration data or secrets",
       "is_display_kind": true,
       "icon": "database",
-      "color": "#D45B07"
+      "color": "#D45B07",
+      "info": {
+        "aws_inbound_paths": {
+          "title": "Inbound Paths",
+          "position": 1,
+          "markdown": {
+            "content": "{{- $arn := .Properties.arn | default \"\" | trim -}}\n{{- $escapedArn := $arn | replace \"\\\\\" \"\\\\\\\\\" | replace \"'\" \"\\\\'\" -}}\n{{- if ne $arn \"\" -}}\n{{- $query := printf \"MATCH p = ()-[:AWS_CanAssumeRole|AWS_CanAssumeRoleViaIRSA|AWS_CanAssumeRoleViaPodIdentity|AWS_CanAssumeRoleWithSAML|AWS_CanAssumeRoleWithWebIdentity|AWS_CanCreateAccessKey|AWS_CanCreateAndAccessAdminUser|AWS_CanCreateAndAssociateEKSAccessEntry|AWS_CanCreateAndAssumeAdminRole|AWS_CanCreateAndPassAdminRole|AWS_CanCreateEKSPodIdentityAssociation|AWS_CanCreateLoginProfile|AWS_CanCreateOIDCProviderAndAssumeRole|AWS_CanCreateSAMLProviderAndAssumeRole|AWS_CanExecuteCloudFormationChangeSet|AWS_CanModifyEC2InstanceAttribute|AWS_CanPassRoleToService|AWS_CanUpdateAssumeRolePolicyAndAssume|AWS_CanUpdateCloudFormationStack|AWS_CanUpdateLambdaCode|AWS_CanUpdateLambdaConfiguration|AWS_CanUpdateLoginProfile|AWS_CanUpdateOIDCProviderThumbprint|AWS_CanUpdateOtherPolicy|AWS_CanUpdateSAMLProvider|AWS_CanUpdateSelfPolicy|AWS_ClusterHasNodeGroup|AWS_Contains|AWS_EC2CanVolumeSwap|AWS_LambdaFunctionAll|AWS_LambdaFunctionWrite|AWS_NodeGroupHasRole|AWS_RunsAs|AWS_S3BucketAll|AWS_SSMCanSendCommand|AWS_SSMCanStartSession*1..3]->(selected {arn: '%s'})\\nRETURN p\\nLIMIT 500\" $escapedArn -}}\n{{- $encodedQuery := $query | b64enc | urlquery -}}\n[View Inbound Paths In New Tab](/ui/explore?exploreSearchTab=cypher&searchType=cypher&cypherSearch={{ $encodedQuery }})\n{{- else -}}\nPath exploration is unavailable because this entity has no ARN.\n{{- end -}}"
+          }
+        },
+        "aws_outbound_paths": {
+          "title": "Outbound Paths",
+          "position": 2,
+          "markdown": {
+            "content": "{{- $arn := .Properties.arn | default \"\" | trim -}}\n{{- $escapedArn := $arn | replace \"\\\\\" \"\\\\\\\\\" | replace \"'\" \"\\\\'\" -}}\n{{- if ne $arn \"\" -}}\n{{- $query := printf \"MATCH p = (selected {arn: '%s'})-[:AWS_CanAssumeRole|AWS_CanAssumeRoleViaIRSA|AWS_CanAssumeRoleViaPodIdentity|AWS_CanAssumeRoleWithSAML|AWS_CanAssumeRoleWithWebIdentity|AWS_CanCreateAccessKey|AWS_CanCreateAndAccessAdminUser|AWS_CanCreateAndAssociateEKSAccessEntry|AWS_CanCreateAndAssumeAdminRole|AWS_CanCreateAndPassAdminRole|AWS_CanCreateEKSPodIdentityAssociation|AWS_CanCreateLoginProfile|AWS_CanCreateOIDCProviderAndAssumeRole|AWS_CanCreateSAMLProviderAndAssumeRole|AWS_CanExecuteCloudFormationChangeSet|AWS_CanModifyEC2InstanceAttribute|AWS_CanPassRoleToService|AWS_CanUpdateAssumeRolePolicyAndAssume|AWS_CanUpdateCloudFormationStack|AWS_CanUpdateLambdaCode|AWS_CanUpdateLambdaConfiguration|AWS_CanUpdateLoginProfile|AWS_CanUpdateOIDCProviderThumbprint|AWS_CanUpdateOtherPolicy|AWS_CanUpdateSAMLProvider|AWS_CanUpdateSelfPolicy|AWS_ClusterHasNodeGroup|AWS_Contains|AWS_EC2CanVolumeSwap|AWS_LambdaFunctionAll|AWS_LambdaFunctionWrite|AWS_NodeGroupHasRole|AWS_RunsAs|AWS_S3BucketAll|AWS_SSMCanSendCommand|AWS_SSMCanStartSession*1..3]->()\\nRETURN p\\nLIMIT 500\" $escapedArn -}}\n{{- $encodedQuery := $query | b64enc | urlquery -}}\n[View Outbound Paths In New Tab](/ui/explore?exploreSearchTab=cypher&searchType=cypher&cypherSearch={{ $encodedQuery }})\n{{- else -}}\nPath exploration is unavailable because this entity has no ARN.\n{{- end -}}"
+          }
+        }
+      }
     }
   ],
   "relationship_kinds": [
     {
       "name": "AWS_Contains",
       "description": "Structural containment (organization contains accounts, account contains principals, buckets, keys, etc.)",
-      "is_traversable": true
+      "is_traversable": true,
+      "info": {
+        "composite_view": {
+          "title": "Composite View",
+          "position": 1,
+          "markdown": {
+            "content": "**Original edge:** `{{ .Kind.Name }}`\n\n{{ with .Properties.composite_components }}\n**Observed constituent permissions:**\n\n```json\n{{ toPrettyJson (fromJson .) }}\n```\n{{ end }}\n\n{{ $sourceArn := .Source.Properties.arn | default \"\" | trim }}\n{{ $targetArn := .Target.Properties.arn | default \"\" | trim }}\n{{ $escapedSourceArn := $sourceArn | replace \"\\\\\" \"\\\\\\\\\" | replace \"'\" \"\\\\'\" }}\n{{ $escapedTargetArn := $targetArn | replace \"\\\\\" \"\\\\\\\\\" | replace \"'\" \"\\\\'\" }}\n{{ if and (ne $sourceArn \"\") (ne $targetArn \"\") }}\n{{ $query := printf `MATCH (source {arn: '%s'})-[original:AWS_Contains]->(target {arn: '%s'})\nRETURN source, original, target LIMIT 500` $escapedSourceArn $escapedTargetArn }}\n{{ $encodedQuery := $query | b64enc | urlquery }}\n[View Composite Graph In New Tab](/ui/explore?exploreSearchTab=cypher&searchType=cypher&cypherSearch={{ $encodedQuery }})\n{{ else }}\nComposite view is unavailable because this relationship endpoint has no ARN.\n{{ end }}"
+          }
+        }
+      }
     },
     {
       "name": "AWS_MemberOf",
@@ -242,7 +778,16 @@
     {
       "name": "AWS_RunsAs",
       "description": "Compute resource (EC2 instance, Lambda function, CloudFormation stack) executes as an IAM role",
-      "is_traversable": true
+      "is_traversable": true,
+      "info": {
+        "composite_view": {
+          "title": "Composite View",
+          "position": 1,
+          "markdown": {
+            "content": "**Original edge:** `{{ .Kind.Name }}`\n\n{{ with .Properties.composite_components }}\n**Observed constituent permissions:**\n\n```json\n{{ toPrettyJson (fromJson .) }}\n```\n{{ end }}\n\n{{ $sourceArn := .Source.Properties.arn | default \"\" | trim }}\n{{ $targetArn := .Target.Properties.arn | default \"\" | trim }}\n{{ $escapedSourceArn := $sourceArn | replace \"\\\\\" \"\\\\\\\\\" | replace \"'\" \"\\\\'\" }}\n{{ $escapedTargetArn := $targetArn | replace \"\\\\\" \"\\\\\\\\\" | replace \"'\" \"\\\\'\" }}\n{{ if and (ne $sourceArn \"\") (ne $targetArn \"\") }}\n{{ $query := printf `MATCH (source {arn: '%s'})-[original:AWS_RunsAs]->(target {arn: '%s'})\nRETURN source, original, target LIMIT 500` $escapedSourceArn $escapedTargetArn }}\n{{ $encodedQuery := $query | b64enc | urlquery }}\n[View Composite Graph In New Tab](/ui/explore?exploreSearchTab=cypher&searchType=cypher&cypherSearch={{ $encodedQuery }})\n{{ else }}\nComposite view is unavailable because this relationship endpoint has no ARN.\n{{ end }}"
+          }
+        }
+      }
     },
     {
       "name": "AWS_CanSetDefaultPolicyVersion",
@@ -317,32 +862,86 @@
     {
       "name": "AWS_CanUpdateSelfPolicy",
       "description": "Principal can rewrite a permission container it is already subject to — its own user/role inline or attached policy, or a customer-managed policy attached to it (directly or via a group) — granting itself admin with no assume step. Targets the account; gated by the principal having no capping permissions boundary. The methods property records the usable self-modification techniques.",
-      "is_traversable": true
+      "is_traversable": true,
+      "info": {
+        "composite_view": {
+          "title": "Composite View",
+          "position": 1,
+          "markdown": {
+            "content": "**Original edge:** `{{ .Kind.Name }}`\n\n**Possible constituent edges and permissions:**\n- `AWS_CanPutRolePolicy`\n- `AWS_CanAttachRolePolicy`\n- `AWS_CanPutUserPolicy`\n- `AWS_CanAttachUserPolicy`\n- `AWS_CanCreatePolicyVersion`\n\n{{ with .Properties.composite_components }}\n**Observed constituent permissions:**\n\n```json\n{{ toPrettyJson (fromJson .) }}\n```\n{{ end }}\n\n{{ $sourceArn := .Source.Properties.arn | default \"\" | trim }}\n{{ $targetArn := .Target.Properties.arn | default \"\" | trim }}\n{{ $escapedSourceArn := $sourceArn | replace \"\\\\\" \"\\\\\\\\\" | replace \"'\" \"\\\\'\" }}\n{{ $escapedTargetArn := $targetArn | replace \"\\\\\" \"\\\\\\\\\" | replace \"'\" \"\\\\'\" }}\n{{ if and (ne $sourceArn \"\") (ne $targetArn \"\") }}\n{{ $query := printf `MATCH (source {arn: '%s'})-[original:AWS_CanUpdateSelfPolicy]->(target {arn: '%s'})\nOPTIONAL MATCH (source)-[component:AWS_CanPutRolePolicy|AWS_CanAttachRolePolicy|AWS_CanPutUserPolicy|AWS_CanAttachUserPolicy|AWS_CanCreatePolicyVersion]-(component_target)\nRETURN source, original, target, component, component_target LIMIT 500` $escapedSourceArn $escapedTargetArn }}\n{{ $encodedQuery := $query | b64enc | urlquery }}\n[View Composite Graph In New Tab](/ui/explore?exploreSearchTab=cypher&searchType=cypher&cypherSearch={{ $encodedQuery }})\n{{ else }}\nComposite view is unavailable because this relationship endpoint has no ARN.\n{{ end }}"
+          }
+        }
+      }
     },
     {
       "name": "AWS_CanUpdateOtherPolicy",
       "description": "Principal can both control another principal (CanAssumeRole for a role; CanCreateAccessKey/CanCreateLoginProfile/CanUpdateLoginProfile for a user) and re-permission it (put/attach policy, or CreatePolicyVersion on a policy attached to it), letting it grant the dest admin and act as it. Targets the account; gated by the dest having no capping permissions boundary. The methods property records, per dest principal, the control and re-permission techniques.",
-      "is_traversable": true
+      "is_traversable": true,
+      "info": {
+        "composite_view": {
+          "title": "Composite View",
+          "position": 1,
+          "markdown": {
+            "content": "**Original edge:** `{{ .Kind.Name }}`\n\n**Possible constituent edges and permissions:**\n- `AWS_CanAssumeRole`\n- `AWS_CanCreateAccessKey`\n- `AWS_CanCreateLoginProfile`\n- `AWS_CanUpdateLoginProfile`\n- `AWS_CanPutRolePolicy`\n- `AWS_CanAttachRolePolicy`\n- `AWS_CanPutUserPolicy`\n- `AWS_CanAttachUserPolicy`\n- `AWS_CanCreatePolicyVersion`\n\nThis edge needs one control method and one policy change on the same principal. The graph view shows candidate constituent edges from the source; it cannot identify the exact pair without a recorded intermediate principal.\n\n{{ with .Properties.composite_components }}\n**Observed constituent permissions:**\n\n```json\n{{ toPrettyJson (fromJson .) }}\n```\n{{ end }}\n\n{{ $sourceArn := .Source.Properties.arn | default \"\" | trim }}\n{{ $targetArn := .Target.Properties.arn | default \"\" | trim }}\n{{ $escapedSourceArn := $sourceArn | replace \"\\\\\" \"\\\\\\\\\" | replace \"'\" \"\\\\'\" }}\n{{ $escapedTargetArn := $targetArn | replace \"\\\\\" \"\\\\\\\\\" | replace \"'\" \"\\\\'\" }}\n{{ if and (ne $sourceArn \"\") (ne $targetArn \"\") }}\n{{ $query := printf `MATCH (source {arn: '%s'})-[original:AWS_CanUpdateOtherPolicy]->(target {arn: '%s'})\nOPTIONAL MATCH (source)-[component:AWS_CanAssumeRole|AWS_CanCreateAccessKey|AWS_CanCreateLoginProfile|AWS_CanUpdateLoginProfile|AWS_CanPutRolePolicy|AWS_CanAttachRolePolicy|AWS_CanPutUserPolicy|AWS_CanAttachUserPolicy|AWS_CanCreatePolicyVersion]-(component_target)\nRETURN source, original, target, component, component_target LIMIT 500` $escapedSourceArn $escapedTargetArn }}\n{{ $encodedQuery := $query | b64enc | urlquery }}\n[View Composite Graph In New Tab](/ui/explore?exploreSearchTab=cypher&searchType=cypher&cypherSearch={{ $encodedQuery }})\n{{ else }}\nComposite view is unavailable because this relationship endpoint has no ARN.\n{{ end }}"
+          }
+        }
+      }
     },
     {
       "name": "AWS_CanUpdateAssumeRolePolicyAndAssume",
       "description": "Principal can modify a role's trust policy and has sts:AssumeRole, enabling them to rewrite the trust to include themselves and then assume the role",
-      "is_traversable": true
+      "is_traversable": true,
+      "info": {
+        "composite_view": {
+          "title": "Composite View",
+          "position": 1,
+          "markdown": {
+            "content": "**Original edge:** `{{ .Kind.Name }}`\n\n**Possible constituent edges and permissions:**\n- `AWS_CanUpdateAssumeRolePolicy`\n- `sts:AssumeRole identity permission (the trust policy is rewritten first)` (computed permission; no separate graph edge)\n\nComputed permissions are included in the edge above. They may not be present as separate graph relationships.\n\n{{ with .Properties.composite_components }}\n**Observed constituent permissions:**\n\n```json\n{{ toPrettyJson (fromJson .) }}\n```\n{{ end }}\n\n{{ $sourceArn := .Source.Properties.arn | default \"\" | trim }}\n{{ $targetArn := .Target.Properties.arn | default \"\" | trim }}\n{{ $escapedSourceArn := $sourceArn | replace \"\\\\\" \"\\\\\\\\\" | replace \"'\" \"\\\\'\" }}\n{{ $escapedTargetArn := $targetArn | replace \"\\\\\" \"\\\\\\\\\" | replace \"'\" \"\\\\'\" }}\n{{ if and (ne $sourceArn \"\") (ne $targetArn \"\") }}\n{{ $query := printf `MATCH (source {arn: '%s'})-[original:AWS_CanUpdateAssumeRolePolicyAndAssume]->(target {arn: '%s'})\nOPTIONAL MATCH (source)-[component:AWS_CanUpdateAssumeRolePolicy]-(component_target)\nRETURN source, original, target, component, component_target LIMIT 500` $escapedSourceArn $escapedTargetArn }}\n{{ $encodedQuery := $query | b64enc | urlquery }}\n[View Composite Graph In New Tab](/ui/explore?exploreSearchTab=cypher&searchType=cypher&cypherSearch={{ $encodedQuery }})\n{{ else }}\nComposite view is unavailable because this relationship endpoint has no ARN.\n{{ end }}"
+          }
+        }
+      }
     },
     {
       "name": "AWS_CanCreateAndAssumeAdminRole",
       "description": "Principal can create a new IAM role (iam:CreateRole), attach an admin policy to it (iam:AttachRolePolicy/PutRolePolicy on role/*), and assume it (sts:AssumeRole) — a self-trusting admin role they assume directly, gaining account admin",
-      "is_traversable": true
+      "is_traversable": true,
+      "info": {
+        "composite_view": {
+          "title": "Composite View",
+          "position": 1,
+          "markdown": {
+            "content": "**Original edge:** `{{ .Kind.Name }}`\n\n**Possible constituent edges and permissions:**\n- `AWS_CanCreateRole`\n- `AWS_CanAttachRolePolicyWildcard`\n- `AWS_CanPutRolePolicyWildcard`\n- `sts:AssumeRole on the newly created role` (computed permission; no separate graph edge)\n\nComputed permissions are included in the edge above. They may not be present as separate graph relationships.\n\n{{ with .Properties.composite_components }}\n**Observed constituent permissions:**\n\n```json\n{{ toPrettyJson (fromJson .) }}\n```\n{{ end }}\n\n{{ $sourceArn := .Source.Properties.arn | default \"\" | trim }}\n{{ $targetArn := .Target.Properties.arn | default \"\" | trim }}\n{{ $escapedSourceArn := $sourceArn | replace \"\\\\\" \"\\\\\\\\\" | replace \"'\" \"\\\\'\" }}\n{{ $escapedTargetArn := $targetArn | replace \"\\\\\" \"\\\\\\\\\" | replace \"'\" \"\\\\'\" }}\n{{ if and (ne $sourceArn \"\") (ne $targetArn \"\") }}\n{{ $query := printf `MATCH (source {arn: '%s'})-[original:AWS_CanCreateAndAssumeAdminRole]->(target {arn: '%s'})\nOPTIONAL MATCH (source)-[component:AWS_CanCreateRole|AWS_CanAttachRolePolicyWildcard|AWS_CanPutRolePolicyWildcard]-(component_target)\nRETURN source, original, target, component, component_target LIMIT 500` $escapedSourceArn $escapedTargetArn }}\n{{ $encodedQuery := $query | b64enc | urlquery }}\n[View Composite Graph In New Tab](/ui/explore?exploreSearchTab=cypher&searchType=cypher&cypherSearch={{ $encodedQuery }})\n{{ else }}\nComposite view is unavailable because this relationship endpoint has no ARN.\n{{ end }}"
+          }
+        }
+      }
     },
     {
       "name": "AWS_CanCreateAndPassAdminRole",
       "description": "Principal can create a new IAM role, attach an admin policy to it, and pass it to one or more AWS services (EC2/Lambda/CloudFormation/EKS) to execute as it — account takeover. The services/methods properties record which services are usable",
-      "is_traversable": true
+      "is_traversable": true,
+      "info": {
+        "composite_view": {
+          "title": "Composite View",
+          "position": 1,
+          "markdown": {
+            "content": "**Original edge:** `{{ .Kind.Name }}`\n\n**Possible constituent edges and permissions:**\n- `AWS_CanCreateRole`\n- `AWS_CanAttachRolePolicyWildcard`\n- `AWS_CanPutRolePolicyWildcard`\n- `AWS_CanCreateAndPassEC2AdminRole` (computed service route; no separate graph edge)\n- `AWS_CanCreateAndPassLambdaAdminRole` (computed service route; no separate graph edge)\n- `AWS_CanCreateAndPassCloudFormationAdminRole` (computed service route; no separate graph edge)\n- `AWS_CanCreateAndPassEKSNodeGroupAdminRole` (computed service route; no separate graph edge)\n- `iam:PassRole on the new administrator role` (computed permission; no separate graph edge)\n- `One supported service creation or update permission` (computed permission; no separate graph edge)\n\nComputed permissions are included in the edge above. They may not be present as separate graph relationships.\n\n{{ with .Properties.composite_components }}\n**Observed constituent permissions:**\n\n```json\n{{ toPrettyJson (fromJson .) }}\n```\n{{ end }}\n\n{{ $sourceArn := .Source.Properties.arn | default \"\" | trim }}\n{{ $targetArn := .Target.Properties.arn | default \"\" | trim }}\n{{ $escapedSourceArn := $sourceArn | replace \"\\\\\" \"\\\\\\\\\" | replace \"'\" \"\\\\'\" }}\n{{ $escapedTargetArn := $targetArn | replace \"\\\\\" \"\\\\\\\\\" | replace \"'\" \"\\\\'\" }}\n{{ if and (ne $sourceArn \"\") (ne $targetArn \"\") }}\n{{ $query := printf `MATCH (source {arn: '%s'})-[original:AWS_CanCreateAndPassAdminRole]->(target {arn: '%s'})\nOPTIONAL MATCH (source)-[component:AWS_CanCreateRole|AWS_CanAttachRolePolicyWildcard|AWS_CanPutRolePolicyWildcard]-(component_target)\nRETURN source, original, target, component, component_target LIMIT 500` $escapedSourceArn $escapedTargetArn }}\n{{ $encodedQuery := $query | b64enc | urlquery }}\n[View Composite Graph In New Tab](/ui/explore?exploreSearchTab=cypher&searchType=cypher&cypherSearch={{ $encodedQuery }})\n{{ else }}\nComposite view is unavailable because this relationship endpoint has no ARN.\n{{ end }}"
+          }
+        }
+      }
     },
     {
       "name": "AWS_CanCreateAndAccessAdminUser",
       "description": "Principal can create a new IAM user (iam:CreateUser), grant it admin (iam:AttachUserPolicy/PutUserPolicy on user/*), and mint usable credentials for it (iam:CreateAccessKey/CreateLoginProfile on user/*) — a fresh admin user it controls, gaining account admin. User-side mirror of AWS_CanCreateAndAssumeAdminRole; the methods property records the grant + credential techniques",
-      "is_traversable": true
+      "is_traversable": true,
+      "info": {
+        "composite_view": {
+          "title": "Composite View",
+          "position": 1,
+          "markdown": {
+            "content": "**Original edge:** `{{ .Kind.Name }}`\n\n**Possible constituent edges and permissions:**\n- `AWS_CanCreateUser`\n- `iam:AttachUserPolicy or iam:PutUserPolicy on the new user` (computed permission; no separate graph edge)\n- `iam:CreateAccessKey or iam:CreateLoginProfile on the new user` (computed permission; no separate graph edge)\n\nComputed permissions are included in the edge above. They may not be present as separate graph relationships.\n\n{{ with .Properties.composite_components }}\n**Observed constituent permissions:**\n\n```json\n{{ toPrettyJson (fromJson .) }}\n```\n{{ end }}\n\n{{ $sourceArn := .Source.Properties.arn | default \"\" | trim }}\n{{ $targetArn := .Target.Properties.arn | default \"\" | trim }}\n{{ $escapedSourceArn := $sourceArn | replace \"\\\\\" \"\\\\\\\\\" | replace \"'\" \"\\\\'\" }}\n{{ $escapedTargetArn := $targetArn | replace \"\\\\\" \"\\\\\\\\\" | replace \"'\" \"\\\\'\" }}\n{{ if and (ne $sourceArn \"\") (ne $targetArn \"\") }}\n{{ $query := printf `MATCH (source {arn: '%s'})-[original:AWS_CanCreateAndAccessAdminUser]->(target {arn: '%s'})\nOPTIONAL MATCH (source)-[component:AWS_CanCreateUser]-(component_target)\nRETURN source, original, target, component, component_target LIMIT 500` $escapedSourceArn $escapedTargetArn }}\n{{ $encodedQuery := $query | b64enc | urlquery }}\n[View Composite Graph In New Tab](/ui/explore?exploreSearchTab=cypher&searchType=cypher&cypherSearch={{ $encodedQuery }})\n{{ else }}\nComposite view is unavailable because this relationship endpoint has no ARN.\n{{ end }}"
+          }
+        }
+      }
     },
     {
       "name": "AWS_CanPutUserPermissionsBoundary",
@@ -397,7 +996,16 @@
     {
       "name": "AWS_CanCreateAccessKey",
       "description": "Principal can call iam:CreateAccessKey to create a new access key for a user",
-      "is_traversable": true
+      "is_traversable": true,
+      "info": {
+        "composite_view": {
+          "title": "Composite View",
+          "position": 1,
+          "markdown": {
+            "content": "**Original edge:** `{{ .Kind.Name }}`\n\n{{ with .Properties.allow_sources }}\n**Recorded policy sources:** {{ . }}\n{{ end }}\n\nWhen the edge records a granting policy source, the graph view includes matching managed policies attached directly or through an IAM group. If no source is recorded, the graph view shows the original edge alone; inline and resource policies are not represented as managed-policy attachments.\n\n{{ with .Properties.composite_components }}\n**Observed constituent permissions:**\n\n```json\n{{ toPrettyJson (fromJson .) }}\n```\n{{ end }}\n\n{{ $sourceArn := .Source.Properties.arn | default \"\" | trim }}\n{{ $targetArn := .Target.Properties.arn | default \"\" | trim }}\n{{ $escapedSourceArn := $sourceArn | replace \"\\\\\" \"\\\\\\\\\" | replace \"'\" \"\\\\'\" }}\n{{ $escapedTargetArn := $targetArn | replace \"\\\\\" \"\\\\\\\\\" | replace \"'\" \"\\\\'\" }}\n{{ if and (ne $sourceArn \"\") (ne $targetArn \"\") }}\n{{ $query := printf `MATCH (source {arn: '%s'})-[original:AWS_CanCreateAccessKey]->(target {arn: '%s'})\nOPTIONAL MATCH (source)-[direct_attachment:AWS_HasPolicy]->(direct_policy:AWS_Policy)\nWHERE coalesce(original.allow_sources, '') <> '' AND (', ' + original.allow_sources) CONTAINS (', ' + direct_policy.policy_name + '/')\nOPTIONAL MATCH (source)-[:AWS_MemberOf]->(source_group:AWS_Group)-[group_attachment:AWS_HasPolicy]->(group_policy:AWS_Policy)\nWHERE coalesce(original.allow_sources, '') <> '' AND (', ' + original.allow_sources) CONTAINS (', ' + group_policy.policy_name + '/')\nRETURN source, original, target, direct_attachment, direct_policy, source_group, group_attachment, group_policy LIMIT 500` $escapedSourceArn $escapedTargetArn }}\n{{ $encodedQuery := $query | b64enc | urlquery }}\n[View Composite Graph In New Tab](/ui/explore?exploreSearchTab=cypher&searchType=cypher&cypherSearch={{ $encodedQuery }})\n{{ else }}\nComposite view is unavailable because this relationship endpoint has no ARN.\n{{ end }}"
+          }
+        }
+      }
     },
     {
       "name": "AWS_CanDeleteAccessKey",
@@ -412,12 +1020,30 @@
     {
       "name": "AWS_CanCreateLoginProfile",
       "description": "Principal can call iam:CreateLoginProfile to create a console password for a user",
-      "is_traversable": true
+      "is_traversable": true,
+      "info": {
+        "composite_view": {
+          "title": "Composite View",
+          "position": 1,
+          "markdown": {
+            "content": "**Original edge:** `{{ .Kind.Name }}`\n\n{{ with .Properties.allow_sources }}\n**Recorded policy sources:** {{ . }}\n{{ end }}\n\nWhen the edge records a granting policy source, the graph view includes matching managed policies attached directly or through an IAM group. If no source is recorded, the graph view shows the original edge alone; inline and resource policies are not represented as managed-policy attachments.\n\n{{ with .Properties.composite_components }}\n**Observed constituent permissions:**\n\n```json\n{{ toPrettyJson (fromJson .) }}\n```\n{{ end }}\n\n{{ $sourceArn := .Source.Properties.arn | default \"\" | trim }}\n{{ $targetArn := .Target.Properties.arn | default \"\" | trim }}\n{{ $escapedSourceArn := $sourceArn | replace \"\\\\\" \"\\\\\\\\\" | replace \"'\" \"\\\\'\" }}\n{{ $escapedTargetArn := $targetArn | replace \"\\\\\" \"\\\\\\\\\" | replace \"'\" \"\\\\'\" }}\n{{ if and (ne $sourceArn \"\") (ne $targetArn \"\") }}\n{{ $query := printf `MATCH (source {arn: '%s'})-[original:AWS_CanCreateLoginProfile]->(target {arn: '%s'})\nOPTIONAL MATCH (source)-[direct_attachment:AWS_HasPolicy]->(direct_policy:AWS_Policy)\nWHERE coalesce(original.allow_sources, '') <> '' AND (', ' + original.allow_sources) CONTAINS (', ' + direct_policy.policy_name + '/')\nOPTIONAL MATCH (source)-[:AWS_MemberOf]->(source_group:AWS_Group)-[group_attachment:AWS_HasPolicy]->(group_policy:AWS_Policy)\nWHERE coalesce(original.allow_sources, '') <> '' AND (', ' + original.allow_sources) CONTAINS (', ' + group_policy.policy_name + '/')\nRETURN source, original, target, direct_attachment, direct_policy, source_group, group_attachment, group_policy LIMIT 500` $escapedSourceArn $escapedTargetArn }}\n{{ $encodedQuery := $query | b64enc | urlquery }}\n[View Composite Graph In New Tab](/ui/explore?exploreSearchTab=cypher&searchType=cypher&cypherSearch={{ $encodedQuery }})\n{{ else }}\nComposite view is unavailable because this relationship endpoint has no ARN.\n{{ end }}"
+          }
+        }
+      }
     },
     {
       "name": "AWS_CanUpdateLoginProfile",
       "description": "Principal can call iam:UpdateLoginProfile to change a user's console password",
-      "is_traversable": true
+      "is_traversable": true,
+      "info": {
+        "composite_view": {
+          "title": "Composite View",
+          "position": 1,
+          "markdown": {
+            "content": "**Original edge:** `{{ .Kind.Name }}`\n\n{{ with .Properties.allow_sources }}\n**Recorded policy sources:** {{ . }}\n{{ end }}\n\nWhen the edge records a granting policy source, the graph view includes matching managed policies attached directly or through an IAM group. If no source is recorded, the graph view shows the original edge alone; inline and resource policies are not represented as managed-policy attachments.\n\n{{ with .Properties.composite_components }}\n**Observed constituent permissions:**\n\n```json\n{{ toPrettyJson (fromJson .) }}\n```\n{{ end }}\n\n{{ $sourceArn := .Source.Properties.arn | default \"\" | trim }}\n{{ $targetArn := .Target.Properties.arn | default \"\" | trim }}\n{{ $escapedSourceArn := $sourceArn | replace \"\\\\\" \"\\\\\\\\\" | replace \"'\" \"\\\\'\" }}\n{{ $escapedTargetArn := $targetArn | replace \"\\\\\" \"\\\\\\\\\" | replace \"'\" \"\\\\'\" }}\n{{ if and (ne $sourceArn \"\") (ne $targetArn \"\") }}\n{{ $query := printf `MATCH (source {arn: '%s'})-[original:AWS_CanUpdateLoginProfile]->(target {arn: '%s'})\nOPTIONAL MATCH (source)-[direct_attachment:AWS_HasPolicy]->(direct_policy:AWS_Policy)\nWHERE coalesce(original.allow_sources, '') <> '' AND (', ' + original.allow_sources) CONTAINS (', ' + direct_policy.policy_name + '/')\nOPTIONAL MATCH (source)-[:AWS_MemberOf]->(source_group:AWS_Group)-[group_attachment:AWS_HasPolicy]->(group_policy:AWS_Policy)\nWHERE coalesce(original.allow_sources, '') <> '' AND (', ' + original.allow_sources) CONTAINS (', ' + group_policy.policy_name + '/')\nRETURN source, original, target, direct_attachment, direct_policy, source_group, group_attachment, group_policy LIMIT 500` $escapedSourceArn $escapedTargetArn }}\n{{ $encodedQuery := $query | b64enc | urlquery }}\n[View Composite Graph In New Tab](/ui/explore?exploreSearchTab=cypher&searchType=cypher&cypherSearch={{ $encodedQuery }})\n{{ else }}\nComposite view is unavailable because this relationship endpoint has no ARN.\n{{ end }}"
+          }
+        }
+      }
     },
     {
       "name": "AWS_CanDeleteLoginProfile",
@@ -502,27 +1128,72 @@
     {
       "name": "AWS_CanAssumeRole",
       "description": "Principal can call sts:AssumeRole to assume a role (dual authorization: IAM policy + trust policy)",
-      "is_traversable": true
+      "is_traversable": true,
+      "info": {
+        "composite_view": {
+          "title": "Composite View",
+          "position": 1,
+          "markdown": {
+            "content": "**Original edge:** `{{ .Kind.Name }}`\n\n**Source:** `{{ .Source.Properties.name | default \"Unknown principal\" }}`\n\n**Destination:** `{{ .Target.Properties.name | default \"Unknown role\" }}`\n\n{{ with .Properties.allow_sources }}\n**Recorded identity-policy sources:** {{ . }}\n{{ else }}\nNo managed identity-policy source was recorded for this edge. This does not mean no policy contributed.\n{{ end }}\n\n{{ with .Properties.composite_components }}\n**Observed constituent permissions:**\n\n```json\n{{ . | fromJson | toPrettyJson }}\n```\n{{ end }}\n\n{{ $query := printf `MATCH p = (source)-[original:AWS_CanAssumeRole]->(target)\nWHERE id(original) = %v\nRETURN p LIMIT 500` .RelationshipID }}\n{{ $encodedQuery := $query | b64enc | urlquery }}\n[View Composite Graph In New Tab](/ui/explore?exploreSearchTab=cypher&searchType=cypher&cypherSearch={{ $encodedQuery }})"
+          }
+        }
+      }
     },
     {
       "name": "AWS_CanCreateOIDCProviderAndAssumeRole",
       "description": "Principal can create a malicious OIDC identity provider and rewrite a role's trust policy to trust it, then assume the role via sts:AssumeRoleWithWebIdentity using tokens from the attacker-controlled provider",
-      "is_traversable": true
+      "is_traversable": true,
+      "info": {
+        "composite_view": {
+          "title": "Composite View",
+          "position": 1,
+          "markdown": {
+            "content": "**Original edge:** `{{ .Kind.Name }}`\n\n**Possible constituent edges and permissions:**\n- `AWS_CanCreateOIDCProvider`\n- `AWS_CanUpdateAssumeRolePolicy`\n- `sts:AssumeRoleWithWebIdentity using the new provider` (computed permission; no separate graph edge)\n\nComputed permissions are included in the edge above. They may not be present as separate graph relationships.\n\n{{ with .Properties.composite_components }}\n**Observed constituent permissions:**\n\n```json\n{{ toPrettyJson (fromJson .) }}\n```\n{{ end }}\n\n{{ $sourceArn := .Source.Properties.arn | default \"\" | trim }}\n{{ $targetArn := .Target.Properties.arn | default \"\" | trim }}\n{{ $escapedSourceArn := $sourceArn | replace \"\\\\\" \"\\\\\\\\\" | replace \"'\" \"\\\\'\" }}\n{{ $escapedTargetArn := $targetArn | replace \"\\\\\" \"\\\\\\\\\" | replace \"'\" \"\\\\'\" }}\n{{ if and (ne $sourceArn \"\") (ne $targetArn \"\") }}\n{{ $query := printf `MATCH (source {arn: '%s'})-[original:AWS_CanCreateOIDCProviderAndAssumeRole]->(target {arn: '%s'})\nOPTIONAL MATCH (source)-[component:AWS_CanCreateOIDCProvider|AWS_CanUpdateAssumeRolePolicy]-(component_target)\nRETURN source, original, target, component, component_target LIMIT 500` $escapedSourceArn $escapedTargetArn }}\n{{ $encodedQuery := $query | b64enc | urlquery }}\n[View Composite Graph In New Tab](/ui/explore?exploreSearchTab=cypher&searchType=cypher&cypherSearch={{ $encodedQuery }})\n{{ else }}\nComposite view is unavailable because this relationship endpoint has no ARN.\n{{ end }}"
+          }
+        }
+      }
     },
     {
       "name": "AWS_CanCreateSAMLProviderAndAssumeRole",
       "description": "Principal can create a malicious SAML identity provider and rewrite a role's trust policy to trust it, then assume the role via sts:AssumeRoleWithSAML using assertions from the attacker-controlled provider",
-      "is_traversable": true
+      "is_traversable": true,
+      "info": {
+        "composite_view": {
+          "title": "Composite View",
+          "position": 1,
+          "markdown": {
+            "content": "**Original edge:** `{{ .Kind.Name }}`\n\n**Possible constituent edges and permissions:**\n- `AWS_CanCreateSAMLProvider`\n- `AWS_CanUpdateAssumeRolePolicy`\n- `sts:AssumeRoleWithSAML using the new provider` (computed permission; no separate graph edge)\n\nComputed permissions are included in the edge above. They may not be present as separate graph relationships.\n\n{{ with .Properties.composite_components }}\n**Observed constituent permissions:**\n\n```json\n{{ toPrettyJson (fromJson .) }}\n```\n{{ end }}\n\n{{ $sourceArn := .Source.Properties.arn | default \"\" | trim }}\n{{ $targetArn := .Target.Properties.arn | default \"\" | trim }}\n{{ $escapedSourceArn := $sourceArn | replace \"\\\\\" \"\\\\\\\\\" | replace \"'\" \"\\\\'\" }}\n{{ $escapedTargetArn := $targetArn | replace \"\\\\\" \"\\\\\\\\\" | replace \"'\" \"\\\\'\" }}\n{{ if and (ne $sourceArn \"\") (ne $targetArn \"\") }}\n{{ $query := printf `MATCH (source {arn: '%s'})-[original:AWS_CanCreateSAMLProviderAndAssumeRole]->(target {arn: '%s'})\nOPTIONAL MATCH (source)-[component:AWS_CanCreateSAMLProvider|AWS_CanUpdateAssumeRolePolicy]-(component_target)\nRETURN source, original, target, component, component_target LIMIT 500` $escapedSourceArn $escapedTargetArn }}\n{{ $encodedQuery := $query | b64enc | urlquery }}\n[View Composite Graph In New Tab](/ui/explore?exploreSearchTab=cypher&searchType=cypher&cypherSearch={{ $encodedQuery }})\n{{ else }}\nComposite view is unavailable because this relationship endpoint has no ARN.\n{{ end }}"
+          }
+        }
+      }
     },
     {
       "name": "AWS_CanAssumeRoleWithSAML",
       "description": "Principal can call sts:AssumeRoleWithSAML to assume a role via SAML federation",
-      "is_traversable": true
+      "is_traversable": true,
+      "info": {
+        "composite_view": {
+          "title": "Composite View",
+          "position": 1,
+          "markdown": {
+            "content": "**Original edge:** `{{ .Kind.Name }}`\n\nThis relationship starts at a provider or cluster, so there is no source-principal managed policy attachment to display.\n\n{{ with .Properties.composite_components }}\n**Observed constituent permissions:**\n\n```json\n{{ toPrettyJson (fromJson .) }}\n```\n{{ end }}\n\n{{ $sourceArn := .Source.Properties.arn | default \"\" | trim }}\n{{ $targetArn := .Target.Properties.arn | default \"\" | trim }}\n{{ $escapedSourceArn := $sourceArn | replace \"\\\\\" \"\\\\\\\\\" | replace \"'\" \"\\\\'\" }}\n{{ $escapedTargetArn := $targetArn | replace \"\\\\\" \"\\\\\\\\\" | replace \"'\" \"\\\\'\" }}\n{{ if and (ne $sourceArn \"\") (ne $targetArn \"\") }}\n{{ $query := printf `MATCH (source {arn: '%s'})-[original:AWS_CanAssumeRoleWithSAML]->(target {arn: '%s'})\nRETURN source, original, target LIMIT 500` $escapedSourceArn $escapedTargetArn }}\n{{ $encodedQuery := $query | b64enc | urlquery }}\n[View Composite Graph In New Tab](/ui/explore?exploreSearchTab=cypher&searchType=cypher&cypherSearch={{ $encodedQuery }})\n{{ else }}\nComposite view is unavailable because this relationship endpoint has no ARN.\n{{ end }}"
+          }
+        }
+      }
     },
     {
       "name": "AWS_CanAssumeRoleWithWebIdentity",
       "description": "Principal can call sts:AssumeRoleWithWebIdentity to assume a role via OIDC federation",
-      "is_traversable": true
+      "is_traversable": true,
+      "info": {
+        "composite_view": {
+          "title": "Composite View",
+          "position": 1,
+          "markdown": {
+            "content": "**Original edge:** `{{ .Kind.Name }}`\n\nThis relationship starts at a provider or cluster, so there is no source-principal managed policy attachment to display.\n\n{{ with .Properties.composite_components }}\n**Observed constituent permissions:**\n\n```json\n{{ toPrettyJson (fromJson .) }}\n```\n{{ end }}\n\n{{ $sourceArn := .Source.Properties.arn | default \"\" | trim }}\n{{ $targetArn := .Target.Properties.arn | default \"\" | trim }}\n{{ $escapedSourceArn := $sourceArn | replace \"\\\\\" \"\\\\\\\\\" | replace \"'\" \"\\\\'\" }}\n{{ $escapedTargetArn := $targetArn | replace \"\\\\\" \"\\\\\\\\\" | replace \"'\" \"\\\\'\" }}\n{{ if and (ne $sourceArn \"\") (ne $targetArn \"\") }}\n{{ $query := printf `MATCH (source {arn: '%s'})-[original:AWS_CanAssumeRoleWithWebIdentity]->(target {arn: '%s'})\nRETURN source, original, target LIMIT 500` $escapedSourceArn $escapedTargetArn }}\n{{ $encodedQuery := $query | b64enc | urlquery }}\n[View Composite Graph In New Tab](/ui/explore?exploreSearchTab=cypher&searchType=cypher&cypherSearch={{ $encodedQuery }})\n{{ else }}\nComposite view is unavailable because this relationship endpoint has no ARN.\n{{ end }}"
+          }
+        }
+      }
     },
     {
       "name": "AWS_CanGetFederationToken",
@@ -537,7 +1208,16 @@
     {
       "name": "AWS_CanUpdateSAMLProvider",
       "description": "Principal can call iam:UpdateSAMLProvider to update the metadata of a SAML provider",
-      "is_traversable": true
+      "is_traversable": true,
+      "info": {
+        "composite_view": {
+          "title": "Composite View",
+          "position": 1,
+          "markdown": {
+            "content": "**Original edge:** `{{ .Kind.Name }}`\n\n{{ with .Properties.allow_sources }}\n**Recorded policy sources:** {{ . }}\n{{ end }}\n\nWhen the edge records a granting policy source, the graph view includes matching managed policies attached directly or through an IAM group. If no source is recorded, the graph view shows the original edge alone; inline and resource policies are not represented as managed-policy attachments.\n\n{{ with .Properties.composite_components }}\n**Observed constituent permissions:**\n\n```json\n{{ toPrettyJson (fromJson .) }}\n```\n{{ end }}\n\n{{ $sourceArn := .Source.Properties.arn | default \"\" | trim }}\n{{ $targetArn := .Target.Properties.arn | default \"\" | trim }}\n{{ $escapedSourceArn := $sourceArn | replace \"\\\\\" \"\\\\\\\\\" | replace \"'\" \"\\\\'\" }}\n{{ $escapedTargetArn := $targetArn | replace \"\\\\\" \"\\\\\\\\\" | replace \"'\" \"\\\\'\" }}\n{{ if and (ne $sourceArn \"\") (ne $targetArn \"\") }}\n{{ $query := printf `MATCH (source {arn: '%s'})-[original:AWS_CanUpdateSAMLProvider]->(target {arn: '%s'})\nOPTIONAL MATCH (source)-[direct_attachment:AWS_HasPolicy]->(direct_policy:AWS_Policy)\nWHERE coalesce(original.allow_sources, '') <> '' AND (', ' + original.allow_sources) CONTAINS (', ' + direct_policy.policy_name + '/')\nOPTIONAL MATCH (source)-[:AWS_MemberOf]->(source_group:AWS_Group)-[group_attachment:AWS_HasPolicy]->(group_policy:AWS_Policy)\nWHERE coalesce(original.allow_sources, '') <> '' AND (', ' + original.allow_sources) CONTAINS (', ' + group_policy.policy_name + '/')\nRETURN source, original, target, direct_attachment, direct_policy, source_group, group_attachment, group_policy LIMIT 500` $escapedSourceArn $escapedTargetArn }}\n{{ $encodedQuery := $query | b64enc | urlquery }}\n[View Composite Graph In New Tab](/ui/explore?exploreSearchTab=cypher&searchType=cypher&cypherSearch={{ $encodedQuery }})\n{{ else }}\nComposite view is unavailable because this relationship endpoint has no ARN.\n{{ end }}"
+          }
+        }
+      }
     },
     {
       "name": "AWS_CanCreateSAMLProvider",
@@ -552,7 +1232,16 @@
     {
       "name": "AWS_CanUpdateOIDCProviderThumbprint",
       "description": "Principal can call iam:UpdateOpenIDConnectProviderThumbprint to update an OIDC provider's thumbprint",
-      "is_traversable": true
+      "is_traversable": true,
+      "info": {
+        "composite_view": {
+          "title": "Composite View",
+          "position": 1,
+          "markdown": {
+            "content": "**Original edge:** `{{ .Kind.Name }}`\n\n{{ with .Properties.allow_sources }}\n**Recorded policy sources:** {{ . }}\n{{ end }}\n\nWhen the edge records a granting policy source, the graph view includes matching managed policies attached directly or through an IAM group. If no source is recorded, the graph view shows the original edge alone; inline and resource policies are not represented as managed-policy attachments.\n\n{{ with .Properties.composite_components }}\n**Observed constituent permissions:**\n\n```json\n{{ toPrettyJson (fromJson .) }}\n```\n{{ end }}\n\n{{ $sourceArn := .Source.Properties.arn | default \"\" | trim }}\n{{ $targetArn := .Target.Properties.arn | default \"\" | trim }}\n{{ $escapedSourceArn := $sourceArn | replace \"\\\\\" \"\\\\\\\\\" | replace \"'\" \"\\\\'\" }}\n{{ $escapedTargetArn := $targetArn | replace \"\\\\\" \"\\\\\\\\\" | replace \"'\" \"\\\\'\" }}\n{{ if and (ne $sourceArn \"\") (ne $targetArn \"\") }}\n{{ $query := printf `MATCH (source {arn: '%s'})-[original:AWS_CanUpdateOIDCProviderThumbprint]->(target {arn: '%s'})\nOPTIONAL MATCH (source)-[direct_attachment:AWS_HasPolicy]->(direct_policy:AWS_Policy)\nWHERE coalesce(original.allow_sources, '') <> '' AND (', ' + original.allow_sources) CONTAINS (', ' + direct_policy.policy_name + '/')\nOPTIONAL MATCH (source)-[:AWS_MemberOf]->(source_group:AWS_Group)-[group_attachment:AWS_HasPolicy]->(group_policy:AWS_Policy)\nWHERE coalesce(original.allow_sources, '') <> '' AND (', ' + original.allow_sources) CONTAINS (', ' + group_policy.policy_name + '/')\nRETURN source, original, target, direct_attachment, direct_policy, source_group, group_attachment, group_policy LIMIT 500` $escapedSourceArn $escapedTargetArn }}\n{{ $encodedQuery := $query | b64enc | urlquery }}\n[View Composite Graph In New Tab](/ui/explore?exploreSearchTab=cypher&searchType=cypher&cypherSearch={{ $encodedQuery }})\n{{ else }}\nComposite view is unavailable because this relationship endpoint has no ARN.\n{{ end }}"
+          }
+        }
+      }
     },
     {
       "name": "AWS_CanAddClientIDToOIDCProvider",
@@ -587,7 +1276,16 @@
     {
       "name": "AWS_CanPassRoleToService",
       "description": "Principal can pass this IAM role to one or more AWS services (EC2/Lambda/CloudFormation/SSM/EKS) and assume it. The services property lists services the role already trusts (a direct pass); services_via_trust_rewrite lists services reachable only after rewriting the role's trust policy via iam:UpdateAssumeRolePolicy. The methods property records the per-service technique.",
-      "is_traversable": true
+      "is_traversable": true,
+      "info": {
+        "composite_view": {
+          "title": "Composite View",
+          "position": 1,
+          "markdown": {
+            "content": "**Original edge:** `{{ .Kind.Name }}`\n\n**Observed service routes:**\n{{ with .Properties.methods }}\n```json\n{{ . | fromJson | toPrettyJson }}\n```\n{{ end }}\n\n**Permissions used by those routes:**\n{{ with .Properties.composite_components }}\n```json\n{{ . | fromJson | toPrettyJson }}\n```\n{{ end }}\n\nEach `AWS_CanPassRoleVia*` edge in the graph is an observed service route between this principal and role. Routes needing a trust rewrite also require `AWS_CanUpdateAssumeRolePolicy`.\n\n{{ $sourceArn := .Source.Properties.arn | default \"\" | trim }}\n{{ $targetArn := .Target.Properties.arn | default \"\" | trim }}\n{{ $escapedSourceArn := $sourceArn | replace \"\\\\\" \"\\\\\\\\\" | replace \"'\" \"\\\\'\" }}\n{{ $escapedTargetArn := $targetArn | replace \"\\\\\" \"\\\\\\\\\" | replace \"'\" \"\\\\'\" }}\n{{ if and (ne $sourceArn \"\") (ne $targetArn \"\") }}\n{{ $query := printf `MATCH (source {arn: '%s'})-[original:AWS_CanPassRoleToService]->(target {arn: '%s'})\nOPTIONAL MATCH (source)-[service_route:AWS_CanPassRoleViaCloudFormation|AWS_CanPassRoleViaCloudFormationStackSet|AWS_CanPassRoleViaCloudFormationUpdate|AWS_CanPassRoleViaCloudFormationStackSetUpdate|AWS_CanPassRoleViaEC2|AWS_CanPassRoleViaEC2SpotInstances|AWS_CanPassRoleViaEC2Association|AWS_CanPassRoleViaEKSNodeGroup|AWS_CanPassRoleViaLambda|AWS_CanPassRoleViaLambdaUpdate|AWS_CanPassRoleViaSSMAssociation|AWS_CanPassRoleViaSSMAssociationExisting|AWS_CanPassRoleViaSSMAutomation]->(target)\nOPTIONAL MATCH (source)-[trust_rewrite:AWS_CanUpdateAssumeRolePolicy]->(target)\nWHERE original.has_trust_rewrite_path = true\nRETURN source, original, target, service_route, trust_rewrite LIMIT 500` $escapedSourceArn $escapedTargetArn }}\n{{ $encodedQuery := $query | b64enc | urlquery }}\n[View Composite Graph In New Tab](/ui/explore?exploreSearchTab=cypher&searchType=cypher&cypherSearch={{ $encodedQuery }})\n{{ else }}\nComposite view is unavailable because this relationship endpoint has no ARN.\n{{ end }}"
+          }
+        }
+      }
     },
     {
       "name": "AWS_CanDeleteBucket",
@@ -697,7 +1395,16 @@
     {
       "name": "AWS_S3BucketAll",
       "description": "Principal has all S3 bucket permissions (Write + control plane + delete)",
-      "is_traversable": true
+      "is_traversable": true,
+      "info": {
+        "composite_view": {
+          "title": "Composite View",
+          "position": 1,
+          "markdown": {
+            "content": "**Original edge:** `{{ .Kind.Name }}`\n\n**Possible constituent edges and permissions:**\n- `AWS_CanPutBucketPolicy`\n- `AWS_CanPutBucketACL`\n- `AWS_CanPutBucketOwnershipControls`\n- `AWS_CanPutBucketPublicAccessBlock`\n- `AWS_CanGetBucketPolicy`\n- `AWS_CanGetBucketACL`\n- `AWS_CanListBucket`\n- `AWS_CanPutObject`\n- `AWS_CanDeleteBucketPolicy`\n- `AWS_CanDeleteBucket`\n\nThe collector folds these permissions into the aggregate edge. Their individual relationships are not emitted for this source and target, so the graph view shows the aggregate edge.\n\n{{ with .Properties.composite_components }}\n**Observed constituent permissions:**\n\n```json\n{{ toPrettyJson (fromJson .) }}\n```\n{{ end }}\n\n{{ $sourceArn := .Source.Properties.arn | default \"\" | trim }}\n{{ $targetArn := .Target.Properties.arn | default \"\" | trim }}\n{{ $escapedSourceArn := $sourceArn | replace \"\\\\\" \"\\\\\\\\\" | replace \"'\" \"\\\\'\" }}\n{{ $escapedTargetArn := $targetArn | replace \"\\\\\" \"\\\\\\\\\" | replace \"'\" \"\\\\'\" }}\n{{ if and (ne $sourceArn \"\") (ne $targetArn \"\") }}\n{{ $query := printf `MATCH (source {arn: '%s'})-[original:AWS_S3BucketAll]->(target {arn: '%s'})\nRETURN source, original, target LIMIT 500` $escapedSourceArn $escapedTargetArn }}\n{{ $encodedQuery := $query | b64enc | urlquery }}\n[View Composite Graph In New Tab](/ui/explore?exploreSearchTab=cypher&searchType=cypher&cypherSearch={{ $encodedQuery }})\n{{ else }}\nComposite view is unavailable because this relationship endpoint has no ARN.\n{{ end }}"
+          }
+        }
+      }
     },
     {
       "name": "AWS_CanCreateKMSGrant",
@@ -812,12 +1519,30 @@
     {
       "name": "AWS_CanUpdateLambdaCode",
       "description": "Principal can call lambda:UpdateFunctionCode to replace the code of a Lambda function",
-      "is_traversable": true
+      "is_traversable": true,
+      "info": {
+        "composite_view": {
+          "title": "Composite View",
+          "position": 1,
+          "markdown": {
+            "content": "**Original edge:** `{{ .Kind.Name }}`\n\n{{ with .Properties.allow_sources }}\n**Recorded policy sources:** {{ . }}\n{{ end }}\n\nWhen the edge records a granting policy source, the graph view includes matching managed policies attached directly or through an IAM group. If no source is recorded, the graph view shows the original edge alone; inline and resource policies are not represented as managed-policy attachments.\n\n{{ with .Properties.composite_components }}\n**Observed constituent permissions:**\n\n```json\n{{ toPrettyJson (fromJson .) }}\n```\n{{ end }}\n\n{{ $sourceArn := .Source.Properties.arn | default \"\" | trim }}\n{{ $targetArn := .Target.Properties.arn | default \"\" | trim }}\n{{ $escapedSourceArn := $sourceArn | replace \"\\\\\" \"\\\\\\\\\" | replace \"'\" \"\\\\'\" }}\n{{ $escapedTargetArn := $targetArn | replace \"\\\\\" \"\\\\\\\\\" | replace \"'\" \"\\\\'\" }}\n{{ if and (ne $sourceArn \"\") (ne $targetArn \"\") }}\n{{ $query := printf `MATCH (source {arn: '%s'})-[original:AWS_CanUpdateLambdaCode]->(target {arn: '%s'})\nOPTIONAL MATCH (source)-[direct_attachment:AWS_HasPolicy]->(direct_policy:AWS_Policy)\nWHERE coalesce(original.allow_sources, '') <> '' AND (', ' + original.allow_sources) CONTAINS (', ' + direct_policy.policy_name + '/')\nOPTIONAL MATCH (source)-[:AWS_MemberOf]->(source_group:AWS_Group)-[group_attachment:AWS_HasPolicy]->(group_policy:AWS_Policy)\nWHERE coalesce(original.allow_sources, '') <> '' AND (', ' + original.allow_sources) CONTAINS (', ' + group_policy.policy_name + '/')\nRETURN source, original, target, direct_attachment, direct_policy, source_group, group_attachment, group_policy LIMIT 500` $escapedSourceArn $escapedTargetArn }}\n{{ $encodedQuery := $query | b64enc | urlquery }}\n[View Composite Graph In New Tab](/ui/explore?exploreSearchTab=cypher&searchType=cypher&cypherSearch={{ $encodedQuery }})\n{{ else }}\nComposite view is unavailable because this relationship endpoint has no ARN.\n{{ end }}"
+          }
+        }
+      }
     },
     {
       "name": "AWS_CanUpdateLambdaConfiguration",
       "description": "Principal can call lambda:UpdateFunctionConfiguration to modify a Lambda function's runtime settings (environment, role, layers, etc.)",
-      "is_traversable": true
+      "is_traversable": true,
+      "info": {
+        "composite_view": {
+          "title": "Composite View",
+          "position": 1,
+          "markdown": {
+            "content": "**Original edge:** `{{ .Kind.Name }}`\n\n{{ with .Properties.allow_sources }}\n**Recorded policy sources:** {{ . }}\n{{ end }}\n\nWhen the edge records a granting policy source, the graph view includes matching managed policies attached directly or through an IAM group. If no source is recorded, the graph view shows the original edge alone; inline and resource policies are not represented as managed-policy attachments.\n\n{{ with .Properties.composite_components }}\n**Observed constituent permissions:**\n\n```json\n{{ toPrettyJson (fromJson .) }}\n```\n{{ end }}\n\n{{ $sourceArn := .Source.Properties.arn | default \"\" | trim }}\n{{ $targetArn := .Target.Properties.arn | default \"\" | trim }}\n{{ $escapedSourceArn := $sourceArn | replace \"\\\\\" \"\\\\\\\\\" | replace \"'\" \"\\\\'\" }}\n{{ $escapedTargetArn := $targetArn | replace \"\\\\\" \"\\\\\\\\\" | replace \"'\" \"\\\\'\" }}\n{{ if and (ne $sourceArn \"\") (ne $targetArn \"\") }}\n{{ $query := printf `MATCH (source {arn: '%s'})-[original:AWS_CanUpdateLambdaConfiguration]->(target {arn: '%s'})\nOPTIONAL MATCH (source)-[direct_attachment:AWS_HasPolicy]->(direct_policy:AWS_Policy)\nWHERE coalesce(original.allow_sources, '') <> '' AND (', ' + original.allow_sources) CONTAINS (', ' + direct_policy.policy_name + '/')\nOPTIONAL MATCH (source)-[:AWS_MemberOf]->(source_group:AWS_Group)-[group_attachment:AWS_HasPolicy]->(group_policy:AWS_Policy)\nWHERE coalesce(original.allow_sources, '') <> '' AND (', ' + original.allow_sources) CONTAINS (', ' + group_policy.policy_name + '/')\nRETURN source, original, target, direct_attachment, direct_policy, source_group, group_attachment, group_policy LIMIT 500` $escapedSourceArn $escapedTargetArn }}\n{{ $encodedQuery := $query | b64enc | urlquery }}\n[View Composite Graph In New Tab](/ui/explore?exploreSearchTab=cypher&searchType=cypher&cypherSearch={{ $encodedQuery }})\n{{ else }}\nComposite view is unavailable because this relationship endpoint has no ARN.\n{{ end }}"
+          }
+        }
+      }
     },
     {
       "name": "AWS_CanUpdateLambdaURLConfig",
@@ -832,17 +1557,44 @@
     {
       "name": "AWS_LambdaFunctionWrite",
       "description": "Principal has Lambda function invoke + code/config modification permissions (InvokeFunction + UpdateFunctionCode + UpdateFunctionConfiguration)",
-      "is_traversable": true
+      "is_traversable": true,
+      "info": {
+        "composite_view": {
+          "title": "Composite View",
+          "position": 1,
+          "markdown": {
+            "content": "**Original edge:** `{{ .Kind.Name }}`\n\n**Possible constituent edges and permissions:**\n- `AWS_CanUpdateLambdaCode`\n- `AWS_CanUpdateLambdaConfiguration`\n- `AWS_CanInvokeLambdaFunction`\n\nThe collector folds these permissions into the aggregate edge. Their individual relationships are not emitted for this source and target, so the graph view shows the aggregate edge.\n\n{{ with .Properties.composite_components }}\n**Observed constituent permissions:**\n\n```json\n{{ toPrettyJson (fromJson .) }}\n```\n{{ end }}\n\n{{ $sourceArn := .Source.Properties.arn | default \"\" | trim }}\n{{ $targetArn := .Target.Properties.arn | default \"\" | trim }}\n{{ $escapedSourceArn := $sourceArn | replace \"\\\\\" \"\\\\\\\\\" | replace \"'\" \"\\\\'\" }}\n{{ $escapedTargetArn := $targetArn | replace \"\\\\\" \"\\\\\\\\\" | replace \"'\" \"\\\\'\" }}\n{{ if and (ne $sourceArn \"\") (ne $targetArn \"\") }}\n{{ $query := printf `MATCH (source {arn: '%s'})-[original:AWS_LambdaFunctionWrite]->(target {arn: '%s'})\nRETURN source, original, target LIMIT 500` $escapedSourceArn $escapedTargetArn }}\n{{ $encodedQuery := $query | b64enc | urlquery }}\n[View Composite Graph In New Tab](/ui/explore?exploreSearchTab=cypher&searchType=cypher&cypherSearch={{ $encodedQuery }})\n{{ else }}\nComposite view is unavailable because this relationship endpoint has no ARN.\n{{ end }}"
+          }
+        }
+      }
     },
     {
       "name": "AWS_LambdaFunctionAll",
       "description": "Principal has all Lambda function permissions (invoke + modify + control plane + delete)",
-      "is_traversable": true
+      "is_traversable": true,
+      "info": {
+        "composite_view": {
+          "title": "Composite View",
+          "position": 1,
+          "markdown": {
+            "content": "**Original edge:** `{{ .Kind.Name }}`\n\n**Possible constituent edges and permissions:**\n- `AWS_CanUpdateLambdaCode`\n- `AWS_CanUpdateLambdaConfiguration`\n- `AWS_CanInvokeLambdaFunction`\n- `AWS_CanAddLambdaPermission`\n- `AWS_CanRemoveLambdaPermission`\n- `AWS_CanCreateLambdaEventSource`\n- `AWS_CanUpdateLambdaURLConfig`\n- `AWS_CanDeleteLambdaFunction`\n\nThe collector folds these permissions into the aggregate edge. Their individual relationships are not emitted for this source and target, so the graph view shows the aggregate edge.\n\n{{ with .Properties.composite_components }}\n**Observed constituent permissions:**\n\n```json\n{{ toPrettyJson (fromJson .) }}\n```\n{{ end }}\n\n{{ $sourceArn := .Source.Properties.arn | default \"\" | trim }}\n{{ $targetArn := .Target.Properties.arn | default \"\" | trim }}\n{{ $escapedSourceArn := $sourceArn | replace \"\\\\\" \"\\\\\\\\\" | replace \"'\" \"\\\\'\" }}\n{{ $escapedTargetArn := $targetArn | replace \"\\\\\" \"\\\\\\\\\" | replace \"'\" \"\\\\'\" }}\n{{ if and (ne $sourceArn \"\") (ne $targetArn \"\") }}\n{{ $query := printf `MATCH (source {arn: '%s'})-[original:AWS_LambdaFunctionAll]->(target {arn: '%s'})\nRETURN source, original, target LIMIT 500` $escapedSourceArn $escapedTargetArn }}\n{{ $encodedQuery := $query | b64enc | urlquery }}\n[View Composite Graph In New Tab](/ui/explore?exploreSearchTab=cypher&searchType=cypher&cypherSearch={{ $encodedQuery }})\n{{ else }}\nComposite view is unavailable because this relationship endpoint has no ARN.\n{{ end }}"
+          }
+        }
+      }
     },
     {
       "name": "AWS_CanModifyEC2InstanceAttribute",
       "description": "Principal can call ec2:ModifyInstanceAttribute to modify EC2 instance attributes such as user data for code execution",
-      "is_traversable": true
+      "is_traversable": true,
+      "info": {
+        "composite_view": {
+          "title": "Composite View",
+          "position": 1,
+          "markdown": {
+            "content": "**Original edge:** `{{ .Kind.Name }}`\n\n{{ with .Properties.allow_sources }}\n**Recorded policy sources:** {{ . }}\n{{ end }}\n\nWhen the edge records a granting policy source, the graph view includes matching managed policies attached directly or through an IAM group. If no source is recorded, the graph view shows the original edge alone; inline and resource policies are not represented as managed-policy attachments.\n\n{{ with .Properties.composite_components }}\n**Observed constituent permissions:**\n\n```json\n{{ toPrettyJson (fromJson .) }}\n```\n{{ end }}\n\n{{ $sourceArn := .Source.Properties.arn | default \"\" | trim }}\n{{ $targetArn := .Target.Properties.arn | default \"\" | trim }}\n{{ $escapedSourceArn := $sourceArn | replace \"\\\\\" \"\\\\\\\\\" | replace \"'\" \"\\\\'\" }}\n{{ $escapedTargetArn := $targetArn | replace \"\\\\\" \"\\\\\\\\\" | replace \"'\" \"\\\\'\" }}\n{{ if and (ne $sourceArn \"\") (ne $targetArn \"\") }}\n{{ $query := printf `MATCH (source {arn: '%s'})-[original:AWS_CanModifyEC2InstanceAttribute]->(target {arn: '%s'})\nOPTIONAL MATCH (source)-[direct_attachment:AWS_HasPolicy]->(direct_policy:AWS_Policy)\nWHERE coalesce(original.allow_sources, '') <> '' AND (', ' + original.allow_sources) CONTAINS (', ' + direct_policy.policy_name + '/')\nOPTIONAL MATCH (source)-[:AWS_MemberOf]->(source_group:AWS_Group)-[group_attachment:AWS_HasPolicy]->(group_policy:AWS_Policy)\nWHERE coalesce(original.allow_sources, '') <> '' AND (', ' + original.allow_sources) CONTAINS (', ' + group_policy.policy_name + '/')\nRETURN source, original, target, direct_attachment, direct_policy, source_group, group_attachment, group_policy LIMIT 500` $escapedSourceArn $escapedTargetArn }}\n{{ $encodedQuery := $query | b64enc | urlquery }}\n[View Composite Graph In New Tab](/ui/explore?exploreSearchTab=cypher&searchType=cypher&cypherSearch={{ $encodedQuery }})\n{{ else }}\nComposite view is unavailable because this relationship endpoint has no ARN.\n{{ end }}"
+          }
+        }
+      }
     },
     {
       "name": "AWS_CanAssociateIAMInstanceProfile",
@@ -862,7 +1614,16 @@
     {
       "name": "AWS_EC2CanVolumeSwap",
       "description": "Principal can perform a volume swap attack (StopInstances + DetachVolume + AttachVolume + StartInstances) to gain code execution on an EC2 instance",
-      "is_traversable": true
+      "is_traversable": true,
+      "info": {
+        "composite_view": {
+          "title": "Composite View",
+          "position": 1,
+          "markdown": {
+            "content": "**Original edge:** `{{ .Kind.Name }}`\n\n**Possible constituent edges and permissions:**\n- `ec2:StopInstances` (computed permission; no separate graph edge)\n- `ec2:DetachVolume` (computed permission; no separate graph edge)\n- `ec2:AttachVolume` (computed permission; no separate graph edge)\n- `ec2:StartInstances` (computed permission; no separate graph edge)\n\nComputed permissions are included in the edge above. They may not be present as separate graph relationships.\n\n{{ with .Properties.composite_components }}\n**Observed constituent permissions:**\n\n```json\n{{ toPrettyJson (fromJson .) }}\n```\n{{ end }}\n\n{{ $sourceArn := .Source.Properties.arn | default \"\" | trim }}\n{{ $targetArn := .Target.Properties.arn | default \"\" | trim }}\n{{ $escapedSourceArn := $sourceArn | replace \"\\\\\" \"\\\\\\\\\" | replace \"'\" \"\\\\'\" }}\n{{ $escapedTargetArn := $targetArn | replace \"\\\\\" \"\\\\\\\\\" | replace \"'\" \"\\\\'\" }}\n{{ if and (ne $sourceArn \"\") (ne $targetArn \"\") }}\n{{ $query := printf `MATCH (source {arn: '%s'})-[original:AWS_EC2CanVolumeSwap]->(target {arn: '%s'})\nRETURN source, original, target LIMIT 500` $escapedSourceArn $escapedTargetArn }}\n{{ $encodedQuery := $query | b64enc | urlquery }}\n[View Composite Graph In New Tab](/ui/explore?exploreSearchTab=cypher&searchType=cypher&cypherSearch={{ $encodedQuery }})\n{{ else }}\nComposite view is unavailable because this relationship endpoint has no ARN.\n{{ end }}"
+          }
+        }
+      }
     },
     {
       "name": "AWS_CanDisassociateIAMInstanceProfile",
@@ -897,12 +1658,30 @@
     {
       "name": "AWS_SSMCanSendCommand",
       "description": "Principal can call ssm:SendCommand to execute commands on SSM-managed EC2 instances",
-      "is_traversable": true
+      "is_traversable": true,
+      "info": {
+        "composite_view": {
+          "title": "Composite View",
+          "position": 1,
+          "markdown": {
+            "content": "**Original edge:** `{{ .Kind.Name }}`\n\n{{ with .Properties.allow_sources }}\n**Recorded policy sources:** {{ . }}\n{{ end }}\n\nWhen the edge records a granting policy source, the graph view includes matching managed policies attached directly or through an IAM group. If no source is recorded, the graph view shows the original edge alone; inline and resource policies are not represented as managed-policy attachments.\n\n{{ with .Properties.composite_components }}\n**Observed constituent permissions:**\n\n```json\n{{ toPrettyJson (fromJson .) }}\n```\n{{ end }}\n\n{{ $sourceArn := .Source.Properties.arn | default \"\" | trim }}\n{{ $targetArn := .Target.Properties.arn | default \"\" | trim }}\n{{ $escapedSourceArn := $sourceArn | replace \"\\\\\" \"\\\\\\\\\" | replace \"'\" \"\\\\'\" }}\n{{ $escapedTargetArn := $targetArn | replace \"\\\\\" \"\\\\\\\\\" | replace \"'\" \"\\\\'\" }}\n{{ if and (ne $sourceArn \"\") (ne $targetArn \"\") }}\n{{ $query := printf `MATCH (source {arn: '%s'})-[original:AWS_SSMCanSendCommand]->(target {arn: '%s'})\nOPTIONAL MATCH (source)-[direct_attachment:AWS_HasPolicy]->(direct_policy:AWS_Policy)\nWHERE coalesce(original.allow_sources, '') <> '' AND (', ' + original.allow_sources) CONTAINS (', ' + direct_policy.policy_name + '/')\nOPTIONAL MATCH (source)-[:AWS_MemberOf]->(source_group:AWS_Group)-[group_attachment:AWS_HasPolicy]->(group_policy:AWS_Policy)\nWHERE coalesce(original.allow_sources, '') <> '' AND (', ' + original.allow_sources) CONTAINS (', ' + group_policy.policy_name + '/')\nRETURN source, original, target, direct_attachment, direct_policy, source_group, group_attachment, group_policy LIMIT 500` $escapedSourceArn $escapedTargetArn }}\n{{ $encodedQuery := $query | b64enc | urlquery }}\n[View Composite Graph In New Tab](/ui/explore?exploreSearchTab=cypher&searchType=cypher&cypherSearch={{ $encodedQuery }})\n{{ else }}\nComposite view is unavailable because this relationship endpoint has no ARN.\n{{ end }}"
+          }
+        }
+      }
     },
     {
       "name": "AWS_SSMCanStartSession",
       "description": "Principal can call ssm:StartSession to open an interactive shell on SSM-managed EC2 instances",
-      "is_traversable": true
+      "is_traversable": true,
+      "info": {
+        "composite_view": {
+          "title": "Composite View",
+          "position": 1,
+          "markdown": {
+            "content": "**Original edge:** `{{ .Kind.Name }}`\n\n{{ with .Properties.allow_sources }}\n**Recorded policy sources:** {{ . }}\n{{ end }}\n\nWhen the edge records a granting policy source, the graph view includes matching managed policies attached directly or through an IAM group. If no source is recorded, the graph view shows the original edge alone; inline and resource policies are not represented as managed-policy attachments.\n\n{{ with .Properties.composite_components }}\n**Observed constituent permissions:**\n\n```json\n{{ toPrettyJson (fromJson .) }}\n```\n{{ end }}\n\n{{ $sourceArn := .Source.Properties.arn | default \"\" | trim }}\n{{ $targetArn := .Target.Properties.arn | default \"\" | trim }}\n{{ $escapedSourceArn := $sourceArn | replace \"\\\\\" \"\\\\\\\\\" | replace \"'\" \"\\\\'\" }}\n{{ $escapedTargetArn := $targetArn | replace \"\\\\\" \"\\\\\\\\\" | replace \"'\" \"\\\\'\" }}\n{{ if and (ne $sourceArn \"\") (ne $targetArn \"\") }}\n{{ $query := printf `MATCH (source {arn: '%s'})-[original:AWS_SSMCanStartSession]->(target {arn: '%s'})\nOPTIONAL MATCH (source)-[direct_attachment:AWS_HasPolicy]->(direct_policy:AWS_Policy)\nWHERE coalesce(original.allow_sources, '') <> '' AND (', ' + original.allow_sources) CONTAINS (', ' + direct_policy.policy_name + '/')\nOPTIONAL MATCH (source)-[:AWS_MemberOf]->(source_group:AWS_Group)-[group_attachment:AWS_HasPolicy]->(group_policy:AWS_Policy)\nWHERE coalesce(original.allow_sources, '') <> '' AND (', ' + original.allow_sources) CONTAINS (', ' + group_policy.policy_name + '/')\nRETURN source, original, target, direct_attachment, direct_policy, source_group, group_attachment, group_policy LIMIT 500` $escapedSourceArn $escapedTargetArn }}\n{{ $encodedQuery := $query | b64enc | urlquery }}\n[View Composite Graph In New Tab](/ui/explore?exploreSearchTab=cypher&searchType=cypher&cypherSearch={{ $encodedQuery }})\n{{ else }}\nComposite view is unavailable because this relationship endpoint has no ARN.\n{{ end }}"
+          }
+        }
+      }
     },
     {
       "name": "AWS_CanCreateCloudFormationStack",
@@ -922,37 +1701,100 @@
     {
       "name": "AWS_CanUpdateCloudFormationStack",
       "description": "Principal can call cloudformation:UpdateStack to rewrite a stack's template and have CloudFormation execute it as the stack's execution role; the compromise continues to that role via AWS_RunsAs",
-      "is_traversable": true
+      "is_traversable": true,
+      "info": {
+        "composite_view": {
+          "title": "Composite View",
+          "position": 1,
+          "markdown": {
+            "content": "**Original edge:** `{{ .Kind.Name }}`\n\n{{ with .Properties.allow_sources }}\n**Recorded policy sources:** {{ . }}\n{{ end }}\n\nWhen the edge records a granting policy source, the graph view includes matching managed policies attached directly or through an IAM group. If no source is recorded, the graph view shows the original edge alone; inline and resource policies are not represented as managed-policy attachments.\n\n{{ with .Properties.composite_components }}\n**Observed constituent permissions:**\n\n```json\n{{ toPrettyJson (fromJson .) }}\n```\n{{ end }}\n\n{{ $sourceArn := .Source.Properties.arn | default \"\" | trim }}\n{{ $targetArn := .Target.Properties.arn | default \"\" | trim }}\n{{ $escapedSourceArn := $sourceArn | replace \"\\\\\" \"\\\\\\\\\" | replace \"'\" \"\\\\'\" }}\n{{ $escapedTargetArn := $targetArn | replace \"\\\\\" \"\\\\\\\\\" | replace \"'\" \"\\\\'\" }}\n{{ if and (ne $sourceArn \"\") (ne $targetArn \"\") }}\n{{ $query := printf `MATCH (source {arn: '%s'})-[original:AWS_CanUpdateCloudFormationStack]->(target {arn: '%s'})\nOPTIONAL MATCH (source)-[direct_attachment:AWS_HasPolicy]->(direct_policy:AWS_Policy)\nWHERE coalesce(original.allow_sources, '') <> '' AND (', ' + original.allow_sources) CONTAINS (', ' + direct_policy.policy_name + '/')\nOPTIONAL MATCH (source)-[:AWS_MemberOf]->(source_group:AWS_Group)-[group_attachment:AWS_HasPolicy]->(group_policy:AWS_Policy)\nWHERE coalesce(original.allow_sources, '') <> '' AND (', ' + original.allow_sources) CONTAINS (', ' + group_policy.policy_name + '/')\nRETURN source, original, target, direct_attachment, direct_policy, source_group, group_attachment, group_policy LIMIT 500` $escapedSourceArn $escapedTargetArn }}\n{{ $encodedQuery := $query | b64enc | urlquery }}\n[View Composite Graph In New Tab](/ui/explore?exploreSearchTab=cypher&searchType=cypher&cypherSearch={{ $encodedQuery }})\n{{ else }}\nComposite view is unavailable because this relationship endpoint has no ARN.\n{{ end }}"
+          }
+        }
+      }
     },
     {
       "name": "AWS_CanExecuteCloudFormationChangeSet",
       "description": "Principal can call both cloudformation:CreateChangeSet and cloudformation:ExecuteChangeSet to apply a rewritten template to an existing stack, which CloudFormation executes as the stack's execution role (no iam:PassRole needed); the compromise continues to that role via AWS_RunsAs",
-      "is_traversable": true
+      "is_traversable": true,
+      "info": {
+        "composite_view": {
+          "title": "Composite View",
+          "position": 1,
+          "markdown": {
+            "content": "**Original edge:** `{{ .Kind.Name }}`\n\n**Possible constituent edges and permissions:**\n- `cloudformation:CreateChangeSet` (computed permission; no separate graph edge)\n- `cloudformation:ExecuteChangeSet` (computed permission; no separate graph edge)\n\nComputed permissions are included in the edge above. They may not be present as separate graph relationships.\n\n{{ with .Properties.composite_components }}\n**Observed constituent permissions:**\n\n```json\n{{ toPrettyJson (fromJson .) }}\n```\n{{ end }}\n\n{{ $sourceArn := .Source.Properties.arn | default \"\" | trim }}\n{{ $targetArn := .Target.Properties.arn | default \"\" | trim }}\n{{ $escapedSourceArn := $sourceArn | replace \"\\\\\" \"\\\\\\\\\" | replace \"'\" \"\\\\'\" }}\n{{ $escapedTargetArn := $targetArn | replace \"\\\\\" \"\\\\\\\\\" | replace \"'\" \"\\\\'\" }}\n{{ if and (ne $sourceArn \"\") (ne $targetArn \"\") }}\n{{ $query := printf `MATCH (source {arn: '%s'})-[original:AWS_CanExecuteCloudFormationChangeSet]->(target {arn: '%s'})\nRETURN source, original, target LIMIT 500` $escapedSourceArn $escapedTargetArn }}\n{{ $encodedQuery := $query | b64enc | urlquery }}\n[View Composite Graph In New Tab](/ui/explore?exploreSearchTab=cypher&searchType=cypher&cypherSearch={{ $encodedQuery }})\n{{ else }}\nComposite view is unavailable because this relationship endpoint has no ARN.\n{{ end }}"
+          }
+        }
+      }
     },
     {
       "name": "AWS_ClusterHasNodeGroup",
       "description": "Structural edge from an EKS cluster to one of its managed node groups (derived from the node group's clusterName). Traversable because a Kubernetes admin on the cluster can schedule a pod on the node group via nodeSelector and read the node role's credentials from IMDS.",
-      "is_traversable": true
+      "is_traversable": true,
+      "info": {
+        "composite_view": {
+          "title": "Composite View",
+          "position": 1,
+          "markdown": {
+            "content": "**Original edge:** `{{ .Kind.Name }}`\n\n{{ with .Properties.composite_components }}\n**Observed constituent permissions:**\n\n```json\n{{ toPrettyJson (fromJson .) }}\n```\n{{ end }}\n\n{{ $sourceArn := .Source.Properties.arn | default \"\" | trim }}\n{{ $targetArn := .Target.Properties.arn | default \"\" | trim }}\n{{ $escapedSourceArn := $sourceArn | replace \"\\\\\" \"\\\\\\\\\" | replace \"'\" \"\\\\'\" }}\n{{ $escapedTargetArn := $targetArn | replace \"\\\\\" \"\\\\\\\\\" | replace \"'\" \"\\\\'\" }}\n{{ if and (ne $sourceArn \"\") (ne $targetArn \"\") }}\n{{ $query := printf `MATCH (source {arn: '%s'})-[original:AWS_ClusterHasNodeGroup]->(target {arn: '%s'})\nRETURN source, original, target LIMIT 500` $escapedSourceArn $escapedTargetArn }}\n{{ $encodedQuery := $query | b64enc | urlquery }}\n[View Composite Graph In New Tab](/ui/explore?exploreSearchTab=cypher&searchType=cypher&cypherSearch={{ $encodedQuery }})\n{{ else }}\nComposite view is unavailable because this relationship endpoint has no ARN.\n{{ end }}"
+          }
+        }
+      }
     },
     {
       "name": "AWS_NodeGroupHasRole",
       "description": "Structural edge from an EKS node group to its node IAM role (from the node group's nodeRole). Traversable because scheduling a pod on the node group exposes that role's credentials via the EC2 Instance Metadata Service at 169.254.169.254.",
-      "is_traversable": true
+      "is_traversable": true,
+      "info": {
+        "composite_view": {
+          "title": "Composite View",
+          "position": 1,
+          "markdown": {
+            "content": "**Original edge:** `{{ .Kind.Name }}`\n\n{{ with .Properties.composite_components }}\n**Observed constituent permissions:**\n\n```json\n{{ toPrettyJson (fromJson .) }}\n```\n{{ end }}\n\n{{ $sourceArn := .Source.Properties.arn | default \"\" | trim }}\n{{ $targetArn := .Target.Properties.arn | default \"\" | trim }}\n{{ $escapedSourceArn := $sourceArn | replace \"\\\\\" \"\\\\\\\\\" | replace \"'\" \"\\\\'\" }}\n{{ $escapedTargetArn := $targetArn | replace \"\\\\\" \"\\\\\\\\\" | replace \"'\" \"\\\\'\" }}\n{{ if and (ne $sourceArn \"\") (ne $targetArn \"\") }}\n{{ $query := printf `MATCH (source {arn: '%s'})-[original:AWS_NodeGroupHasRole]->(target {arn: '%s'})\nRETURN source, original, target LIMIT 500` $escapedSourceArn $escapedTargetArn }}\n{{ $encodedQuery := $query | b64enc | urlquery }}\n[View Composite Graph In New Tab](/ui/explore?exploreSearchTab=cypher&searchType=cypher&cypherSearch={{ $encodedQuery }})\n{{ else }}\nComposite view is unavailable because this relationship endpoint has no ARN.\n{{ end }}"
+          }
+        }
+      }
     },
     {
       "name": "AWS_CanAssumeRoleViaIRSA",
       "description": "Data-derived edge from an EKS cluster to an IAM role whose trust policy references the cluster's OIDC provider (IAM Roles for Service Accounts). Traversable because a Kubernetes admin can run a pod using the annotated service account, and the IRSA webhook injects the role's web-identity credentials into the pod.",
-      "is_traversable": true
+      "is_traversable": true,
+      "info": {
+        "composite_view": {
+          "title": "Composite View",
+          "position": 1,
+          "markdown": {
+            "content": "**Original edge:** `{{ .Kind.Name }}`\n\nThis relationship starts at a provider or cluster, so there is no source-principal managed policy attachment to display.\n\n{{ with .Properties.composite_components }}\n**Observed constituent permissions:**\n\n```json\n{{ toPrettyJson (fromJson .) }}\n```\n{{ end }}\n\n{{ $sourceArn := .Source.Properties.arn | default \"\" | trim }}\n{{ $targetArn := .Target.Properties.arn | default \"\" | trim }}\n{{ $escapedSourceArn := $sourceArn | replace \"\\\\\" \"\\\\\\\\\" | replace \"'\" \"\\\\'\" }}\n{{ $escapedTargetArn := $targetArn | replace \"\\\\\" \"\\\\\\\\\" | replace \"'\" \"\\\\'\" }}\n{{ if and (ne $sourceArn \"\") (ne $targetArn \"\") }}\n{{ $query := printf `MATCH (source {arn: '%s'})-[original:AWS_CanAssumeRoleViaIRSA]->(target {arn: '%s'})\nRETURN source, original, target LIMIT 500` $escapedSourceArn $escapedTargetArn }}\n{{ $encodedQuery := $query | b64enc | urlquery }}\n[View Composite Graph In New Tab](/ui/explore?exploreSearchTab=cypher&searchType=cypher&cypherSearch={{ $encodedQuery }})\n{{ else }}\nComposite view is unavailable because this relationship endpoint has no ARN.\n{{ end }}"
+          }
+        }
+      }
     },
     {
       "name": "AWS_CanAssumeRoleViaPodIdentity",
       "description": "Data-derived edge from an EKS cluster to an IAM role mapped via an EKS Pod Identity association. Traversable because a Kubernetes admin can run a pod using the mapped service account, and the EKS Pod Identity Agent injects the role's credentials automatically.",
-      "is_traversable": true
+      "is_traversable": true,
+      "info": {
+        "composite_view": {
+          "title": "Composite View",
+          "position": 1,
+          "markdown": {
+            "content": "**Original edge:** `{{ .Kind.Name }}`\n\nThis relationship starts at a provider or cluster, so there is no source-principal managed policy attachment to display.\n\n{{ with .Properties.composite_components }}\n**Observed constituent permissions:**\n\n```json\n{{ toPrettyJson (fromJson .) }}\n```\n{{ end }}\n\n{{ $sourceArn := .Source.Properties.arn | default \"\" | trim }}\n{{ $targetArn := .Target.Properties.arn | default \"\" | trim }}\n{{ $escapedSourceArn := $sourceArn | replace \"\\\\\" \"\\\\\\\\\" | replace \"'\" \"\\\\'\" }}\n{{ $escapedTargetArn := $targetArn | replace \"\\\\\" \"\\\\\\\\\" | replace \"'\" \"\\\\'\" }}\n{{ if and (ne $sourceArn \"\") (ne $targetArn \"\") }}\n{{ $query := printf `MATCH (source {arn: '%s'})-[original:AWS_CanAssumeRoleViaPodIdentity]->(target {arn: '%s'})\nRETURN source, original, target LIMIT 500` $escapedSourceArn $escapedTargetArn }}\n{{ $encodedQuery := $query | b64enc | urlquery }}\n[View Composite Graph In New Tab](/ui/explore?exploreSearchTab=cypher&searchType=cypher&cypherSearch={{ $encodedQuery }})\n{{ else }}\nComposite view is unavailable because this relationship endpoint has no ARN.\n{{ end }}"
+          }
+        }
+      }
     },
     {
       "name": "AWS_CanCreateAndAssociateEKSAccessEntry",
       "description": "Can Create And Associate EKS Access Entry relationship.",
-      "is_traversable": true
+      "is_traversable": true,
+      "info": {
+        "composite_view": {
+          "title": "Composite View",
+          "position": 1,
+          "markdown": {
+            "content": "**Original edge:** `{{ .Kind.Name }}`\n\n**Possible constituent edges and permissions:**\n- `eks:CreateAccessEntry` (computed permission; no separate graph edge)\n- `eks:AssociateAccessPolicy` (computed permission; no separate graph edge)\n\n{{ with .Properties.authorization_targets }}\n**Authorization targets:** {{ . }}\n{{ end }}\n\nComputed permissions are included in the edge above. They may not be present as separate graph relationships.\n\n{{ with .Properties.composite_components }}\n**Observed constituent permissions:**\n\n```json\n{{ toPrettyJson (fromJson .) }}\n```\n{{ end }}\n\n{{ $sourceArn := .Source.Properties.arn | default \"\" | trim }}\n{{ $targetArn := .Target.Properties.arn | default \"\" | trim }}\n{{ $escapedSourceArn := $sourceArn | replace \"\\\\\" \"\\\\\\\\\" | replace \"'\" \"\\\\'\" }}\n{{ $escapedTargetArn := $targetArn | replace \"\\\\\" \"\\\\\\\\\" | replace \"'\" \"\\\\'\" }}\n{{ if and (ne $sourceArn \"\") (ne $targetArn \"\") }}\n{{ $query := printf `MATCH (source {arn: '%s'})-[original:AWS_CanCreateAndAssociateEKSAccessEntry]->(target {arn: '%s'})\nRETURN source, original, target LIMIT 500` $escapedSourceArn $escapedTargetArn }}\n{{ $encodedQuery := $query | b64enc | urlquery }}\n[View Composite Graph In New Tab](/ui/explore?exploreSearchTab=cypher&searchType=cypher&cypherSearch={{ $encodedQuery }})\n{{ else }}\nComposite view is unavailable because this relationship endpoint has no ARN.\n{{ end }}"
+          }
+        }
+      }
     },
     {
       "name": "AWS_CanCreateEKSNodegroup",
@@ -962,7 +1804,81 @@
     {
       "name": "AWS_CanCreateEKSPodIdentityAssociation",
       "description": "Can Create EKS Pod Identity Association relationship.",
-      "is_traversable": true
+      "is_traversable": true,
+      "info": {
+        "composite_view": {
+          "title": "Composite View",
+          "position": 1,
+          "markdown": {
+            "content": "**Original edge:** `{{ .Kind.Name }}`\n\n{{ with .Properties.allow_sources }}\n**Recorded policy sources:** {{ . }}\n{{ end }}\n\nWhen the edge records a granting policy source, the graph view includes matching managed policies attached directly or through an IAM group. If no source is recorded, the graph view shows the original edge alone; inline and resource policies are not represented as managed-policy attachments.\n\n{{ with .Properties.composite_components }}\n**Observed constituent permissions:**\n\n```json\n{{ toPrettyJson (fromJson .) }}\n```\n{{ end }}\n\n{{ $sourceArn := .Source.Properties.arn | default \"\" | trim }}\n{{ $targetArn := .Target.Properties.arn | default \"\" | trim }}\n{{ $escapedSourceArn := $sourceArn | replace \"\\\\\" \"\\\\\\\\\" | replace \"'\" \"\\\\'\" }}\n{{ $escapedTargetArn := $targetArn | replace \"\\\\\" \"\\\\\\\\\" | replace \"'\" \"\\\\'\" }}\n{{ if and (ne $sourceArn \"\") (ne $targetArn \"\") }}\n{{ $query := printf `MATCH (source {arn: '%s'})-[original:AWS_CanCreateEKSPodIdentityAssociation]->(target {arn: '%s'})\nOPTIONAL MATCH (source)-[direct_attachment:AWS_HasPolicy]->(direct_policy:AWS_Policy)\nWHERE coalesce(original.allow_sources, '') <> '' AND (', ' + original.allow_sources) CONTAINS (', ' + direct_policy.policy_name + '/')\nOPTIONAL MATCH (source)-[:AWS_MemberOf]->(source_group:AWS_Group)-[group_attachment:AWS_HasPolicy]->(group_policy:AWS_Policy)\nWHERE coalesce(original.allow_sources, '') <> '' AND (', ' + original.allow_sources) CONTAINS (', ' + group_policy.policy_name + '/')\nRETURN source, original, target, direct_attachment, direct_policy, source_group, group_attachment, group_policy LIMIT 500` $escapedSourceArn $escapedTargetArn }}\n{{ $encodedQuery := $query | b64enc | urlquery }}\n[View Composite Graph In New Tab](/ui/explore?exploreSearchTab=cypher&searchType=cypher&cypherSearch={{ $encodedQuery }})\n{{ else }}\nComposite view is unavailable because this relationship endpoint has no ARN.\n{{ end }}"
+          }
+        }
+      }
+    },
+    {
+      "name": "AWS_CanPassRoleViaCloudFormation",
+      "description": "Observed CloudFormation service route contributing to AWS_CanPassRoleToService. This evidence edge is not independently traversable.",
+      "is_traversable": false
+    },
+    {
+      "name": "AWS_CanPassRoleViaCloudFormationStackSet",
+      "description": "Observed CloudFormationStackSet service route contributing to AWS_CanPassRoleToService. This evidence edge is not independently traversable.",
+      "is_traversable": false
+    },
+    {
+      "name": "AWS_CanPassRoleViaCloudFormationUpdate",
+      "description": "Observed CloudFormationUpdate service route contributing to AWS_CanPassRoleToService. This evidence edge is not independently traversable.",
+      "is_traversable": false
+    },
+    {
+      "name": "AWS_CanPassRoleViaCloudFormationStackSetUpdate",
+      "description": "Observed CloudFormationStackSetUpdate service route contributing to AWS_CanPassRoleToService. This evidence edge is not independently traversable.",
+      "is_traversable": false
+    },
+    {
+      "name": "AWS_CanPassRoleViaEC2",
+      "description": "Observed EC2 service route contributing to AWS_CanPassRoleToService. This evidence edge is not independently traversable.",
+      "is_traversable": false
+    },
+    {
+      "name": "AWS_CanPassRoleViaEC2SpotInstances",
+      "description": "Observed EC2SpotInstances service route contributing to AWS_CanPassRoleToService. This evidence edge is not independently traversable.",
+      "is_traversable": false
+    },
+    {
+      "name": "AWS_CanPassRoleViaEC2Association",
+      "description": "Observed EC2Association service route contributing to AWS_CanPassRoleToService. This evidence edge is not independently traversable.",
+      "is_traversable": false
+    },
+    {
+      "name": "AWS_CanPassRoleViaEKSNodeGroup",
+      "description": "Observed EKSNodeGroup service route contributing to AWS_CanPassRoleToService. This evidence edge is not independently traversable.",
+      "is_traversable": false
+    },
+    {
+      "name": "AWS_CanPassRoleViaLambda",
+      "description": "Observed Lambda service route contributing to AWS_CanPassRoleToService. This evidence edge is not independently traversable.",
+      "is_traversable": false
+    },
+    {
+      "name": "AWS_CanPassRoleViaLambdaUpdate",
+      "description": "Observed LambdaUpdate service route contributing to AWS_CanPassRoleToService. This evidence edge is not independently traversable.",
+      "is_traversable": false
+    },
+    {
+      "name": "AWS_CanPassRoleViaSSMAssociation",
+      "description": "Observed SSMAssociation service route contributing to AWS_CanPassRoleToService. This evidence edge is not independently traversable.",
+      "is_traversable": false
+    },
+    {
+      "name": "AWS_CanPassRoleViaSSMAssociationExisting",
+      "description": "Observed SSMAssociationExisting service route contributing to AWS_CanPassRoleToService. This evidence edge is not independently traversable.",
+      "is_traversable": false
+    },
+    {
+      "name": "AWS_CanPassRoleViaSSMAutomation",
+      "description": "Observed SSMAutomation service route contributing to AWS_CanPassRoleToService. This evidence edge is not independently traversable.",
+      "is_traversable": false
     }
   ],
   "environments": [

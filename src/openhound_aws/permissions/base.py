@@ -3,6 +3,8 @@ from dataclasses import replace
 from functools import cached_property
 from typing import TYPE_CHECKING
 
+from dlt.common import json
+
 from openhound_aws.kinds.meta import META_EDGE_DEFINITIONS
 from openhound_aws.permissions.catalog import ACTION_TO_EDGE_KIND
 from openhound_aws.permissions.evidence import require_condition_evidence
@@ -114,6 +116,20 @@ class PermissionProjector:
             ),
             composed=True,
             traversable=definition.traversable,
+            composite_components=json.dumps(
+                [
+                    {
+                        "kind": candidate.kind,
+                        "source_arn": candidate.principal_arn,
+                        "target_arn": candidate.resource_arn,
+                        "granting_policy_sources": list(candidate.allow_sources),
+                        "conditions": json.loads(
+                            candidate.condition_evidence.to_json() or "[]"
+                        ),
+                    }
+                    for candidate in constituents
+                ]
+            ),
         )
 
     def _consolidate_candidates(
