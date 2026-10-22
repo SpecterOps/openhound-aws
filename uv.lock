@@ -947,7 +947,7 @@ wheels = [
 
 [[package]]
 name = "openhound"
-version = "0.2.13"
+version = "0.4.1"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "alive-progress" },
@@ -965,9 +965,9 @@ dependencies = [
     { name = "typer" },
     { name = "types-requests" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/e8/50/fb72e43e66e4ce18b969358d1cf88456fbc82c9578b8b651070e797659e5/openhound-0.2.13.tar.gz", hash = "sha256:b8c5b05d2ff46aa3c890794ea18eee790279c49b227e540d7817963e6760615f", size = 3558108, upload-time = "2026-08-04T20:19:40.375Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/6d/d0/d7e64a5f51c6f62cb4fafd1bc4e95def6649a0b189096d6a7abf028870d9/openhound-0.4.1.tar.gz", hash = "sha256:6daefd3a28855545d7eb46c138463cd112f9105bf610116c1fc4d2b3cb3ffd8d", size = 3581082, upload-time = "2026-09-16T16:05:44.531Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/6e/e3/8c38b039ffcb9215abae7e337c7bbab10be47bc1f2be10667fed69fd3411/openhound-0.2.13-py3-none-any.whl", hash = "sha256:b9a9df40b86652054631b0bf8146186db71733602b91a51a075a3542876b323d", size = 68758, upload-time = "2026-08-04T20:19:38.706Z" },
+    { url = "https://files.pythonhosted.org/packages/ed/f0/149d72e201d9af06e0cf615dd1b7dd3009aa3326d9bdfc8302c61be17d54/openhound-0.4.1-py3-none-any.whl", hash = "sha256:73bf0df257c7a0e5fc6b3af1c6ef7305bb1e0dfc2ec139bb667d2d1f21ae4a75", size = 74610, upload-time = "2026-09-16T16:05:42.863Z" },
 ]
 
 [[package]]
@@ -1007,7 +1007,7 @@ requires-dist = [
     { name = "ijson", specifier = "==3.5.1" },
     { name = "mkdocstrings-python", specifier = "==2.0.5" },
     { name = "mypy", specifier = "==2.3.0" },
-    { name = "openhound", specifier = "==0.2.13" },
+    { name = "openhound", specifier = "==0.4.1" },
     { name = "pre-commit", specifier = "==4.6.2" },
     { name = "pyarrow", specifier = "==25.0.1" },
     { name = "pyroaring", specifier = "==1.1.0" },
@@ -1020,7 +1020,7 @@ requires-dist = [
 dev = [
     { name = "httpx2", specifier = ">=2.7.0" },
     { name = "mypy", specifier = ">=1.19.1" },
-    { name = "openhound", specifier = "==0.2.13" },
+    { name = "openhound", specifier = "==0.4.1" },
     { name = "pre-commit", specifier = ">=4.6.0" },
     { name = "pytest", specifier = ">=9.0.3" },
     { name = "ruff", specifier = ">=0.15.5" },
