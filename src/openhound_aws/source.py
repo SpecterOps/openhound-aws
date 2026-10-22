@@ -1,5 +1,3 @@
-from typing import Union
-
 import dlt
 
 from .auth import (
@@ -24,16 +22,15 @@ from .resources.ssm import all_resources as ssm_resources
 
 @app.source(name="aws", max_table_nesting=0)
 def source(
-    credentials: Union[
-        AWSOrganizationProfileCredentials,
-        AWSMultiProfileCredentials,
-        AWSProfileCredentials,
-    ] = dlt.secrets.value,
+    credentials: AWSOrganizationProfileCredentials
+    | AWSMultiProfileCredentials
+    | AWSProfileCredentials = dlt.secrets.value,
     max_pool_connections: int = 50,
     connect_timeout: int = 5,
     read_timeout: int = 15,
     max_attempts: int = 3,
     bucket_policy: BucketPolicyConfiguration = dlt.config.value,
+    validate_authentication: bool = False,
 ):
     """DLT source, defines AWS collection resources and transformers."""
     auth = AWSAuth(
@@ -43,6 +40,8 @@ def source(
         read_timeout=read_timeout,
         max_attempts=max_attempts,
     )
+    if validate_authentication:
+        auth.validate_management_authentication()
 
     account_resource_group = account_resources(auth)
     # bucket_policy = bucket_policy(auth)
