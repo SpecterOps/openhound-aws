@@ -69,6 +69,12 @@ class SAMLProvider(BaseAsset):
     account_id: str | None = Field(alias="AccountId", default=None)
     create_date: datetime | None = Field(alias="CreateDate", default=None)
     valid_until: datetime | None = Field(alias="ValidUntil", default=None)
+    saml_metadata_document: str | None = Field(
+        alias="SAMLMetadataDocument", default=None
+    )
+    assertion_encryption_mode: str | None = Field(
+        alias="AssertionEncryptionMode", default=None
+    )
     tags: list[SAMLProviderTags] | None = Field(alias="Tags", default=None)
 
     @property
