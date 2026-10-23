@@ -1,0 +1,250 @@
+"""Generate collector-owned AWS shared-config profiles for an organization."""
+
+from __future__ import annotations
+
+import configparser
+import os
+import shutil
+import tempfile
+from collections.abc import Mapping
+from dataclasses import dataclass
+from datetime import UTC, datetime
+from pathlib import Path
+from typing import Literal
+
+RuntimeAuthMode = Literal["auto", "web_identity", "default_chain"]
+
+WEB_IDENTITY_PROFILE = "openhound-runtime-web-identity"
+MANAGEMENT_PROFILE = "openhound-management"
+STATIC_CREDENTIAL_KEYS = {
+    "aws_access_key_id",
+    "aws_secret_access_key",
+    "aws_session_token",
+}
+
+
+@dataclass(frozen=True)
+class RuntimeSource:
+    """AWS shared-config source directive for the active runtime identity."""
+
+    profile_name: str | None = None
+    credential_source: str | None = None
+    web_identity_role_arn: str | None = None
+    web_identity_token_file: str | None = None
+
+
+def has_web_identity_environment(environ: Mapping[str, str] | None = None) -> bool:
+    environ = os.environ if environ is None else environ
+    role_arn = environ.get("AWS_ROLE_ARN")
+    token_file = environ.get("AWS_WEB_IDENTITY_TOKEN_FILE")
+    return bool(role_arn and token_file and Path(token_file).is_file())
+
+
+def select_runtime_auth_mode(
+    configured: RuntimeAuthMode,
+    environ: Mapping[str, str] | None = None,
+) -> Literal["web_identity", "default_chain"]:
+    if configured == "web_identity":
+        if not has_web_identity_environment(environ):
+            raise ValueError(
+                "runtime_auth_mode=web_identity requires AWS_ROLE_ARN, "
+                "AWS_WEB_IDENTITY_TOKEN_FILE, and an existing token file"
+            )
+        return "web_identity"
+    if configured == "auto" and has_web_identity_environment(environ):
+        return "web_identity"
+    if configured in ("auto", "default_chain"):
+        return "default_chain"
+    raise ValueError(
+        f"Unsupported runtime_auth_mode {configured!r}; use auto, web_identity, or default_chain"
+    )
+
+
+def runtime_source_for_session(
+    session,
+    *,
+    profile_name: str | None,
+    auth_mode: Literal["web_identity", "default_chain"],
+    environ: Mapping[str, str] | None = None,
+) -> RuntimeSource:
+    """Map boto3's resolved provider to an AWS-supported profile source."""
+    environ = os.environ if environ is None else environ
+    credentials = session.get_credentials()
+    if auth_mode == "web_identity" or (
+        credentials is not None
+        and credentials.method == "assume-role-with-web-identity"
+    ):
+        return RuntimeSource(
+            profile_name=WEB_IDENTITY_PROFILE,
+            web_identity_role_arn=environ["AWS_ROLE_ARN"],
+            web_identity_token_file=str(
+                Path(environ["AWS_WEB_IDENTITY_TOKEN_FILE"]).expanduser().resolve()
+            ),
+        )
+    if credentials is None:
+        raise ValueError("boto3 could not resolve credentials from the runtime provider chain")
+
+    credential_sources = {
+        "env": "Environment",
+        "iam-role": "Ec2InstanceMetadata",
+        "container-role": "EcsContainer",
+    }
+    credential_source = credential_sources.get(credentials.method)
+    if credential_source:
+        return RuntimeSource(credential_source=credential_source)
+
+    # A selected named profile is the correct source for SSO, shared-file,
+    # credential_process, and existing AssumeRole profile providers. When the
+    # default profile supplied credentials, `default` is the valid profile
+    # reference for the generated role chain.
+    return RuntimeSource(
+        profile_name=profile_name or getattr(session, "profile_name", None) or "default"
+    )
+
+
+def default_config_directory() -> Path:
+    config_root = os.environ.get("XDG_CONFIG_HOME")
+    if config_root:
+        return Path(config_root).expanduser() / "openhound" / "aws"
+    return Path.home() / ".config" / "openhound" / "aws"
+
+
+def bootstrap_web_identity_config(path: Path, runtime_source: RuntimeSource) -> None:
+    """Write a temporary profile so explicit IRSA ignores higher-priority env creds."""
+    if not runtime_source.web_identity_role_arn or not runtime_source.web_identity_token_file:
+        raise ValueError("web identity profile requires a role ARN and token file")
+    path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+    config = configparser.RawConfigParser()
+    config[f"profile {WEB_IDENTITY_PROFILE}"] = {
+        "role_arn": runtime_source.web_identity_role_arn,
+        "web_identity_token_file": runtime_source.web_identity_token_file,
+        "role_session_name": "openhound-runtime",
+    }
+    with path.open("w") as handle:
+        config.write(handle)
+    path.chmod(0o600)
+
+
+def _profile_section(profile_name: str) -> str:
+    return "default" if profile_name == "default" else f"profile {profile_name}"
+
+
+def _write_source(config: configparser.RawConfigParser, profile: str, source: RuntimeSource) -> None:
+    section = config[_profile_section(profile)]
+    if source.profile_name:
+        section["source_profile"] = source.profile_name
+    elif source.credential_source:
+        section["credential_source"] = source.credential_source
+    else:
+        raise ValueError("runtime source must select a profile or credential_source")
+
+
+def generate_organization_config(
+    directory: Path,
+    *,
+    management_account_id: str,
+    accounts: list[dict[str, str]],
+    member_role_name: str,
+    management_role_name: str,
+    role_session_name: str,
+    region_name: str | None,
+    runtime_source: RuntimeSource,
+    management_is_source: bool,
+    children_use_management_profile: bool,
+    protected_config_paths: tuple[str | Path, ...] = (),
+    source_profile_configs: Mapping[str, Mapping[str, str]] | None = None,
+    source_sso_session_configs: Mapping[str, Mapping[str, str]] | None = None,
+) -> tuple[Path, str | None, dict[str, str]]:
+    """Write role profiles, backing up any previous collector-owned config."""
+    for label, value in (
+        ("member_role_name", member_role_name),
+        ("management_role_name", management_role_name),
+        ("role_session_name", role_session_name),
+        ("management_account_id", management_account_id),
+    ):
+        if not value or any(character in value for character in "\r\n"):
+            raise ValueError(f"Invalid {label} for generated AWS config")
+    directory = directory.expanduser().resolve()
+    directory.mkdir(parents=True, exist_ok=True, mode=0o700)
+    directory.chmod(0o700)
+    config_path = directory / "config"
+    bootstrap_path = directory / ".bootstrap-config"
+    if config_path.is_symlink():
+        raise ValueError(f"Generated AWS config must not be a symbolic link: {config_path}")
+    protected = {Path(path).expanduser().resolve() for path in protected_config_paths}
+    if config_path.resolve() in protected:
+        raise ValueError("Generated AWS config directory must be separate from user AWS files")
+
+    if config_path.exists():
+        stamp = datetime.now(UTC).strftime("%Y%m%dT%H%M%S%fZ")
+        backup = directory / f"config.{stamp}.bak"
+        shutil.copy2(config_path, backup)
+        backup.chmod(0o600)
+
+    config = configparser.RawConfigParser()
+    for profile_name, profile_config in (source_profile_configs or {}).items():
+        config[_profile_section(profile_name)] = {
+            key: value
+            for key, value in profile_config.items()
+            if key not in STATIC_CREDENTIAL_KEYS
+        }
+    for session_name, session_config in (source_sso_session_configs or {}).items():
+        config[f"sso-session {session_name}"] = dict(session_config)
+
+    if runtime_source.web_identity_role_arn and runtime_source.web_identity_token_file:
+        config[_profile_section(WEB_IDENTITY_PROFILE)] = {
+            "role_arn": runtime_source.web_identity_role_arn,
+            "web_identity_token_file": runtime_source.web_identity_token_file,
+            "role_session_name": "openhound-runtime",
+        }
+
+    if region_name and runtime_source.profile_name:
+        source_section = _profile_section(runtime_source.profile_name)
+        if not config.has_section(source_section):
+            config[source_section] = {}
+        config[source_section]["region"] = region_name
+
+    management_profile: str | None
+    if management_is_source:
+        management_profile = runtime_source.profile_name
+    else:
+        management_profile = MANAGEMENT_PROFILE
+        management_section = _profile_section(management_profile)
+        config[management_section] = {
+            "role_arn": f"arn:aws:iam::{management_account_id}:role/{management_role_name}",
+            "role_session_name": role_session_name,
+        }
+        if region_name:
+            config[management_section]["region"] = region_name
+        _write_source(config, management_profile, runtime_source)
+
+    profiles: dict[str, str] = {}
+    for account in accounts:
+        account_id = account["Id"]
+        if account_id == management_account_id:
+            continue
+        profile_name = f"openhound-account-{account_id}"
+        section = _profile_section(profile_name)
+        config[section] = {
+            "role_arn": f"arn:aws:iam::{account_id}:role/{member_role_name}",
+            "role_session_name": role_session_name,
+        }
+        if region_name:
+            config[section]["region"] = region_name
+        if children_use_management_profile and management_profile:
+            config[section]["source_profile"] = management_profile
+        else:
+            _write_source(config, profile_name, runtime_source)
+        profiles[account_id] = profile_name
+
+    fd, temporary_name = tempfile.mkstemp(prefix=".config-", dir=directory, text=True)
+    temporary = Path(temporary_name)
+    try:
+        with os.fdopen(fd, "w") as handle:
+            config.write(handle)
+        temporary.chmod(0o600)
+        temporary.replace(config_path)
+    finally:
+        temporary.unlink(missing_ok=True)
+    bootstrap_path.unlink(missing_ok=True)
+    return config_path, management_profile, profiles

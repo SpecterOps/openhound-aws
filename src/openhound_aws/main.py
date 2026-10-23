@@ -1,5 +1,7 @@
+import logging
 from importlib import import_module
 
+import typer
 from openhound.core.app import OpenHound
 from openhound.core.collect import CollectContext
 from openhound.core.convert import ConvertContext
@@ -46,9 +48,17 @@ def collect(ctx: CollectContext):
     Args:
         ctx (CollectContext): Returns DLT pipeline context.
     """
+    from openhound_aws.auth import ConfigReviewRequired, ManagementAuthenticationError
     from openhound_aws.source import source as aws_source
 
-    return aws_source()
+    try:
+        return aws_source(validate_authentication=True)
+    except ConfigReviewRequired as review:
+        typer.echo(str(review))
+        raise typer.Exit(code=0) from None
+    except ManagementAuthenticationError as error:
+        logging.getLogger(__name__).error("%s", error)
+        raise typer.Exit(code=1) from None
 
 
 @app.preproc(transformer=transforms)
@@ -79,6 +89,6 @@ def convert(ctx: ConvertContext):
     """
     from openhound_aws.source import source as aws_source
 
-    extras = {}
+    extras: dict[str, object] = {}
 
     return aws_source(), extras
