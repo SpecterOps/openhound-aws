@@ -9,12 +9,6 @@ from openhound_aws.resources.iam import (
 )
 
 ACCOUNT_ID = "123456789012"
-MANAGEMENT_ACCOUNT_ID = "111111111111"
-
-
-class PolicyLookup:
-    def collection_environment_account(self) -> str:
-        return MANAGEMENT_ACCOUNT_ID
 
 
 def test_aws_managed_policy_is_canonicalized() -> None:
@@ -33,12 +27,10 @@ def test_aws_managed_policy_is_canonicalized() -> None:
             "PolicyDocument": {"Version": "2012-10-17", "Statement": []},
         }
     )
-    policy._lookup = PolicyLookup()
-
     node = policy.as_node
 
     assert node.properties.account_id == "aws"
-    assert node.properties.environmentid == account_node_id(MANAGEMENT_ACCOUNT_ID)
+    assert node.properties.environmentid == account_node_id("aws")
     assert ek.CONTAINS not in [edge.kind for edge in policy.edges]
 
 

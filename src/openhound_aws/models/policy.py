@@ -93,13 +93,6 @@ class Policy(BaseAsset):
         yield from self._containment_edges
 
     @property
-    def _environment_account_id(self) -> str | None:
-        if not self.is_aws_managed:
-            return self.account_id
-
-        return self._lookup.collection_environment_account() or self.account_id
-
-    @property
     def as_node(self) -> AWSNode:
         properties = PolicyProperties(
             name=f"{self.account_id}:{self.policy_name}",
@@ -107,7 +100,7 @@ class Policy(BaseAsset):
             account_id=self.account_id,
             region="global",
             arn=self.arn,
-            environmentid=account_node_id(self._environment_account_id),
+            environmentid=account_node_id(self.account_id),
             policy_name=self.policy_name,
             # create_date=self.create_date.isoformat(),
             policy_id=self.policy_id,
