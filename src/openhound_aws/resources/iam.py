@@ -252,6 +252,8 @@ def saml_providers(account: Account, auth: AWSAuth):
         return {
             **provider_content,
             "SAMLProviderUUID": detail.get("SAMLProviderUUID"),
+            "SAMLMetadataDocument": detail.get("SAMLMetadataDocument"),
+            "AssertionEncryptionMode": detail.get("AssertionEncryptionMode"),
             "Tags": detail.get("Tags"),
         }
 

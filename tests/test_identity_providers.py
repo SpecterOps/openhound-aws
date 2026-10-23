@@ -1,18 +1,26 @@
+import gzip
+import json
+from dataclasses import asdict
 from datetime import datetime
 
 import dlt
+import pytest
 from botocore.exceptions import ClientError
+from openhound.core.collect import Collector
+from openhound.core.progress import Progress
 
-from openhound_aws.models.account import Account
 from openhound_aws.kinds import edges as ek
 from openhound_aws.kinds import nodes as nk
+from openhound_aws.models.account import Account
 from openhound_aws.models.oidc_provider import OIDCProvider
 from openhound_aws.models.saml_provider import SAMLProvider
 from openhound_aws.resources.iam import oidc_providers, saml_providers
 
-
 ACCOUNT_ID = "123456789012"
 SAML_ARN = f"arn:aws:iam::{ACCOUNT_ID}:saml-provider/CorpSSO"
+SAML_METADATA = """<EntityDescriptor entityID="https://idp.example.test/Σ">
+  <IDPSSODescriptor><X509Certificate>PUBLIC CERTIFICATE</X509Certificate></IDPSSODescriptor>
+</EntityDescriptor>"""
 OIDC_ARN = (
     f"arn:aws:iam::{ACCOUNT_ID}:oidc-provider/token.actions.githubusercontent.com"
 )
@@ -158,6 +166,8 @@ def test_saml_provider_collection_enriches_listed_provider() -> None:
         SAML_ARN: {
             "CreateDate": datetime(2024, 1, 2),
             "ValidUntil": datetime(2025, 1, 1),
+            "SAMLMetadataDocument": SAML_METADATA,
+            "AssertionEncryptionMode": "Required",
             "Tags": [{"Key": "env", "Value": "prod"}],
         }
     }
@@ -170,6 +180,8 @@ def test_saml_provider_collection_enriches_listed_provider() -> None:
     assert rows[0].create_date == datetime(2024, 1, 1)
     assert rows[0].valid_until == datetime(2025, 1, 1)
     assert rows[0].tags_flat == ["env=prod"]
+    assert rows[0].saml_metadata_document == SAML_METADATA
+    assert rows[0].assertion_encryption_mode == "Required"
 
 
 def test_oidc_provider_collection_enriches_listed_provider() -> None:
@@ -205,6 +217,8 @@ def test_provider_collection_keeps_listed_arn_when_detail_fetch_fails() -> None:
     assert len(rows) == 1
     assert rows[0].arn == SAML_ARN
     assert rows[0].tags is None
+    assert rows[0].saml_metadata_document is None
+    assert rows[0].assertion_encryption_mode is None
 
 
 def test_provider_collection_returns_no_rows_when_list_fails() -> None:
@@ -212,3 +226,49 @@ def test_provider_collection_returns_no_rows_when_list_fails() -> None:
     iam.oidc_list_error = _client_error()
 
     assert _rows(oidc_providers, iam) == []
+
+
+@pytest.mark.parametrize("details", [{}, {"AssertionEncryptionMode": "Allowed"}])
+def test_saml_provider_collection_preserves_unavailable_metadata(details) -> None:
+    iam = FakeIAM()
+    iam.saml_list_response = {"SAMLProviderList": [{"Arn": SAML_ARN}]}
+    iam.saml_details = {SAML_ARN: details}
+
+    provider = _rows(saml_providers, iam)[0]
+
+    assert provider.saml_metadata_document is None
+    assert provider.assertion_encryption_mode == details.get("AssertionEncryptionMode")
+
+
+def test_saml_provider_metadata_survives_collection_to_jsonl(tmp_path) -> None:
+    iam = FakeIAM()
+    iam.saml_list_response = {"SAMLProviderList": [{"Arn": SAML_ARN}]}
+    iam.saml_details = {
+        SAML_ARN: {
+            "SAMLMetadataDocument": SAML_METADATA,
+            "AssertionEncryptionMode": "Allowed",
+        }
+    }
+    account_resource = dlt.resource([_account()], name="test_provider_accounts")
+    source = dlt.source(
+        lambda: account_resource | saml_providers(_auth(iam)), name="aws"
+    )()
+    output = tmp_path / "raw"
+    result = Collector("bed_10240", output, progress=Progress.log).run(source)
+
+    assert not result.has_failed_jobs
+    records = []
+    for path in output.rglob("*.jsonl.gz"):
+        if "saml_providers" in path.parts:
+            with gzip.open(path, "rt") as stream:
+                records.extend(json.loads(line) for line in stream)
+    assert len(records) == 1
+    assert records[0]["saml_metadata_document"] == SAML_METADATA
+    assert records[0]["assertion_encryption_mode"] == "Allowed"
+    restored = SAMLProvider.model_validate(records[0])
+    assert restored.saml_metadata_document == SAML_METADATA
+    assert restored.assertion_encryption_mode == "Allowed"
+    properties = asdict(restored.as_node.properties)
+    assert "saml_metadata_document" not in properties
+    assert "assertion_encryption_mode" not in properties
+    assert "X509Certificate" not in json.dumps(properties, default=str)
