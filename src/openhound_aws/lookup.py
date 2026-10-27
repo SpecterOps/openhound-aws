@@ -334,24 +334,6 @@ class AWSLookup(LookupManager):
         )
 
     @lru_cache
-    def collection_environment_account(self) -> str | None:
-        """Choose the account used to own collection-environment policy nodes."""
-        account_id = self._find_single_object(
-            f"""SELECT account_id
-            FROM {self.schema}.organizations
-            LIMIT 1;
-            """
-        )
-        if account_id:
-            return account_id
-
-        return self._find_single_object(
-            f"""SELECT min(account_id)
-            FROM {self.schema}.accounts;
-            """
-        )
-
-    @lru_cache
     def account_exists(self, account_id: str) -> tuple[bool] | None:
         """Return whether the account is present in the collected account inventory."""
         return self._find_single_row(

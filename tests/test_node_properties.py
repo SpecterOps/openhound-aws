@@ -28,9 +28,6 @@ OTHER_ACCOUNT_ID = "210987654321"
 
 
 class PropertyLookup:
-    def collection_environment_account(self) -> str:
-        return ACCOUNT_ID
-
     def account_organization(
         self, account_id: str
     ) -> tuple[str | None, str | None, str | None]:
@@ -47,6 +44,7 @@ class PropertyLookup:
     def external_role_trust_accounts(self, account_id: str) -> list[str]:
         assert account_id == ACCOUNT_ID
         return [OTHER_ACCOUNT_ID]
+
 
 def test_iam_gaad_models_retain_node_metadata() -> None:
     user = AADUser.model_validate(
@@ -237,9 +235,7 @@ def test_account_node_emits_organization_context() -> None:
 
 
 def test_account_node_uses_organizations_name_without_changing_id() -> None:
-    account = Account.model_validate(
-        {"AccountId": ACCOUNT_ID, "Name": "Production"}
-    )
+    account = Account.model_validate({"AccountId": ACCOUNT_ID, "Name": "Production"})
     account._lookup = PropertyLookup()
 
     node = account.as_node

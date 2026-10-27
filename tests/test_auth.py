@@ -358,7 +358,11 @@ def test_organization_auth_uses_default_credential_chain_without_a_profile(
 ) -> None:
     sessions = SessionFactory({})
     monkeypatch.setattr(auth_module.boto3.session, "Session", sessions)
-    auth = AWSAuth(AWSOrganizationProfileCredentials(org_role_name="CollectorRole"))
+    auth = AWSAuth(
+        AWSOrganizationProfileCredentials(
+            org_role_name="CollectorRole", management_account_id="assumed-account"
+        )
+    )
 
     context = auth.management_ctx
 
