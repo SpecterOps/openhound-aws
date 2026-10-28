@@ -7,9 +7,6 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
 
 ENV UV_COMPILE_BYTECODE=1 UV_LINK_MODE=copy
 
-ARG OPENHOUND_VERSION
-ENV SETUPTOOLS_SCM_PRETEND_VERSION=${OPENHOUND_VERSION}
-
 # Omit development dependencies
 ENV UV_NO_DEV=1
 
@@ -28,6 +25,12 @@ RUN --mount=type=cache,target=/root/.cache/uv \
 
 
 FROM gcr.io/distroless/python3:nonroot AS base
+
+# The collector version from extension.yaml (the wheel itself is versioned
+# from Cargo.toml, which must match); the image workflow passes it.
+ARG OPENHOUND_VERSION
+LABEL org.opencontainers.image.version=${OPENHOUND_VERSION} \
+      org.opencontainers.image.source="https://github.com/specterops/openhound-aws"
 
 # Set the python path + additional Python runtime config
 ENV PYTHONDONTWRITEBYTECODE=1 \

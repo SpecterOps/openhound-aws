@@ -118,8 +118,13 @@ jobs:
           REPOSITORY: ${{ vars.ECR_REPOSITORY }}
         run: |
           set -euo pipefail
-          if aws ecr describe-images --repository-name "$REPOSITORY" --image-ids "imageTag=v${VERSION}" >/dev/null 2>&1; then
+          if output="$(aws ecr describe-images --repository-name "$REPOSITORY" --image-ids "imageTag=v${VERSION}" 2>&1)"; then
             echo "::error::${REPOSITORY}:v${VERSION} already exists; bump extension.yaml before releasing"
+            exit 1
+          elif [[ "$output" == *ImageNotFoundException* ]]; then
+            echo "${REPOSITORY}:v${VERSION} is not published yet"
+          else
+            echo "::error::could not query ECR for v${VERSION}: ${output}"
             exit 1
           fi
 
