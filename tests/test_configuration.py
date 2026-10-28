@@ -223,6 +223,27 @@ def test_bare_runtime_management_identity_gives_members_its_credential_source(tm
     assert "source_profile" not in member
 
 
+def test_environment_credentials_cannot_be_the_management_identity(tmp_path):
+    with pytest.raises(ValueError, match="Environment credentials"):
+        generate(
+            tmp_path,
+            runtime_source=RuntimeSource(credential_source="Environment"),
+            management_role_name=None,
+        )
+
+
+def test_region_falls_back_to_aws_region_then_us_east_1(tmp_path, monkeypatch):
+    config_path = tmp_path / "config"
+    config_path.write_text("[profile a]\n[profile b]\nregion = eu-west-1\n")
+    monkeypatch.delenv("AWS_DEFAULT_REGION", raising=False)
+    monkeypatch.delenv("AWS_REGION", raising=False)
+
+    assert profile_session(config_path, "a").region_name == "us-east-1"
+    assert profile_session(config_path, "b").region_name == "eu-west-1"
+    monkeypatch.setenv("AWS_REGION", "ap-southeast-2")
+    assert profile_session(config_path, "a").region_name == "ap-southeast-2"
+
+
 def test_web_identity_runtime_gets_a_generated_root_profile(tmp_path):
     token = tmp_path / "token"
     token.write_text("token-that-must-not-be-copied")

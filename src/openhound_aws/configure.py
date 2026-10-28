@@ -12,7 +12,16 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Literal
 
+import boto3
+import botocore.session
+from boto3.session import Session
+from botocore.config import Config
+from botocore.exceptions import ClientError
+
 RuntimeAuthMode = Literal["auto", "web_identity", "default_chain"]
+SelectedAuthMode = Literal["web_identity", "default_chain"]
+
+DEFAULT_REGION = "us-east-1"
 
 WEB_IDENTITY_PROFILE = "openhound-runtime-web-identity"
 MANAGEMENT_PROFILE = "openhound-management"
@@ -45,7 +54,7 @@ def has_web_identity_environment(environ: Mapping[str, str] | None = None) -> bo
 def select_runtime_auth_mode(
     configured: RuntimeAuthMode,
     environ: Mapping[str, str] | None = None,
-) -> Literal["web_identity", "default_chain"]:
+) -> SelectedAuthMode:
     if configured == "web_identity":
         if not has_web_identity_environment(environ):
             raise ValueError(
@@ -66,7 +75,7 @@ def runtime_source_for_session(
     session,
     *,
     profile_name: str | None,
-    auth_mode: Literal["web_identity", "default_chain"],
+    auth_mode: SelectedAuthMode,
     environ: Mapping[str, str] | None = None,
 ) -> RuntimeSource:
     """Map boto3's resolved provider to an AWS-supported profile source."""
@@ -130,6 +139,44 @@ def bootstrap_web_identity_config(path: Path, runtime_source: RuntimeSource) -> 
     with path.open("w") as handle:
         config.write(handle)
     path.chmod(0o600)
+
+
+def sdk_session(
+    profile_name: str | None,
+    *,
+    config_file: str | Path | None = None,
+    credentials_file: str | Path | None = None,
+    client_config: Config | None = None,
+) -> Session:
+    """A boto3 session for ``profile_name`` that reads the given AWS files.
+
+    The region is the profile's own, else ``AWS_REGION``, else
+    ``AWS_DEFAULT_REGION``, else ``us-east-1``: nothing the collector does is
+    pinned to one region, but STS and region discovery need an endpoint.
+    """
+    botocore_session = botocore.session.Session(profile=profile_name)
+    if config_file is not None:
+        botocore_session.set_config_variable("config_file", str(config_file))
+    if credentials_file is not None:
+        botocore_session.set_config_variable(
+            "credentials_file", str(Path(credentials_file).expanduser())
+        )
+    if botocore_session.get_config_variable("region") is None:
+        botocore_session.set_config_variable(
+            "region", os.environ.get("AWS_REGION") or DEFAULT_REGION
+        )
+    if client_config is not None:
+        botocore_session.set_default_client_config(client_config)
+    return boto3.session.Session(botocore_session=botocore_session)
+
+
+def error_reason(error: Exception) -> str:
+    """Expose a useful SDK error code without logging arbitrary response content."""
+    if isinstance(error, ClientError):
+        return str(error.response.get("Error", {}).get("Code", "AWS API error"))
+    if isinstance(error.__cause__, Exception):
+        return error_reason(error.__cause__)
+    return type(error).__name__
 
 
 def account_profile_name(account_id: str) -> str:
@@ -247,8 +294,16 @@ def generate_organization_config(
         member_source = RuntimeSource(profile_name=management_profile)
     else:
         # The bare runtime identity is the management identity. An empty
-        # profile resolves through the SDK default chain; members cannot use it
-        # as a source_profile, so they take the runtime credential_source.
+        # profile resolves through the SDK container and instance-metadata
+        # providers; members cannot use it as a source_profile, so they take
+        # the runtime credential_source. botocore skips environment credentials
+        # for a named profile, so those cannot be the management identity.
+        if runtime_source.credential_source == "Environment":
+            raise ValueError(
+                "Environment credentials that already are the management role "
+                "cannot be written to an AWS config; set collector_profile_name "
+                "or use credentials that assume management_role_name"
+            )
         management_profile = MANAGEMENT_PROFILE
         config[_profile_section(management_profile)] = {}
         member_source = runtime_source

@@ -13,7 +13,6 @@ from dataclasses import dataclass
 from pathlib import Path
 from threading import RLock
 
-import boto3
 import botocore.session
 from boto3.session import Session
 from botocore.config import Config
@@ -21,16 +20,26 @@ from botocore.exceptions import BotoCoreError, ClientError
 from dlt.common.configuration import configspec
 from dlt.common.configuration.specs import BaseConfiguration, CredentialsConfiguration
 
-from .configure import (
+from openhound_aws.configure import (
     COLLECT_KEY,
+    DEFAULT_REGION,
     ORGANIZATION_MANAGEMENT_KEY,
     RuntimeAuthMode,
+    error_reason,
     is_enabled,
+    sdk_session,
 )
 
 logger = logging.getLogger(__name__)
 
-DEFAULT_REGION = "us-east-1"
+__all__ = [
+    "DEFAULT_REGION",
+    "AWSAuth",
+    "AWSCredentials",
+    "SourceContext",
+    "error_reason",
+]
+
 MAX_SESSION_WORKERS = 16
 
 # Settings removed in 0.4.0, mapped to what replaces them.
@@ -163,39 +172,28 @@ def profile_session(
     profile_name: str,
     *,
     credentials_file: str | None = None,
+    client_config: Config | None = None,
 ) -> Session:
     """Open a session for one profile of ``config_file``; boto3 resolves its chain."""
-    sdk_session = botocore.session.Session(profile=profile_name)
-    sdk_session.set_config_variable("config_file", str(config_file))
-    if credentials_file:
-        sdk_session.set_config_variable(
-            "credentials_file", str(Path(credentials_file).expanduser())
-        )
-    if sdk_session.get_config_variable("region") is None:
-        sdk_session.set_config_variable("region", DEFAULT_REGION)
-    return boto3.session.Session(botocore_session=sdk_session)
+    return sdk_session(
+        profile_name,
+        config_file=config_file,
+        credentials_file=credentials_file,
+        client_config=client_config,
+    )
 
 
 def read_profiles(
     config_file: Path, credentials_file: str | None = None
 ) -> dict[str, dict[str, str]]:
     """Return every profile boto3 sees in ``config_file``."""
-    sdk_session = botocore.session.Session()
-    sdk_session.set_config_variable("config_file", str(config_file))
+    botocore_session = botocore.session.Session()
+    botocore_session.set_config_variable("config_file", str(config_file))
     if credentials_file:
-        sdk_session.set_config_variable(
+        botocore_session.set_config_variable(
             "credentials_file", str(Path(credentials_file).expanduser())
         )
-    return dict(sdk_session.full_config.get("profiles", {}))
-
-
-def error_reason(error: Exception) -> str:
-    """Expose a useful SDK error code without logging arbitrary response content."""
-    if isinstance(error, ClientError):
-        return str(error.response.get("Error", {}).get("Code", "AWS API error"))
-    if isinstance(error.__cause__, Exception):
-        return error_reason(error.__cause__)
-    return type(error).__name__
+    return dict(botocore_session.full_config.get("profiles", {}))
 
 
 class AWSAuth:
@@ -266,51 +264,56 @@ class AWSAuth:
             with ThreadPoolExecutor(
                 max_workers=min(MAX_SESSION_WORKERS, len(collected))
             ) as executor:
-                results = list(executor.map(self._open, collected))
+                futures = {
+                    name: executor.submit(self._open, name) for name in collected
+                }
 
-            for profile_name, result in zip(collected, results, strict=True):
-                if isinstance(result, Exception):
+            for profile_name, future in futures.items():
+                error = future.exception()
+                if error is not None:
+                    if not isinstance(error, (BotoCoreError, ClientError, KeyError)):
+                        raise error
                     if profile_name in management:
                         raise CollectionAuthenticationError(
                             f"Cannot authenticate the organization management profile "
                             f"{profile_name!r} in {self.config_file} "
-                            f"({error_reason(result)}); check its assume-role chain"
-                        )
+                            f"({error_reason(error)}); check its assume-role chain"
+                        ) from error
                     logger.warning(
                         "Skipping AWS profile %s: failed to authenticate (%s)",
                         profile_name,
-                        error_reason(result),
+                        error_reason(error),
                     )
                     continue
-                existing = self._contexts.get(result.account_id)
+
+                context = future.result()
+                existing = self._contexts.get(context.account_id)
                 if existing is not None:
                     logger.warning(
-                        "Skipping AWS profile %s: account %s is already collected through profile %s",
+                        "Skipping AWS profile %s: account %s is already collected "
+                        "through profile %s",
                         profile_name,
-                        result.account_id,
+                        context.account_id,
                         existing.profile_name,
                     )
                     continue
-                self._contexts[result.account_id] = result
+
+                self._contexts[context.account_id] = context
                 if profile_name in management:
-                    self._management_ctx = result
+                    self._management_ctx = context
 
             self._loaded = True
 
-    def _open(self, profile_name: str) -> SourceContext | Exception:
-        try:
-            session = profile_session(
-                self.config_file,
-                profile_name,
-                credentials_file=self.credentials_file,
-            )
-            session._session.set_default_client_config(self._client_config)
-            sts = session.client("sts", endpoint_url=self.endpoint_url)
-            account_id = sts.get_caller_identity()["Account"]
-        except (BotoCoreError, ClientError, KeyError, ValueError) as error:
-            return error
+    def _open(self, profile_name: str) -> SourceContext:
+        session = profile_session(
+            self.config_file,
+            profile_name,
+            credentials_file=self.credentials_file,
+            client_config=self._client_config,
+        )
+        sts = session.client("sts", endpoint_url=self.endpoint_url)
         return SourceContext(
-            account_id=account_id,
+            account_id=sts.get_caller_identity()["Account"],
             endpoint_url=self.endpoint_url,
             session=session,
             profile_name=profile_name,
@@ -325,9 +328,6 @@ class AWSAuth:
             ordered.remove(self._management_ctx)
             ordered.insert(0, self._management_ctx)
         return tuple(ordered)
-
-    def iter_contexts(self) -> Iterator[SourceContext]:
-        yield from self.contexts
 
     @property
     def management_ctx(self) -> SourceContext | None:

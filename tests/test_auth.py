@@ -51,9 +51,15 @@ source_profile = openhound-management
 class FakeOrganizations:
     def __init__(self, accounts: list[dict]) -> None:
         self.accounts = accounts
+        self.error: ClientError | None = None
 
     def get_paginator(self, name: str):
-        return SimpleNamespace(paginate=lambda: [{"Accounts": self.accounts}])
+        def paginate():
+            if self.error is not None:
+                raise self.error
+            return [{"Accounts": self.accounts}]
+
+        return SimpleNamespace(paginate=paginate)
 
 
 class FakeSession:
@@ -61,7 +67,6 @@ class FakeSession:
         self.account = account
         self.region_name = "us-east-1"
         self.organizations = FakeOrganizations(org_accounts)
-        self._session = SimpleNamespace(set_default_client_config=lambda config: None)
 
     def client(self, service_name: str, **kwargs):
         if service_name == "organizations":
@@ -102,7 +107,7 @@ def opened(monkeypatch):
         {"Id": OTHER, "Name": "Development", "Arn": f"arn:org/{OTHER}"},
     ]
 
-    def fake_profile_session(config_file, profile_name, *, credentials_file=None):
+    def fake_profile_session(config_file, profile_name, **kwargs):
         calls.append(profile_name)
         return FakeSession(profiles[profile_name], org_accounts)
 
@@ -318,7 +323,43 @@ def test_convert_reads_the_survey_output_without_surveying(monkeypatch):
     assert resolve_aws_config_file(credentials, survey=False) == generated_config_file()
 
 
+@pytest.mark.parametrize(
+    ("code", "raises"),
+    [("AccessDeniedException", False), ("ThrottlingException", True)],
+)
+def test_account_names_tolerate_only_missing_organizations_access(
+    config_file, opened, code, raises, caplog
+):
+    auth = AWSAuth(config_file)
+    auth.management_ctx.session.organizations.error = ClientError(
+        {"Error": {"Code": code}}, "ListAccounts"
+    )
+
+    rows = list(accounts.__wrapped__(auth))
+
+    if raises:
+        # Unexpected errors propagate to the openhound resource error handler.
+        assert rows == []
+        assert "Error in resource 'accounts'" in caplog.text
+    else:
+        assert rows[0] == {"AccountId": MANAGEMENT}
+
+
+def test_dlt_resolves_settings_from_a_legacy_credentials_section(monkeypatch, tmp_path):
+    monkeypatch.setenv(
+        "SOURCES__AWS__CREDENTIALS__AWS_CONFIG_FILE", str(tmp_path / "c")
+    )
+    assert source_module.source() is not None
+
+    monkeypatch.setenv("SOURCES__AWS__CREDENTIALS__PROFILE_NAME", "management")
+    with pytest.raises(ConfigurationError, match="profile_name"):
+        source_module.source()
+
+
 def test_collection_modules_do_not_import_the_survey_stage():
+    # source.py and main.py are the orchestration point: dlt resolves the
+    # credentials section only inside the source function, so source.py
+    # selects the stage. Everything that collects must stay survey-free.
     package = Path(openhound_aws.__file__).parent
     modules = [package / "auth.py", *sorted((package / "resources").glob("*.py"))]
     for module in modules:

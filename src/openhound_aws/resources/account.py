@@ -1,6 +1,7 @@
 import logging
+from typing import Any
 
-from botocore.exceptions import BotoCoreError, ClientError
+from botocore.exceptions import ClientError
 
 from ..auth import DEFAULT_REGION, AWSAuth
 from ..main import app
@@ -8,6 +9,12 @@ from ..models import Account, AWSRegion
 from .common import _account_id
 
 logger = logging.getLogger(__name__)
+
+# The management profile cannot read Organizations; collect without names.
+ORGANIZATION_ABSENT_CODES = {
+    "AccessDeniedException",
+    "AWSOrganizationsNotInUseException",
+}
 
 
 @app.resource(
@@ -21,7 +28,7 @@ def accounts(auth: AWSAuth):
     configured.
     """
     organization_accounts = _organization_accounts(auth)
-    for context in auth.iter_contexts():
+    for context in auth.contexts:
         row: dict[str, str] = {"AccountId": context.account_id}
         account = organization_accounts.get(context.account_id, {})
         if account.get("Arn"):
@@ -31,22 +38,28 @@ def accounts(auth: AWSAuth):
         yield row
 
 
-def _organization_accounts(auth: AWSAuth) -> dict[str, dict]:
+def _organization_accounts(auth: AWSAuth) -> dict[str, dict[str, Any]]:
     ctx = auth.management_ctx
     if ctx is None:
         return {}
+
     client = ctx.session.client("organizations", endpoint_url=ctx.endpoint_url)
-    accounts: dict[str, dict] = {}
+    accounts: dict[str, dict[str, Any]] = {}
     try:
         for page in client.get_paginator("list_accounts").paginate():
             for account in page.get("Accounts", []):
                 if account.get("Id"):
                     accounts[account["Id"]] = account
-    except (BotoCoreError, ClientError) as error:
+    except ClientError as error:
+        code = error.response.get("Error", {}).get("Code")
+        if code not in ORGANIZATION_ABSENT_CODES:
+            raise
         logger.warning(
-            "Collecting accounts without names: organizations:ListAccounts failed (%s)",
-            error,
+            "Collecting accounts without names: organizations:ListAccounts returned %s",
+            code,
         )
+        return {}
+
     return accounts
 
 

@@ -93,7 +93,7 @@ def install(monkeypatch, source: FakeSession, management: FakeSession | None = N
             raise ClientError({"Error": {"Code": "AccessDenied"}}, "AssumeRole")
         return management
 
-    monkeypatch.setattr(survey_module, "_session", lambda *a, **k: source)
+    monkeypatch.setattr(survey_module, "_source_session", lambda *a, **k: source)
     monkeypatch.setattr(survey_module, "_assume_role", fake_assume)
     return calls
 

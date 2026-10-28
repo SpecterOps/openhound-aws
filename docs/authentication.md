@@ -67,7 +67,9 @@ so member roles need no extra trust for this chain.
 
 When the source identity already is `management_role_name` in the management
 account, no extra hop is written: the source profile becomes the management
-profile, and members chain from it.
+profile, and members chain from it. Environment-variable credentials cannot
+fill that role, because boto3 ignores them for a named profile; use
+`collector_profile_name` or credentials that assume the management role.
 
 ```ini
 [profile openhound-management]
@@ -85,7 +87,8 @@ bloodhound_collect = true
 ```
 
 The management account is always collected. Regional resources are collected
-in every enabled region.
+in every enabled region. STS calls and region discovery use the profile's
+`region`, else `AWS_REGION`, else `AWS_DEFAULT_REGION`, else `us-east-1`.
 
 ## Operator config
 
