@@ -16,6 +16,8 @@ RuntimeAuthMode = Literal["auto", "web_identity", "default_chain"]
 
 WEB_IDENTITY_PROFILE = "openhound-runtime-web-identity"
 MANAGEMENT_PROFILE = "openhound-management"
+COLLECT_KEY = "bloodhound_collect"
+ORGANIZATION_MANAGEMENT_KEY = "bloodhound_organization_management"
 STATIC_CREDENTIAL_KEYS = {
     "aws_access_key_id",
     "aws_secret_access_key",
@@ -82,7 +84,9 @@ def runtime_source_for_session(
             ),
         )
     if credentials is None:
-        raise ValueError("boto3 could not resolve credentials from the runtime provider chain")
+        raise ValueError(
+            "boto3 could not resolve credentials from the runtime provider chain"
+        )
 
     credential_sources = {
         "env": "Environment",
@@ -111,7 +115,10 @@ def default_config_directory() -> Path:
 
 def bootstrap_web_identity_config(path: Path, runtime_source: RuntimeSource) -> None:
     """Write a temporary profile so explicit IRSA ignores higher-priority env creds."""
-    if not runtime_source.web_identity_role_arn or not runtime_source.web_identity_token_file:
+    if (
+        not runtime_source.web_identity_role_arn
+        or not runtime_source.web_identity_token_file
+    ):
         raise ValueError("web identity profile requires a role ARN and token file")
     path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
     config = configparser.RawConfigParser()
@@ -125,11 +132,26 @@ def bootstrap_web_identity_config(path: Path, runtime_source: RuntimeSource) -> 
     path.chmod(0o600)
 
 
+def account_profile_name(account_id: str) -> str:
+    return f"openhound-account-{account_id}"
+
+
+def is_enabled(value: object) -> bool:
+    """Parse a boolean AWS config value such as ``bloodhound_collect``."""
+    return str(value).strip().lower() in {"true", "1", "yes", "on"}
+
+
+def generated_config_file() -> Path:
+    return default_config_directory() / "config"
+
+
 def _profile_section(profile_name: str) -> str:
     return "default" if profile_name == "default" else f"profile {profile_name}"
 
 
-def _write_source(config: configparser.RawConfigParser, profile: str, source: RuntimeSource) -> None:
+def _write_source(
+    config: configparser.RawConfigParser, profile: str, source: RuntimeSource
+) -> None:
     section = config[_profile_section(profile)]
     if source.profile_name:
         section["source_profile"] = source.profile_name
@@ -145,22 +167,27 @@ def generate_organization_config(
     management_account_id: str,
     accounts: list[dict[str, str]],
     member_role_name: str,
-    management_role_name: str,
+    management_role_name: str | None,
     role_session_name: str,
-    region_name: str | None,
     runtime_source: RuntimeSource,
-    management_is_source: bool,
-    children_use_management_profile: bool,
     protected_config_paths: tuple[str | Path, ...] = (),
     source_profile_configs: Mapping[str, Mapping[str, str]] | None = None,
     source_sso_session_configs: Mapping[str, Mapping[str, str]] | None = None,
-) -> tuple[Path, str | None, dict[str, str]]:
-    """Write role profiles, backing up any previous collector-owned config."""
+) -> Path:
+    """Write a boto3 AWS config that encodes the assume-role chain to every account.
+
+    ``management_role_name`` is the role the source identity assumes in the
+    management account. ``None`` means the source identity already is the
+    management identity, so no management hop is written. Every member profile
+    chains through the management profile. Profiles to collect carry
+    ``bloodhound_collect = true``; the management profile also carries
+    ``bloodhound_organization_management = true``.
+    """
     for label, value in (
         ("member_role_name", member_role_name),
-        ("management_role_name", management_role_name),
         ("role_session_name", role_session_name),
         ("management_account_id", management_account_id),
+        ("management_role_name", management_role_name or "unset"),
     ):
         if not value or any(character in value for character in "\r\n"):
             raise ValueError(f"Invalid {label} for generated AWS config")
@@ -170,10 +197,14 @@ def generate_organization_config(
     config_path = directory / "config"
     bootstrap_path = directory / ".bootstrap-config"
     if config_path.is_symlink():
-        raise ValueError(f"Generated AWS config must not be a symbolic link: {config_path}")
+        raise ValueError(
+            f"Generated AWS config must not be a symbolic link: {config_path}"
+        )
     protected = {Path(path).expanduser().resolve() for path in protected_config_paths}
     if config_path.resolve() in protected:
-        raise ValueError("Generated AWS config directory must be separate from user AWS files")
+        raise ValueError(
+            "Generated AWS config directory must be separate from user AWS files"
+        )
 
     if config_path.exists():
         stamp = datetime.now(UTC).strftime("%Y%m%dT%H%M%S%fZ")
@@ -198,44 +229,45 @@ def generate_organization_config(
             "role_session_name": "openhound-runtime",
         }
 
-    if region_name and runtime_source.profile_name:
-        source_section = _profile_section(runtime_source.profile_name)
-        if not config.has_section(source_section):
-            config[source_section] = {}
-        config[source_section]["region"] = region_name
-
-    management_profile: str | None
-    if management_is_source:
-        management_profile = runtime_source.profile_name
-    else:
+    # The management profile and the source every member profile chains from.
+    member_source: RuntimeSource
+    if management_role_name is not None:
         management_profile = MANAGEMENT_PROFILE
-        management_section = _profile_section(management_profile)
-        config[management_section] = {
+        config[_profile_section(management_profile)] = {
             "role_arn": f"arn:aws:iam::{management_account_id}:role/{management_role_name}",
             "role_session_name": role_session_name,
         }
-        if region_name:
-            config[management_section]["region"] = region_name
         _write_source(config, management_profile, runtime_source)
+        member_source = RuntimeSource(profile_name=management_profile)
+    elif runtime_source.profile_name:
+        # The source profile already is the management identity.
+        management_profile = runtime_source.profile_name
+        if not config.has_section(_profile_section(management_profile)):
+            config[_profile_section(management_profile)] = {}
+        member_source = RuntimeSource(profile_name=management_profile)
+    else:
+        # The bare runtime identity is the management identity. An empty
+        # profile resolves through the SDK default chain; members cannot use it
+        # as a source_profile, so they take the runtime credential_source.
+        management_profile = MANAGEMENT_PROFILE
+        config[_profile_section(management_profile)] = {}
+        member_source = runtime_source
 
-    profiles: dict[str, str] = {}
+    management_section = config[_profile_section(management_profile)]
+    management_section[COLLECT_KEY] = "true"
+    management_section[ORGANIZATION_MANAGEMENT_KEY] = "true"
+
     for account in accounts:
         account_id = account["Id"]
         if account_id == management_account_id:
             continue
-        profile_name = f"openhound-account-{account_id}"
-        section = _profile_section(profile_name)
-        config[section] = {
+        profile_name = account_profile_name(account_id)
+        config[_profile_section(profile_name)] = {
             "role_arn": f"arn:aws:iam::{account_id}:role/{member_role_name}",
             "role_session_name": role_session_name,
         }
-        if region_name:
-            config[section]["region"] = region_name
-        if children_use_management_profile and management_profile:
-            config[section]["source_profile"] = management_profile
-        else:
-            _write_source(config, profile_name, runtime_source)
-        profiles[account_id] = profile_name
+        _write_source(config, profile_name, member_source)
+        config[_profile_section(profile_name)][COLLECT_KEY] = "true"
 
     fd, temporary_name = tempfile.mkstemp(prefix=".config-", dir=directory, text=True)
     temporary = Path(temporary_name)
@@ -247,4 +279,4 @@ def generate_organization_config(
     finally:
         temporary.unlink(missing_ok=True)
     bootstrap_path.unlink(missing_ok=True)
-    return config_path, management_profile, profiles
+    return config_path

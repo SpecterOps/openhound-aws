@@ -12,7 +12,7 @@ def resources(account: Account, auth: AWSAuth):
         (Resource): Resource Explorer records.
     """
     ctx = auth[_account_id(account)]
-    re = ctx.session.client("resource-explorer-2", region_name=ctx.region_name)
+    re = ctx.session.client("resource-explorer-2")
     views = re.list_views()
     if views["Views"]:
         view_arn = views["Views"][0]

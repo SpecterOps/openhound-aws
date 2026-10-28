@@ -1,23 +1,34 @@
 # AWS runtime credentials
 
-For AWS Organizations collection, omit `profile_name` to use the AWS SDK's
-default credential provider chain. The collector creates the SDK session with
-`profile_name=None`; it does not require AWS configuration or shared credential
-files in the container.
-
-On EKS, this allows the SDK to use credentials supplied by EKS Pod Identity
-through the container credential endpoint. On EC2, the same configuration can
-use the instance profile through the Instance Metadata Service (IMDS). The SDK
-can also use its normal environment-variable and ECS credential providers.
+When `collector_profile_name` is omitted, the organization survey uses the AWS
+identity available to the runtime as the source of every assume-role chain. No
+AWS config or shared credentials file is needed in the container.
 
 ```toml
 [sources.source.aws.credentials]
-region_name = "us-east-1"
-org_role_name = "OpenHoundCollectorRole"
-org_role_session_name = "openhound-aws-org-collection"
-include_management_account = true
+management_account_id = "111111111111"
+management_role_name = "ManagementCollectorRole"
+collector_assumed_role_name = "OpenHoundCollectorRole"
 ```
 
-Set `profile_name` only when the organization collector must use a named AWS
-SDK profile. Single-account collection and multi-profile collection still
-require `profile_name` and `profile_names`, respectively.
+The survey resolves the runtime identity with the AWS SDK default credential
+chain and writes the matching directive on the management profile:
+
+| Runtime | Directive |
+| --- | --- |
+| EKS Pod Identity, ECS task role | `credential_source = EcsContainer` |
+| EC2 instance profile (IMDS) | `credential_source = Ec2InstanceMetadata` |
+| Environment variables | `credential_source = Environment` |
+| IRSA (`AWS_ROLE_ARN` and `AWS_WEB_IDENTITY_TOKEN_FILE`) | a generated `openhound-runtime-web-identity` profile |
+
+`runtime_auth_mode` selects between IRSA and the default chain:
+
+- `auto` (default) uses IRSA when both IRSA variables are set and the token
+  file exists, and the default chain otherwise.
+- `web_identity` requires IRSA and fails if it is incomplete.
+- `default_chain` ignores IRSA variables.
+
+The generated config depends on the runtime's credential endpoint or token
+file, so it is valid only where the survey ran. `collect` surveys and collects
+in one run, so this always holds. To reuse a survey elsewhere, edit its root
+directive before passing it as `aws_config_file`.

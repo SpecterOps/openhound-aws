@@ -87,7 +87,6 @@ def _ctx(client: FakeOrganizationsClient) -> SourceContext:
     return SourceContext(
         account_id=MANAGEMENT_ACCOUNT_ID,
         endpoint_url=None,
-        region_name=None,
         session=FakeSession(client),
     )
 
