@@ -708,6 +708,348 @@
           }
         }
       }
+    },
+    {
+      "name": "AWS_BedrockAgent",
+      "display_name": "AWS Bedrock Agent",
+      "description": "A Bedrock agent (classic Bedrock Agents). The node is the mutable DRAFT definition; published versions are recorded on the aliases that route to them.",
+      "is_display_kind": true,
+      "icon": "robot",
+      "color": "#8C4FFF",
+      "info": {
+        "aws_inbound_paths": {
+          "title": "Inbound Controls",
+          "position": 1,
+          "markdown": {
+            "content": "{{- $arn := .Properties.arn | default \"\" | trim -}}\n{{- $escapedArn := $arn | replace \"\\\\\" \"\\\\\\\\\" | replace \"'\" \"\\\\'\" -}}\n{{- if ne $arn \"\" -}}\n{{- $query := printf \"MATCH p = shortestPath(()-[:AWS_CanAssumeRole|AWS_CanAssumeRoleViaIRSA|AWS_CanAssumeRoleViaPodIdentity|AWS_CanAssumeRoleWithSAML|AWS_CanAssumeRoleWithWebIdentity|AWS_CanCreateAccessKey|AWS_CanCreateAndAccessAdminUser|AWS_CanCreateAndAssociateEKSAccessEntry|AWS_CanCreateAndAssumeAdminRole|AWS_CanCreateAndPassAdminRole|AWS_CanCreateEKSPodIdentityAssociation|AWS_CanCreateLoginProfile|AWS_CanCreateOIDCProviderAndAssumeRole|AWS_CanCreateSAMLProviderAndAssumeRole|AWS_CanExecuteCloudFormationChangeSet|AWS_CanModifyEC2InstanceAttribute|AWS_CanPassRoleToService|AWS_CanUpdateAssumeRolePolicyAndAssume|AWS_CanUpdateCloudFormationStack|AWS_CanUpdateLambdaCode|AWS_CanUpdateLambdaConfiguration|AWS_CanUpdateLoginProfile|AWS_CanUpdateOIDCProviderThumbprint|AWS_CanUpdateOtherPolicy|AWS_CanUpdateSAMLProvider|AWS_CanUpdateSelfPolicy|AWS_ClusterHasNodeGroup|AWS_Contains|AWS_EC2CanVolumeSwap|AWS_LambdaFunctionAll|AWS_LambdaFunctionWrite|AWS_NodeGroupHasRole|AWS_RunsAs|AWS_S3BucketAll|AWS_SSMCanSendCommand|AWS_SSMCanStartSession*1..3]->(selected {arn: '%s'}))\\nRETURN p\\nLIMIT 500\" $escapedArn -}}\n{{- $encodedQuery := $query | b64enc | urlquery -}}\n[View Inbound Controls In New Tab](/ui/explore?exploreSearchTab=cypher&searchType=cypher&cypherSearch={{ $encodedQuery }})\n{{- else -}}\nPath exploration is unavailable because this entity has no ARN.\n{{- end -}}"
+          }
+        },
+        "aws_outbound_paths": {
+          "title": "Outbound Controls",
+          "position": 2,
+          "markdown": {
+            "content": "{{- $arn := .Properties.arn | default \"\" | trim -}}\n{{- $escapedArn := $arn | replace \"\\\\\" \"\\\\\\\\\" | replace \"'\" \"\\\\'\" -}}\n{{- if ne $arn \"\" -}}\n{{- $query := printf \"MATCH p = shortestPath((selected {arn: '%s'})-[:AWS_CanAssumeRole|AWS_CanAssumeRoleViaIRSA|AWS_CanAssumeRoleViaPodIdentity|AWS_CanAssumeRoleWithSAML|AWS_CanAssumeRoleWithWebIdentity|AWS_CanCreateAccessKey|AWS_CanCreateAndAccessAdminUser|AWS_CanCreateAndAssociateEKSAccessEntry|AWS_CanCreateAndAssumeAdminRole|AWS_CanCreateAndPassAdminRole|AWS_CanCreateEKSPodIdentityAssociation|AWS_CanCreateLoginProfile|AWS_CanCreateOIDCProviderAndAssumeRole|AWS_CanCreateSAMLProviderAndAssumeRole|AWS_CanExecuteCloudFormationChangeSet|AWS_CanModifyEC2InstanceAttribute|AWS_CanPassRoleToService|AWS_CanUpdateAssumeRolePolicyAndAssume|AWS_CanUpdateCloudFormationStack|AWS_CanUpdateLambdaCode|AWS_CanUpdateLambdaConfiguration|AWS_CanUpdateLoginProfile|AWS_CanUpdateOIDCProviderThumbprint|AWS_CanUpdateOtherPolicy|AWS_CanUpdateSAMLProvider|AWS_CanUpdateSelfPolicy|AWS_ClusterHasNodeGroup|AWS_Contains|AWS_EC2CanVolumeSwap|AWS_LambdaFunctionAll|AWS_LambdaFunctionWrite|AWS_NodeGroupHasRole|AWS_RunsAs|AWS_S3BucketAll|AWS_SSMCanSendCommand|AWS_SSMCanStartSession*1..3]->())\\nRETURN p\\nLIMIT 500\" $escapedArn -}}\n{{- $encodedQuery := $query | b64enc | urlquery -}}\n[View Outbound Controls In New Tab](/ui/explore?exploreSearchTab=cypher&searchType=cypher&cypherSearch={{ $encodedQuery }})\n{{- else -}}\nPath exploration is unavailable because this entity has no ARN.\n{{- end -}}"
+          }
+        },
+        "aws_resource_policy": {
+          "title": "Resource Policy",
+          "position": 4,
+          "markdown": {
+            "content": "{{- with .Properties.resource_policy }}\n```json\n{{ toPrettyJson (fromJson .) }}\n```\n{{- else }}\nNo resource policy is available.\n{{- end }}"
+          }
+        },
+        "aws_layers": {
+          "title": "Lambda Layers",
+          "position": 5,
+          "markdown": {
+            "content": "{{- with .Properties.layers }}\n```json\n{{ toPrettyJson (fromJson .) }}\n```\n{{- else }}\nNo structured data is available for this property.\n{{- end }}"
+          }
+        }
+      }
+    },
+    {
+      "name": "AWS_BedrockAgentAlias",
+      "display_name": "AWS Bedrock Agent Alias",
+      "description": "An invocation target for a Bedrock agent. Routes to a published version, or to DRAFT for the built-in test alias.",
+      "is_display_kind": true,
+      "icon": "tag",
+      "color": "#8C4FFF",
+      "info": {
+        "aws_inbound_paths": {
+          "title": "Inbound Controls",
+          "position": 1,
+          "markdown": {
+            "content": "{{- $arn := .Properties.arn | default \"\" | trim -}}\n{{- $escapedArn := $arn | replace \"\\\\\" \"\\\\\\\\\" | replace \"'\" \"\\\\'\" -}}\n{{- if ne $arn \"\" -}}\n{{- $query := printf \"MATCH p = shortestPath(()-[:AWS_CanAssumeRole|AWS_CanAssumeRoleViaIRSA|AWS_CanAssumeRoleViaPodIdentity|AWS_CanAssumeRoleWithSAML|AWS_CanAssumeRoleWithWebIdentity|AWS_CanCreateAccessKey|AWS_CanCreateAndAccessAdminUser|AWS_CanCreateAndAssociateEKSAccessEntry|AWS_CanCreateAndAssumeAdminRole|AWS_CanCreateAndPassAdminRole|AWS_CanCreateEKSPodIdentityAssociation|AWS_CanCreateLoginProfile|AWS_CanCreateOIDCProviderAndAssumeRole|AWS_CanCreateSAMLProviderAndAssumeRole|AWS_CanExecuteCloudFormationChangeSet|AWS_CanModifyEC2InstanceAttribute|AWS_CanPassRoleToService|AWS_CanUpdateAssumeRolePolicyAndAssume|AWS_CanUpdateCloudFormationStack|AWS_CanUpdateLambdaCode|AWS_CanUpdateLambdaConfiguration|AWS_CanUpdateLoginProfile|AWS_CanUpdateOIDCProviderThumbprint|AWS_CanUpdateOtherPolicy|AWS_CanUpdateSAMLProvider|AWS_CanUpdateSelfPolicy|AWS_ClusterHasNodeGroup|AWS_Contains|AWS_EC2CanVolumeSwap|AWS_LambdaFunctionAll|AWS_LambdaFunctionWrite|AWS_NodeGroupHasRole|AWS_RunsAs|AWS_S3BucketAll|AWS_SSMCanSendCommand|AWS_SSMCanStartSession*1..3]->(selected {arn: '%s'}))\\nRETURN p\\nLIMIT 500\" $escapedArn -}}\n{{- $encodedQuery := $query | b64enc | urlquery -}}\n[View Inbound Controls In New Tab](/ui/explore?exploreSearchTab=cypher&searchType=cypher&cypherSearch={{ $encodedQuery }})\n{{- else -}}\nPath exploration is unavailable because this entity has no ARN.\n{{- end -}}"
+          }
+        },
+        "aws_outbound_paths": {
+          "title": "Outbound Controls",
+          "position": 2,
+          "markdown": {
+            "content": "{{- $arn := .Properties.arn | default \"\" | trim -}}\n{{- $escapedArn := $arn | replace \"\\\\\" \"\\\\\\\\\" | replace \"'\" \"\\\\'\" -}}\n{{- if ne $arn \"\" -}}\n{{- $query := printf \"MATCH p = shortestPath((selected {arn: '%s'})-[:AWS_CanAssumeRole|AWS_CanAssumeRoleViaIRSA|AWS_CanAssumeRoleViaPodIdentity|AWS_CanAssumeRoleWithSAML|AWS_CanAssumeRoleWithWebIdentity|AWS_CanCreateAccessKey|AWS_CanCreateAndAccessAdminUser|AWS_CanCreateAndAssociateEKSAccessEntry|AWS_CanCreateAndAssumeAdminRole|AWS_CanCreateAndPassAdminRole|AWS_CanCreateEKSPodIdentityAssociation|AWS_CanCreateLoginProfile|AWS_CanCreateOIDCProviderAndAssumeRole|AWS_CanCreateSAMLProviderAndAssumeRole|AWS_CanExecuteCloudFormationChangeSet|AWS_CanModifyEC2InstanceAttribute|AWS_CanPassRoleToService|AWS_CanUpdateAssumeRolePolicyAndAssume|AWS_CanUpdateCloudFormationStack|AWS_CanUpdateLambdaCode|AWS_CanUpdateLambdaConfiguration|AWS_CanUpdateLoginProfile|AWS_CanUpdateOIDCProviderThumbprint|AWS_CanUpdateOtherPolicy|AWS_CanUpdateSAMLProvider|AWS_CanUpdateSelfPolicy|AWS_ClusterHasNodeGroup|AWS_Contains|AWS_EC2CanVolumeSwap|AWS_LambdaFunctionAll|AWS_LambdaFunctionWrite|AWS_NodeGroupHasRole|AWS_RunsAs|AWS_S3BucketAll|AWS_SSMCanSendCommand|AWS_SSMCanStartSession*1..3]->())\\nRETURN p\\nLIMIT 500\" $escapedArn -}}\n{{- $encodedQuery := $query | b64enc | urlquery -}}\n[View Outbound Controls In New Tab](/ui/explore?exploreSearchTab=cypher&searchType=cypher&cypherSearch={{ $encodedQuery }})\n{{- else -}}\nPath exploration is unavailable because this entity has no ARN.\n{{- end -}}"
+          }
+        },
+        "aws_resource_policy": {
+          "title": "Resource Policy",
+          "position": 4,
+          "markdown": {
+            "content": "{{- with .Properties.resource_policy }}\n```json\n{{ toPrettyJson (fromJson .) }}\n```\n{{- else }}\nNo resource policy is available.\n{{- end }}"
+          }
+        },
+        "aws_layers": {
+          "title": "Lambda Layers",
+          "position": 5,
+          "markdown": {
+            "content": "{{- with .Properties.layers }}\n```json\n{{ toPrettyJson (fromJson .) }}\n```\n{{- else }}\nNo structured data is available for this property.\n{{- end }}"
+          }
+        }
+      }
+    },
+    {
+      "name": "AWS_BedrockAgentActionGroup",
+      "display_name": "AWS Bedrock Agent Action Group",
+      "description": "A tool an agent can call. Lambda-executed groups invoke a function with model-chosen parameters; return-control groups hand the call back to the application.",
+      "is_display_kind": true,
+      "icon": "screwdriver-wrench",
+      "color": "#8C4FFF",
+      "info": {
+        "aws_inbound_paths": {
+          "title": "Inbound Controls",
+          "position": 1,
+          "markdown": {
+            "content": "{{- $arn := .Properties.arn | default \"\" | trim -}}\n{{- $escapedArn := $arn | replace \"\\\\\" \"\\\\\\\\\" | replace \"'\" \"\\\\'\" -}}\n{{- if ne $arn \"\" -}}\n{{- $query := printf \"MATCH p = shortestPath(()-[:AWS_CanAssumeRole|AWS_CanAssumeRoleViaIRSA|AWS_CanAssumeRoleViaPodIdentity|AWS_CanAssumeRoleWithSAML|AWS_CanAssumeRoleWithWebIdentity|AWS_CanCreateAccessKey|AWS_CanCreateAndAccessAdminUser|AWS_CanCreateAndAssociateEKSAccessEntry|AWS_CanCreateAndAssumeAdminRole|AWS_CanCreateAndPassAdminRole|AWS_CanCreateEKSPodIdentityAssociation|AWS_CanCreateLoginProfile|AWS_CanCreateOIDCProviderAndAssumeRole|AWS_CanCreateSAMLProviderAndAssumeRole|AWS_CanExecuteCloudFormationChangeSet|AWS_CanModifyEC2InstanceAttribute|AWS_CanPassRoleToService|AWS_CanUpdateAssumeRolePolicyAndAssume|AWS_CanUpdateCloudFormationStack|AWS_CanUpdateLambdaCode|AWS_CanUpdateLambdaConfiguration|AWS_CanUpdateLoginProfile|AWS_CanUpdateOIDCProviderThumbprint|AWS_CanUpdateOtherPolicy|AWS_CanUpdateSAMLProvider|AWS_CanUpdateSelfPolicy|AWS_ClusterHasNodeGroup|AWS_Contains|AWS_EC2CanVolumeSwap|AWS_LambdaFunctionAll|AWS_LambdaFunctionWrite|AWS_NodeGroupHasRole|AWS_RunsAs|AWS_S3BucketAll|AWS_SSMCanSendCommand|AWS_SSMCanStartSession*1..3]->(selected {arn: '%s'}))\\nRETURN p\\nLIMIT 500\" $escapedArn -}}\n{{- $encodedQuery := $query | b64enc | urlquery -}}\n[View Inbound Controls In New Tab](/ui/explore?exploreSearchTab=cypher&searchType=cypher&cypherSearch={{ $encodedQuery }})\n{{- else -}}\nPath exploration is unavailable because this entity has no ARN.\n{{- end -}}"
+          }
+        },
+        "aws_outbound_paths": {
+          "title": "Outbound Controls",
+          "position": 2,
+          "markdown": {
+            "content": "{{- $arn := .Properties.arn | default \"\" | trim -}}\n{{- $escapedArn := $arn | replace \"\\\\\" \"\\\\\\\\\" | replace \"'\" \"\\\\'\" -}}\n{{- if ne $arn \"\" -}}\n{{- $query := printf \"MATCH p = shortestPath((selected {arn: '%s'})-[:AWS_CanAssumeRole|AWS_CanAssumeRoleViaIRSA|AWS_CanAssumeRoleViaPodIdentity|AWS_CanAssumeRoleWithSAML|AWS_CanAssumeRoleWithWebIdentity|AWS_CanCreateAccessKey|AWS_CanCreateAndAccessAdminUser|AWS_CanCreateAndAssociateEKSAccessEntry|AWS_CanCreateAndAssumeAdminRole|AWS_CanCreateAndPassAdminRole|AWS_CanCreateEKSPodIdentityAssociation|AWS_CanCreateLoginProfile|AWS_CanCreateOIDCProviderAndAssumeRole|AWS_CanCreateSAMLProviderAndAssumeRole|AWS_CanExecuteCloudFormationChangeSet|AWS_CanModifyEC2InstanceAttribute|AWS_CanPassRoleToService|AWS_CanUpdateAssumeRolePolicyAndAssume|AWS_CanUpdateCloudFormationStack|AWS_CanUpdateLambdaCode|AWS_CanUpdateLambdaConfiguration|AWS_CanUpdateLoginProfile|AWS_CanUpdateOIDCProviderThumbprint|AWS_CanUpdateOtherPolicy|AWS_CanUpdateSAMLProvider|AWS_CanUpdateSelfPolicy|AWS_ClusterHasNodeGroup|AWS_Contains|AWS_EC2CanVolumeSwap|AWS_LambdaFunctionAll|AWS_LambdaFunctionWrite|AWS_NodeGroupHasRole|AWS_RunsAs|AWS_S3BucketAll|AWS_SSMCanSendCommand|AWS_SSMCanStartSession*1..3]->())\\nRETURN p\\nLIMIT 500\" $escapedArn -}}\n{{- $encodedQuery := $query | b64enc | urlquery -}}\n[View Outbound Controls In New Tab](/ui/explore?exploreSearchTab=cypher&searchType=cypher&cypherSearch={{ $encodedQuery }})\n{{- else -}}\nPath exploration is unavailable because this entity has no ARN.\n{{- end -}}"
+          }
+        },
+        "aws_resource_policy": {
+          "title": "Resource Policy",
+          "position": 4,
+          "markdown": {
+            "content": "{{- with .Properties.resource_policy }}\n```json\n{{ toPrettyJson (fromJson .) }}\n```\n{{- else }}\nNo resource policy is available.\n{{- end }}"
+          }
+        },
+        "aws_layers": {
+          "title": "Lambda Layers",
+          "position": 5,
+          "markdown": {
+            "content": "{{- with .Properties.layers }}\n```json\n{{ toPrettyJson (fromJson .) }}\n```\n{{- else }}\nNo structured data is available for this property.\n{{- end }}"
+          }
+        }
+      }
+    },
+    {
+      "name": "AWS_BedrockKnowledgeBase",
+      "display_name": "AWS Bedrock Knowledge Base",
+      "description": "A Bedrock knowledge base: a retrieval index backed by a vector store and fed by data sources under a service role.",
+      "is_display_kind": true,
+      "icon": "book",
+      "color": "#8C4FFF",
+      "info": {
+        "aws_inbound_paths": {
+          "title": "Inbound Controls",
+          "position": 1,
+          "markdown": {
+            "content": "{{- $arn := .Properties.arn | default \"\" | trim -}}\n{{- $escapedArn := $arn | replace \"\\\\\" \"\\\\\\\\\" | replace \"'\" \"\\\\'\" -}}\n{{- if ne $arn \"\" -}}\n{{- $query := printf \"MATCH p = shortestPath(()-[:AWS_CanAssumeRole|AWS_CanAssumeRoleViaIRSA|AWS_CanAssumeRoleViaPodIdentity|AWS_CanAssumeRoleWithSAML|AWS_CanAssumeRoleWithWebIdentity|AWS_CanCreateAccessKey|AWS_CanCreateAndAccessAdminUser|AWS_CanCreateAndAssociateEKSAccessEntry|AWS_CanCreateAndAssumeAdminRole|AWS_CanCreateAndPassAdminRole|AWS_CanCreateEKSPodIdentityAssociation|AWS_CanCreateLoginProfile|AWS_CanCreateOIDCProviderAndAssumeRole|AWS_CanCreateSAMLProviderAndAssumeRole|AWS_CanExecuteCloudFormationChangeSet|AWS_CanModifyEC2InstanceAttribute|AWS_CanPassRoleToService|AWS_CanUpdateAssumeRolePolicyAndAssume|AWS_CanUpdateCloudFormationStack|AWS_CanUpdateLambdaCode|AWS_CanUpdateLambdaConfiguration|AWS_CanUpdateLoginProfile|AWS_CanUpdateOIDCProviderThumbprint|AWS_CanUpdateOtherPolicy|AWS_CanUpdateSAMLProvider|AWS_CanUpdateSelfPolicy|AWS_ClusterHasNodeGroup|AWS_Contains|AWS_EC2CanVolumeSwap|AWS_LambdaFunctionAll|AWS_LambdaFunctionWrite|AWS_NodeGroupHasRole|AWS_RunsAs|AWS_S3BucketAll|AWS_SSMCanSendCommand|AWS_SSMCanStartSession*1..3]->(selected {arn: '%s'}))\\nRETURN p\\nLIMIT 500\" $escapedArn -}}\n{{- $encodedQuery := $query | b64enc | urlquery -}}\n[View Inbound Controls In New Tab](/ui/explore?exploreSearchTab=cypher&searchType=cypher&cypherSearch={{ $encodedQuery }})\n{{- else -}}\nPath exploration is unavailable because this entity has no ARN.\n{{- end -}}"
+          }
+        },
+        "aws_outbound_paths": {
+          "title": "Outbound Controls",
+          "position": 2,
+          "markdown": {
+            "content": "{{- $arn := .Properties.arn | default \"\" | trim -}}\n{{- $escapedArn := $arn | replace \"\\\\\" \"\\\\\\\\\" | replace \"'\" \"\\\\'\" -}}\n{{- if ne $arn \"\" -}}\n{{- $query := printf \"MATCH p = shortestPath((selected {arn: '%s'})-[:AWS_CanAssumeRole|AWS_CanAssumeRoleViaIRSA|AWS_CanAssumeRoleViaPodIdentity|AWS_CanAssumeRoleWithSAML|AWS_CanAssumeRoleWithWebIdentity|AWS_CanCreateAccessKey|AWS_CanCreateAndAccessAdminUser|AWS_CanCreateAndAssociateEKSAccessEntry|AWS_CanCreateAndAssumeAdminRole|AWS_CanCreateAndPassAdminRole|AWS_CanCreateEKSPodIdentityAssociation|AWS_CanCreateLoginProfile|AWS_CanCreateOIDCProviderAndAssumeRole|AWS_CanCreateSAMLProviderAndAssumeRole|AWS_CanExecuteCloudFormationChangeSet|AWS_CanModifyEC2InstanceAttribute|AWS_CanPassRoleToService|AWS_CanUpdateAssumeRolePolicyAndAssume|AWS_CanUpdateCloudFormationStack|AWS_CanUpdateLambdaCode|AWS_CanUpdateLambdaConfiguration|AWS_CanUpdateLoginProfile|AWS_CanUpdateOIDCProviderThumbprint|AWS_CanUpdateOtherPolicy|AWS_CanUpdateSAMLProvider|AWS_CanUpdateSelfPolicy|AWS_ClusterHasNodeGroup|AWS_Contains|AWS_EC2CanVolumeSwap|AWS_LambdaFunctionAll|AWS_LambdaFunctionWrite|AWS_NodeGroupHasRole|AWS_RunsAs|AWS_S3BucketAll|AWS_SSMCanSendCommand|AWS_SSMCanStartSession*1..3]->())\\nRETURN p\\nLIMIT 500\" $escapedArn -}}\n{{- $encodedQuery := $query | b64enc | urlquery -}}\n[View Outbound Controls In New Tab](/ui/explore?exploreSearchTab=cypher&searchType=cypher&cypherSearch={{ $encodedQuery }})\n{{- else -}}\nPath exploration is unavailable because this entity has no ARN.\n{{- end -}}"
+          }
+        },
+        "aws_resource_policy": {
+          "title": "Resource Policy",
+          "position": 4,
+          "markdown": {
+            "content": "{{- with .Properties.resource_policy }}\n```json\n{{ toPrettyJson (fromJson .) }}\n```\n{{- else }}\nNo resource policy is available.\n{{- end }}"
+          }
+        },
+        "aws_layers": {
+          "title": "Lambda Layers",
+          "position": 5,
+          "markdown": {
+            "content": "{{- with .Properties.layers }}\n```json\n{{ toPrettyJson (fromJson .) }}\n```\n{{- else }}\nNo structured data is available for this property.\n{{- end }}"
+          }
+        }
+      }
+    },
+    {
+      "name": "AWS_BedrockDataSource",
+      "display_name": "AWS Bedrock Data Source",
+      "description": "A connector that feeds a knowledge base from S3 or another source; it has no IAM ARN of its own and is authorized through its knowledge base.",
+      "is_display_kind": true,
+      "icon": "plug",
+      "color": "#8C4FFF",
+      "info": {
+        "aws_inbound_paths": {
+          "title": "Inbound Controls",
+          "position": 1,
+          "markdown": {
+            "content": "{{- $arn := .Properties.arn | default \"\" | trim -}}\n{{- $escapedArn := $arn | replace \"\\\\\" \"\\\\\\\\\" | replace \"'\" \"\\\\'\" -}}\n{{- if ne $arn \"\" -}}\n{{- $query := printf \"MATCH p = shortestPath(()-[:AWS_CanAssumeRole|AWS_CanAssumeRoleViaIRSA|AWS_CanAssumeRoleViaPodIdentity|AWS_CanAssumeRoleWithSAML|AWS_CanAssumeRoleWithWebIdentity|AWS_CanCreateAccessKey|AWS_CanCreateAndAccessAdminUser|AWS_CanCreateAndAssociateEKSAccessEntry|AWS_CanCreateAndAssumeAdminRole|AWS_CanCreateAndPassAdminRole|AWS_CanCreateEKSPodIdentityAssociation|AWS_CanCreateLoginProfile|AWS_CanCreateOIDCProviderAndAssumeRole|AWS_CanCreateSAMLProviderAndAssumeRole|AWS_CanExecuteCloudFormationChangeSet|AWS_CanModifyEC2InstanceAttribute|AWS_CanPassRoleToService|AWS_CanUpdateAssumeRolePolicyAndAssume|AWS_CanUpdateCloudFormationStack|AWS_CanUpdateLambdaCode|AWS_CanUpdateLambdaConfiguration|AWS_CanUpdateLoginProfile|AWS_CanUpdateOIDCProviderThumbprint|AWS_CanUpdateOtherPolicy|AWS_CanUpdateSAMLProvider|AWS_CanUpdateSelfPolicy|AWS_ClusterHasNodeGroup|AWS_Contains|AWS_EC2CanVolumeSwap|AWS_LambdaFunctionAll|AWS_LambdaFunctionWrite|AWS_NodeGroupHasRole|AWS_RunsAs|AWS_S3BucketAll|AWS_SSMCanSendCommand|AWS_SSMCanStartSession*1..3]->(selected {arn: '%s'}))\\nRETURN p\\nLIMIT 500\" $escapedArn -}}\n{{- $encodedQuery := $query | b64enc | urlquery -}}\n[View Inbound Controls In New Tab](/ui/explore?exploreSearchTab=cypher&searchType=cypher&cypherSearch={{ $encodedQuery }})\n{{- else -}}\nPath exploration is unavailable because this entity has no ARN.\n{{- end -}}"
+          }
+        },
+        "aws_outbound_paths": {
+          "title": "Outbound Controls",
+          "position": 2,
+          "markdown": {
+            "content": "{{- $arn := .Properties.arn | default \"\" | trim -}}\n{{- $escapedArn := $arn | replace \"\\\\\" \"\\\\\\\\\" | replace \"'\" \"\\\\'\" -}}\n{{- if ne $arn \"\" -}}\n{{- $query := printf \"MATCH p = shortestPath((selected {arn: '%s'})-[:AWS_CanAssumeRole|AWS_CanAssumeRoleViaIRSA|AWS_CanAssumeRoleViaPodIdentity|AWS_CanAssumeRoleWithSAML|AWS_CanAssumeRoleWithWebIdentity|AWS_CanCreateAccessKey|AWS_CanCreateAndAccessAdminUser|AWS_CanCreateAndAssociateEKSAccessEntry|AWS_CanCreateAndAssumeAdminRole|AWS_CanCreateAndPassAdminRole|AWS_CanCreateEKSPodIdentityAssociation|AWS_CanCreateLoginProfile|AWS_CanCreateOIDCProviderAndAssumeRole|AWS_CanCreateSAMLProviderAndAssumeRole|AWS_CanExecuteCloudFormationChangeSet|AWS_CanModifyEC2InstanceAttribute|AWS_CanPassRoleToService|AWS_CanUpdateAssumeRolePolicyAndAssume|AWS_CanUpdateCloudFormationStack|AWS_CanUpdateLambdaCode|AWS_CanUpdateLambdaConfiguration|AWS_CanUpdateLoginProfile|AWS_CanUpdateOIDCProviderThumbprint|AWS_CanUpdateOtherPolicy|AWS_CanUpdateSAMLProvider|AWS_CanUpdateSelfPolicy|AWS_ClusterHasNodeGroup|AWS_Contains|AWS_EC2CanVolumeSwap|AWS_LambdaFunctionAll|AWS_LambdaFunctionWrite|AWS_NodeGroupHasRole|AWS_RunsAs|AWS_S3BucketAll|AWS_SSMCanSendCommand|AWS_SSMCanStartSession*1..3]->())\\nRETURN p\\nLIMIT 500\" $escapedArn -}}\n{{- $encodedQuery := $query | b64enc | urlquery -}}\n[View Outbound Controls In New Tab](/ui/explore?exploreSearchTab=cypher&searchType=cypher&cypherSearch={{ $encodedQuery }})\n{{- else -}}\nPath exploration is unavailable because this entity has no ARN.\n{{- end -}}"
+          }
+        },
+        "aws_resource_policy": {
+          "title": "Resource Policy",
+          "position": 4,
+          "markdown": {
+            "content": "{{- with .Properties.resource_policy }}\n```json\n{{ toPrettyJson (fromJson .) }}\n```\n{{- else }}\nNo resource policy is available.\n{{- end }}"
+          }
+        },
+        "aws_layers": {
+          "title": "Lambda Layers",
+          "position": 5,
+          "markdown": {
+            "content": "{{- with .Properties.layers }}\n```json\n{{ toPrettyJson (fromJson .) }}\n```\n{{- else }}\nNo structured data is available for this property.\n{{- end }}"
+          }
+        }
+      }
+    },
+    {
+      "name": "AWS_BedrockFlow",
+      "display_name": "AWS Bedrock Flow",
+      "description": "A Bedrock flow: a workflow of prompt, model, Lambda, S3, knowledge-base, and agent nodes that executes under a service role. The node is the mutable DRAFT definition.",
+      "is_display_kind": true,
+      "icon": "diagram-project",
+      "color": "#8C4FFF",
+      "info": {
+        "aws_inbound_paths": {
+          "title": "Inbound Controls",
+          "position": 1,
+          "markdown": {
+            "content": "{{- $arn := .Properties.arn | default \"\" | trim -}}\n{{- $escapedArn := $arn | replace \"\\\\\" \"\\\\\\\\\" | replace \"'\" \"\\\\'\" -}}\n{{- if ne $arn \"\" -}}\n{{- $query := printf \"MATCH p = shortestPath(()-[:AWS_CanAssumeRole|AWS_CanAssumeRoleViaIRSA|AWS_CanAssumeRoleViaPodIdentity|AWS_CanAssumeRoleWithSAML|AWS_CanAssumeRoleWithWebIdentity|AWS_CanCreateAccessKey|AWS_CanCreateAndAccessAdminUser|AWS_CanCreateAndAssociateEKSAccessEntry|AWS_CanCreateAndAssumeAdminRole|AWS_CanCreateAndPassAdminRole|AWS_CanCreateEKSPodIdentityAssociation|AWS_CanCreateLoginProfile|AWS_CanCreateOIDCProviderAndAssumeRole|AWS_CanCreateSAMLProviderAndAssumeRole|AWS_CanExecuteCloudFormationChangeSet|AWS_CanModifyEC2InstanceAttribute|AWS_CanPassRoleToService|AWS_CanUpdateAssumeRolePolicyAndAssume|AWS_CanUpdateCloudFormationStack|AWS_CanUpdateLambdaCode|AWS_CanUpdateLambdaConfiguration|AWS_CanUpdateLoginProfile|AWS_CanUpdateOIDCProviderThumbprint|AWS_CanUpdateOtherPolicy|AWS_CanUpdateSAMLProvider|AWS_CanUpdateSelfPolicy|AWS_ClusterHasNodeGroup|AWS_Contains|AWS_EC2CanVolumeSwap|AWS_LambdaFunctionAll|AWS_LambdaFunctionWrite|AWS_NodeGroupHasRole|AWS_RunsAs|AWS_S3BucketAll|AWS_SSMCanSendCommand|AWS_SSMCanStartSession*1..3]->(selected {arn: '%s'}))\\nRETURN p\\nLIMIT 500\" $escapedArn -}}\n{{- $encodedQuery := $query | b64enc | urlquery -}}\n[View Inbound Controls In New Tab](/ui/explore?exploreSearchTab=cypher&searchType=cypher&cypherSearch={{ $encodedQuery }})\n{{- else -}}\nPath exploration is unavailable because this entity has no ARN.\n{{- end -}}"
+          }
+        },
+        "aws_outbound_paths": {
+          "title": "Outbound Controls",
+          "position": 2,
+          "markdown": {
+            "content": "{{- $arn := .Properties.arn | default \"\" | trim -}}\n{{- $escapedArn := $arn | replace \"\\\\\" \"\\\\\\\\\" | replace \"'\" \"\\\\'\" -}}\n{{- if ne $arn \"\" -}}\n{{- $query := printf \"MATCH p = shortestPath((selected {arn: '%s'})-[:AWS_CanAssumeRole|AWS_CanAssumeRoleViaIRSA|AWS_CanAssumeRoleViaPodIdentity|AWS_CanAssumeRoleWithSAML|AWS_CanAssumeRoleWithWebIdentity|AWS_CanCreateAccessKey|AWS_CanCreateAndAccessAdminUser|AWS_CanCreateAndAssociateEKSAccessEntry|AWS_CanCreateAndAssumeAdminRole|AWS_CanCreateAndPassAdminRole|AWS_CanCreateEKSPodIdentityAssociation|AWS_CanCreateLoginProfile|AWS_CanCreateOIDCProviderAndAssumeRole|AWS_CanCreateSAMLProviderAndAssumeRole|AWS_CanExecuteCloudFormationChangeSet|AWS_CanModifyEC2InstanceAttribute|AWS_CanPassRoleToService|AWS_CanUpdateAssumeRolePolicyAndAssume|AWS_CanUpdateCloudFormationStack|AWS_CanUpdateLambdaCode|AWS_CanUpdateLambdaConfiguration|AWS_CanUpdateLoginProfile|AWS_CanUpdateOIDCProviderThumbprint|AWS_CanUpdateOtherPolicy|AWS_CanUpdateSAMLProvider|AWS_CanUpdateSelfPolicy|AWS_ClusterHasNodeGroup|AWS_Contains|AWS_EC2CanVolumeSwap|AWS_LambdaFunctionAll|AWS_LambdaFunctionWrite|AWS_NodeGroupHasRole|AWS_RunsAs|AWS_S3BucketAll|AWS_SSMCanSendCommand|AWS_SSMCanStartSession*1..3]->())\\nRETURN p\\nLIMIT 500\" $escapedArn -}}\n{{- $encodedQuery := $query | b64enc | urlquery -}}\n[View Outbound Controls In New Tab](/ui/explore?exploreSearchTab=cypher&searchType=cypher&cypherSearch={{ $encodedQuery }})\n{{- else -}}\nPath exploration is unavailable because this entity has no ARN.\n{{- end -}}"
+          }
+        },
+        "aws_resource_policy": {
+          "title": "Resource Policy",
+          "position": 4,
+          "markdown": {
+            "content": "{{- with .Properties.resource_policy }}\n```json\n{{ toPrettyJson (fromJson .) }}\n```\n{{- else }}\nNo resource policy is available.\n{{- end }}"
+          }
+        },
+        "aws_layers": {
+          "title": "Lambda Layers",
+          "position": 5,
+          "markdown": {
+            "content": "{{- with .Properties.layers }}\n```json\n{{ toPrettyJson (fromJson .) }}\n```\n{{- else }}\nNo structured data is available for this property.\n{{- end }}"
+          }
+        }
+      }
+    },
+    {
+      "name": "AWS_BedrockFlowAlias",
+      "display_name": "AWS Bedrock Flow Alias",
+      "description": "An invocation target for a Bedrock flow. Routes to a published version, or to DRAFT for the built-in test alias.",
+      "is_display_kind": true,
+      "icon": "tag",
+      "color": "#8C4FFF",
+      "info": {
+        "aws_inbound_paths": {
+          "title": "Inbound Controls",
+          "position": 1,
+          "markdown": {
+            "content": "{{- $arn := .Properties.arn | default \"\" | trim -}}\n{{- $escapedArn := $arn | replace \"\\\\\" \"\\\\\\\\\" | replace \"'\" \"\\\\'\" -}}\n{{- if ne $arn \"\" -}}\n{{- $query := printf \"MATCH p = shortestPath(()-[:AWS_CanAssumeRole|AWS_CanAssumeRoleViaIRSA|AWS_CanAssumeRoleViaPodIdentity|AWS_CanAssumeRoleWithSAML|AWS_CanAssumeRoleWithWebIdentity|AWS_CanCreateAccessKey|AWS_CanCreateAndAccessAdminUser|AWS_CanCreateAndAssociateEKSAccessEntry|AWS_CanCreateAndAssumeAdminRole|AWS_CanCreateAndPassAdminRole|AWS_CanCreateEKSPodIdentityAssociation|AWS_CanCreateLoginProfile|AWS_CanCreateOIDCProviderAndAssumeRole|AWS_CanCreateSAMLProviderAndAssumeRole|AWS_CanExecuteCloudFormationChangeSet|AWS_CanModifyEC2InstanceAttribute|AWS_CanPassRoleToService|AWS_CanUpdateAssumeRolePolicyAndAssume|AWS_CanUpdateCloudFormationStack|AWS_CanUpdateLambdaCode|AWS_CanUpdateLambdaConfiguration|AWS_CanUpdateLoginProfile|AWS_CanUpdateOIDCProviderThumbprint|AWS_CanUpdateOtherPolicy|AWS_CanUpdateSAMLProvider|AWS_CanUpdateSelfPolicy|AWS_ClusterHasNodeGroup|AWS_Contains|AWS_EC2CanVolumeSwap|AWS_LambdaFunctionAll|AWS_LambdaFunctionWrite|AWS_NodeGroupHasRole|AWS_RunsAs|AWS_S3BucketAll|AWS_SSMCanSendCommand|AWS_SSMCanStartSession*1..3]->(selected {arn: '%s'}))\\nRETURN p\\nLIMIT 500\" $escapedArn -}}\n{{- $encodedQuery := $query | b64enc | urlquery -}}\n[View Inbound Controls In New Tab](/ui/explore?exploreSearchTab=cypher&searchType=cypher&cypherSearch={{ $encodedQuery }})\n{{- else -}}\nPath exploration is unavailable because this entity has no ARN.\n{{- end -}}"
+          }
+        },
+        "aws_outbound_paths": {
+          "title": "Outbound Controls",
+          "position": 2,
+          "markdown": {
+            "content": "{{- $arn := .Properties.arn | default \"\" | trim -}}\n{{- $escapedArn := $arn | replace \"\\\\\" \"\\\\\\\\\" | replace \"'\" \"\\\\'\" -}}\n{{- if ne $arn \"\" -}}\n{{- $query := printf \"MATCH p = shortestPath((selected {arn: '%s'})-[:AWS_CanAssumeRole|AWS_CanAssumeRoleViaIRSA|AWS_CanAssumeRoleViaPodIdentity|AWS_CanAssumeRoleWithSAML|AWS_CanAssumeRoleWithWebIdentity|AWS_CanCreateAccessKey|AWS_CanCreateAndAccessAdminUser|AWS_CanCreateAndAssociateEKSAccessEntry|AWS_CanCreateAndAssumeAdminRole|AWS_CanCreateAndPassAdminRole|AWS_CanCreateEKSPodIdentityAssociation|AWS_CanCreateLoginProfile|AWS_CanCreateOIDCProviderAndAssumeRole|AWS_CanCreateSAMLProviderAndAssumeRole|AWS_CanExecuteCloudFormationChangeSet|AWS_CanModifyEC2InstanceAttribute|AWS_CanPassRoleToService|AWS_CanUpdateAssumeRolePolicyAndAssume|AWS_CanUpdateCloudFormationStack|AWS_CanUpdateLambdaCode|AWS_CanUpdateLambdaConfiguration|AWS_CanUpdateLoginProfile|AWS_CanUpdateOIDCProviderThumbprint|AWS_CanUpdateOtherPolicy|AWS_CanUpdateSAMLProvider|AWS_CanUpdateSelfPolicy|AWS_ClusterHasNodeGroup|AWS_Contains|AWS_EC2CanVolumeSwap|AWS_LambdaFunctionAll|AWS_LambdaFunctionWrite|AWS_NodeGroupHasRole|AWS_RunsAs|AWS_S3BucketAll|AWS_SSMCanSendCommand|AWS_SSMCanStartSession*1..3]->())\\nRETURN p\\nLIMIT 500\" $escapedArn -}}\n{{- $encodedQuery := $query | b64enc | urlquery -}}\n[View Outbound Controls In New Tab](/ui/explore?exploreSearchTab=cypher&searchType=cypher&cypherSearch={{ $encodedQuery }})\n{{- else -}}\nPath exploration is unavailable because this entity has no ARN.\n{{- end -}}"
+          }
+        },
+        "aws_resource_policy": {
+          "title": "Resource Policy",
+          "position": 4,
+          "markdown": {
+            "content": "{{- with .Properties.resource_policy }}\n```json\n{{ toPrettyJson (fromJson .) }}\n```\n{{- else }}\nNo resource policy is available.\n{{- end }}"
+          }
+        },
+        "aws_layers": {
+          "title": "Lambda Layers",
+          "position": 5,
+          "markdown": {
+            "content": "{{- with .Properties.layers }}\n```json\n{{ toPrettyJson (fromJson .) }}\n```\n{{- else }}\nNo structured data is available for this property.\n{{- end }}"
+          }
+        }
+      }
+    },
+    {
+      "name": "AWS_BedrockPrompt",
+      "display_name": "AWS Bedrock Prompt",
+      "description": "A managed prompt in Bedrock Prompt Management. The node is the mutable DRAFT; numbered versions are immutable and recorded on the edges that reference them. Prompt bodies are not collected.",
+      "is_display_kind": true,
+      "icon": "comment-dots",
+      "color": "#8C4FFF",
+      "info": {
+        "aws_inbound_paths": {
+          "title": "Inbound Controls",
+          "position": 1,
+          "markdown": {
+            "content": "{{- $arn := .Properties.arn | default \"\" | trim -}}\n{{- $escapedArn := $arn | replace \"\\\\\" \"\\\\\\\\\" | replace \"'\" \"\\\\'\" -}}\n{{- if ne $arn \"\" -}}\n{{- $query := printf \"MATCH p = shortestPath(()-[:AWS_CanAssumeRole|AWS_CanAssumeRoleViaIRSA|AWS_CanAssumeRoleViaPodIdentity|AWS_CanAssumeRoleWithSAML|AWS_CanAssumeRoleWithWebIdentity|AWS_CanCreateAccessKey|AWS_CanCreateAndAccessAdminUser|AWS_CanCreateAndAssociateEKSAccessEntry|AWS_CanCreateAndAssumeAdminRole|AWS_CanCreateAndPassAdminRole|AWS_CanCreateEKSPodIdentityAssociation|AWS_CanCreateLoginProfile|AWS_CanCreateOIDCProviderAndAssumeRole|AWS_CanCreateSAMLProviderAndAssumeRole|AWS_CanExecuteCloudFormationChangeSet|AWS_CanModifyEC2InstanceAttribute|AWS_CanPassRoleToService|AWS_CanUpdateAssumeRolePolicyAndAssume|AWS_CanUpdateCloudFormationStack|AWS_CanUpdateLambdaCode|AWS_CanUpdateLambdaConfiguration|AWS_CanUpdateLoginProfile|AWS_CanUpdateOIDCProviderThumbprint|AWS_CanUpdateOtherPolicy|AWS_CanUpdateSAMLProvider|AWS_CanUpdateSelfPolicy|AWS_ClusterHasNodeGroup|AWS_Contains|AWS_EC2CanVolumeSwap|AWS_LambdaFunctionAll|AWS_LambdaFunctionWrite|AWS_NodeGroupHasRole|AWS_RunsAs|AWS_S3BucketAll|AWS_SSMCanSendCommand|AWS_SSMCanStartSession*1..3]->(selected {arn: '%s'}))\\nRETURN p\\nLIMIT 500\" $escapedArn -}}\n{{- $encodedQuery := $query | b64enc | urlquery -}}\n[View Inbound Controls In New Tab](/ui/explore?exploreSearchTab=cypher&searchType=cypher&cypherSearch={{ $encodedQuery }})\n{{- else -}}\nPath exploration is unavailable because this entity has no ARN.\n{{- end -}}"
+          }
+        },
+        "aws_outbound_paths": {
+          "title": "Outbound Controls",
+          "position": 2,
+          "markdown": {
+            "content": "{{- $arn := .Properties.arn | default \"\" | trim -}}\n{{- $escapedArn := $arn | replace \"\\\\\" \"\\\\\\\\\" | replace \"'\" \"\\\\'\" -}}\n{{- if ne $arn \"\" -}}\n{{- $query := printf \"MATCH p = shortestPath((selected {arn: '%s'})-[:AWS_CanAssumeRole|AWS_CanAssumeRoleViaIRSA|AWS_CanAssumeRoleViaPodIdentity|AWS_CanAssumeRoleWithSAML|AWS_CanAssumeRoleWithWebIdentity|AWS_CanCreateAccessKey|AWS_CanCreateAndAccessAdminUser|AWS_CanCreateAndAssociateEKSAccessEntry|AWS_CanCreateAndAssumeAdminRole|AWS_CanCreateAndPassAdminRole|AWS_CanCreateEKSPodIdentityAssociation|AWS_CanCreateLoginProfile|AWS_CanCreateOIDCProviderAndAssumeRole|AWS_CanCreateSAMLProviderAndAssumeRole|AWS_CanExecuteCloudFormationChangeSet|AWS_CanModifyEC2InstanceAttribute|AWS_CanPassRoleToService|AWS_CanUpdateAssumeRolePolicyAndAssume|AWS_CanUpdateCloudFormationStack|AWS_CanUpdateLambdaCode|AWS_CanUpdateLambdaConfiguration|AWS_CanUpdateLoginProfile|AWS_CanUpdateOIDCProviderThumbprint|AWS_CanUpdateOtherPolicy|AWS_CanUpdateSAMLProvider|AWS_CanUpdateSelfPolicy|AWS_ClusterHasNodeGroup|AWS_Contains|AWS_EC2CanVolumeSwap|AWS_LambdaFunctionAll|AWS_LambdaFunctionWrite|AWS_NodeGroupHasRole|AWS_RunsAs|AWS_S3BucketAll|AWS_SSMCanSendCommand|AWS_SSMCanStartSession*1..3]->())\\nRETURN p\\nLIMIT 500\" $escapedArn -}}\n{{- $encodedQuery := $query | b64enc | urlquery -}}\n[View Outbound Controls In New Tab](/ui/explore?exploreSearchTab=cypher&searchType=cypher&cypherSearch={{ $encodedQuery }})\n{{- else -}}\nPath exploration is unavailable because this entity has no ARN.\n{{- end -}}"
+          }
+        },
+        "aws_resource_policy": {
+          "title": "Resource Policy",
+          "position": 4,
+          "markdown": {
+            "content": "{{- with .Properties.resource_policy }}\n```json\n{{ toPrettyJson (fromJson .) }}\n```\n{{- else }}\nNo resource policy is available.\n{{- end }}"
+          }
+        },
+        "aws_layers": {
+          "title": "Lambda Layers",
+          "position": 5,
+          "markdown": {
+            "content": "{{- with .Properties.layers }}\n```json\n{{ toPrettyJson (fromJson .) }}\n```\n{{- else }}\nNo structured data is available for this property.\n{{- end }}"
+          }
+        }
+      }
+    },
+    {
+      "name": "AWS_BedrockGuardrail",
+      "display_name": "AWS Bedrock Guardrail",
+      "description": "A Bedrock guardrail: content, topic, word, and sensitive-information policies applied to model input and output. The node is the mutable DRAFT; numbered versions are recorded on referencing edges.",
+      "is_display_kind": true,
+      "icon": "shield-heart",
+      "color": "#8C4FFF",
+      "info": {
+        "aws_inbound_paths": {
+          "title": "Inbound Controls",
+          "position": 1,
+          "markdown": {
+            "content": "{{- $arn := .Properties.arn | default \"\" | trim -}}\n{{- $escapedArn := $arn | replace \"\\\\\" \"\\\\\\\\\" | replace \"'\" \"\\\\'\" -}}\n{{- if ne $arn \"\" -}}\n{{- $query := printf \"MATCH p = shortestPath(()-[:AWS_CanAssumeRole|AWS_CanAssumeRoleViaIRSA|AWS_CanAssumeRoleViaPodIdentity|AWS_CanAssumeRoleWithSAML|AWS_CanAssumeRoleWithWebIdentity|AWS_CanCreateAccessKey|AWS_CanCreateAndAccessAdminUser|AWS_CanCreateAndAssociateEKSAccessEntry|AWS_CanCreateAndAssumeAdminRole|AWS_CanCreateAndPassAdminRole|AWS_CanCreateEKSPodIdentityAssociation|AWS_CanCreateLoginProfile|AWS_CanCreateOIDCProviderAndAssumeRole|AWS_CanCreateSAMLProviderAndAssumeRole|AWS_CanExecuteCloudFormationChangeSet|AWS_CanModifyEC2InstanceAttribute|AWS_CanPassRoleToService|AWS_CanUpdateAssumeRolePolicyAndAssume|AWS_CanUpdateCloudFormationStack|AWS_CanUpdateLambdaCode|AWS_CanUpdateLambdaConfiguration|AWS_CanUpdateLoginProfile|AWS_CanUpdateOIDCProviderThumbprint|AWS_CanUpdateOtherPolicy|AWS_CanUpdateSAMLProvider|AWS_CanUpdateSelfPolicy|AWS_ClusterHasNodeGroup|AWS_Contains|AWS_EC2CanVolumeSwap|AWS_LambdaFunctionAll|AWS_LambdaFunctionWrite|AWS_NodeGroupHasRole|AWS_RunsAs|AWS_S3BucketAll|AWS_SSMCanSendCommand|AWS_SSMCanStartSession*1..3]->(selected {arn: '%s'}))\\nRETURN p\\nLIMIT 500\" $escapedArn -}}\n{{- $encodedQuery := $query | b64enc | urlquery -}}\n[View Inbound Controls In New Tab](/ui/explore?exploreSearchTab=cypher&searchType=cypher&cypherSearch={{ $encodedQuery }})\n{{- else -}}\nPath exploration is unavailable because this entity has no ARN.\n{{- end -}}"
+          }
+        },
+        "aws_outbound_paths": {
+          "title": "Outbound Controls",
+          "position": 2,
+          "markdown": {
+            "content": "{{- $arn := .Properties.arn | default \"\" | trim -}}\n{{- $escapedArn := $arn | replace \"\\\\\" \"\\\\\\\\\" | replace \"'\" \"\\\\'\" -}}\n{{- if ne $arn \"\" -}}\n{{- $query := printf \"MATCH p = shortestPath((selected {arn: '%s'})-[:AWS_CanAssumeRole|AWS_CanAssumeRoleViaIRSA|AWS_CanAssumeRoleViaPodIdentity|AWS_CanAssumeRoleWithSAML|AWS_CanAssumeRoleWithWebIdentity|AWS_CanCreateAccessKey|AWS_CanCreateAndAccessAdminUser|AWS_CanCreateAndAssociateEKSAccessEntry|AWS_CanCreateAndAssumeAdminRole|AWS_CanCreateAndPassAdminRole|AWS_CanCreateEKSPodIdentityAssociation|AWS_CanCreateLoginProfile|AWS_CanCreateOIDCProviderAndAssumeRole|AWS_CanCreateSAMLProviderAndAssumeRole|AWS_CanExecuteCloudFormationChangeSet|AWS_CanModifyEC2InstanceAttribute|AWS_CanPassRoleToService|AWS_CanUpdateAssumeRolePolicyAndAssume|AWS_CanUpdateCloudFormationStack|AWS_CanUpdateLambdaCode|AWS_CanUpdateLambdaConfiguration|AWS_CanUpdateLoginProfile|AWS_CanUpdateOIDCProviderThumbprint|AWS_CanUpdateOtherPolicy|AWS_CanUpdateSAMLProvider|AWS_CanUpdateSelfPolicy|AWS_ClusterHasNodeGroup|AWS_Contains|AWS_EC2CanVolumeSwap|AWS_LambdaFunctionAll|AWS_LambdaFunctionWrite|AWS_NodeGroupHasRole|AWS_RunsAs|AWS_S3BucketAll|AWS_SSMCanSendCommand|AWS_SSMCanStartSession*1..3]->())\\nRETURN p\\nLIMIT 500\" $escapedArn -}}\n{{- $encodedQuery := $query | b64enc | urlquery -}}\n[View Outbound Controls In New Tab](/ui/explore?exploreSearchTab=cypher&searchType=cypher&cypherSearch={{ $encodedQuery }})\n{{- else -}}\nPath exploration is unavailable because this entity has no ARN.\n{{- end -}}"
+          }
+        },
+        "aws_resource_policy": {
+          "title": "Resource Policy",
+          "position": 4,
+          "markdown": {
+            "content": "{{- with .Properties.resource_policy }}\n```json\n{{ toPrettyJson (fromJson .) }}\n```\n{{- else }}\nNo resource policy is available.\n{{- end }}"
+          }
+        },
+        "aws_layers": {
+          "title": "Lambda Layers",
+          "position": 5,
+          "markdown": {
+            "content": "{{- with .Properties.layers }}\n```json\n{{ toPrettyJson (fromJson .) }}\n```\n{{- else }}\nNo structured data is available for this property.\n{{- end }}"
+          }
+        }
+      }
     }
   ],
   "relationship_kinds": [
@@ -791,7 +1133,7 @@
     },
     {
       "name": "AWS_RunsAs",
-      "description": "Compute resource (EC2 instance, Lambda function, CloudFormation stack) executes as an IAM role",
+      "description": "Compute resource (EC2 instance, Lambda function, CloudFormation stack, Bedrock flow) executes as an IAM role",
       "is_traversable": true,
       "info": {
         "composite_view": {
@@ -2383,6 +2725,397 @@
       "name": "AWS_CanPassRoleViaSSMAutomation",
       "description": "Observed SSMAutomation service route contributing to AWS_CanPassRoleToService. This evidence edge is not independently traversable.",
       "is_traversable": false
+    },
+    {
+      "name": "AWS_CanControlBedrockAgent",
+      "description": "Principal can change what an agent does and make that change live: edit the agent's instructions or its action groups, prepare the draft, and either invoke an alias that routes to DRAFT or publish and repoint an alias. Control of the agent is control of what its tools are asked to do.",
+      "is_traversable": true,
+      "info": {
+        "composite_view": {
+          "title": "Composite View",
+          "position": 1,
+          "markdown": {
+            "content": "**Original edge:** `{{ .Kind.Name }}`\n\n{{ with .Properties.methods }}\n**Satisfied routes:**\n\n```json\n{{ toPrettyJson (fromJson .) }}\n```\n{{ end }}\n\n{{ with .Properties.composite_components }}\n**Observed constituent permissions:**\n\n```json\n{{ toPrettyJson (fromJson .) }}\n```\n{{ end }}\n\n{{ $query := printf `MATCH p = (source)-[original:AWS_CanControlBedrockAgent]->(target)\nWHERE id(original) = %v\nRETURN p LIMIT 500` .RelationshipID }}\n{{ $encodedQuery := $query | b64enc | urlquery }}\n[View Composite Graph In New Tab](/ui/explore?exploreSearchTab=cypher&searchType=cypher&cypherSearch={{ $encodedQuery }})"
+          }
+        },
+        "description": {
+          "title": "Description",
+          "position": 2,
+          "markdown": {
+            "content": "{{ with .Properties.description }}{{ . | replace \"\\\\n\" \"\\n\" | replace \"\\n\" \"  \\n\" }}{{ else }}No description guidance was recorded for this edge.{{ end }}"
+          }
+        },
+        "exploitation": {
+          "title": "Exploitation",
+          "position": 3,
+          "markdown": {
+            "content": "{{ with .Properties.exploitation }}{{ . | replace \"\\\\n\" \"\\n\" | replace \"\\n\" \"  \\n\" }}{{ else }}No exploitation guidance was recorded for this edge.{{ end }}"
+          }
+        }
+      }
+    },
+    {
+      "name": "AWS_CanControlBedrockFlow",
+      "description": "Principal can redefine a flow and make that definition live: rewrite the draft nodes, prepare it, and either invoke an alias that routes to DRAFT or publish a version and repoint an alias. A flow executes its S3, Lambda, knowledge-base, and agent nodes under its service role, so controlling the flow is controlling how that role is used.",
+      "is_traversable": true,
+      "info": {
+        "composite_view": {
+          "title": "Composite View",
+          "position": 1,
+          "markdown": {
+            "content": "**Original edge:** `{{ .Kind.Name }}`\n\n{{ with .Properties.methods }}\n**Satisfied routes:**\n\n```json\n{{ toPrettyJson (fromJson .) }}\n```\n{{ end }}\n\n{{ with .Properties.composite_components }}\n**Observed constituent permissions:**\n\n```json\n{{ toPrettyJson (fromJson .) }}\n```\n{{ end }}\n\n{{ $query := printf `MATCH p = (source)-[original:AWS_CanControlBedrockFlow]->(target)\nWHERE id(original) = %v\nRETURN p LIMIT 500` .RelationshipID }}\n{{ $encodedQuery := $query | b64enc | urlquery }}\n[View Composite Graph In New Tab](/ui/explore?exploreSearchTab=cypher&searchType=cypher&cypherSearch={{ $encodedQuery }})"
+          }
+        },
+        "description": {
+          "title": "Description",
+          "position": 2,
+          "markdown": {
+            "content": "{{ with .Properties.description }}{{ . | replace \"\\\\n\" \"\\n\" | replace \"\\n\" \"  \\n\" }}{{ else }}No description guidance was recorded for this edge.{{ end }}"
+          }
+        },
+        "exploitation": {
+          "title": "Exploitation",
+          "position": 3,
+          "markdown": {
+            "content": "{{ with .Properties.exploitation }}{{ . | replace \"\\\\n\" \"\\n\" | replace \"\\n\" \"  \\n\" }}{{ else }}No exploitation guidance was recorded for this edge.{{ end }}"
+          }
+        }
+      }
+    },
+    {
+      "name": "AWS_CanUpdateBedrockPrompt",
+      "description": "Principal can call bedrock:UpdatePrompt on a managed prompt, rewriting its DRAFT template. Every consumer that reads the DRAFT picks up the new instructions on its next invocation.",
+      "is_traversable": true,
+      "info": {
+        "composite_view": {
+          "title": "Composite View",
+          "position": 1,
+          "markdown": {
+            "content": "**Original edge:** `{{ .Kind.Name }}`\n\n{{ with .Properties.methods }}\n**Satisfied routes:**\n\n```json\n{{ toPrettyJson (fromJson .) }}\n```\n{{ end }}\n\n{{ with .Properties.composite_components }}\n**Observed constituent permissions:**\n\n```json\n{{ toPrettyJson (fromJson .) }}\n```\n{{ end }}\n\n{{ $query := printf `MATCH p = (source)-[original:AWS_CanUpdateBedrockPrompt]->(target)\nWHERE id(original) = %v\nRETURN p LIMIT 500` .RelationshipID }}\n{{ $encodedQuery := $query | b64enc | urlquery }}\n[View Composite Graph In New Tab](/ui/explore?exploreSearchTab=cypher&searchType=cypher&cypherSearch={{ $encodedQuery }})"
+          }
+        },
+        "description": {
+          "title": "Description",
+          "position": 2,
+          "markdown": {
+            "content": "{{ with .Properties.description }}{{ . | replace \"\\\\n\" \"\\n\" | replace \"\\n\" \"  \\n\" }}{{ else }}No description guidance was recorded for this edge.{{ end }}"
+          }
+        },
+        "exploitation": {
+          "title": "Exploitation",
+          "position": 3,
+          "markdown": {
+            "content": "{{ with .Properties.exploitation }}{{ . | replace \"\\\\n\" \"\\n\" | replace \"\\n\" \"  \\n\" }}{{ else }}No exploitation guidance was recorded for this edge.{{ end }}"
+          }
+        }
+      }
+    },
+    {
+      "name": "AWS_BedrockHasActionGroup",
+      "description": "An agent owns an action group. Traversable because whoever controls the agent decides when the tool is called and with what parameters, and can enable a disabled group.",
+      "is_traversable": true,
+      "info": {
+        "composite_view": {
+          "title": "Composite View",
+          "position": 1,
+          "markdown": {
+            "content": "**Original edge:** `{{ .Kind.Name }}`\n\n{{ with .Properties.methods }}\n**Satisfied routes:**\n\n```json\n{{ toPrettyJson (fromJson .) }}\n```\n{{ end }}\n\n{{ with .Properties.composite_components }}\n**Observed constituent permissions:**\n\n```json\n{{ toPrettyJson (fromJson .) }}\n```\n{{ end }}\n\n{{ $query := printf `MATCH p = (source)-[original:AWS_BedrockHasActionGroup]->(target)\nWHERE id(original) = %v\nRETURN p LIMIT 500` .RelationshipID }}\n{{ $encodedQuery := $query | b64enc | urlquery }}\n[View Composite Graph In New Tab](/ui/explore?exploreSearchTab=cypher&searchType=cypher&cypherSearch={{ $encodedQuery }})"
+          }
+        },
+        "description": {
+          "title": "Description",
+          "position": 2,
+          "markdown": {
+            "content": "{{ with .Properties.description }}{{ . | replace \"\\\\n\" \"\\n\" | replace \"\\n\" \"  \\n\" }}{{ else }}No description guidance was recorded for this edge.{{ end }}"
+          }
+        },
+        "exploitation": {
+          "title": "Exploitation",
+          "position": 3,
+          "markdown": {
+            "content": "{{ with .Properties.exploitation }}{{ . | replace \"\\\\n\" \"\\n\" | replace \"\\n\" \"  \\n\" }}{{ else }}No exploitation guidance was recorded for this edge.{{ end }}"
+          }
+        }
+      }
+    },
+    {
+      "name": "AWS_BedrockInvokesLambda",
+      "description": "A Bedrock agent, action group, or flow invokes a Lambda function with model-chosen or flow-routed input. Traversable on the same basis as code execution on a host: the controller of the agent or flow chooses what the function is asked to do, and the function acts under its execution role.",
+      "is_traversable": true,
+      "info": {
+        "composite_view": {
+          "title": "Composite View",
+          "position": 1,
+          "markdown": {
+            "content": "**Original edge:** `{{ .Kind.Name }}`\n\n{{ with .Properties.methods }}\n**Satisfied routes:**\n\n```json\n{{ toPrettyJson (fromJson .) }}\n```\n{{ end }}\n\n{{ with .Properties.composite_components }}\n**Observed constituent permissions:**\n\n```json\n{{ toPrettyJson (fromJson .) }}\n```\n{{ end }}\n\n{{ $query := printf `MATCH p = (source)-[original:AWS_BedrockInvokesLambda]->(target)\nWHERE id(original) = %v\nRETURN p LIMIT 500` .RelationshipID }}\n{{ $encodedQuery := $query | b64enc | urlquery }}\n[View Composite Graph In New Tab](/ui/explore?exploreSearchTab=cypher&searchType=cypher&cypherSearch={{ $encodedQuery }})"
+          }
+        },
+        "description": {
+          "title": "Description",
+          "position": 2,
+          "markdown": {
+            "content": "{{ with .Properties.description }}{{ . | replace \"\\\\n\" \"\\n\" | replace \"\\n\" \"  \\n\" }}{{ else }}No description guidance was recorded for this edge.{{ end }}"
+          }
+        },
+        "exploitation": {
+          "title": "Exploitation",
+          "position": 3,
+          "markdown": {
+            "content": "{{ with .Properties.exploitation }}{{ . | replace \"\\\\n\" \"\\n\" | replace \"\\n\" \"  \\n\" }}{{ else }}No exploitation guidance was recorded for this edge.{{ end }}"
+          }
+        }
+      }
+    },
+    {
+      "name": "AWS_BedrockPromptDrivesFlow",
+      "description": "A flow's prompt node reads this managed prompt's DRAFT at invocation time. Whoever can rewrite the prompt controls what the model is told inside that flow.",
+      "is_traversable": true,
+      "info": {
+        "composite_view": {
+          "title": "Composite View",
+          "position": 1,
+          "markdown": {
+            "content": "**Original edge:** `{{ .Kind.Name }}`\n\n{{ with .Properties.methods }}\n**Satisfied routes:**\n\n```json\n{{ toPrettyJson (fromJson .) }}\n```\n{{ end }}\n\n{{ with .Properties.composite_components }}\n**Observed constituent permissions:**\n\n```json\n{{ toPrettyJson (fromJson .) }}\n```\n{{ end }}\n\n{{ $query := printf `MATCH p = (source)-[original:AWS_BedrockPromptDrivesFlow]->(target)\nWHERE id(original) = %v\nRETURN p LIMIT 500` .RelationshipID }}\n{{ $encodedQuery := $query | b64enc | urlquery }}\n[View Composite Graph In New Tab](/ui/explore?exploreSearchTab=cypher&searchType=cypher&cypherSearch={{ $encodedQuery }})"
+          }
+        },
+        "description": {
+          "title": "Description",
+          "position": 2,
+          "markdown": {
+            "content": "{{ with .Properties.description }}{{ . | replace \"\\\\n\" \"\\n\" | replace \"\\n\" \"  \\n\" }}{{ else }}No description guidance was recorded for this edge.{{ end }}"
+          }
+        },
+        "exploitation": {
+          "title": "Exploitation",
+          "position": 3,
+          "markdown": {
+            "content": "{{ with .Properties.exploitation }}{{ . | replace \"\\\\n\" \"\\n\" | replace \"\\n\" \"  \\n\" }}{{ else }}No exploitation guidance was recorded for this edge.{{ end }}"
+          }
+        }
+      }
+    },
+    {
+      "name": "AWS_BedrockHasAlias",
+      "description": "An agent or flow owns an alias. The alias records which version it routes to.",
+      "is_traversable": false
+    },
+    {
+      "name": "AWS_BedrockHasDataSource",
+      "description": "A knowledge base owns a data-source connector.",
+      "is_traversable": false
+    },
+    {
+      "name": "AWS_BedrockUsesKnowledgeBase",
+      "description": "An agent or flow retrieves from a knowledge base.",
+      "is_traversable": false
+    },
+    {
+      "name": "AWS_BedrockUsesLambda",
+      "description": "A data source runs a custom transformation Lambda during ingestion. Configuration context only.",
+      "is_traversable": false
+    },
+    {
+      "name": "AWS_BedrockUsesServiceRole",
+      "description": "An agent or knowledge base is configured with a service role that Bedrock uses for model invocation, retrieval, and schema reads. Not traversable: controlling the agent or knowledge base exercises only the narrow operations Bedrock performs with that role. Flows use AWS_RunsAs instead.",
+      "is_traversable": false
+    },
+    {
+      "name": "AWS_BedrockUsesAgentAlias",
+      "description": "A flow's agent node or a prompt's agent variant invokes an agent alias.",
+      "is_traversable": false
+    },
+    {
+      "name": "AWS_BedrockUsesPrompt",
+      "description": "A flow's prompt node reads a pinned numbered version of a managed prompt. Rewriting the DRAFT does not affect it.",
+      "is_traversable": false
+    },
+    {
+      "name": "AWS_BedrockUsesGuardrail",
+      "description": "An agent or flow applies a guardrail. The referenced version is recorded; configuration does not prove enforcement on every call.",
+      "is_traversable": false
+    },
+    {
+      "name": "AWS_BedrockUsesS3Bucket",
+      "description": "A data source reads from, an action group loads its API schema from, or a flow node reads or writes an S3 bucket. Context only; no S3 permission is implied.",
+      "is_traversable": false
+    },
+    {
+      "name": "AWS_BedrockEncryptedWith",
+      "description": "A Bedrock resource is encrypted with a customer-managed KMS key.",
+      "is_traversable": false
+    },
+    {
+      "name": "AWS_CanInvokeBedrockAgentAlias",
+      "description": "Principal can call bedrock:InvokeAgent on this alias. Invocation alone is not control of the agent's behavior; see AWS_CanControlBedrockAgent.",
+      "is_traversable": false
+    },
+    {
+      "name": "AWS_CanInvokeBedrockFlowAlias",
+      "description": "Principal can call bedrock:InvokeFlow on this alias.",
+      "is_traversable": false
+    },
+    {
+      "name": "AWS_CanRetrieveBedrockKnowledgeBase",
+      "description": "Principal can call bedrock:Retrieve against this knowledge base and read what it has indexed.",
+      "is_traversable": false
+    },
+    {
+      "name": "AWS_CanUpdateBedrockAgent",
+      "description": "Principal can call bedrock:UpdateAgent on this agent, rewriting its DRAFT instructions, prompt overrides, guardrail, and role. Requires iam:PassRole on the role passed in the request.",
+      "is_traversable": false
+    },
+    {
+      "name": "AWS_CanPrepareBedrockAgent",
+      "description": "Principal can call bedrock:PrepareAgent, making the agent's DRAFT changes effective for aliases routed to DRAFT.",
+      "is_traversable": false
+    },
+    {
+      "name": "AWS_CanCreateBedrockAgentActionGroup",
+      "description": "Principal can call bedrock:CreateAgentActionGroup on this agent, adding a tool to its DRAFT.",
+      "is_traversable": false
+    },
+    {
+      "name": "AWS_CanUpdateBedrockAgentActionGroup",
+      "description": "Principal can call bedrock:UpdateAgentActionGroup on this agent, changing or enabling a DRAFT tool.",
+      "is_traversable": false
+    },
+    {
+      "name": "AWS_CanCreateBedrockAgentAlias",
+      "description": "Principal can call bedrock:CreateAgentAlias, publishing the prepared DRAFT as a new version behind a new alias.",
+      "is_traversable": false
+    },
+    {
+      "name": "AWS_CanUpdateBedrockAgentAlias",
+      "description": "Principal can call bedrock:UpdateAgentAlias on this alias, repointing it to a different version.",
+      "is_traversable": false
+    },
+    {
+      "name": "AWS_CanUpdateBedrockFlow",
+      "description": "Principal can call bedrock:UpdateFlow on this flow, rewriting its DRAFT definition and role. Requires iam:PassRole on the role passed in the request.",
+      "is_traversable": false
+    },
+    {
+      "name": "AWS_CanPrepareBedrockFlow",
+      "description": "Principal can call bedrock:PrepareFlow, making the flow's DRAFT changes effective for aliases routed to DRAFT.",
+      "is_traversable": false
+    },
+    {
+      "name": "AWS_CanCreateBedrockFlowVersion",
+      "description": "Principal can call bedrock:CreateFlowVersion, snapshotting the prepared DRAFT.",
+      "is_traversable": false
+    },
+    {
+      "name": "AWS_CanCreateBedrockFlowAlias",
+      "description": "Principal can call bedrock:CreateFlowAlias on this flow.",
+      "is_traversable": false
+    },
+    {
+      "name": "AWS_CanUpdateBedrockFlowAlias",
+      "description": "Principal can call bedrock:UpdateFlowAlias on this alias, repointing it to a different version.",
+      "is_traversable": false
+    },
+    {
+      "name": "AWS_CanUpdateBedrockKnowledgeBase",
+      "description": "Principal can call bedrock:UpdateKnowledgeBase, changing its configuration or service role. Requires iam:PassRole on the role passed.",
+      "is_traversable": false
+    },
+    {
+      "name": "AWS_CanUpdateBedrockDataSource",
+      "description": "Principal can call bedrock:UpdateDataSource on this knowledge base, repointing a connector at a different bucket or prefix.",
+      "is_traversable": false
+    },
+    {
+      "name": "AWS_CanStartBedrockIngestionJob",
+      "description": "Principal can call bedrock:StartIngestionJob, making the knowledge base ingest whatever its connectors point at using the knowledge-base role.",
+      "is_traversable": false
+    },
+    {
+      "name": "AWS_CanIngestBedrockKnowledgeBaseDocuments",
+      "description": "Principal can call bedrock:IngestKnowledgeBaseDocuments, adding documents directly to the index.",
+      "is_traversable": false
+    },
+    {
+      "name": "AWS_CanDeleteBedrockKnowledgeBaseDocuments",
+      "description": "Principal can call bedrock:DeleteKnowledgeBaseDocuments, removing documents from the index.",
+      "is_traversable": false
+    },
+    {
+      "name": "AWS_CanCreateBedrockPromptVersion",
+      "description": "Principal can call bedrock:CreatePromptVersion, snapshotting the prompt DRAFT as a new immutable version.",
+      "is_traversable": false
+    },
+    {
+      "name": "AWS_CanUpdateBedrockGuardrail",
+      "description": "Principal can call bedrock:UpdateGuardrail, weakening or rewriting the guardrail's DRAFT policies and blocked-response messages.",
+      "is_traversable": false
+    },
+    {
+      "name": "AWS_CanCreateBedrockGuardrailVersion",
+      "description": "Principal can call bedrock:CreateGuardrailVersion, snapshotting the guardrail DRAFT.",
+      "is_traversable": false
+    },
+    {
+      "name": "AWS_CanDeleteBedrockGuardrail",
+      "description": "Principal can call bedrock:DeleteGuardrail, removing the guardrail or one of its versions from every consumer.",
+      "is_traversable": false
+    },
+    {
+      "name": "AWS_CanApplyBedrockGuardrail",
+      "description": "Principal can call bedrock:ApplyGuardrail, evaluating content against this guardrail standalone.",
+      "is_traversable": false
+    },
+    {
+      "name": "AWS_CanPutBedrockResourcePolicy",
+      "description": "Principal can call bedrock:PutResourcePolicy on a knowledge base or guardrail, replacing its resource-based policy.",
+      "is_traversable": false
+    },
+    {
+      "name": "AWS_CanReadDataViaBedrockKnowledgeBase",
+      "description": "Principal with no S3 permission can repoint a knowledge-base connector at a prefix the knowledge-base role can read, start an ingestion job, and retrieve the indexed content. Data access through the role, not control of it.",
+      "is_traversable": false
+    },
+    {
+      "name": "AWS_CanCreateBedrockAgent",
+      "description": "Principal can call bedrock:CreateAgent in this account, standing up a new Bedrock agent it controls. Account-scoped primitive; on its own it is not escalation, but combined with iam:PassRole to a Bedrock-trusted role and a loosely scoped action-group Lambda it feeds AWS_CanInvokeLambdaViaBedrockAgent.",
+      "is_traversable": false
+    },
+    {
+      "name": "AWS_CanPassRoleViaBedrockAgent",
+      "description": "Observed route by which the principal can pass the target role to a Bedrock agent it creates (iam:PassRole with iam:PassedToService=bedrock.amazonaws.com, and the role's trust policy admits bedrock.amazonaws.com for an agent the principal can create). Evidence edge contributing to AWS_CanInvokeLambdaViaBedrockAgent; not independently traversable.",
+      "is_traversable": false
+    },
+    {
+      "name": "AWS_BedrockAgentsCanInvokeLambda",
+      "description": "The Lambda function's resource policy lets the bedrock.amazonaws.com service principal invoke it for any agent in the account (aws:SourceArn absent or wildcarded to agent/*, or only aws:SourceAccount set), rather than being pinned to one agent. Structural exposure on the function; the principal-side AWS_CanInvokeLambdaViaBedrockAgent carries the traversable path.",
+      "is_traversable": false
+    },
+    {
+      "name": "AWS_CanInvokeLambdaViaBedrockAgent",
+      "description": "Principal can drive the target Lambda function through a Bedrock agent it creates, without lambda:InvokeFunction and without touching any existing agent. The function's resource policy admits the Bedrock service principal for any agent in the account; the principal holds bedrock:CreateAgent, bedrock:CreateAgentActionGroup, bedrock:PrepareAgent, and bedrock:InvokeAgent on the test alias, plus iam:PassRole to a Bedrock-trusted role. Bedrock invokes the function as its service principal and it runs under its execution role, so the path continues through AWS_RunsAs.",
+      "is_traversable": true,
+      "info": {
+        "composite_view": {
+          "title": "Composite View",
+          "position": 1,
+          "markdown": {
+            "content": "**Original edge:** `{{ .Kind.Name }}`\n\n{{ with .Properties.methods }}\n**Satisfied routes:**\n\n```json\n{{ toPrettyJson (fromJson .) }}\n```\n{{ end }}\n\n{{ with .Properties.composite_components }}\n**Observed constituent permissions:**\n\n```json\n{{ toPrettyJson (fromJson .) }}\n```\n{{ end }}\n\n{{ $query := printf `MATCH p = (source)-[original:AWS_CanInvokeLambdaViaBedrockAgent]->(target)\nWHERE id(original) = %v\nRETURN p LIMIT 500` .RelationshipID }}\n{{ $encodedQuery := $query | b64enc | urlquery }}\n[View Composite Graph In New Tab](/ui/explore?exploreSearchTab=cypher&searchType=cypher&cypherSearch={{ $encodedQuery }})"
+          }
+        },
+        "description": {
+          "title": "Description",
+          "position": 2,
+          "markdown": {
+            "content": "{{ with .Properties.description }}{{ . | replace \"\\\\n\" \"\\n\" | replace \"\\n\" \"  \\n\" }}{{ else }}No description guidance was recorded for this edge.{{ end }}"
+          }
+        },
+        "exploitation": {
+          "title": "Exploitation",
+          "position": 3,
+          "markdown": {
+            "content": "{{ with .Properties.exploitation }}{{ . | replace \"\\\\n\" \"\\n\" | replace \"\\n\" \"  \\n\" }}{{ else }}No exploitation guidance was recorded for this edge.{{ end }}"
+          }
+        }
+      }
     }
   ],
   "environments": [
