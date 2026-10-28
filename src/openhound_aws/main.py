@@ -48,15 +48,20 @@ def collect(ctx: CollectContext):
     Args:
         ctx (CollectContext): Returns DLT pipeline context.
     """
-    from openhound_aws.auth import ConfigReviewRequired, ManagementAuthenticationError
+    from openhound_aws.auth import CollectionAuthenticationError, ConfigurationError
     from openhound_aws.source import source as aws_source
+    from openhound_aws.survey import SurveyError, SurveyOnly
 
     try:
-        return aws_source(validate_authentication=True)
-    except ConfigReviewRequired as review:
-        typer.echo(str(review))
+        return aws_source(survey=True)
+    except SurveyOnly as done:
+        typer.echo(str(done))
         raise typer.Exit(code=0) from None
-    except ManagementAuthenticationError as error:
+    except (
+        CollectionAuthenticationError,
+        ConfigurationError,
+        SurveyError,
+    ) as error:
         logging.getLogger(__name__).error("%s", error)
         raise typer.Exit(code=1) from None
 

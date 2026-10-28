@@ -20,6 +20,14 @@ Reserved version: 0.4.0 (MINOR: the `openhound` framework floor moved to 0.4.x).
   assumptions; saved-query execution and matching corrected; trust-rewrite
   composite panel aligned with recorded evidence.
 - Raise the `openhound` dependency to `>=0.4.1,<0.5`.
+- Collection is driven by an AWS config: every `bloodhound_collect` profile is
+  collected, and `bloodhound_organization_management` marks the profile that
+  supplies Organizations data. Without `aws_config_file`, `collect` surveys the
+  organization from `management_account_id` and writes a config whose chains
+  run source identity, then `management_role_name`, then
+  `collector_assumed_role_name`. Breaking: credential settings are renamed or
+  removed (see `docs/authentication.md`); every enabled region and the
+  management account are always collected.
 - `extension/schema.json` synchronized with the Community schema v0.0.4
   (Bedrock draft kinds and shortest-path panels).
 - CI: tests run on `dev` pushes and pull requests to `main` or `dev`, with a
@@ -32,6 +40,8 @@ Reserved version: 0.4.0 (MINOR: the `openhound` framework floor moved to 0.4.x).
 ### Fixed
 
 - Correct the AWS managed policy environment id.
+- Organization collection no longer fails with AccessDenied when the source
+  profile already is the management role; the role is not assumed again.
 
 ## [0.3.4] - 2026-02-27
 

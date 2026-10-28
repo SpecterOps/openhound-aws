@@ -186,7 +186,7 @@ def s3_objects(
 def s3_account_public_access_blocks(account: Account, auth: AWSAuth):
     """DLT resource, fetches account-level S3 public access block settings."""
     ctx = auth[account.account_id]
-    region_name = ctx.region_name or ctx.session.region_name or "us-east-1"
+    region_name = ctx.session.region_name or "us-east-1"
     s3control = ctx.session.client(
         "s3control", region_name=region_name, endpoint_url=ctx.endpoint_url
     )

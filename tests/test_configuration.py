@@ -1,30 +1,46 @@
 import configparser
 from types import SimpleNamespace
-from unittest.mock import Mock
 
 import pytest
 from botocore.credentials import DeferredRefreshableCredentials
-from botocore.exceptions import ClientError
 
-from openhound_aws.auth import (
-    AWSAuth,
-    AWSOrganizationProfileCredentials,
-    ManagementAuthenticationError,
-    SourceContext,
-    profile_session,
-)
+from openhound_aws.auth import profile_session
 from openhound_aws.configure import (
+    COLLECT_KEY,
+    ORGANIZATION_MANAGEMENT_KEY,
     RuntimeSource,
     generate_organization_config,
     runtime_source_for_session,
     select_runtime_auth_mode,
 )
 
+MANAGEMENT = "111111111111"
+MEMBER = "222222222222"
+ACCOUNTS = [
+    {"Id": MANAGEMENT, "Name": "Management"},
+    {"Id": MEMBER, "Name": "Production"},
+]
+
 
 def read_config(path):
     config = configparser.RawConfigParser()
     config.read(path)
     return config
+
+
+def generate(
+    tmp_path, *, runtime_source, management_role_name="ManagementCollector", **kwargs
+):
+    return generate_organization_config(
+        tmp_path / "generated",
+        management_account_id=MANAGEMENT,
+        accounts=ACCOUNTS,
+        member_role_name="MemberCollector",
+        management_role_name=management_role_name,
+        role_session_name="openhound-test",
+        runtime_source=runtime_source,
+        **kwargs,
+    )
 
 
 @pytest.mark.parametrize(
@@ -54,10 +70,17 @@ def test_auto_selects_web_identity_only_for_complete_existing_irsa_setup(tmp_pat
     }
 
     assert select_runtime_auth_mode("auto", environment) == "web_identity"
-    assert select_runtime_auth_mode("auto", {**environment, "AWS_ROLE_ARN": ""}) == "default_chain"
-    assert select_runtime_auth_mode(
-        "auto", {**environment, "AWS_WEB_IDENTITY_TOKEN_FILE": str(tmp_path / "missing")}
-    ) == "default_chain"
+    assert (
+        select_runtime_auth_mode("auto", {**environment, "AWS_ROLE_ARN": ""})
+        == "default_chain"
+    )
+    assert (
+        select_runtime_auth_mode(
+            "auto",
+            {**environment, "AWS_WEB_IDENTITY_TOKEN_FILE": str(tmp_path / "missing")},
+        )
+        == "default_chain"
+    )
 
 
 def test_explicit_web_identity_requires_role_and_existing_token(tmp_path):
@@ -106,395 +129,215 @@ def test_named_profile_from_aws_profile_environment_is_preserved():
     assert source.profile_name == "work-sso"
 
 
-def test_role_profiles_use_management_source_chain_in_organization_root_mode(tmp_path):
-    config_path, management_profile, profiles = generate_organization_config(
-        tmp_path,
-        management_account_id="111111111111",
-        accounts=[
-            {"Id": "111111111111", "Name": "Management"},
-            {"Id": "222222222222", "Name": "Production"},
-            {"Id": "333333333333", "Name": "Development"},
-        ],
-        member_role_name="MemberCollector",
-        management_role_name="ManagementCollector",
-        role_session_name="openhound-test",
-        region_name="us-east-1",
-        runtime_source=RuntimeSource(credential_source="Ec2InstanceMetadata"),
-        management_is_source=False,
-        children_use_management_profile=True,
+@pytest.mark.parametrize(
+    "credential_source", ["EcsContainer", "Ec2InstanceMetadata", "Environment"]
+)
+def test_runtime_source_roots_the_management_hop_and_members_chain_through_it(
+    tmp_path, credential_source
+):
+    config = read_config(
+        generate(
+            tmp_path, runtime_source=RuntimeSource(credential_source=credential_source)
+        )
     )
-    config = read_config(config_path)
 
-    assert management_profile == "openhound-management"
-    assert profiles == {
-        "222222222222": "openhound-account-222222222222",
-        "333333333333": "openhound-account-333333333333",
-    }
     management = config["profile openhound-management"]
-    assert management["role_arn"] == "arn:aws:iam::111111111111:role/ManagementCollector"
-    assert management["credential_source"] == "Ec2InstanceMetadata"
-    for account_id, profile in profiles.items():
-        role_profile = config[f"profile {profile}"]
-        assert role_profile["role_arn"] == f"arn:aws:iam::{account_id}:role/MemberCollector"
-        assert role_profile["source_profile"] == "openhound-management"
-        assert "credential_source" not in role_profile
-
-
-def test_explicit_source_profiles_use_runtime_supported_source_and_irsa_chain(tmp_path):
-    token = tmp_path / "token"
-    token.write_text("never-copy-this-token")
-    source = RuntimeSource(
-        profile_name="openhound-runtime-web-identity",
-        web_identity_role_arn="arn:aws:iam::999999999999:role/Runtime",
-        web_identity_token_file=str(token),
+    assert (
+        management["role_arn"] == f"arn:aws:iam::{MANAGEMENT}:role/ManagementCollector"
     )
-    config_path, management_profile, profiles = generate_organization_config(
-        tmp_path / "irsa",
-        management_account_id="111111111111",
-        accounts=[
-            {"Id": "111111111111", "Name": "Management"},
-            {"Id": "222222222222", "Name": "Production"},
-        ],
-        member_role_name="MemberCollector",
-        management_role_name="ManagementCollector",
-        role_session_name="openhound-test",
-        region_name=None,
-        runtime_source=source,
-        management_is_source=False,
-        children_use_management_profile=False,
-    )
-    config = read_config(config_path)
+    assert management["role_session_name"] == "openhound-test"
+    assert management["credential_source"] == credential_source
+    assert management[COLLECT_KEY] == "true"
+    assert management[ORGANIZATION_MANAGEMENT_KEY] == "true"
 
-    assert management_profile == "openhound-management"
-    assert config["profile openhound-runtime-web-identity"]["role_arn"] == source.web_identity_role_arn
-    assert config["profile openhound-runtime-web-identity"]["web_identity_token_file"] == str(token)
-    assert config["profile openhound-management"]["source_profile"] == "openhound-runtime-web-identity"
-    assert config["profile openhound-account-222222222222"]["source_profile"] == "openhound-runtime-web-identity"
-    assert "credential_source" not in config["profile openhound-account-222222222222"]
-    assert "never-copy-this-token" not in config_path.read_text()
-    assert profiles["222222222222"] == "openhound-account-222222222222"
+    member = config[f"profile openhound-account-{MEMBER}"]
+    assert member["role_arn"] == f"arn:aws:iam::{MEMBER}:role/MemberCollector"
+    assert member["source_profile"] == "openhound-management"
+    assert "credential_source" not in member
+    assert member[COLLECT_KEY] == "true"
+    assert ORGANIZATION_MANAGEMENT_KEY not in member
+    assert f"profile openhound-account-{MANAGEMENT}" not in config
+    assert "region" not in management and "region" not in member
 
 
-def test_generated_config_preserves_named_profile_dependencies_and_sso_sessions(tmp_path):
-    config_path, _, profiles = generate_organization_config(
-        tmp_path,
-        management_account_id="999999999999",
-        accounts=[
-            {"Id": "999999999999", "Name": "Management", "Status": "ACTIVE"},
-            {"Id": "111111111111", "Name": "Member", "Status": "ACTIVE"},
-        ],
-        member_role_name="CollectorRole",
-        management_role_name="ManagementRole",
-        role_session_name="openhound-test",
-        region_name=None,
-        runtime_source=RuntimeSource(profile_name="collector-runtime"),
-        management_is_source=False,
-        children_use_management_profile=False,
-        source_profile_configs={
-            "collector-runtime": {
-                "role_arn": "arn:aws:iam::111111111111:role/Runtime",
-                "source_profile": "base-sso",
+def test_named_source_profile_is_copied_and_roots_the_chain(tmp_path):
+    config = read_config(
+        generate(
+            tmp_path,
+            runtime_source=RuntimeSource(profile_name="tooling"),
+            source_profile_configs={
+                "tooling": {"sso_session": "corp", "sso_account_id": "999999999999"}
             },
-            "base-sso": {"sso_session": "company", "sso_account_id": "111111111111"},
-        },
-        source_sso_session_configs={"company": {"sso_start_url": "https://example.invalid"}},
+            source_sso_session_configs={"corp": {"sso_start_url": "https://example"}},
+        )
     )
 
-    config = read_config(config_path)
-    assert profiles["111111111111"] == "openhound-account-111111111111"
-    assert config["profile collector-runtime"]["role_arn"].endswith(":role/Runtime")
-    assert config["profile base-sso"]["sso_session"] == "company"
-    assert config["sso-session company"]["sso_start_url"] == "https://example.invalid"
-
-
-def test_source_profile_config_copies_recursive_profile_and_sso_dependencies(tmp_path):
-    config_file = tmp_path / "aws-config"
-    config_file.write_text(
-        "[profile collector-runtime]\n"
-        "role_arn = arn:aws:iam::111111111111:role/Runtime\n"
-        "source_profile = base-sso\n\n"
-        "[profile base-sso]\n"
-        "sso_session = company\n"
-        "sso_account_id = 111111111111\n"
-        "sso_role_name = ReadOnly\n\n"
-        "[sso-session company]\n"
-        "sso_start_url = https://example.invalid\n"
-        "sso_region = us-east-1\n"
-    )
-    credentials = AWSOrganizationProfileCredentials(config_file=str(config_file))
-    profiles, sessions = AWSAuth(credentials)._source_profile_config("collector-runtime")
-
-    assert set(profiles) == {"collector-runtime", "base-sso"}
-    assert sessions["company"]["sso_start_url"] == "https://example.invalid"
-
-
-def test_generated_config_never_copies_credentials_from_shared_credentials_file(tmp_path):
-    config_file = tmp_path / "aws-config"
-    credentials_file = tmp_path / "aws-credentials"
-    config_file.write_text("[profile runtime-static]\nregion = us-east-1\n")
-    credentials_file.write_text(
-        "[runtime-static]\n"
-        "aws_access_key_id = STATIC_ACCESS_KEY\n"
-        "aws_secret_access_key = STATIC_SECRET_KEY\n"
-        "aws_session_token = STATIC_SESSION_TOKEN\n"
-    )
-    credentials = AWSOrganizationProfileCredentials(
-        config_file=str(config_file), credentials_file=str(credentials_file)
-    )
-    source_profiles, source_sso_sessions = AWSAuth(credentials)._source_profile_config(
-        "runtime-static"
-    )
-    generated_path, _, _ = generate_organization_config(
-        tmp_path / "generated",
-        management_account_id="999999999999",
-        accounts=[{"Id": "111111111111", "Name": "Member", "Status": "ACTIVE"}],
-        member_role_name="CollectorRole",
-        management_role_name="ManagementRole",
-        role_session_name="openhound-test",
-        region_name=None,
-        runtime_source=RuntimeSource(profile_name="runtime-static"),
-        management_is_source=False,
-        children_use_management_profile=False,
-        source_profile_configs=source_profiles,
-        source_sso_session_configs=source_sso_sessions,
+    assert config["profile openhound-management"]["source_profile"] == "tooling"
+    assert config["profile tooling"]["sso_session"] == "corp"
+    assert COLLECT_KEY not in config["profile tooling"]
+    assert config["sso-session corp"]["sso_start_url"] == "https://example"
+    assert config[f"profile openhound-account-{MEMBER}"]["source_profile"] == (
+        "openhound-management"
     )
 
-    generated_text = generated_path.read_text()
-    assert "region = us-east-1" in generated_text
-    assert "STATIC_ACCESS_KEY" not in generated_text
-    assert "STATIC_SECRET_KEY" not in generated_text
-    assert "STATIC_SESSION_TOKEN" not in generated_text
 
-
-def test_existing_generated_config_is_backed_up_before_regeneration(tmp_path):
-    options = {
-        "management_account_id": "111111111111",
-        "accounts": [
-            {"Id": "111111111111", "Name": "Management"},
-            {"Id": "222222222222", "Name": "Production"},
-        ],
-        "member_role_name": "MemberCollector",
-        "management_role_name": "ManagementCollector",
-        "role_session_name": "openhound-test",
-        "region_name": "us-east-1",
-        "runtime_source": RuntimeSource(credential_source="EcsContainer"),
-        "management_is_source": True,
-        "children_use_management_profile": False,
-    }
-    config_path, _, _ = generate_organization_config(tmp_path, **options)
-    config_path.write_text("# preserve the previous generated config\n")
-
-    generate_organization_config(tmp_path, **options)
-
-    backups = list(tmp_path.glob("config.*.bak"))
-    assert len(backups) == 1
-    assert backups[0].read_text() == "# preserve the previous generated config\n"
-    assert "credential_source = EcsContainer" in config_path.read_text()
-
-
-def test_source_account_mode_uses_runtime_source_on_each_child(tmp_path):
-    config_path, management_profile, profiles = generate_organization_config(
-        tmp_path,
-        management_account_id="111111111111",
-        accounts=[
-            {"Id": "111111111111", "Name": "Management"},
-            {"Id": "222222222222", "Name": "Production"},
-        ],
-        member_role_name="MemberCollector",
-        management_role_name="ManagementCollector",
-        role_session_name="openhound-test",
-        region_name=None,
-        runtime_source=RuntimeSource(credential_source="Environment"),
-        management_is_source=True,
-        children_use_management_profile=False,
-    )
-    config = read_config(config_path)
-
-    assert management_profile is None
-    assert config["profile openhound-account-222222222222"]["credential_source"] == "Environment"
-    assert "source_profile" not in config["profile openhound-account-222222222222"]
-    assert profiles == {"222222222222": "openhound-account-222222222222"}
-
-
-def test_management_authentication_failure_stops_before_account_discovery(
-    tmp_path, monkeypatch
-):
-    credentials = AWSOrganizationProfileCredentials(
-        org_role_name="Collector",
-        source_account="111111111111",
-        management_account_id="111111111111",
-        auto_generate_config=False,
-        config_file=str(tmp_path / "config"),
-        credentials_file=str(tmp_path / "credentials"),
-    )
-    auth = AWSAuth(credentials)
-    context = Mock(account_id="111111111111", endpoint_url=None)
-    context.session.client.return_value.get_caller_identity.side_effect = ClientError(
-        {"Error": {"Code": "ExpiredToken", "Message": "sensitive-token"}},
-        "GetCallerIdentity",
-    )
-    monkeypatch.setattr(AWSAuth, "management_ctx", property(lambda _: context))
-    monkeypatch.setattr(AWSAuth, "source_ctx", property(lambda _: context))
-    monkeypatch.setattr(
-        auth,
-        "_list_organization_accounts",
-        lambda _: pytest.fail("Account discovery ran after management auth failed"),
+def test_source_profile_that_is_the_management_role_gets_no_extra_hop(tmp_path):
+    config = read_config(
+        generate(
+            tmp_path,
+            runtime_source=RuntimeSource(profile_name="management"),
+            management_role_name=None,
+            source_profile_configs={
+                "management": {
+                    "role_arn": f"arn:aws:iam::{MANAGEMENT}:role/CollectorRole",
+                    "credential_source": "EcsContainer",
+                }
+            },
+        )
     )
 
-    with pytest.raises(ManagementAuthenticationError) as error:
-        auth.validate_management_authentication()
-
-    assert "ExpiredToken" in str(error.value)
-    assert "sensitive-token" not in str(error.value)
-    assert str(tmp_path / "config") in str(error.value)
-    context.session.client.return_value.get_paginator.assert_not_called()
-
-
-def test_startup_generation_populates_profiles_for_three_active_accounts(
-    tmp_path, monkeypatch
-):
-    credentials = AWSOrganizationProfileCredentials(
-        org_role_name="Collector",
-        source_account="111111111111",
-        management_account_id="111111111111",
-        generated_config_dir=str(tmp_path),
-    )
-    auth = AWSAuth(credentials)
-
-    class RuntimeCredentials:
-        method = "iam-role"
-
-    runtime = SourceContext(
-        account_id="111111111111",
-        endpoint_url=None,
-        region_name="us-east-1",
-        session=SimpleNamespace(
-            get_credentials=lambda: RuntimeCredentials(),
-            client=lambda service, **_: SimpleNamespace(
-                get_caller_identity=lambda: {"Account": "111111111111"}
-            ),
-        ),
-    )
-    organizations = Mock()
-    organizations.get_paginator.return_value.paginate.return_value = [
-        {
-            "Accounts": [
-                {"Id": "111111111111", "Name": "Management", "Status": "ACTIVE"},
-                {"Id": "222222222222", "Name": "Production", "Status": "ACTIVE"},
-                {"Id": "333333333333", "Name": "Development", "Status": "ACTIVE"},
-            ]
-        }
-    ]
-    management = SourceContext(
-        account_id="111111111111",
-        endpoint_url=None,
-        region_name="us-east-1",
-        session=SimpleNamespace(
-            client=lambda service, **_: (
-                SimpleNamespace(
-                    get_caller_identity=lambda: {"Account": "111111111111"}
-                )
-                if service == "sts"
-                else organizations
-            )
-        ),
-    )
-    monkeypatch.setattr(auth, "_context_for_profile", lambda _: runtime)
-    monkeypatch.setattr(auth, "_management_ctx_from_source", lambda _: management)
-
-    auth.validate_management_authentication()
-
-    config = read_config(tmp_path / "config")
-    assert set(auth._generated_profiles) == {"222222222222", "333333333333"}
-    assert config["profile openhound-account-222222222222"]["credential_source"] == "Ec2InstanceMetadata"
-    assert config["profile openhound-account-333333333333"]["credential_source"] == "Ec2InstanceMetadata"
-    assert not config.has_section("profile openhound-account-111111111111")
-
-
-def test_generated_child_auth_failure_skips_only_that_account(
-    tmp_path, monkeypatch, caplog
-):
-    credentials = AWSOrganizationProfileCredentials(
-        org_role_name="Collector", generated_config_dir=str(tmp_path)
-    )
-    auth = AWSAuth(credentials)
-    auth._generated_config_file = tmp_path / "config"
-    auth._generated_profiles = {"222222222222": "openhound-account-222222222222"}
-    auth._account_names = {"222222222222": "Production"}
-    monkeypatch.setattr(
-        auth,
-        "_context_for_generated_profile",
-        Mock(side_effect=ClientError({"Error": {"Code": "AccessDenied"}}, "AssumeRole")),
+    assert "profile openhound-management" not in config
+    management = config["profile management"]
+    assert management["role_arn"] == f"arn:aws:iam::{MANAGEMENT}:role/CollectorRole"
+    assert management[COLLECT_KEY] == "true"
+    assert management[ORGANIZATION_MANAGEMENT_KEY] == "true"
+    assert (
+        config[f"profile openhound-account-{MEMBER}"]["source_profile"] == "management"
     )
 
-    assert auth.context_for_account("222222222222") is None
-    assert "222222222222 (Production)" in caplog.text
-    assert "AccessDenied" in caplog.text
+
+def test_bare_runtime_management_identity_gives_members_its_credential_source(tmp_path):
+    config = read_config(
+        generate(
+            tmp_path,
+            runtime_source=RuntimeSource(credential_source="EcsContainer"),
+            management_role_name=None,
+        )
+    )
+
+    management = config["profile openhound-management"]
+    assert "role_arn" not in management and "credential_source" not in management
+    assert management[ORGANIZATION_MANAGEMENT_KEY] == "true"
+    member = config[f"profile openhound-account-{MEMBER}"]
+    assert member["credential_source"] == "EcsContainer"
+    assert "source_profile" not in member
 
 
-def test_boto3_loads_generated_irsa_and_target_profiles_as_refreshable(tmp_path):
+def test_environment_credentials_cannot_be_the_management_identity(tmp_path):
+    with pytest.raises(ValueError, match="Environment credentials"):
+        generate(
+            tmp_path,
+            runtime_source=RuntimeSource(credential_source="Environment"),
+            management_role_name=None,
+        )
+
+
+def test_region_falls_back_to_aws_region_then_us_east_1(tmp_path, monkeypatch):
+    config_path = tmp_path / "config"
+    config_path.write_text("[profile a]\n[profile b]\nregion = eu-west-1\n")
+    monkeypatch.delenv("AWS_DEFAULT_REGION", raising=False)
+    monkeypatch.delenv("AWS_REGION", raising=False)
+
+    assert profile_session(config_path, "a").region_name == "us-east-1"
+    assert profile_session(config_path, "b").region_name == "eu-west-1"
+    monkeypatch.setenv("AWS_REGION", "ap-southeast-2")
+    assert profile_session(config_path, "a").region_name == "ap-southeast-2"
+
+
+def test_web_identity_runtime_gets_a_generated_root_profile(tmp_path):
     token = tmp_path / "token"
     token.write_text("token-that-must-not-be-copied")
-    config_path, _, _ = generate_organization_config(
-        tmp_path / "generated",
-        management_account_id="111111111111",
-        accounts=[
-            {"Id": "111111111111", "Name": "Management"},
-            {"Id": "222222222222", "Name": "Production"},
-        ],
-        member_role_name="MemberCollector",
-        management_role_name="ManagementCollector",
-        role_session_name="openhound-test",
-        region_name="us-east-1",
+    config_path = generate(
+        tmp_path,
         runtime_source=RuntimeSource(
             profile_name="openhound-runtime-web-identity",
             web_identity_role_arn="arn:aws:iam::999999999999:role/Runtime",
             web_identity_token_file=str(token),
         ),
-        management_is_source=False,
-        children_use_management_profile=False,
     )
-    credentials = AWSOrganizationProfileCredentials(
-        org_role_name="MemberCollector",
-        config_file=str(config_path),
-        credentials_file=str(tmp_path / "credentials"),
-    )
-    (tmp_path / "credentials").write_text("")
+    config = read_config(config_path)
 
-    target_session = profile_session(
-        credentials,
-        "openhound-account-222222222222",
-        config_file_override=config_path,
+    root = config["profile openhound-runtime-web-identity"]
+    assert root["web_identity_token_file"] == str(token)
+    assert COLLECT_KEY not in root
+    assert config["profile openhound-management"]["source_profile"] == (
+        "openhound-runtime-web-identity"
     )
-    target_credentials = target_session.get_credentials()
-
-    assert isinstance(target_credentials, DeferredRefreshableCredentials)
-    assert target_credentials.method == "assume-role"
     assert "token-that-must-not-be-copied" not in config_path.read_text()
 
 
-def test_boto3_resolves_environment_source_for_generated_role_profile(
+def test_generated_config_never_copies_static_credentials(tmp_path):
+    config_path = generate(
+        tmp_path,
+        runtime_source=RuntimeSource(profile_name="keys"),
+        source_profile_configs={
+            "keys": {
+                "aws_access_key_id": "AKIA-not-copied",
+                "aws_secret_access_key": "secret-not-copied",
+                "aws_session_token": "token-not-copied",
+                "region": "us-west-2",
+            }
+        },
+    )
+
+    text = config_path.read_text()
+    assert "not-copied" not in text
+    assert read_config(config_path)["profile keys"]["region"] == "us-west-2"
+
+
+def test_existing_generated_config_is_backed_up_before_regeneration(tmp_path):
+    first = generate(
+        tmp_path, runtime_source=RuntimeSource(credential_source="Environment")
+    )
+    first.write_text(first.read_text() + "# operator note\n")
+
+    generate(tmp_path, runtime_source=RuntimeSource(credential_source="Environment"))
+
+    backups = list(first.parent.glob("config.*.bak"))
+    assert len(backups) == 1
+    assert "# operator note" in backups[0].read_text()
+
+
+def test_generated_config_refuses_to_overwrite_user_aws_config(tmp_path):
+    with pytest.raises(ValueError, match="separate from user AWS files"):
+        generate(
+            tmp_path,
+            runtime_source=RuntimeSource(credential_source="Environment"),
+            protected_config_paths=(tmp_path / "generated" / "config",),
+        )
+
+
+def test_boto3_loads_the_generated_chain_as_refreshable_assume_role(
     tmp_path, monkeypatch
 ):
-    config_path, _, _ = generate_organization_config(
+    token = tmp_path / "token"
+    token.write_text("token")
+    config_path = generate(
         tmp_path,
-        management_account_id="111111111111",
-        accounts=[
-            {"Id": "111111111111", "Name": "Management"},
-            {"Id": "222222222222", "Name": "Production"},
-        ],
-        member_role_name="MemberCollector",
-        management_role_name="ManagementCollector",
-        role_session_name="openhound-test",
-        region_name=None,
-        runtime_source=RuntimeSource(credential_source="Environment"),
-        management_is_source=True,
-        children_use_management_profile=False,
+        runtime_source=RuntimeSource(
+            profile_name="openhound-runtime-web-identity",
+            web_identity_role_arn="arn:aws:iam::999999999999:role/Runtime",
+            web_identity_token_file=str(token),
+        ),
     )
-    credentials = AWSOrganizationProfileCredentials(
-        org_role_name="MemberCollector",
-        config_file=str(config_path),
-        credentials_file=str(tmp_path / "credentials"),
+    (tmp_path / "credentials").write_text("")
+    monkeypatch.setenv("AWS_EC2_METADATA_DISABLED", "true")
+
+    for profile in ("openhound-management", f"openhound-account-{MEMBER}"):
+        session = profile_session(
+            config_path, profile, credentials_file=str(tmp_path / "credentials")
+        )
+        resolved = session.get_credentials()
+        assert isinstance(resolved, DeferredRefreshableCredentials)
+        assert resolved.method == "assume-role"
+        assert session.region_name == "us-east-1"
+
+
+def test_boto3_resolves_environment_source_for_generated_profiles(
+    tmp_path, monkeypatch
+):
+    config_path = generate(
+        tmp_path, runtime_source=RuntimeSource(credential_source="Environment")
     )
     (tmp_path / "credentials").write_text("")
     monkeypatch.setenv("AWS_ACCESS_KEY_ID", "AKIA0000000000000000")
@@ -502,9 +345,9 @@ def test_boto3_resolves_environment_source_for_generated_role_profile(
     monkeypatch.setenv("AWS_EC2_METADATA_DISABLED", "true")
 
     session = profile_session(
-        credentials,
-        "openhound-account-222222222222",
-        config_file_override=config_path,
+        config_path,
+        f"openhound-account-{MEMBER}",
+        credentials_file=str(tmp_path / "credentials"),
     )
 
     resolved = session.get_credentials()

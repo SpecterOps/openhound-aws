@@ -19,13 +19,13 @@ def eks(account: Account, auth: AWSAuth):
 
     @safe_defer
     def _get_cluster(cluster_name):
-        eks_client = ctx.session.client("eks", region_name=ctx.region_name)
+        eks_client = ctx.session.client("eks")
         cluster = eks_client.describe_cluster(name=cluster_name)["cluster"]
         cluster["accountId"] = cluster["arn"].split(":")[4]
         cluster["region"] = cluster["arn"].split(":")[3]
         return cluster
 
-    eks_client = ctx.session.client("eks", region_name=ctx.region_name)
+    eks_client = ctx.session.client("eks")
     paginator = eks_client.get_paginator("list_clusters")
     for page in paginator.paginate():
         for cluster_name in page.get("clusters", []):
