@@ -27,9 +27,73 @@ jobs:
       - name: Run pytest
         run: uv run --no-sync pytest tests
 
-  build-and-push:
+  version:
+    # extension.yaml is the collector's single version source. On main the
+    # version is tagged before any image is pushed, and a tag that already
+    # points elsewhere stops the release until the version is bumped.
+    name: Resolve and tag version
     needs: pytest
     runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    outputs:
+      version: ${{ steps.resolve.outputs.version }}
+      release: ${{ steps.resolve.outputs.release }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          fetch-tags: true
+
+      - name: Resolve version from extension.yaml
+        id: resolve
+        run: |
+          set -euo pipefail
+          version="$(sed -n 's/^version:[[:space:]]*"\{0,1\}\([^"[:space:]]*\)"\{0,1\}[[:space:]]*$/\1/p' extension.yaml | head -n1)"
+          if ! [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo "::error::extension.yaml version '${version}' is not X.Y.Z"
+            exit 1
+          fi
+          cargo="$(sed -n 's/^version[[:space:]]*=[[:space:]]*"\([^"]*\)".*/\1/p' Cargo.toml | head -n1)"
+          if [[ "$cargo" != "$version" ]]; then
+            echo "::error::Cargo.toml version ${cargo} differs from extension.yaml ${version}"
+            exit 1
+          fi
+          if [[ "$GITHUB_REF" == "refs/heads/main" ]]; then
+            echo "release=true" >> "$GITHUB_OUTPUT"
+            echo "version=${version}" >> "$GITHUB_OUTPUT"
+          else
+            echo "release=false" >> "$GITHUB_OUTPUT"
+            echo "version=${version}-dev.$(git rev-parse --short HEAD)" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Tag release on main
+        if: steps.resolve.outputs.release == 'true'
+        env:
+          VERSION: ${{ steps.resolve.outputs.version }}
+        run: |
+          set -euo pipefail
+          tag="v${VERSION}"
+          if existing="$(git rev-parse -q --verify "refs/tags/${tag}^{commit}")"; then
+            if [[ "$existing" != "$GITHUB_SHA" ]]; then
+              echo "::error::tag ${tag} already points at ${existing}; bump extension.yaml before releasing"
+              exit 1
+            fi
+            echo "tag ${tag} already on ${GITHUB_SHA}"
+            exit 0
+          fi
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git tag -a "$tag" -m "openhound-aws ${tag}" "$GITHUB_SHA"
+          git push origin "refs/tags/${tag}"
+
+  build-and-push:
+    needs: version
+    runs-on: ubuntu-latest
+    env:
+      VERSION: ${{ needs.version.outputs.version }}
+      RELEASE: ${{ needs.version.outputs.release }}
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -48,34 +112,44 @@ jobs:
         id: login-ecr
         uses: aws-actions/amazon-ecr-login@v2
 
+      - name: Refuse to overwrite a published version
+        if: env.RELEASE == 'true'
+        env:
+          REPOSITORY: ${{ vars.ECR_REPOSITORY }}
+        run: |
+          set -euo pipefail
+          if output="$(aws ecr describe-images --repository-name "$REPOSITORY" --image-ids "imageTag=v${VERSION}" 2>&1)"; then
+            echo "::error::${REPOSITORY}:v${VERSION} already exists; bump extension.yaml before releasing"
+            exit 1
+          elif [[ "$output" == *ImageNotFoundException* ]]; then
+            echo "${REPOSITORY}:v${VERSION} is not published yet"
+          else
+            echo "::error::could not query ECR for v${VERSION}: ${output}"
+            exit 1
+          fi
+
+      - name: Compute image tags
+        id: tags
+        env:
+          IMAGE: ${{ steps.login-ecr.outputs.registry }}/${{ vars.ECR_REPOSITORY }}
+        run: |
+          set -euo pipefail
+          {
+            echo "tags<<EOF"
+            echo "${IMAGE}:v${VERSION}"
+            echo "${IMAGE}:${GITHUB_SHA}"
+            if [[ "$RELEASE" == "true" ]]; then
+              echo "${IMAGE}:${VERSION%.*}"
+              echo "${IMAGE}:latest"
+            fi
+            echo "EOF"
+          } >> "$GITHUB_OUTPUT"
+
       - name: Set up QEMU
         uses: docker/setup-qemu-action@v4
 
       - name: Set up Docker Buildx
         uses: docker/setup-buildx-action@v4
-
-      #      - name: Build and push
-      #        env:
-      #          REGISTRY: ${{ steps.login-ecr.outputs.registry }}
-      #          REPOSITORY: ${{ vars.ECR_REPOSITORY }}
-      #          IMAGE_TAG: ${{ github.sha }}
-      #          BRANCH_TAG: ${{ github.ref_name }}
-      #        run: |
-      #          # Tag and push based on the sha hash
-      #          docker build -t $REGISTRY/$REPOSITORY:$IMAGE_TAG --target enterprise .
-      #          docker push $REGISTRY/$REPOSITORY:$IMAGE_TAG
-      #
-      #          # Tag and push based on the branch name
-      #          docker tag $REGISTRY/$REPOSITORY:$IMAGE_TAG $REGISTRY/$REPOSITORY:$BRANCH_TAG
-      #          docker push $REGISTRY/$REPOSITORY:$BRANCH_TAG
-      #
-      #          # Also tag latest
-      #          # If main branch, also tag as latest
-      #          if [ "$BRANCH_TAG" = "main" ]; then
-      #            docker tag $REGISTRY/$REPOSITORY:$IMAGE_TAG $REGISTRY/$REPOSITORY:latest
-      #            docker push $REGISTRY/$REPOSITORY:latest
-      #          fi
-      #             ${{ steps.login-ecr.outputs.registry }}/${{ vars.ECR_REPOSITORY }}:${{ github.ref_name }}
 
       - name: Build and push multi-arch image
         id: push
@@ -87,8 +161,6 @@ jobs:
           platforms: linux/amd64,linux/arm64
           push: true
           sbom: true
-          tags: |
-            ${{ steps.login-ecr.outputs.registry }}/${{ vars.ECR_REPOSITORY }}:${{ github.sha }}
-            ${{ github.ref_name == 'main' && format('{0}/{1}:latest', steps.login-ecr.outputs.registry, vars.ECR_REPOSITORY) || '' }}
+          tags: ${{ steps.tags.outputs.tags }}
           build-args: |
-            OPENHOUND_VERSION=0.99.9
+            OPENHOUND_VERSION=${{ env.VERSION }}
