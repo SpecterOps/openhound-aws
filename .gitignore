@@ -4,6 +4,8 @@ graphs
 notebooks
 experiments
 *.md
+!CHANGELOG.md
+!COMPATIBILITY.md
 benchmark_*
 scripts/*
 !scripts/compare_graph_counts.py
