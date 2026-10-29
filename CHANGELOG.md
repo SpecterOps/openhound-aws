@@ -35,7 +35,7 @@ Reserved version: 0.4.0 (MINOR: the `openhound` framework floor moved to 0.4.x).
   removed (see `docs/authentication.md`); every enabled region and the
   management account are always collected.
 - `extension/schema.json` synchronized with the Community schema v0.0.4
-  (Bedrock draft kinds and shortest-path panels).
+  (shortest-path panels).
 - CI: tests run on `dev` pushes and pull requests to `main` or `dev`, with a
   job that verifies the schema copy against `bhe-extensions` and that
   `Cargo.toml` matches `extension.yaml`.
