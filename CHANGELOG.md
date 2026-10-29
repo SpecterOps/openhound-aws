@@ -11,6 +11,12 @@ Reserved version: 0.4.0 (MINOR: the `openhound` framework floor moved to 0.4.x).
 
 ### Added
 
+- `extension/bundle/pz_rules.json` and `saved_queries.json`: the canonical
+  Tier Zero rule and saved queries in the OpenGraph extension-bundle format,
+  with stable `AWS_` keys and categories. The legacy loader files under
+  `extension/saved_searches/` and `extension/privilege_zone_rules/` are
+  generated from them (the rule file is now `tier-zero-account-roots.json`),
+  and CI checks them and the bhe-extensions bundle copies for drift.
 - BED-10235 Generate organization AWS profiles for cross-account collection.
 - BED-10240 Retain SAML metadata in raw provider collection.
 

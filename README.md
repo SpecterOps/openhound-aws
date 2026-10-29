@@ -47,5 +47,23 @@ OpenHound is a standardized framework for building OpenGraph collectors and conv
 - [AWS runtime credentials](docs/runtime-credentials.md)
 
 
+## Extension assets
+
+`extension/bundle/pz_rules.json` and `extension/bundle/saved_queries.json` are the
+canonical Privilege Zone rules and saved queries, in the OpenGraph
+extension-bundle format. Everything else is generated from them; edit only these
+two files, commit, then regenerate:
+
+- `extension/saved_searches/` and `extension/privilege_zone_rules/`: the legacy
+  files OpenHound's `searches` and `rules` commands upload.
+- `bhe-extensions/bundles/aws/`: the copies, with provenance, that the BloodHound
+  Enterprise bundle `SOAWS-v<version>.zip` is built from.
+
+```bash
+/workspace/scripts/check-extension-assets --fix
+```
+
+CI fails when a generated copy differs from these files.
+
 ## Acknowledgments
 TODO
