@@ -2,9 +2,14 @@ import configparser
 from types import SimpleNamespace
 
 import pytest
+import typer
 from botocore.exceptions import ClientError
+from openhound.core.app import Contract
+from openhound.core.progress import Progress
 
+import openhound_aws.source as source_module
 import openhound_aws.survey as survey_module
+from openhound_aws.main import app
 from openhound_aws.survey import SurveyError, SurveySettings, survey_organization
 
 MANAGEMENT = "111111111111"
@@ -191,3 +196,25 @@ def test_management_authentication_failure_stops_before_writing_a_config(
     assert "CollectorRole" in str(error.value)
     assert "the runtime identity" in str(error.value)
     assert not (tmp_path / "generated" / "config").exists()
+
+
+def test_collect_stops_with_an_error_when_the_survey_cannot_authenticate(
+    tmp_path, monkeypatch, caplog
+):
+    def failing_source(**kwargs):
+        raise SurveyError("Cannot survey the AWS organization: AccessDenied")
+
+    monkeypatch.setattr(source_module, "source", failing_source)
+
+    with pytest.raises(typer.Exit) as stopped:
+        app.collector(
+            output_path=tmp_path,
+            resources=None,
+            progress=Progress.log,
+            tables_contract=Contract.evolve,
+            columns_contract=Contract.evolve,
+            data_type_contract=Contract.discard_row,
+        )
+
+    assert stopped.value.exit_code == 1
+    assert "Cannot survey the AWS organization" in caplog.text

@@ -42,6 +42,13 @@ Reserved version: 0.4.0 (MINOR: the `openhound` framework floor moved to 0.4.x).
 - Correct the AWS managed policy environment id.
 - Organization collection no longer fails with AccessDenied when the source
   profile already is the management role; the role is not assumed again.
+- A profile that fails to authenticate during collection is logged as an
+  error and skipped, including the management profile (then without AWS
+  Organizations data); `collect` fails when no profile authenticates instead
+  of exiting 0 with nothing collected. Survey authentication failures still
+  stop `collect`.
+- The region-resolution docstring and docs list `AWS_DEFAULT_REGION` first,
+  as botocore resolves it.
 
 ## [0.3.4] - 2026-02-27
 
