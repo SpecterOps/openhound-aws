@@ -22,6 +22,8 @@ Reserved version: 0.4.0 (MINOR: the `openhound` framework floor moved to 0.4.x).
 
 ### Changed
 
+- CI compares against bhe-extensions `aws`, its AWS integration branch, instead
+  of `dev` (`main` still pairs with `main`).
 - BED-10248 Explore panels use bounded shortest paths for controls and role
   assumptions; saved-query execution and matching corrected; trust-rewrite
   composite panel aligned with recorded evidence.
