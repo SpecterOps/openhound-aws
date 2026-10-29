@@ -87,8 +87,9 @@ bloodhound_collect = true
 ```
 
 The management account is always collected. Regional resources are collected
-in every enabled region. STS calls and region discovery use the profile's
-`region`, else `AWS_REGION`, else `AWS_DEFAULT_REGION`, else `us-east-1`.
+in every enabled region. STS calls and region discovery use
+`AWS_DEFAULT_REGION`, else the profile's `region`, else `AWS_REGION`, else
+`us-east-1`.
 
 ## Operator config
 
@@ -107,9 +108,11 @@ aws_config_file = "/app/.aws/openhound-config"
 
 Any boto3 profile works, including SSO, `credential_process`, static
 credentials in `credentials_file`, and role chains. A profile that cannot
-authenticate is skipped with a warning, except the management profile, which
-stops collection. Two profiles that resolve to the same account are collected
-once.
+authenticate is logged as an error and skipped, and collection continues with
+the others; when it is the management profile, no AWS Organizations data is
+collected. Collection fails only when no profile authenticates. A survey that
+cannot authenticate the management role stops `collect` before collection.
+Two profiles that resolve to the same account are collected once.
 
 To make member hops assume directly from the source identity instead of
 through the management role, edit the survey output so each member profile

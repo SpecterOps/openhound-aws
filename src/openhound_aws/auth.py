@@ -229,7 +229,11 @@ class AWSAuth:
         self._management_ctx: SourceContext | None = None
 
     def load(self) -> None:
-        """Authenticate every collected profile; skip members that fail."""
+        """Authenticate every collected profile; skip, with an error, any that fail.
+
+        Collection continues with the profiles that authenticated, and fails
+        only when none did.
+        """
         with self._lock:
             if self._loaded:
                 return
@@ -273,16 +277,13 @@ class AWSAuth:
                 if error is not None:
                     if not isinstance(error, (BotoCoreError, ClientError, KeyError)):
                         raise error
-                    if profile_name in management:
-                        raise CollectionAuthenticationError(
-                            f"Cannot authenticate the organization management profile "
-                            f"{profile_name!r} in {self.config_file} "
-                            f"({error_reason(error)}); check its assume-role chain"
-                        ) from error
-                    logger.warning(
-                        "Skipping AWS profile %s: failed to authenticate (%s)",
+                    logger.error(
+                        "Skipping AWS profile %s: failed to authenticate (%s)%s",
                         profile_name,
                         error_reason(error),
+                        "; AWS Organizations data is not collected"
+                        if profile_name in management
+                        else "",
                     )
                     continue
 
@@ -302,6 +303,11 @@ class AWSAuth:
                 if profile_name in management:
                     self._management_ctx = context
 
+            if not self._contexts:
+                raise CollectionAuthenticationError(
+                    f"No AWS profile in {self.config_file} could authenticate; "
+                    "nothing to collect"
+                )
             self._loaded = True
 
     def _open(self, profile_name: str) -> SourceContext:

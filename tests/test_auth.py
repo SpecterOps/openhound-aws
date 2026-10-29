@@ -140,14 +140,32 @@ def test_member_authentication_failure_skips_only_that_account(
 
     assert [ctx.account_id for ctx in auth.contexts] == [MANAGEMENT, OTHER]
     assert auth.context_for_account(MEMBER) is None
-    assert f"openhound-account-{MEMBER}" in caplog.text
-    assert "AccessDenied" in caplog.text
+    [record] = [r for r in caplog.records if "Skipping AWS profile" in r.message]
+    assert record.levelno == logging.ERROR
+    assert f"openhound-account-{MEMBER}" in record.message
+    assert "AccessDenied" in record.message
 
 
-def test_management_authentication_failure_stops_collection(config_file, opened):
+def test_management_authentication_failure_continues_without_organization_data(
+    config_file, opened, caplog
+):
     opened.profiles["openhound-management"] = denied()
+    caplog.set_level(logging.WARNING)
+    auth = AWSAuth(config_file)
 
-    with pytest.raises(CollectionAuthenticationError, match="AccessDenied"):
+    assert [ctx.account_id for ctx in auth.contexts] == [MEMBER, OTHER]
+    assert auth.organization_ctx is None
+    [record] = [r for r in caplog.records if "Skipping AWS profile" in r.message]
+    assert record.levelno == logging.ERROR
+    assert "openhound-management" in record.message
+    assert "AWS Organizations data is not collected" in record.message
+
+
+def test_collection_fails_when_no_profile_authenticates(config_file, opened):
+    for profile in opened.profiles:
+        opened.profiles[profile] = denied()
+
+    with pytest.raises(CollectionAuthenticationError, match="could authenticate"):
         AWSAuth(config_file).load()
 
 

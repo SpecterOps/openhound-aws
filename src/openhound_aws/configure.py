@@ -150,9 +150,10 @@ def sdk_session(
 ) -> Session:
     """A boto3 session for ``profile_name`` that reads the given AWS files.
 
-    The region is the profile's own, else ``AWS_REGION``, else
-    ``AWS_DEFAULT_REGION``, else ``us-east-1``: nothing the collector does is
-    pinned to one region, but STS and region discovery need an endpoint.
+    The region is ``AWS_DEFAULT_REGION``, else the profile's own (botocore
+    resolves both), else ``AWS_REGION``, else ``us-east-1``: nothing the
+    collector does is pinned to one region, but STS and region discovery need
+    an endpoint.
     """
     botocore_session = botocore.session.Session(profile=profile_name)
     if config_file is not None:
