@@ -4,12 +4,15 @@ import dlt
 import typer
 from openhound.scheduler.service import Service
 
+from openhound_aws.runtime import log_startup
+
 logger = logging.getLogger(__name__)
 
 service = typer.Typer()
 
 
 def start():
+    log_startup("scheduler")
 
     # Load BHE config and secrets
     bhe_uri = dlt.config["destination.bloodhoundenterprise.url"]

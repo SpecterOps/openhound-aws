@@ -9,6 +9,7 @@ from openhound.core.preproc import PreProcContext
 
 from openhound_aws.lookup import AWSLookup
 from openhound_aws.preproc_compat import materialize_empty_resource_schemas
+from openhound_aws.runtime import log_startup
 from openhound_aws.transforms import transforms
 
 app = OpenHound("aws", source_kind="AWS", help="OpenGraph collector for AWS")
@@ -48,6 +49,8 @@ def collect(ctx: CollectContext):
     Args:
         ctx (CollectContext): Returns DLT pipeline context.
     """
+    log_startup("collect")
+
     from openhound_aws.auth import CollectionAuthenticationError, ConfigurationError
     from openhound_aws.source import source as aws_source
     from openhound_aws.survey import SurveyError, SurveyOnly
@@ -73,6 +76,7 @@ def preproc(ctx: PreProcContext):
     Args:
         ctx (PreProcContext): Returns DLT pipeline context.
     """
+    log_startup("preprocess")
 
     # We'll patch the preprocessor to deal with empty rows
     # i.e. resources with no results
@@ -92,6 +96,8 @@ def convert(ctx: ConvertContext):
     Args:
         ctx (ConvertContext): Returns DLT pipeline context.
     """
+    log_startup("convert")
+
     from openhound_aws.source import source as aws_source
 
     extras: dict[str, object] = {}
