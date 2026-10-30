@@ -164,6 +164,58 @@ def test_s3_bucket_collection_marks_missing_tag_set_as_known() -> None:
     assert rows[0].tags_known is True
 
 
+@pytest.mark.parametrize(
+    ("location", "expected_region"),
+    [
+        ({"LocationConstraint": "EU"}, "eu-west-1"),
+        ({"LocationConstraint": None}, "us-east-1"),
+        ({}, "us-east-1"),
+        ({"LocationConstraint": "eu-west-1"}, "eu-west-1"),
+        ({"LocationConstraint": "us-east-2"}, "us-east-2"),
+    ],
+)
+def test_s3_bucket_collection_selects_bucket_region(
+    location: dict[str, str | None], expected_region: str
+) -> None:
+    class DiscoveryS3(FakeS3):
+        def get_bucket_location(self, Bucket: str) -> dict[str, str | None]:
+            assert Bucket == BUCKET_NAME
+            return location
+
+    requested_regions: list[str | None] = []
+    regional_s3 = FakeS3(tag_error="NoSuchTagSet")
+
+    class RegionalSession(FakeSession):
+        def client(self, service_name: str, **kwargs: str | None) -> FakeS3:
+            assert service_name == "s3"
+            region_name = kwargs.get("region_name")
+            requested_regions.append(region_name)
+            return self.s3 if region_name is None else regional_s3
+
+    context = type(
+        "Context",
+        (),
+        {
+            "account_id": ACCOUNT_ID,
+            "endpoint_url": None,
+            "region_name": "us-east-1",
+            "session": RegionalSession(DiscoveryS3()),
+        },
+    )()
+    account_resource = dlt.resource(
+        [Account.model_validate({"AccountId": ACCOUNT_ID})],
+        name="test_s3_bucket_regions",
+    )
+
+    rows = list(account_resource | s3_buckets({ACCOUNT_ID: context}, _bucket_policy()))
+
+    assert requested_regions == [None, expected_region]
+    assert len(rows) == 1
+    assert rows[0].region == expected_region
+    assert rows[0].arn == f"arn:aws:s3:::{BUCKET_NAME}"
+    assert rows[0].tags_known is True
+
+
 def test_s3_object_collection_applies_object_whitelist() -> None:
     s3 = FakeS3(
         objects=[
