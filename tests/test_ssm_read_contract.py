@@ -143,3 +143,81 @@ def test_edge_declarations_have_only_supported_endpoints():
         ("AWS_User", "AWS_SSMParameter", NEW),
         ("AWS_Role", "AWS_SSMParameter", NEW),
     }
+
+
+@pytest.mark.parametrize(
+    ("via_service", "expected"),
+    [
+        ("ssm.us-east-1.amazonaws.com", True),
+        ("ec2.us-east-1.amazonaws.com", False),
+    ],
+)
+def test_decrypt_context_resolves_known_conditions(monkeypatch, via_service, expected):
+    from openhound_aws.permissions.evidence import ConditionEvidence
+
+    monkeypatch.setattr(
+        EvaluationContext, "from_principal", lambda *args: EvaluationContext()
+    )
+    monkeypatch.setattr(
+        EvaluationContext, "with_resource_account", lambda self, *args: self
+    )
+    evidence = ConditionEvidence.from_scope(
+        evaluation_type="identity",
+        evaluation_scope=KEY,
+        statement_id="decrypt",
+        condition={
+            "StringEquals": {
+                "kms:ViaService": via_service,
+                "kms:CallerAccount": ACCOUNT,
+            }
+        },
+    )
+    decrypt = replace(
+        permission("kms:Decrypt"),
+        resource_arn=KEY,
+        resource_type="kms:key",
+        condition_evidence=evidence,
+    )
+    kms = KMSPermissionProjector("CUSTOMER", [decrypt], key_state="Enabled")
+    results = candidates("SecureString", KEY, kms={KEY: kms})
+    assert bool(results) == expected
+    if expected:
+        assert not results[0].condition_evidence
+        assert not permission_edge(results[0]).properties.has_conditions
+
+
+def test_customer_read_retains_both_unresolved_policy_scopes(monkeypatch):
+    from openhound_aws.permissions.evidence import ConditionEvidence
+
+    monkeypatch.setattr(
+        EvaluationContext, "from_principal", lambda *args: EvaluationContext()
+    )
+    monkeypatch.setattr(
+        EvaluationContext, "with_resource_account", lambda self, *args: self
+    )
+
+    def evidence(scope):
+        return ConditionEvidence.from_scope(
+            evaluation_type="identity",
+            evaluation_scope=scope,
+            statement_id=scope,
+            condition={"StringEquals": {"aws:SourceVpce": scope}},
+        )
+
+    read = replace(permission(), condition_evidence=evidence("ssm-scope"))
+    decrypt = replace(
+        permission("kms:Decrypt"),
+        resource_arn=KEY,
+        resource_type="kms:key",
+        condition_evidence=evidence("kms-scope"),
+    )
+    kms = KMSPermissionProjector("CUSTOMER", [decrypt], key_state="Enabled")
+    (result,) = candidates("SecureString", KEY, [read], {KEY: kms})
+    edge = permission_edge(result)
+    assert edge.properties.has_conditions
+    assert (
+        "ssm-scope" in edge.properties.conditions
+        and "kms-scope" in edge.properties.conditions
+    )
+    components = json.loads(result.composite_components)
+    assert all(c["conditions"] for c in components)

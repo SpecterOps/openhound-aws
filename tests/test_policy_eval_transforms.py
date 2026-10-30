@@ -6378,3 +6378,126 @@ def test_conversion_tables_survive_reopening_without_preprocessing_staging(
         """
     ).fetchall() == []
     reopened.close()
+
+
+@pytest.mark.parametrize("entity_type", ["User", "Group", "Role"])
+@pytest.mark.parametrize(
+    "case",
+    ["allow", "deny", "wrong_resource", "true", "false", "unknown", "boundary", "scp"],
+)
+def test_inline_ssm_read_authorization_to_traversable_edge(entity_type, case):
+    """Exercise support tables, native evaluation and emitted edge properties together."""
+    with _setup_connection() as con:
+        principal = USER_ARN
+        entity_arn = GROUP_ARN if entity_type == "Group" else USER_ARN
+        if entity_type == "Role":
+            principal = entity_arn = TRUSTED_ROLE_ARN
+            con.execute(
+                "INSERT INTO aws.roles VALUES (?, ?, now(), 'trusted', 'AROATRUSTED', json(?), 'r1', 'l1', json('[]'))",
+                [principal, ACCOUNT_ID, _json({"Statement": []})],
+            )
+        statement = {
+            "Effect": "Allow",
+            "Action": "ssm:Get*",
+            "Resource": f"arn:aws:ssm:us-east-1:{ACCOUNT_ID}:parameter/*",
+        }
+        if case == "wrong_resource":
+            statement["Resource"] += "/missing"
+        if case in {"true", "false", "unknown"}:
+            statement["Condition"] = {
+                "StringEquals": {
+                    "aws:PrincipalAccount"
+                    if case != "unknown"
+                    else "aws:SourceVpce": ACCOUNT_ID
+                    if case == "true"
+                    else "unresolved-or-wrong",
+                }
+            }
+        statements = [statement]
+        if case == "deny":
+            statements.append(
+                {
+                    "Effect": "Deny",
+                    "Action": "ssm:GetParameter",
+                    "Resource": PARAMETER_ARN,
+                }
+            )
+        con.execute(
+            "INSERT INTO aws.inline_policies VALUES (?, 'reader', 'reader-id', ?, 'Read', json(?), ?)",
+            [entity_type, entity_arn, _json({"Statement": statements}), ACCOUNT_ID],
+        )
+        con.execute(
+            "INSERT INTO aws.ssm_parameters VALUES (?, 'us-east-1', json(?), json('[]'))",
+            [
+                ACCOUNT_ID,
+                _json({"Name": "/foo", "ARN": PARAMETER_ARN, "Type": "String"}),
+            ],
+        )
+        if case == "boundary":
+            boundary = f"arn:aws:iam::{ACCOUNT_ID}:policy/NoReads"
+            con.execute(
+                "INSERT INTO aws.permission_boundaries VALUES (?, ?)",
+                [principal, boundary],
+            )
+            con.execute(
+                "INSERT INTO aws.policies VALUES (?, ?, now(), 'NoReads', json(?), 'p1', 'l1')",
+                [
+                    boundary,
+                    ACCOUNT_ID,
+                    _json(
+                        {
+                            "Statement": {
+                                "Effect": "Allow",
+                                "Action": "ssm:PutParameter",
+                                "Resource": "*",
+                            }
+                        }
+                    ),
+                ],
+            )
+        if case == "scp":
+            con.execute(
+                "INSERT INTO aws.organizations VALUES (?, json(?))",
+                [
+                    MANAGEMENT_ACCOUNT_ID,
+                    _json(
+                        {"Id": "o-test", "ManagementAccountId": MANAGEMENT_ACCOUNT_ID}
+                    ),
+                ],
+            )
+            con.execute(
+                "INSERT INTO aws.organization_relationships VALUES ('o-test', 'r-test', 'ROOT', ?, 'ACCOUNT')",
+                [ACCOUNT_ID],
+            )
+            con.execute(
+                "INSERT INTO aws.service_control_policies VALUES (?, 'p-deny', 'NoReads', json(?), json(?))",
+                [
+                    MANAGEMENT_ACCOUNT_ID,
+                    _json(
+                        {
+                            "Statement": {
+                                "Effect": "Deny",
+                                "Action": "ssm:GetParameter",
+                                "Resource": "*",
+                            }
+                        }
+                    ),
+                    _json([{"TargetId": ACCOUNT_ID, "Type": "ACCOUNT"}]),
+                ],
+            )
+        transforms(con)
+        edges = [
+            edge
+            for edge in account_permission_edges(ACCOUNT_ID, AWSLookup(con))
+            if edge.start.value == principal
+            and edge.end.value == PARAMETER_ARN
+            and edge.kind in {"AWS_CanGetParameter", "AWS_CanGetSSMParameter"}
+        ]
+        if case in {"deny", "wrong_resource", "false", "boundary", "scp"}:
+            assert edges == []
+        else:
+            (edge,) = edges
+            assert edge.kind == "AWS_CanGetSSMParameter"
+            assert edge.properties.is_traversable
+            assert edge.properties.has_conditions == (case == "unknown")
+            assert bool(edge.properties.conditions) == (case == "unknown")
