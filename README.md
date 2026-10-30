@@ -68,3 +68,5 @@ CI fails when a generated copy differs from these files.
 
 ## Acknowledgments
 TODO
+See CHANGELOG.md for release history.
+See COMPATIBILITY.md for the supported BloodHound and OpenHound versions.
