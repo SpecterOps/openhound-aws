@@ -110,7 +110,7 @@ def s3_buckets(
                 continue
 
             location = s3.get_bucket_location(Bucket=bucket_name)
-            region_name = location.get("LocationConstraint") or "us-east-1"
+            region_name = {"EU": "eu-west-1"}.get(location.get("LocationConstraint"), location.get("LocationConstraint") or "us-east-1")
             bucket_client = ctx.session.client(
                 "s3", region_name=region_name, endpoint_url=ctx.endpoint_url
             )
