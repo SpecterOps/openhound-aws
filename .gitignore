@@ -6,6 +6,7 @@ experiments
 *.md
 !CHANGELOG.md
 !COMPATIBILITY.md
+!docs/*.md
 benchmark_*
 scripts/*
 !scripts/compare_graph_counts.py
