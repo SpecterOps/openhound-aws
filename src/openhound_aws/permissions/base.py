@@ -242,7 +242,7 @@ class Permissions(PermissionProjector):
     ) -> None:
         """Initializes a shared Permissions class that takes the (re)source ARN and the AWSLookup as input, together with the actions that are in scope for the service. These are
         defined in the permissions/catalog.py file. This class contains all the methods required to evaluate identity-based permissions, but does not evaluate resource-specific permissions. These
-        are implemented seperately by a custom XPermissions class, such as S3Permissions.
+        are implemented separately by a custom XPermissions class, such as S3Permissions.
 
         """
         self.resource_arn = resource_arn
