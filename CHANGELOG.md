@@ -64,6 +64,8 @@ Reserved version: 0.4.0 (MINOR: the `openhound` framework floor moved to 0.4.x).
 
 ### Fixed
 
+- S3 buckets whose `GetBucketLocation` returns the legacy value `EU` now use
+  `eu-west-1` for the regional S3 client and emitted `Region`.
 - Correct the AWS managed policy environment id.
 - Organization collection no longer fails with AccessDenied when the source
   profile already is the management role; the role is not assumed again.
