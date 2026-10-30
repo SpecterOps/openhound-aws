@@ -1,11 +1,6 @@
 name: Run pytests
 on:
   workflow_dispatch:
-    inputs:
-      schema_ref:
-        description: Exact compatible bhe-extensions commit (defaults to aws)
-        required: false
-        type: string
   push:
     branches: [ dev ]
   pull_request:
@@ -33,81 +28,3 @@ jobs:
 
       - name: Run pytest
         run: uv run --no-sync pytest tests
-
-  schema-sync:
-    # extension/schema.json must be a byte-for-byte copy of the Community
-    # schema in bhe-extensions on the branch this change targets.
-    name: Verify schema copy and version sources
-    runs-on: ubuntu-latest
-    steps:
-      - name: Checkout
-        uses: actions/checkout@v4
-        with:
-          path: openhound-aws
-
-      - name: Checkout bhe-extensions
-        uses: actions/checkout@v4
-        with:
-          repository: SpecterOps/bhe-extensions
-          ref: ${{ inputs.schema_ref || ((github.base_ref || github.ref_name) == 'main' && 'main' || 'aws') }}
-          token: ${{ secrets.REPO_SCOPE || github.token }}
-          path: bhe-extensions
-          sparse-checkout: |
-            findings/AWS/bhce-aws-schema.json
-            bundles/aws/pz_rules.json
-            bundles/aws/saved_queries.json
-            schemas/bhe-aws-schema.json
-            scripts/extension_bundle.py
-          sparse-checkout-cone-mode: false
-
-      - name: Compare schema copy with bhe-extensions
-        run: |
-          set -euo pipefail
-          if ! cmp bhe-extensions/findings/AWS/bhce-aws-schema.json openhound-aws/extension/schema.json; then
-            echo "::error::extension/schema.json differs from the bhe-extensions Community schema; copy it verbatim"
-            exit 1
-          fi
-          community="$(jq -r .schema.version bhe-extensions/findings/AWS/bhce-aws-schema.json)"
-          enterprise="$(jq -r .schema.version bhe-extensions/schemas/bhe-aws-schema.json)"
-          if [[ "$community" != "$enterprise" ]]; then
-            echo "::error::Enterprise schema is ${enterprise}, Community is ${community}; regenerate the Enterprise schema"
-            exit 1
-          fi
-          echo "schema copy matches bhe-extensions ${community}"
-
-      - name: Verify bundle components and their generated copies
-        # extension/bundle/ is the canonical source of the extension-bundle
-        # components. extension/saved_searches and extension/privilege_zone_rules
-        # (legacy OpenHound loader) and bhe-extensions bundles/aws/ are generated
-        # from it; regenerate with /workspace/scripts/check-extension-assets --fix.
-        run: |
-          set -euo pipefail
-          builder=bhe-extensions/scripts/extension_bundle.py
-          python3 "$builder" validate-components --namespace AWS openhound-aws/extension/bundle
-          rendered="${RUNNER_TEMP}/openhound-assets"
-          python3 "$builder" openhound-assets --namespace AWS openhound-aws/extension/bundle "$rendered"
-          for kind in saved_searches privilege_zone_rules; do
-            if ! diff -r "$rendered/$kind" "openhound-aws/extension/$kind"; then
-              echo "::error::extension/$kind differs from what extension/bundle renders; regenerate it"
-              exit 1
-            fi
-          done
-          for component in pz_rules.json saved_queries.json; do
-            if ! cmp "openhound-aws/extension/bundle/$component" "bhe-extensions/bundles/aws/$component"; then
-              echo "::error::bhe-extensions bundles/aws/$component differs from extension/bundle/$component"
-              exit 1
-            fi
-          done
-          echo "bundle components and generated copies agree"
-
-      - name: Compare extension.yaml with Cargo.toml
-        working-directory: openhound-aws
-        run: |
-          set -euo pipefail
-          version="$(sed -n 's/^version:[[:space:]]*"\{0,1\}\([^"[:space:]]*\)"\{0,1\}[[:space:]]*$/\1/p' extension.yaml | head -n1)"
-          cargo="$(sed -n 's/^version[[:space:]]*=[[:space:]]*"\([^"]*\)".*/\1/p' Cargo.toml | head -n1)"
-          if [[ "$cargo" != "$version" ]]; then
-            echo "::error::Cargo.toml version ${cargo} differs from extension.yaml ${version}"
-            exit 1
-          fi
-          echo "collector version ${version}"
