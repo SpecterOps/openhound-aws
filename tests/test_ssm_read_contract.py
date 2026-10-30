@@ -98,7 +98,6 @@ def test_only_same_account_getparameter_is_supported():
         "PendingImport",
         "Unavailable",
         "Creating",
-        "Updating",
     ],
 )
 def test_unusable_customer_key_suppresses_read(monkeypatch, state):
@@ -115,7 +114,10 @@ def test_unusable_customer_key_suppresses_read(monkeypatch, state):
     assert candidates("SecureString", KEY, kms={KEY: kms}) == ()
 
 
-def test_customer_key_requires_matching_principal_and_records_components(monkeypatch):
+@pytest.mark.parametrize("state", ["Enabled", "Updating"])
+def test_customer_key_requires_matching_principal_and_records_components(
+    monkeypatch, state
+):
     monkeypatch.setattr(
         EvaluationContext, "from_principal", lambda *args: EvaluationContext()
     )
@@ -125,7 +127,7 @@ def test_customer_key_requires_matching_principal_and_records_components(monkeyp
     decrypt = replace(
         permission("kms:Decrypt"), resource_arn=KEY, resource_type="kms:key"
     )
-    kms = KMSPermissionProjector("CUSTOMER", [decrypt], key_state="Enabled")
+    kms = KMSPermissionProjector("CUSTOMER", [decrypt], key_state=state)
     (result,) = candidates("SecureString", KEY, kms={KEY: kms})
     assert result.kind == NEW and result.traversable and result.composed
     components = json.loads(result.composite_components)

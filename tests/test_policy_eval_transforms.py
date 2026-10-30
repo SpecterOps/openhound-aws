@@ -6508,6 +6508,7 @@ def test_inline_ssm_read_authorization_to_traversable_edge(entity_type, case):
     "authorization",
     [
         "allowed",
+        "updating",
         "no_decrypt",
         "key_deny",
         "disabled",
@@ -6555,6 +6556,8 @@ def test_secure_parameter_native_authorization_and_key_resolution(
                         "KeyId": key_id,
                         "KeyState": "Disabled"
                         if authorization == "disabled"
+                        else "Updating"
+                        if authorization == "updating"
                         else "Enabled",
                     }
                 ),
@@ -6613,7 +6616,7 @@ def test_secure_parameter_native_authorization_and_key_resolution(
             for edge in all_edges
             if edge.kind == "AWS_CanGetSSMParameter" and edge.start.value == USER_ARN
         ]
-        if authorization not in {"allowed", "combined_unknown"}:
+        if authorization not in {"allowed", "updating", "combined_unknown"}:
             assert edges == []
         else:
             (edge,) = edges

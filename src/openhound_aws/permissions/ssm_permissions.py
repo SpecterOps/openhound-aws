@@ -93,11 +93,11 @@ class SSMParameterPermissionProjector(PermissionProjector):
             return
 
         for permission in permissions:
-            # Decryption cannot produce a usable value from a non-enabled key.
+            # Decrypt remains available while a multi-Region key is Updating.
             # Keep the existing PutParameter prerequisite behavior separate.
             if (
                 permission.action == "ssm:GetParameter"
-                and kms_permissions.key_state != "Enabled"
+                and kms_permissions.key_state not in {"Enabled", "Updating"}
             ):
                 continue
             context = (
