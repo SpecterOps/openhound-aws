@@ -17,9 +17,7 @@ KMS_CUSTOMER_MANAGED_ACTIONS = frozenset(
         "kms:ScheduleKeyDeletion",
     }
 )
-KMS_UNUSABLE_KEY_STATES = frozenset(
-    {"PendingDeletion", "PendingReplicaDeletion"}
-)
+KMS_UNUSABLE_KEY_STATES = frozenset({"PendingDeletion", "PendingReplicaDeletion"})
 KMS_GRANTABLE_OPERATIONS = (
     "Decrypt",
     "Encrypt",
@@ -44,6 +42,7 @@ class KMSPermissionProjector(PermissionProjector):
         key_manager: str | None,
         permission_rows: Iterable[tuple | EvaluatedPermission] = (),
         key_state: str | None = None,
+        ssm_forwarded: bool = False,
     ) -> None:
         """Bind native-finalized KMS permissions to one key's runtime state."""
         self.permissions = tuple(
@@ -52,13 +51,18 @@ class KMSPermissionProjector(PermissionProjector):
         )
         self.key_manager = key_manager
         self.key_state = key_state
+        self.ssm_forwarded = ssm_forwarded
 
     def supports_action(self, action: str) -> bool:
         """Return whether this key type supports the mapped KMS action."""
         if action not in KMS_PERMISSION_ACTIONS:
             return False
         if self.key_manager == "AWS":
-            return False
+            return (
+                self.ssm_forwarded
+                and action == "kms:Decrypt"
+                and self.key_state in {"Enabled", "Updating"}
+            )
         return self.key_state not in KMS_UNUSABLE_KEY_STATES
 
     def _permission_for_context(

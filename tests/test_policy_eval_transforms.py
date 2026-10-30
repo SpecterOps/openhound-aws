@@ -6636,3 +6636,243 @@ def test_secure_parameter_native_authorization_and_key_resolution(
                     "vpce-read" in edge.properties.conditions
                     and "vpce-decrypt" in edge.properties.conditions
                 )
+
+
+@pytest.mark.parametrize("identifier", ["alias", "alias_arn", "arn", "id"])
+@pytest.mark.parametrize(
+    "restriction",
+    [
+        "none",
+        "plain_string",
+        "plain_list",
+        "deny",
+        "key_resource_deny",
+        "false_condition",
+        "true_condition",
+        "unknown_condition",
+        "other_resource",
+        "other_action",
+        "not_action",
+        "disabled",
+        "updating",
+        "boundary_deny",
+        "scp_deny",
+        "PendingDeletion",
+        "PendingReplicaDeletion",
+        "PendingImport",
+        "Unavailable",
+        "Creating",
+    ],
+)
+@pytest.mark.parametrize("entity_type", ["User", "Role"])
+def test_default_ssm_key_native_decrypt_restrictions(
+    identifier: str, restriction: str, entity_type: str
+) -> None:
+    """The default key grants access without an IAM Allow, subject to effective denies."""
+    principal = USER_ARN if entity_type == "User" else TRUSTED_ROLE_ARN
+    key_id = "11111111-2222-3333-4444-555555555555"
+    key_arn = f"arn:aws:kms:us-east-1:{ACCOUNT_ID}:key/{key_id}"
+    alias = "alias/aws/ssm"
+    alias_arn = f"arn:aws:kms:us-east-1:{ACCOUNT_ID}:{alias}"
+    key_policy = {
+        "Statement": [
+            {
+                "Effect": "Allow",
+                "Principal": {"AWS": "*"},
+                "Action": "kms:Decrypt",
+                "Resource": "*",
+                "Condition": {
+                    "StringEquals": {
+                        "kms:ViaService": "ssm.us-east-1.amazonaws.com",
+                        "kms:CallerAccount": ACCOUNT_ID,
+                    }
+                },
+            }
+        ]
+    }
+    read = {"Effect": "Allow", "Action": "ssm:GetParameter", "Resource": PARAMETER_ARN}
+    deny = {"Effect": "Deny", "Action": "kms:Decrypt", "Resource": "*"}
+    if restriction == "key_resource_deny":
+        deny["Resource"] = key_arn
+    elif restriction in {"false_condition", "true_condition"}:
+        deny["Condition"] = {
+            "StringEquals": {
+                "kms:ViaService": "ec2.us-east-1.amazonaws.com"
+                if restriction == "false_condition"
+                else "ssm.us-east-1.amazonaws.com"
+            }
+        }
+    elif restriction == "unknown_condition":
+        deny["Condition"] = {"StringEquals": {"aws:SourceVpce": "vpce-blocked"}}
+    elif restriction == "other_resource":
+        deny["Resource"] = DIRECT_KEY_ARN
+    elif restriction == "other_action":
+        deny["Action"] = "kms:Encrypt"
+    elif restriction == "not_action":
+        deny.pop("Action")
+        deny["NotAction"] = ["ssm:GetParameter", "kms:Decrypt"]
+    statements = [read]
+    if restriction not in {
+        "none",
+        "disabled",
+        "updating",
+        "boundary_deny",
+        "scp_deny",
+        "PendingDeletion",
+        "PendingReplicaDeletion",
+        "PendingImport",
+        "Unavailable",
+        "Creating",
+    }:
+        statements.append(deny)
+    with _setup_connection() as con:
+        if entity_type == "Role":
+            con.execute(
+                "INSERT INTO aws.roles VALUES (?, ?, now(), 'trusted', 'AROATRUSTED', json(?), 'r1', 'l1', json('[]'))",
+                [principal, ACCOUNT_ID, _json({"Statement": []})],
+            )
+        if restriction == "boundary_deny":
+            _insert_permission_boundary(
+                con,
+                principal,
+                {
+                    "Statement": [
+                        {"Effect": "Allow", "Action": "*", "Resource": "*"},
+                        deny,
+                    ]
+                },
+            )
+        if restriction == "scp_deny":
+            con.execute(
+                "INSERT INTO aws.organizations VALUES (?, json(?))",
+                [
+                    MANAGEMENT_ACCOUNT_ID,
+                    _json(
+                        {"Id": "o-test", "ManagementAccountId": MANAGEMENT_ACCOUNT_ID}
+                    ),
+                ],
+            )
+            con.execute(
+                "INSERT INTO aws.organization_relationships VALUES ('o-test', 'r-test', 'ROOT', ?, 'ACCOUNT')",
+                [ACCOUNT_ID],
+            )
+            con.execute(
+                "INSERT INTO aws.service_control_policies VALUES (?, 'p-deny', 'NoDecrypt', json(?), json(?))",
+                [
+                    MANAGEMENT_ACCOUNT_ID,
+                    _json(
+                        {
+                            "Statement": [
+                                {"Effect": "Allow", "Action": "*", "Resource": "*"},
+                                deny,
+                            ]
+                        }
+                    ),
+                    _json([{"TargetId": ACCOUNT_ID, "Type": "ACCOUNT"}]),
+                ],
+            )
+        _insert_kms_key(con, key_arn, policy=key_policy, key_manager="AWS")
+        con.execute(
+            "UPDATE aws.kms_keys SET key_metadata=json(?), aliases=json(?) WHERE arn=?",
+            [
+                _json(
+                    {
+                        "Arn": key_arn,
+                        "KeyId": key_id,
+                        "KeyManager": "AWS",
+                        "KeyState": "Disabled"
+                        if restriction == "disabled"
+                        else "Updating"
+                        if restriction == "updating"
+                        else restriction
+                        if restriction
+                        in {
+                            "PendingDeletion",
+                            "PendingReplicaDeletion",
+                            "PendingImport",
+                            "Unavailable",
+                            "Creating",
+                        }
+                        else "Enabled",
+                    }
+                ),
+                _json(
+                    [{"AliasName": alias, "AliasArn": alias_arn, "TargetKeyId": key_id}]
+                ),
+                key_arn,
+            ],
+        )
+        con.execute(
+            "INSERT INTO aws.inline_policies VALUES (?, 'reader', 'reader-id', ?, 'Read', json(?), ?)",
+            [entity_type, principal, _json({"Statement": statements}), ACCOUNT_ID],
+        )
+        con.execute(
+            "INSERT INTO aws.ssm_parameters VALUES (?, 'us-east-1', json(?), json('[]'))",
+            [
+                ACCOUNT_ID,
+                _json(
+                    {
+                        "Name": "/foo",
+                        "ARN": PARAMETER_ARN,
+                        "Type": "String"
+                        if restriction == "plain_string"
+                        else "StringList"
+                        if restriction == "plain_list"
+                        else "SecureString",
+                        "KeyId": {
+                            "alias": alias,
+                            "alias_arn": alias_arn,
+                            "arn": key_arn,
+                            "id": key_id,
+                        }[identifier],
+                    }
+                ),
+            ],
+        )
+        transforms(con)
+        edges = list(account_permission_edges(ACCOUNT_ID, AWSLookup(con)))
+        assert not any(
+            e.start.value == principal and e.kind == "AWS_CanDecryptKMSKey"
+            for e in edges
+        )
+        reads = [
+            e
+            for e in edges
+            if e.start.value == principal and e.kind == "AWS_CanGetSSMParameter"
+        ]
+        if restriction in {
+            "deny",
+            "key_resource_deny",
+            "true_condition",
+            "disabled",
+            "boundary_deny",
+            "scp_deny",
+            "PendingDeletion",
+            "PendingReplicaDeletion",
+            "PendingImport",
+            "Unavailable",
+            "Creating",
+        }:
+            assert not reads, (
+                "effective decryption restriction must suppress usable plaintext access"
+            )
+        else:
+            (edge,) = reads
+            assert edge.end.value == PARAMETER_ARN and edge.properties.is_traversable
+            assert edge.properties.composed == (
+                restriction not in {"plain_string", "plain_list"}
+            )
+            components = json.loads(edge.properties.composite_components or "[]")
+            if restriction in {"plain_string", "plain_list"}:
+                assert components == []
+            else:
+                assert {(c["action"], c["target_arn"]) for c in components} == {
+                    ("ssm:GetParameter", PARAMETER_ARN),
+                    ("kms:Decrypt", key_arn),
+                }
+            assert edge.properties.has_conditions == (
+                restriction == "unknown_condition"
+            )
+            if restriction == "unknown_condition":
+                assert "vpce-blocked" in edge.properties.conditions
+                assert "Deny" in edge.properties.conditions

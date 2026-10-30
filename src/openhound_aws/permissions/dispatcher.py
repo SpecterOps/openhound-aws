@@ -49,6 +49,7 @@ from openhound_aws.permissions.types import (
 if TYPE_CHECKING:
     from openhound_aws.lookup import AWSLookup
 
+
 @dataclass(slots=True)
 class AccountKMSContext:
     """KMS evaluators and identifier aliases shared within one account pass."""
@@ -252,6 +253,8 @@ def build_account_kms_context(
     resource_account_id: str,
     lookup: AWSLookup,
     permission_rows: Iterable[tuple],
+    *,
+    ssm_forwarded: bool = False,
 ) -> AccountKMSContext:
     """Load and compile each account KMS key exactly once."""
     permissions_by_key: dict[str, list[tuple]] = defaultdict(list)
@@ -262,10 +265,13 @@ def build_account_kms_context(
     )
 
     known_key_arns = {row[0] for row in key_contexts}
-    key_contexts = (*key_contexts, *(
-        (key_arn, None, None, "[]", None)
-        for key_arn in sorted(set(permissions_by_key) - known_key_arns)
-    ))
+    key_contexts = (
+        *key_contexts,
+        *(
+            (key_arn, None, None, "[]", None)
+            for key_arn in sorted(set(permissions_by_key) - known_key_arns)
+        ),
+    )
 
     evaluators_by_arn: dict[str, KMSPermissionProjector] = {}
     evaluators_by_identifier: dict[str, KMSPermissionProjector] = {}
@@ -274,6 +280,7 @@ def build_account_kms_context(
             key_manager,
             permission_rows=permissions_by_key.get(key_arn, ()),
             key_state=key_state,
+            ssm_forwarded=ssm_forwarded,
         )
         evaluators_by_arn[key_arn] = evaluator
         evaluators_by_identifier[key_arn] = evaluator
@@ -372,6 +379,7 @@ def account_ssm_permission_edges(
                     context.account_id,
                     context.lookup,
                     context.lookup.ssm_kms_permission_rows(context.account_id),
+                    ssm_forwarded=True,
                 )
             kms_context = context.ssm_kms_context
         else:

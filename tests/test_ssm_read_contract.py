@@ -49,13 +49,31 @@ def candidates(parameter_type="String", key_id=None, rows=None, kms=None):
         ("SecureString", f"arn:aws:kms:us-east-1:{ACCOUNT}:alias/aws/ssm"),
     ],
 )
-def test_plain_and_default_key_read_is_traversable(principal, parameter_type, key_id):
-    (result,) = candidates(parameter_type, key_id, [permission(principal=principal)])
+def test_plain_and_default_key_read_is_traversable(
+    monkeypatch, principal, parameter_type, key_id
+):
+    monkeypatch.setattr(
+        EvaluationContext, "from_principal", lambda *args: EvaluationContext()
+    )
+    monkeypatch.setattr(
+        EvaluationContext, "with_resource_account", lambda self, *args: self
+    )
+    decrypt = replace(
+        permission("kms:Decrypt", principal), resource_arn=KEY, resource_type="kms:key"
+    )
+    kms = {
+        key_id: KMSPermissionProjector(
+            "AWS", [decrypt], key_state="Enabled", ssm_forwarded=True
+        )
+    }
+    (result,) = candidates(
+        parameter_type, key_id, [permission(principal=principal)], kms
+    )
     assert result.kind == NEW
     edge = permission_edge(result)
     assert edge.start.value == principal and edge.end.value == PARAMETER
     assert edge.properties.is_traversable
-    assert not edge.properties.composed
+    assert edge.properties.composed == (parameter_type == "SecureString")
 
 
 @pytest.mark.parametrize(
@@ -262,3 +280,14 @@ def test_unsupported_direct_sources_are_not_projected(principal):
 
 def test_wrong_resource_type_is_not_projected():
     assert candidates(rows=[replace(permission(), resource_type="kms:key")]) == ()
+
+
+@pytest.mark.parametrize(
+    "key_id", ["alias/aws/ssm", f"arn:aws:kms:us-east-1:{ACCOUNT}:alias/aws/ssm"]
+)
+def test_default_key_without_evaluator_cannot_certify_decryption(key_id):
+    assert candidates("SecureString", key_id) == ()
+    assert [
+        c.kind
+        for c in candidates("SecureString", key_id, [permission("ssm:PutParameter")])
+    ] == ["AWS_CanPutParameter"]

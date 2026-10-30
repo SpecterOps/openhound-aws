@@ -79,7 +79,7 @@ class SSMParameterPermissionProjector(PermissionProjector):
                 continue
             yield replace(permission, traversable=is_read)
 
-    def _customer_key_candidates(
+    def _secure_key_candidates(
         self,
         permissions: Iterable[EvaluatedPermission],
     ) -> Iterator[PermissionEdgeCandidate]:
@@ -87,12 +87,13 @@ class SSMParameterPermissionProjector(PermissionProjector):
         kms_permissions = self._kms_permissions.get(self.key_id or "")
         if kms_permissions is None:
             return
-        if kms_permissions.key_manager == "AWS":
-            # A collected AWS-managed key ARN/ID resolves like alias/aws/ssm.
-            yield from self._edge_candidates(permissions)
-            return
-
         for permission in permissions:
+            if (
+                permission.action == "ssm:PutParameter"
+                and kms_permissions.key_manager == "AWS"
+            ):
+                yield from self._edge_candidates((permission,))
+                continue
             # Decrypt remains available while a multi-Region key is Updating.
             # Keep the existing PutParameter prerequisite behavior separate.
             if (
@@ -156,10 +157,14 @@ class SSMParameterPermissionProjector(PermissionProjector):
     @property
     def permission_candidates(self) -> Iterator[PermissionEdgeCandidate]:
         """Project canonical reads with optional KMS components and retained conditions."""
-        permissions = self._data_permissions()
-        candidates = (
-            self._customer_key_candidates(permissions)
-            if self.requires_kms_permission
-            else self._edge_candidates(permissions)
-        )
-        yield from self._finalize_candidates(candidates)
+        for permission in self._data_permissions():
+            needs_key = self.requires_kms_permission or (
+                permission.action == "ssm:GetParameter"
+                and self.parameter_type == "SecureString"
+            )
+            candidates = (
+                self._secure_key_candidates((permission,))
+                if needs_key
+                else self._edge_candidates((permission,))
+            )
+            yield from self._finalize_candidates(candidates)

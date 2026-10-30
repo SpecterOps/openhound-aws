@@ -26,8 +26,11 @@ Reserved version: 0.4.0 (MINOR: the `openhound` framework floor moved to 0.4.x).
   standalone inline-policy kind; preserve inline support data, principal
   policy documents and permission evaluation. Replace `AWS_CanGetParameter`
   with traversable `AWS_CanGetSSMParameter` for same-account IAM users/roles.
-  Reads require known parameter metadata and, for customer-key SecureString,
-  an enabled key plus effective same-principal `kms:Decrypt`. Evaluate KMS
+  Reads require known parameter metadata and, for every SecureString,
+  a resolved Enabled or Updating key plus effective same-principal `kms:Decrypt`.
+  Honor effective default AWS-managed-key decryption denies without requiring
+  an extra identity Allow; retain both permission components. Missing key
+  inventory or authorization suppresses the read. Evaluate KMS
   prerequisites separately in the SSM forwarding context, preserve unresolved
   conditions, and record both SSM/KMS components. Update bounded saved queries.
   No legacy alias, dual emission or automatic stored-data migration is included;
