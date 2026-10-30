@@ -67,3 +67,4 @@ CI fails when a generated copy differs from these files.
 
 ## Acknowledgments
 TODO
+See CHANGELOG.md for release history.
