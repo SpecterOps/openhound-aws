@@ -275,7 +275,7 @@ def build_account_kms_context(
 
     evaluators_by_arn: dict[str, KMSPermissionProjector] = {}
     evaluators_by_identifier: dict[str, KMSPermissionProjector] = {}
-    for key_arn, key_id, key_manager, aliases_json, key_state in key_contexts:
+    for key_arn, _key_id, key_manager, aliases_json, key_state in key_contexts:
         evaluator = KMSPermissionProjector(
             key_manager,
             permission_rows=permissions_by_key.get(key_arn, ()),
@@ -284,12 +284,19 @@ def build_account_kms_context(
         )
         evaluators_by_arn[key_arn] = evaluator
         evaluators_by_identifier[key_arn] = evaluator
-        if key_id:
-            evaluators_by_identifier[key_id] = evaluator
+        # Bare key IDs and aliases are regional. Index only qualified identities
+        # so an alias in another region cannot overwrite this key's evaluator.
+        key_prefix = key_arn.rsplit(":", 1)[0] + ":"
         for alias in json.loads(aliases_json or "[]"):
-            for value in (alias.get("AliasName"), alias.get("AliasArn")):
-                if value:
-                    evaluators_by_identifier[value] = evaluator
+            alias_name = alias.get("AliasName")
+            alias_arn = alias.get("AliasArn")
+            if alias_name:
+                qualified_alias = key_prefix + alias_name
+                if alias_arn and alias_arn != qualified_alias:
+                    continue
+                evaluators_by_identifier[qualified_alias] = evaluator
+            elif alias_arn and alias_arn.startswith(key_prefix + "alias/"):
+                evaluators_by_identifier[alias_arn] = evaluator
 
     return AccountKMSContext(
         evaluators_by_arn=evaluators_by_arn,

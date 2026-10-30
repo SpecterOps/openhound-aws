@@ -84,10 +84,23 @@ class SSMParameterPermissionProjector(PermissionProjector):
         permissions: Iterable[EvaluatedPermission],
     ) -> Iterator[PermissionEdgeCandidate]:
         """Require same-principal key authorization and retain both permission inputs."""
-        kms_permissions = self._kms_permissions.get(self.key_id or "")
-        if kms_permissions is None:
-            return
         for permission in permissions:
+            partition = permission.resource_arn.split(":", 2)[1]
+            key_prefix = (
+                f"arn:{partition}:kms:{self.region}:{self.resource_account_id}:"
+            )
+            key_identifier = self.key_id or ""
+            if not key_identifier.startswith("arn:"):
+                key_identifier = key_prefix + (
+                    key_identifier
+                    if key_identifier.startswith("alias/")
+                    else f"key/{key_identifier}"
+                )
+            if not key_identifier.startswith(key_prefix):
+                continue
+            kms_permissions = self._kms_permissions.get(key_identifier)
+            if kms_permissions is None:
+                continue
             if (
                 permission.action == "ssm:PutParameter"
                 and kms_permissions.key_manager == "AWS"
@@ -117,6 +130,15 @@ class SSMParameterPermissionProjector(PermissionProjector):
                 context,
             )
             if kms_permission is None:
+                continue
+            if (
+                kms_permission.resource_type != "kms:key"
+                or not kms_permission.resource_arn.startswith(key_prefix + "key/")
+                or (
+                    key_identifier.startswith(key_prefix + "key/")
+                    and kms_permission.resource_arn != key_identifier
+                )
+            ):
                 continue
             kms_evidence = kms_permission.condition_evidence.resolve(
                 context, kms_permission.resource_arn

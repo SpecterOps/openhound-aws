@@ -61,8 +61,13 @@ def test_plain_and_default_key_read_is_traversable(
     decrypt = replace(
         permission("kms:Decrypt", principal), resource_arn=KEY, resource_type="kms:key"
     )
+    qualified_key = (
+        f"arn:aws:kms:us-east-1:{ACCOUNT}:{key_id}"
+        if key_id and key_id.startswith("alias/")
+        else key_id
+    )
     kms = {
-        key_id: KMSPermissionProjector(
+        qualified_key: KMSPermissionProjector(
             "AWS", [decrypt], key_state="Enabled", ssm_forwarded=True
         )
     }
@@ -291,3 +296,38 @@ def test_default_key_without_evaluator_cannot_certify_decryption(key_id):
         c.kind
         for c in candidates("SecureString", key_id, [permission("ssm:PutParameter")])
     ] == ["AWS_CanPutParameter"]
+
+
+@pytest.mark.parametrize(
+    "identifier", [KEY, f"arn:aws:kms:us-east-1:{ACCOUNT}:alias/parameters"]
+)
+@pytest.mark.parametrize(
+    "resolved",
+    [
+        KEY.replace("us-east-1", "us-west-2"),
+        KEY.replace(ACCOUNT, "999999999999"),
+        KEY.replace("arn:aws:", "arn:aws-cn:"),
+        KEY.replace("key/customer", "key/other"),
+    ],
+)
+def test_mismatched_resolved_key_cannot_certify_decryption(
+    monkeypatch, identifier, resolved
+):
+    monkeypatch.setattr(
+        EvaluationContext, "from_principal", lambda *args: EvaluationContext()
+    )
+    monkeypatch.setattr(
+        EvaluationContext, "with_resource_account", lambda self, *args: self
+    )
+    decrypt = replace(
+        permission("kms:Decrypt"), resource_arn=resolved, resource_type="kms:key"
+    )
+    kms = KMSPermissionProjector("CUSTOMER", [decrypt], key_state="Enabled")
+    results = candidates("SecureString", identifier, kms={identifier: kms})
+    # A local alias can resolve to any local key, but a key ARN names one exact key.
+    if identifier.endswith("alias/parameters") and resolved == KEY.replace(
+        "key/customer", "key/other"
+    ):
+        assert len(results) == 1
+    else:
+        assert results == ()

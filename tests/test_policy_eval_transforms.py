@@ -6520,7 +6520,7 @@ def test_secure_parameter_native_authorization_and_key_resolution(
     identifier, authorization
 ):
     with _setup_connection() as con:
-        key_id = "customer-key"
+        key_id = DIRECT_KEY_ARN.rsplit("/", 1)[-1]
         alias = "alias/parameters"
         alias_arn = f"arn:aws:kms:us-east-1:{ACCOUNT_ID}:{alias}"
         identifiers = {
@@ -6876,3 +6876,131 @@ def test_default_ssm_key_native_decrypt_restrictions(
             if restriction == "unknown_condition":
                 assert "vpce-blocked" in edge.properties.conditions
                 assert "Deny" in edge.properties.conditions
+
+
+@pytest.mark.parametrize("manager", ["AWS", "CUSTOMER"])
+@pytest.mark.parametrize(
+    "identifier",
+    ["alias", "alias_arn", "id", "arn", "foreign_alias_arn", "foreign_arn"],
+)
+@pytest.mark.parametrize(
+    "authorization",
+    ["allow", "deny_local", "deny_remote", "missing_local", "mismatched_alias"],
+)
+def test_secure_parameter_regional_key_identity(manager, identifier, authorization):
+    """Native authorization must use the parameter's regional key, never an alias twin."""
+    alias = "alias/aws/ssm" if manager == "AWS" else "alias/parameters"
+    east = f"arn:aws:kms:us-east-1:{ACCOUNT_ID}:key/east"
+    west = f"arn:aws:kms:us-west-2:{ACCOUNT_ID}:key/east"
+    identifiers = {
+        "alias": alias,
+        "alias_arn": f"arn:aws:kms:us-east-1:{ACCOUNT_ID}:{alias}",
+        "id": "east",
+        "arn": east,
+        "foreign_alias_arn": f"arn:aws:kms:us-west-2:{ACCOUNT_ID}:{alias}",
+        "foreign_arn": west,
+    }
+    with _setup_connection() as con:
+        for arn in [west] if authorization == "missing_local" else [east, west]:
+            region = arn.split(":")[3]
+            statement = {
+                "Effect": "Allow",
+                "Principal": {
+                    "AWS": "*"
+                    if manager == "AWS"
+                    else f"arn:aws:iam::{ACCOUNT_ID}:root"
+                },
+                "Action": "kms:Decrypt",
+                "Resource": "*",
+                "Condition": {
+                    "StringEquals": {
+                        "kms:ViaService": f"ssm.{region}.amazonaws.com",
+                        "kms:CallerAccount": ACCOUNT_ID,
+                    }
+                },
+            }
+            _insert_kms_key(
+                con, arn, policy={"Statement": [statement]}, key_manager=manager
+            )
+            con.execute(
+                "UPDATE aws.resources_with_identities SET region=? WHERE arn=?",
+                [region, arn],
+            )
+            con.execute(
+                "UPDATE aws.kms_keys SET region=?, key_metadata=json(?), aliases=json(?) WHERE arn=?",
+                [
+                    region,
+                    _json(
+                        {
+                            "Arn": arn,
+                            "KeyId": arn.split("/")[-1],
+                            "KeyManager": manager,
+                            "KeyState": "Enabled",
+                        }
+                    ),
+                    _json(
+                        [
+                            {
+                                "AliasName": alias,
+                                "AliasArn": f"arn:aws:kms:{'us-west-2' if authorization == 'mismatched_alias' else region}:{ACCOUNT_ID}:{alias}",
+                            }
+                        ]
+                    ),
+                    arn,
+                ],
+            )
+        statements = [
+            {"Effect": "Allow", "Action": "ssm:GetParameter", "Resource": PARAMETER_ARN}
+        ]
+        if manager == "CUSTOMER":
+            statements.append(
+                {"Effect": "Allow", "Action": "kms:Decrypt", "Resource": [east, west]}
+            )
+        if authorization in {"deny_local", "deny_remote"}:
+            statements.append(
+                {
+                    "Effect": "Deny",
+                    "Action": "kms:Decrypt",
+                    "Resource": east if authorization == "deny_local" else west,
+                }
+            )
+        con.execute(
+            "INSERT INTO aws.inline_policies VALUES ('User', 'alice', 'AIDAALICE', ?, 'Read', json(?), ?)",
+            [USER_ARN, _json({"Statement": statements}), ACCOUNT_ID],
+        )
+        con.execute(
+            "INSERT INTO aws.ssm_parameters VALUES (?, 'us-east-1', json(?), json('[]'))",
+            [
+                ACCOUNT_ID,
+                _json(
+                    {
+                        "Name": "/foo",
+                        "ARN": PARAMETER_ARN,
+                        "Type": "SecureString",
+                        "KeyId": identifiers[identifier],
+                    }
+                ),
+            ],
+        )
+        transforms(con)
+        reads = [
+            edge
+            for edge in account_permission_edges(ACCOUNT_ID, AWSLookup(con))
+            if edge.kind == "AWS_CanGetSSMParameter" and edge.start.value == USER_ARN
+        ]
+        if (
+            authorization in {"deny_local", "missing_local"}
+            or (
+                authorization == "mismatched_alias"
+                and identifier in {"alias", "alias_arn"}
+            )
+        ) or identifier.startswith("foreign_"):
+            assert not reads, "remote key authorization cannot satisfy local decryption"
+        else:
+            (edge,) = reads
+            assert edge.properties.is_traversable and edge.properties.composed
+            components = json.loads(edge.properties.composite_components)
+            assert {(c["action"], c["target_arn"]) for c in components} == {
+                ("ssm:GetParameter", PARAMETER_ARN),
+                ("kms:Decrypt", east),
+            }

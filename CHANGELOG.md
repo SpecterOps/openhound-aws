@@ -30,7 +30,9 @@ Reserved version: 0.4.0 (MINOR: the `openhound` framework floor moved to 0.4.x).
   a resolved Enabled or Updating key plus effective same-principal `kms:Decrypt`.
   Honor effective default AWS-managed-key decryption denies without requiring
   an extra identity Allow; retain both permission components. Missing key
-  inventory or authorization suppresses the read. Evaluate KMS
+  inventory or authorization suppresses the read. Resolve bare aliases and key
+  IDs in the parameter's region/account; reject foreign or mismatched resolved
+  keys so a second region cannot supply decryption evidence. Evaluate KMS
   prerequisites separately in the SSM forwarding context, preserve unresolved
   conditions, and record both SSM/KMS components. Update bounded saved queries.
   No legacy alias, dual emission or automatic stored-data migration is included;
