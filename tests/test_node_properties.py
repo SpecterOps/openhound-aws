@@ -568,3 +568,41 @@ def test_identity_provider_nodes_emit_flattened_tags() -> None:
     assert oidc_provider.as_node.properties.name == f"{ACCOUNT_ID}:issuer.example"
     assert oidc_provider.as_node.properties.displayname == "issuer.example"
     assert oidc_provider.as_node.properties.tags == ["team=security"]
+
+
+def test_inline_policy_documents_remain_on_all_iam_principal_kinds() -> None:
+    document = {
+        "Version": "2012-10-17",
+        "Statement": [
+            {
+                "Effect": "Allow",
+                "Action": "ssm:GetParameter",
+                "Resource": "*",
+                "Condition": {"StringEquals": {"aws:SourceVpce": "vpce-example"}},
+            },
+            {"Effect": "Deny", "Action": "ssm:DeleteParameter", "Resource": "*"},
+        ],
+    }
+    for model, kind in ((User, "User"), (Group, "Group"), (Role, "Role")):
+        asset = model.model_validate(
+            {
+                f"{kind}Name": "reader",
+                "GroupList": [],
+                f"{kind}Id": "reader-id",
+                "Arn": f"arn:aws:iam::{ACCOUNT_ID}:{kind.lower()}/reader",
+                "Path": "/",
+                "CreateDate": "2024-01-01T00:00:00Z",
+                "AccountId": ACCOUNT_ID,
+                f"{kind}PolicyList": [
+                    {"PolicyName": "Read", "PolicyDocument": document}
+                ],
+                "AssumeRolePolicyDocument": {"Statement": []},
+            }
+        )
+        asset._lookup = PropertyLookup()
+        node = asset.as_node
+        assert node.kinds == [f"AWS_{kind}"]
+        policies = [json.loads(policy) for policy in node.properties.inline_policies]
+        assert len(policies) == 1
+        assert policies[0]["policy_name"] == "Read"
+        assert policies[0]["policy_document"] == document

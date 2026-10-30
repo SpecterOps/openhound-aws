@@ -485,8 +485,15 @@ def _account_rows(
 def evaluate_native_account_batches(
     account_id: str,
     batch_rows: Iterable[tuple[Any, ...]],
+    *,
+    kms_via_ssm: bool = False,
 ) -> AccountPermissionRows:
-    """Evaluate one account from one join-free scan of bounded batch rows."""
+    """Evaluate bounded batches, optionally restricted to SSM-forwarded KMS actions.
+
+    The separate prerequisite pass applies identity, key policy, boundary and
+    Organizations controls in the forwarding context. Its results must never be
+    used to emit direct KMS edges.
+    """
     rows = iter(batch_rows)
     first = next(rows, None)
     if first is None:
@@ -495,6 +502,14 @@ def evaluate_native_account_batches(
         raise RuntimeError("native conversion batches are missing their account header")
 
     principal_json = list(first[2])
+    if kms_via_ssm:
+        forwarded_principals = []
+        for program in principal_json:
+            payload = json.loads(program)
+            values = payload.setdefault("context", {}).setdefault("values", {})
+            values["kms:calleraccount"] = values.get("aws:principalaccount")
+            forwarded_principals.append(json.dumps(payload))
+        principal_json = forwarded_principals
     organization_json = list(first[3] or ())
     evaluator = NativeEvaluator(principal_json, organization_json)
     principal_programs = tuple(_principal_program(item) for item in principal_json)
@@ -506,8 +521,27 @@ def evaluate_native_account_batches(
 
     for row in chain((first,), rows):
         resource_json = list(row[4] or ())
-        resource_programs = tuple(_resource_program(item) for item in resource_json)
         requests = row[5] or ()
+        if kms_via_ssm:
+            requests = tuple(
+                request
+                for request in requests
+                if request["action"] in {"kms:Decrypt", "kms:Encrypt"}
+                and request["output_resource_type"] == "kms:key"
+            )
+            if not requests:
+                continue
+            forwarded_resources = []
+            for program in resource_json:
+                payload = json.loads(program)
+                if payload.get("resource_type") == "kms:key":
+                    region = payload["arn"].split(":")[3]
+                    payload.setdefault("context", {}).setdefault("values", {})[
+                        "kms:viaservice"
+                    ] = [f"ssm.{region}.amazonaws.com"]
+                forwarded_resources.append(json.dumps(payload))
+            resource_json = forwarded_resources
+        resource_programs = tuple(_resource_program(item) for item in resource_json)
         if not requests:
             continue
         principal_ids = [request["principal_id"] for request in requests]

@@ -119,7 +119,7 @@ def test_policy_attachment_emits_has_policy_and_attached_to_edges() -> None:
     assert edges[1].end.value == POLICY_ARN
 
 
-def test_inline_policy_emits_standard_attachment_edges() -> None:
+def test_inline_policy_support_data_emits_no_nodes_or_edges() -> None:
     policy = InlinePolicy.model_validate(
         {
             "EntityType": "Role",

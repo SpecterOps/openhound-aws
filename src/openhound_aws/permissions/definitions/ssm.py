@@ -16,7 +16,7 @@ SSM_PERMISSION_DEFINITIONS = (
     ),
     PermissionDefinition(
         "ssm:GetParameter",
-        ek.CAN_GET_PARAMETER,
+        ek.CAN_GET_SSM_PARAMETER,
         frozenset({"ssm:parameter"}),
         projection=PermissionProjection.SSM,
     ),

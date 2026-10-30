@@ -109,5 +109,5 @@ def test_ssm_projector_projects_only_same_account_finalized_rows() -> None:
 
     candidates = tuple(projector.permission_candidates)
 
-    assert [candidate.kind for candidate in candidates] == [ek.CAN_GET_PARAMETER]
+    assert [candidate.kind for candidate in candidates] == [ek.CAN_GET_SSM_PARAMETER]
     assert candidates[0].principal_arn == USER_ARN

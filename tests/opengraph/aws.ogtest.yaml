@@ -364,7 +364,7 @@ expectations:
         - { selector: { kind: AWS_CanCreateSSMAssociation, end: { ref: primary_account } }, exists: true }
         - { selector: { kind: AWS_CanCreateSSMDocument, end: { ref: primary_account } }, exists: true }
         - { selector: { kind: AWS_CanStartSSMAutomationExecution, end: { ref: primary_account } }, exists: true }
-        - { selector: { kind: AWS_CanGetParameter, end: { ref: ssm_parameter } }, exists: true }
+        - { selector: { kind: AWS_CanGetSSMParameter, end: { ref: ssm_parameter } }, exists: true }
         - { selector: { kind: AWS_CanPutParameter, end: { ref: ssm_parameter } }, exists: true }
         - { selector: { kind: AWS_CanDeleteParameter, end: { ref: ssm_parameter } }, exists: true }
         - { selector: { kind: AWS_SSMCanSendCommand, end: { ref: ec2_instance } }, exists: true }
@@ -483,7 +483,7 @@ expectations:
       outgoing:
         - { selector: { kind: AWS_CanListBucket, end: { ref: bucket } }, exists: false }
         - { selector: { kind: AWS_CanGetObject, end: { ref: fixture_object } }, exists: false }
-        - { selector: { kind: AWS_CanGetParameter, end: { ref: ssm_parameter } }, exists: false }
+        - { selector: { kind: AWS_CanGetSSMParameter, end: { ref: ssm_parameter } }, exists: false }
         - { selector: { kind: AWS_CanUpdateLambdaCode, end: { ref: lambda_function } }, exists: false }
 
   - id: secondary_denied_edges_absent

@@ -22,6 +22,23 @@ Reserved version: 0.4.0 (MINOR: the `openhound` framework floor moved to 0.4.x).
 
 ### Changed
 
+- OHAWS-10 (OHAWS-8/OHAWS-9): emit schema v0.0.5 without the unused
+  standalone inline-policy kind; preserve inline support data, principal
+  policy documents and permission evaluation. Replace `AWS_CanGetParameter`
+  with traversable `AWS_CanGetSSMParameter` for same-account IAM users/roles.
+  Reads require known parameter metadata and, for every SecureString,
+  a resolved Enabled or Updating key plus effective same-principal `kms:Decrypt`.
+  Honor effective default AWS-managed-key decryption denies without requiring
+  an extra identity Allow; retain both permission components. Missing key
+  inventory or authorization suppresses the read. Resolve bare aliases and key
+  IDs in the parameter's region/account; reject foreign or mismatched resolved
+  keys so a second region cannot supply decryption evidence. Evaluate KMS
+  prerequisites separately in the SSM forwarding context, preserve unresolved
+  conditions, and record both SSM/KMS components. Update bounded saved queries.
+  No legacy alias, dual emission or automatic stored-data migration is included;
+  consumers must adopt the new name with the coordinated schema/collector pair.
+  Tenant migration and legacy compatibility implementation remain deferred.
+
 - CI compares against bhe-extensions `aws`, its AWS integration branch, instead
   of `dev` (`main` still pairs with `main`).
 - BED-10248 Explore panels use bounded shortest paths for controls and role
@@ -36,8 +53,8 @@ Reserved version: 0.4.0 (MINOR: the `openhound` framework floor moved to 0.4.x).
   `collector_assumed_role_name`. Breaking: credential settings are renamed or
   removed (see `docs/authentication.md`); every enabled region and the
   management account are always collected.
-- `extension/schema.json` synchronized with the Community schema v0.0.4
-  (shortest-path panels).
+- `extension/schema.json` synchronized with the Community schema v0.0.5
+  (shortest-path panels and coordinated parameter changes).
 - CI: tests run on `dev` pushes and pull requests to `main` or `dev`, with a
   job that verifies the schema copy against `bhe-extensions` and that
   `Cargo.toml` matches `extension.yaml`.

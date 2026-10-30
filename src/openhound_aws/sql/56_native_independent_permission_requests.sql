@@ -221,7 +221,23 @@ WITH exact_requests AS (
     FROM direct_resource_policy_action_target_matches matches
     JOIN __SCHEMA__.principal_condition_context principals
       ON principals.account_id = matches.resource_account_id
-    WHERE matches.resource_type = 'lambda:function'
+    -- AWS-managed keys grant same-account decrypt through their key policy,
+    -- without a separate identity Allow. Native evaluation still applies
+    -- identity/boundary/Organizations denies and the key's service conditions.
+    WHERE (
+          matches.resource_type = 'lambda:function'
+          OR (
+              matches.resource_type = 'kms:key'
+              AND matches.action = 'kms:Decrypt'
+              AND EXISTS (
+                  SELECT 1
+                  FROM __SCHEMA__.kms_keys keys
+                  WHERE coalesce(json_extract_string(keys.key_metadata, '$.Arn'), keys.arn)
+                      = matches.resource_arn
+                    AND json_extract_string(keys.key_metadata, '$.KeyManager') = 'AWS'
+              )
+          )
+      )
       AND (
           EXISTS (
               SELECT 1
