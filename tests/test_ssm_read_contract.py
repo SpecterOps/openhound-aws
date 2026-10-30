@@ -4,6 +4,7 @@ import json
 from dataclasses import replace
 
 import pytest
+
 from openhound_aws.permissions.edges import permission_edge, permission_edge_definitions
 from openhound_aws.permissions.kms_permissions import KMSPermissionProjector
 from openhound_aws.permissions.ssm_permissions import SSMParameterPermissionProjector
@@ -221,3 +222,41 @@ def test_customer_read_retains_both_unresolved_policy_scopes(monkeypatch):
     )
     components = json.loads(result.composite_components)
     assert all(c["conditions"] for c in components)
+
+
+def test_bounded_saved_queries_include_canonical_parameter_path():
+    import re
+    from pathlib import Path
+
+    root = Path(__file__).resolve().parents[1]
+    schema = json.loads((root / "extension/schema.json").read_text())
+    traversable = {
+        edge["name"]
+        for edge in schema["relationship_kinds"]
+        if edge.get("is_traversable")
+    }
+    bundle = json.loads((root / "extension/bundle/saved_queries.json").read_text())
+    checked = 0
+    for query in bundle["queries"]:
+        for kinds in re.findall(r"\[:(AWS_[A-Za-z0-9_|]+)\*1\.\.3\]", query["query"]):
+            if "AWS_Contains" not in kinds:
+                continue
+            assert set(kinds.split("|")) == traversable
+            checked += 1
+    assert checked
+
+
+@pytest.mark.parametrize(
+    "principal",
+    [
+        f"arn:aws:iam::{ACCOUNT}:group/readers",
+        f"arn:aws:iam::{ACCOUNT}:root",
+        f"arn:aws:ec2:us-east-1:{ACCOUNT}:instance/example",
+    ],
+)
+def test_unsupported_direct_sources_are_not_projected(principal):
+    assert candidates(rows=[permission(principal=principal)]) == ()
+
+
+def test_wrong_resource_type_is_not_projected():
+    assert candidates(rows=[replace(permission(), resource_type="kms:key")]) == ()

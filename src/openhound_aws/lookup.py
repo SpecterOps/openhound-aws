@@ -544,6 +544,14 @@ class AWSLookup(LookupManager):
             self.iter_native_conversion_batches_for_account(account_id),
         )
 
+    def ssm_kms_permission_rows(self, account_id: str) -> tuple[tuple, ...]:
+        """Authorize KMS prerequisites in SSM forwarding context, separately from direct calls."""
+        return evaluate_native_account_batches(
+            account_id,
+            self.iter_native_conversion_batches_for_account(account_id),
+            kms_via_ssm=True,
+        ).kms
+
     def iter_resource_permission_contexts_for_account(
             self,
             account_id: str,

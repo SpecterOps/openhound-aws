@@ -64,6 +64,7 @@ class AccountProjectionContext:
     account_id: str
     lookup: AWSLookup
     kms_context: AccountKMSContext | None = None
+    ssm_kms_context: AccountKMSContext | None = None
 
 
 ProjectionHandler = Callable[
@@ -365,6 +366,16 @@ def account_ssm_permission_edges(
         if resource_context is None:
             continue
         region, parameter = resource_context
+        if parameter.get("Type") == "SecureString" and parameter.get("KeyId"):
+            if context.ssm_kms_context is None:
+                context.ssm_kms_context = build_account_kms_context(
+                    context.account_id,
+                    context.lookup,
+                    context.lookup.ssm_kms_permission_rows(context.account_id),
+                )
+            kms_context = context.ssm_kms_context
+        else:
+            kms_context = context.kms_context
         permissions = SSMParameterPermissionProjector(
             context.account_id,
             region,
@@ -372,7 +383,7 @@ def account_ssm_permission_edges(
             parameter.get("KeyId"),
             context.lookup,
             permission_rows=tuple(permission_rows),
-            kms_permissions=context.kms_context.evaluators_by_identifier,
+            kms_permissions=kms_context.evaluators_by_identifier,
         )
         for candidate in permissions.permission_candidates:
             yield permission_edge(candidate)

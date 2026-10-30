@@ -22,6 +22,18 @@ Reserved version: 0.4.0 (MINOR: the `openhound` framework floor moved to 0.4.x).
 
 ### Changed
 
+- OHAWS-10 (OHAWS-8/OHAWS-9): emit schema v0.0.5 without the unused
+  standalone inline-policy kind; preserve inline support data, principal
+  policy documents and permission evaluation. Replace `AWS_CanGetParameter`
+  with traversable `AWS_CanGetSSMParameter` for same-account IAM users/roles.
+  Reads require known parameter metadata and, for customer-key SecureString,
+  an enabled key plus effective same-principal `kms:Decrypt`. Evaluate KMS
+  prerequisites separately in the SSM forwarding context, preserve unresolved
+  conditions, and record both SSM/KMS components. Update bounded saved queries.
+  No legacy alias, dual emission or automatic stored-data migration is included;
+  consumers must adopt the new name with the coordinated schema/collector pair.
+  Tenant migration and legacy compatibility implementation remain deferred.
+
 - BED-10248 Explore panels use bounded shortest paths for controls and role
   assumptions; saved-query execution and matching corrected; trust-rewrite
   composite panel aligned with recorded evidence.
@@ -34,8 +46,8 @@ Reserved version: 0.4.0 (MINOR: the `openhound` framework floor moved to 0.4.x).
   `collector_assumed_role_name`. Breaking: credential settings are renamed or
   removed (see `docs/authentication.md`); every enabled region and the
   management account are always collected.
-- `extension/schema.json` synchronized with the Community schema v0.0.4
-  (shortest-path panels).
+- `extension/schema.json` synchronized with the Community schema v0.0.5
+  (shortest-path panels and coordinated parameter changes).
 - CI: tests run on `dev` pushes and pull requests to `main` or `dev`, with a
   job that verifies the schema copy against `bhe-extensions` and that
   `Cargo.toml` matches `extension.yaml`.

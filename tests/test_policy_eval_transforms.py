@@ -6501,3 +6501,135 @@ def test_inline_ssm_read_authorization_to_traversable_edge(entity_type, case):
             assert edge.properties.is_traversable
             assert edge.properties.has_conditions == (case == "unknown")
             assert bool(edge.properties.conditions) == (case == "unknown")
+
+
+@pytest.mark.parametrize("identifier", ["arn", "id", "alias", "alias_arn"])
+@pytest.mark.parametrize(
+    "authorization",
+    [
+        "allowed",
+        "no_decrypt",
+        "key_deny",
+        "disabled",
+        "via_service_false",
+        "combined_unknown",
+    ],
+)
+def test_secure_parameter_native_authorization_and_key_resolution(
+    identifier, authorization
+):
+    with _setup_connection() as con:
+        key_id = "customer-key"
+        alias = "alias/parameters"
+        alias_arn = f"arn:aws:kms:us-east-1:{ACCOUNT_ID}:{alias}"
+        identifiers = {
+            "arn": DIRECT_KEY_ARN,
+            "id": key_id,
+            "alias": alias,
+            "alias_arn": alias_arn,
+        }
+        key_statement = {
+            "Effect": "Allow",
+            "Principal": {"AWS": f"arn:aws:iam::{ACCOUNT_ID}:root"},
+            "Action": "kms:*",
+            "Resource": "*",
+        }
+        key_statements = [key_statement]
+        if authorization == "key_deny":
+            key_statements.append(
+                {
+                    "Effect": "Deny",
+                    "Principal": {"AWS": USER_ARN},
+                    "Action": "kms:Decrypt",
+                    "Resource": "*",
+                }
+            )
+        _insert_kms_key(con, DIRECT_KEY_ARN, policy={"Statement": key_statements})
+        con.execute(
+            "UPDATE aws.kms_keys SET key_metadata=json(?), aliases=json(?)",
+            [
+                _json(
+                    {
+                        "Arn": DIRECT_KEY_ARN,
+                        "KeyManager": "CUSTOMER",
+                        "KeyId": key_id,
+                        "KeyState": "Disabled"
+                        if authorization == "disabled"
+                        else "Enabled",
+                    }
+                ),
+                _json([{"AliasName": alias, "AliasArn": alias_arn}]),
+            ],
+        )
+        con.execute(
+            "INSERT INTO aws.ssm_parameters VALUES (?, 'us-east-1', json(?), json('[]'))",
+            [
+                ACCOUNT_ID,
+                _json(
+                    {
+                        "Name": "/foo",
+                        "ARN": PARAMETER_ARN,
+                        "Type": "SecureString",
+                        "KeyId": identifiers[identifier],
+                    }
+                ),
+            ],
+        )
+        read = {
+            "Effect": "Allow",
+            "Action": "ssm:GetParameter",
+            "Resource": PARAMETER_ARN,
+        }
+        decrypt = {
+            "Effect": "Allow",
+            "Action": "kms:Decrypt",
+            "Resource": DIRECT_KEY_ARN,
+            "Condition": {
+                "StringEquals": {
+                    "kms:ViaService": "ec2.us-east-1.amazonaws.com"
+                    if authorization == "via_service_false"
+                    else "ssm.us-east-1.amazonaws.com",
+                    "kms:CallerAccount": ACCOUNT_ID,
+                }
+            },
+        }
+        if authorization == "combined_unknown":
+            read["Condition"] = {"StringEquals": {"aws:SourceVpce": "vpce-read"}}
+            decrypt["Condition"]["StringEquals"]["aws:SourceVpce"] = "vpce-decrypt"
+        statements = [read] if authorization == "no_decrypt" else [read, decrypt]
+        con.execute(
+            "INSERT INTO aws.inline_policies VALUES ('User', 'alice', 'AIDAALICE', ?, 'ReadSecret', json(?), ?)",
+            [USER_ARN, _json({"Statement": statements}), ACCOUNT_ID],
+        )
+        transforms(con)
+        all_edges = list(account_permission_edges(ACCOUNT_ID, AWSLookup(con)))
+        # A grant restricted to SSM forwarding must not become direct KMS access.
+        assert not any(
+            edge.kind == "AWS_CanDecryptKMSKey" and edge.start.value == USER_ARN
+            for edge in all_edges
+        )
+        edges = [
+            edge
+            for edge in all_edges
+            if edge.kind == "AWS_CanGetSSMParameter" and edge.start.value == USER_ARN
+        ]
+        if authorization not in {"allowed", "combined_unknown"}:
+            assert edges == []
+        else:
+            (edge,) = edges
+            assert edge.properties.is_traversable and edge.properties.composed
+            components = json.loads(edge.properties.composite_components)
+            assert {
+                (c["action"], c["source_arn"], c["target_arn"]) for c in components
+            } == {
+                ("ssm:GetParameter", USER_ARN, PARAMETER_ARN),
+                ("kms:Decrypt", USER_ARN, DIRECT_KEY_ARN),
+            }
+            assert edge.properties.has_conditions == (
+                authorization == "combined_unknown"
+            )
+            if authorization == "combined_unknown":
+                assert (
+                    "vpce-read" in edge.properties.conditions
+                    and "vpce-decrypt" in edge.properties.conditions
+                )
