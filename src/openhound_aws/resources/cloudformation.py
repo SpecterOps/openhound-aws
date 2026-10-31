@@ -1,4 +1,4 @@
-from botocore.exceptions import ClientError
+from botocore.exceptions import ClientError, ConnectionError, HTTPClientError
 from dlt.extract import DltResource
 
 from ..auth import AWSAuth
@@ -89,9 +89,12 @@ def cloudformation_stack_sets(region: AWSRegion, auth: AWSAuth):
                     detail = cloudformation.describe_stack_set(
                         StackSetName=stack_set_name
                     ).get("StackSet", {})
-                except ClientError as error:
+                except (ClientError, ConnectionError, HTTPClientError) as error:
                     if errors.handle(
-                        error, "stack_set_details", ("StackSetNotFoundException",)
+                        error,
+                        "stack_set_details",
+                        ("StackSetNotFoundException",),
+                        operation="DescribeStackSet",
                     ):
                         continue
                     detail = {**summary, "StackSetARN": arn}
@@ -106,12 +109,12 @@ def cloudformation_stack_sets(region: AWSRegion, auth: AWSAuth):
                     **errors.fields,
                 }
 
-    except ClientError as error:
+    except (ClientError, ConnectionError, HTTPClientError) as error:
         errors = ReadErrors(
             f"arn:aws:cloudformation:{region_name}:{ctx.account_id}:stackset/*",
             "cloudformation",
         )
-        errors.handle(error, "stack_set_inventory", ())
+        errors.handle(error, "stack_set_inventory", (), operation="ListStackSets")
         raise
 
 

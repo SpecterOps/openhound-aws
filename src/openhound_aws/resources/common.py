@@ -4,7 +4,12 @@ from collections.abc import Callable
 from functools import wraps
 
 import dlt
-from botocore.exceptions import BotoCoreError, ClientError
+from botocore.exceptions import (
+    BotoCoreError,
+    ClientError,
+    ConnectionError,
+    HTTPClientError,
+)
 
 from ..main import app
 from ..models import Account, AWSResource
@@ -27,12 +32,21 @@ class ReadErrors:
         self.errors: list[dict[str, str]] = []
 
     def handle(
-        self, error: ClientError, attribute: str, absence_codes: tuple[str, ...]
+        self,
+        error: ClientError | ConnectionError | HTTPClientError,
+        attribute: str,
+        absence_codes: tuple[str, ...],
+        *,
+        operation: str,
     ) -> bool:
-        code = error.response.get("Error", {}).get("Code", "Unknown")
-        if code in absence_codes:
-            return True
-        operation = f"{self.service}:{error.operation_name}"
+        if isinstance(error, ClientError):
+            code = error.response.get("Error", {}).get("Code", "Unknown")
+            if code in absence_codes:
+                return True
+            operation = error.operation_name
+        else:
+            code = type(error).__name__
+        operation = f"{self.service}:{operation}"
         self.errors.append(
             {
                 "resource_arn": self.arn,

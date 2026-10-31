@@ -1,6 +1,6 @@
 import logging
 
-from botocore.exceptions import ClientError
+from botocore.exceptions import ClientError, ConnectionError, HTTPClientError
 from dlt.common.json import json
 
 from ..auth import AWSAuth
@@ -34,8 +34,8 @@ def organizations(auth: AWSAuth):
         errors = ReadErrors(organization["Arn"], "organizations")
         try:
             roots = organizations_client.list_roots().get("Roots", [])
-        except ClientError as error:
-            errors.handle(error, "roots", ())
+        except (ClientError, ConnectionError, HTTPClientError) as error:
+            errors.handle(error, "roots", (), operation="ListRoots")
             roots = []
         yield {
             "AccountId": ctx.account_id,
@@ -44,10 +44,13 @@ def organizations(auth: AWSAuth):
             **errors.fields,
         }
 
-    except ClientError as error:
+    except (ClientError, ConnectionError, HTTPClientError) as error:
         errors = ReadErrors(f"arn:aws:iam::{ctx.account_id}:root", "organizations")
         if not errors.handle(
-            error, "organization_inventory", ("AWSOrganizationsNotInUseException",)
+            error,
+            "organization_inventory",
+            ("AWSOrganizationsNotInUseException",),
+            operation="DescribeOrganization",
         ):
             raise
         return
@@ -67,8 +70,8 @@ def _organization_relationship_rows(
                 account_name = account.get("Name")
                 if account_id and account_name:
                     account_names[account_id] = account_name
-    except ClientError as error:
-        errors.handle(error, "child_name", ())
+    except (ClientError, ConnectionError, HTTPClientError) as error:
+        errors.handle(error, "child_name", (), operation="ListAccounts")
         account_names = {}
 
     children_paginator = organizations_client.get_paginator("list_children")
@@ -112,10 +115,13 @@ def organization_relationships(organization: Organization, auth: AWSAuth):
 
     try:
         yield from _organization_relationship_rows(organization, organizations_client)
-    except ClientError as error:
+    except (ClientError, ConnectionError, HTTPClientError) as error:
         errors = ReadErrors(f"arn:aws:iam::{ctx.account_id}:root", "organizations")
         if not errors.handle(
-            error, "organization_inventory", ("AWSOrganizationsNotInUseException",)
+            error,
+            "organization_inventory",
+            ("AWSOrganizationsNotInUseException",),
+            operation="ListChildren",
         ):
             raise
         return
@@ -145,8 +151,8 @@ def _organization_policies(auth: AWSAuth, policy_type: str):
             policy_body = policy_content["Policy"].get("Content")
             if policy_body:
                 policy["Content"] = json.loads(policy_body)
-        except ClientError as error:
-            errors.handle(error, "content", ())
+        except (ClientError, ConnectionError, HTTPClientError) as error:
+            errors.handle(error, "content", (), operation="DescribePolicy")
 
         try:
             targets_paginator = organizations_client.get_paginator(
@@ -154,8 +160,8 @@ def _organization_policies(auth: AWSAuth, policy_type: str):
             )
             for target_page in targets_paginator.paginate(PolicyId=policy_id):
                 policy["Targets"].extend(target_page.get("Targets", []))
-        except ClientError as error:
-            errors.handle(error, "targets", ())
+        except (ClientError, ConnectionError, HTTPClientError) as error:
+            errors.handle(error, "targets", (), operation="ListTargetsForPolicy")
             policy["Targets"] = []
 
         return {**policy, **errors.fields}
@@ -166,10 +172,13 @@ def _organization_policies(auth: AWSAuth, policy_type: str):
         for policy_page in policy_paginator.paginate(Filter=policy_type):
             for policy in policy_page.get("Policies", []):
                 yield _hydrate_policy(policy)
-    except ClientError as error:
+    except (ClientError, ConnectionError, HTTPClientError) as error:
         errors = ReadErrors(f"arn:aws:iam::{ctx.account_id}:root", "organizations")
         if not errors.handle(
-            error, "organization_inventory", ("AWSOrganizationsNotInUseException",)
+            error,
+            "organization_inventory",
+            ("AWSOrganizationsNotInUseException",),
+            operation="ListPolicies",
         ):
             raise
         return

@@ -1,3 +1,4 @@
+import json
 from collections.abc import Iterator
 from dataclasses import dataclass
 from typing import ClassVar
@@ -154,8 +155,21 @@ class Account(ReadStatus, BaseAsset):
         if not account_name and callable(account_name_lookup):
             account_name = account_name_lookup(self.account_id)
         account_name = account_name or self.account_id
+        read_status = self.read_status_properties
+        support_status_lookup = getattr(self._lookup, "account_s3_read_status", None)
+        if callable(support_status_lookup):
+            errors = json.loads(self.collection_errors)
+            unknown = set(self.unknown_attributes)
+            for support_errors, support_unknown, partial in support_status_lookup(
+                self.account_id
+            ):
+                errors.extend(json.loads(support_errors))
+                unknown.update(json.loads(support_unknown))
+                read_status["collection_partial"] |= partial
+            read_status["collection_errors"] = json.dumps(errors)
+            read_status["unknown_attributes"] = sorted(unknown)
         properties = AccountProperties(
-            **self.read_status_properties,
+            **read_status,
             name=account_name,
             displayname=account_name,
             account_id=self.account_id,

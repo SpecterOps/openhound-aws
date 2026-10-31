@@ -1,6 +1,6 @@
 import re
 
-from botocore.exceptions import ClientError
+from botocore.exceptions import ClientError, ConnectionError, HTTPClientError
 from dlt.extract import DltResource
 
 from ..auth import AWSAuth, BucketPolicyConfiguration, Rule
@@ -42,33 +42,46 @@ def s3_buckets(
             acl = s3_client.get_bucket_acl(Bucket=bucket_name)
             acl.pop("ResponseMetadata", None)
             return acl
-        except ClientError as error:
-            errors.handle(error, "acl", ())
+        except (ClientError, ConnectionError, HTTPClientError) as error:
+            errors.handle(error, "acl", (), operation="GetBucketAcl")
             return None
 
     def _get_policy(s3_client, bucket_name: str, errors: ReadErrors):
         try:
             response = s3_client.get_bucket_policy(Bucket=bucket_name)
             return response.get("Policy")
-        except ClientError as error:
-            errors.handle(error, "bucket_policy", ("NoSuchBucketPolicy",))
+        except (ClientError, ConnectionError, HTTPClientError) as error:
+            errors.handle(
+                error,
+                "bucket_policy",
+                ("NoSuchBucketPolicy",),
+                operation="GetBucketPolicy",
+            )
             return None
 
     def _get_policy_is_public(s3_client, bucket_name: str, errors: ReadErrors):
         try:
             response = s3_client.get_bucket_policy_status(Bucket=bucket_name)
             return response.get("PolicyStatus", {}).get("IsPublic")
-        except ClientError as error:
-            errors.handle(error, "policy_is_public", ("NoSuchBucketPolicy",))
+        except (ClientError, ConnectionError, HTTPClientError) as error:
+            errors.handle(
+                error,
+                "policy_is_public",
+                ("NoSuchBucketPolicy",),
+                operation="GetBucketPolicyStatus",
+            )
             return None
 
     def _get_public_access_block(s3_client, bucket_name: str, errors: ReadErrors):
         try:
             response = s3_client.get_public_access_block(Bucket=bucket_name)
             return response.get("PublicAccessBlockConfiguration")
-        except ClientError as error:
+        except (ClientError, ConnectionError, HTTPClientError) as error:
             errors.handle(
-                error, "public_access_block", ("NoSuchPublicAccessBlockConfiguration",)
+                error,
+                "public_access_block",
+                ("NoSuchPublicAccessBlockConfiguration",),
+                operation="GetPublicAccessBlock",
             )
             return None
 
@@ -76,9 +89,12 @@ def s3_buckets(
         try:
             response = s3_client.get_bucket_ownership_controls(Bucket=bucket_name)
             return response.get("OwnershipControls")
-        except ClientError as error:
+        except (ClientError, ConnectionError, HTTPClientError) as error:
             errors.handle(
-                error, "ownership_controls", ("OwnershipControlsNotFoundError",)
+                error,
+                "ownership_controls",
+                ("OwnershipControlsNotFoundError",),
+                operation="GetBucketOwnershipControls",
             )
             return None
 
@@ -86,8 +102,10 @@ def s3_buckets(
         try:
             response = s3_client.get_bucket_tagging(Bucket=bucket_name)
             return response.get("TagSet", []), True
-        except ClientError as err:
-            known = errors.handle(err, "tags", ("NoSuchTagSet",))
+        except (ClientError, ConnectionError, HTTPClientError) as err:
+            known = errors.handle(
+                err, "tags", ("NoSuchTagSet",), operation="GetBucketTagging"
+            )
             return [], known
 
     @safe_defer
@@ -213,9 +231,12 @@ def s3_account_public_access_blocks(account: Account, auth: AWSAuth):
     try:
         response = s3control.get_public_access_block(AccountId=ctx.account_id)
         config = response.get("PublicAccessBlockConfiguration")
-    except ClientError as error:
+    except (ClientError, ConnectionError, HTTPClientError) as error:
         errors.handle(
-            error, "public_access_block", ("NoSuchPublicAccessBlockConfiguration",)
+            error,
+            "public_access_block",
+            ("NoSuchPublicAccessBlockConfiguration",),
+            operation="GetPublicAccessBlock",
         )
     yield {
         "AccountId": ctx.account_id,

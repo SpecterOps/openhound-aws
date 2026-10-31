@@ -1,4 +1,4 @@
-from botocore.exceptions import ClientError
+from botocore.exceptions import ClientError, ConnectionError, HTTPClientError
 from dlt.extract import DltResource
 
 from ..auth import AWSAuth, SourceContext
@@ -246,9 +246,9 @@ def saml_providers(account: Account, auth: AWSAuth):
     def _get_provider_details(provider_content: dict):
         try:
             detail = iam.get_saml_provider(SAMLProviderArn=provider_content["Arn"])
-        except ClientError as error:
+        except (ClientError, ConnectionError, HTTPClientError) as error:
             errors = ReadErrors(provider_content["Arn"], "iam")
-            errors.handle(error, "provider_details", ())
+            errors.handle(error, "provider_details", (), operation="GetSAMLProvider")
             return {**provider_content, **errors.fields}
 
         return {
@@ -287,9 +287,11 @@ def oidc_providers(account: Account, auth: AWSAuth):
             detail = iam.get_open_id_connect_provider(
                 OpenIDConnectProviderArn=provider_content["Arn"]
             )
-        except ClientError as error:
+        except (ClientError, ConnectionError, HTTPClientError) as error:
             errors = ReadErrors(provider_content["Arn"], "iam")
-            errors.handle(error, "provider_details", ())
+            errors.handle(
+                error, "provider_details", (), operation="GetOpenIDConnectProvider"
+            )
             return {**provider_content, **errors.fields}
 
         return {

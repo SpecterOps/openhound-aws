@@ -5,7 +5,12 @@ from types import SimpleNamespace
 
 import dlt
 import pytest
-from botocore.exceptions import ClientError
+from botocore.exceptions import (
+    ClientError,
+    ConnectionClosedError,
+    EndpointConnectionError,
+    ReadTimeoutError,
+)
 from test_deferred_resources import FakeS3, FakeSession, _bucket_policy
 
 from openhound_aws.models import Account, AWSRegion
@@ -533,3 +538,163 @@ def test_s3_tag_absence_allowlist_uses_the_documented_service_code():
     bucket = collect_bucket(FakeS3(tag_error="NoSuchTagSetError"))
     assert bucket.tags_known is False
     assert bucket.as_node.properties.unknown_attributes == ["tags"]
+
+
+@pytest.mark.parametrize("service", ["lambda", "s3"])
+@pytest.mark.parametrize(
+    "error_type", [EndpointConnectionError, ReadTimeoutError, ConnectionClosedError]
+)
+def test_transport_failure_retains_resource_and_successful_attributes(
+    service, error_type, caplog
+):
+    def fail(**kwargs):
+        raise error_type(endpoint_url="https://aws.invalid")
+
+    if service == "lambda":
+        client = LambdaClient("ResourceNotFoundException")
+        client.get_policy = fail
+        resource = collect_lambda(client)
+        attribute, operation = "resource_policy", "lambda:GetPolicy"
+        assert resource.as_node.properties.has_function_url is True
+    else:
+        client = PolicyS3("NoSuchBucketPolicy")
+        client.get_bucket_policy = fail
+        resource = collect_bucket(client)
+        attribute, operation = "bucket_policy", "s3:GetBucketPolicy"
+        assert resource.has_bucket_policy is None
+        assert resource.acl is not None
+
+    properties = resource.as_node.properties
+    assert properties.collection_partial is True
+    assert properties.unknown_attributes == [attribute]
+    assert json.loads(properties.collection_errors) == [
+        {
+            "resource_arn": resource.arn,
+            "operation": operation,
+            "attribute": attribute,
+            "error_code": error_type.__name__,
+        }
+    ]
+    assert operation in caplog.text and error_type.__name__ in caplog.text
+    assert resource.arn in caplog.text
+
+
+@pytest.mark.parametrize(
+    "code", ["AccessDenied", "NoSuchPublicAccessBlockConfiguration", None, "transport"]
+)
+@pytest.mark.parametrize("existing_failure", [False, True])
+def test_account_s3_read_status_survives_collection_preprocessing_and_conversion(
+    tmp_path, monkeypatch, code, existing_failure
+):
+    import gzip
+    from importlib import import_module
+
+    import duckdb
+    from openhound.core.collect import Collector
+    from openhound.core.progress import Progress
+
+    from openhound_aws.lookup import AWSLookup
+    from openhound_aws.main import app
+    from openhound_aws.resources.s3 import s3_account_public_access_blocks
+
+    class S3Control:
+        def get_public_access_block(self, **kwargs):
+            if kwargs["AccountId"] != ACCOUNT or code is None:
+                return {"PublicAccessBlockConfiguration": {"BlockPublicAcls": True}}
+            if code == "transport":
+                raise EndpointConnectionError(endpoint_url="https://aws.invalid")
+            raise ClientError({"Error": {"Code": code}}, "GetPublicAccessBlock")
+
+    ctx = SimpleNamespace(
+        account_id=ACCOUNT,
+        endpoint_url=None,
+        session=SimpleNamespace(
+            region_name="us-east-1", client=lambda *a, **kw: S3Control()
+        ),
+    )
+    own_errors = (
+        [
+            {
+                "resource_arn": f"arn:aws:iam::{ACCOUNT}:root",
+                "operation": "organizations:ListAccounts",
+                "attribute": "organization_account_name",
+                "error_code": "AccessDeniedException",
+            }
+        ]
+        if existing_failure
+        else []
+    )
+    account = Account(
+        AccountId=ACCOUNT,
+        CollectionPartial=existing_failure,
+        CollectionErrors=json.dumps(own_errors),
+        UnknownAttributes=["organization_account_name"] if existing_failure else [],
+    )
+    other_id = "210987654321"
+    other_ctx = SimpleNamespace(**{**vars(ctx), "account_id": other_id})
+    accounts = dlt.resource([account, Account(AccountId=other_id)], name="accounts")
+    source = dlt.source(
+        lambda: (
+            accounts,
+            accounts
+            | s3_account_public_access_blocks({ACCOUNT: ctx, other_id: other_ctx}),
+        ),
+        name="aws",
+        max_table_nesting=0,
+    )()
+    output = tmp_path / "raw"
+    result = Collector("account_read_failure", output, progress=Progress.log).run(
+        source
+    )
+    assert not result.has_failed_jobs
+    records = []
+    for path in output.rglob("*.jsonl.gz"):
+        if "accounts" in path.parts:
+            with gzip.open(path, "rt") as stream:
+                records.extend(json.loads(line) for line in stream)
+    assert len(records) == 2
+    import_module("openhound_aws.source")
+    monkeypatch.setenv("DLT_DATA_DIR", str(tmp_path / "dlt"))
+    lookup_path = tmp_path / "lookup.duckdb"
+    app.preprocessor(
+        input_path=output / "account_read_failure",
+        output_file=lookup_path,
+        progress=Progress.log,
+    )
+    with duckdb.connect(str(lookup_path), read_only=True) as con:
+        lookup = AWSLookup(con)
+        failed = code in ("AccessDenied", "transport")
+        for record in records:
+            restored = Account.model_validate(record)
+            restored._lookup = lookup
+            properties = restored.as_node.properties
+            if restored.account_id == other_id:
+                assert not properties.collection_partial
+                assert properties.unknown_attributes == []
+                assert json.loads(properties.collection_errors) == []
+                continue
+            expected_errors = own_errors + (
+                [
+                    {
+                        "resource_arn": f"arn:aws:iam::{ACCOUNT}:root",
+                        "operation": "s3control:GetPublicAccessBlock",
+                        "attribute": "public_access_block",
+                        "error_code": "EndpointConnectionError"
+                        if code == "transport"
+                        else code,
+                    }
+                ]
+                if failed
+                else []
+            )
+            assert properties.collection_partial is (failed or existing_failure)
+            expected_unknown = ["organization_account_name"] if existing_failure else []
+            if failed:
+                expected_unknown.append("public_access_block")
+            assert properties.unknown_attributes == expected_unknown
+            assert json.loads(properties.collection_errors) == expected_errors
+            assert (
+                json.loads(restored.as_node.properties.collection_errors)
+                == expected_errors
+            )
+            assert json.loads(restored.collection_errors) == own_errors

@@ -1,7 +1,7 @@
 import logging
 from typing import Any
 
-from botocore.exceptions import ClientError
+from botocore.exceptions import ClientError, ConnectionError, HTTPClientError
 
 from ..auth import DEFAULT_REGION, AWSAuth
 from ..main import app
@@ -54,10 +54,15 @@ def _organization_accounts(
             for account in page.get("Accounts", []):
                 if account.get("Id"):
                     accounts[account["Id"]] = account
-    except ClientError as error:
+    except (ClientError, ConnectionError, HTTPClientError) as error:
         if errors is None:
             errors = ReadErrors(f"arn:aws:iam::{ctx.account_id}:root", "organizations")
-        errors.handle(error, "organization_account_name", ORGANIZATION_ABSENT_CODES)
+        errors.handle(
+            error,
+            "organization_account_name",
+            ORGANIZATION_ABSENT_CODES,
+            operation="ListAccounts",
+        )
         return {}
 
     return accounts

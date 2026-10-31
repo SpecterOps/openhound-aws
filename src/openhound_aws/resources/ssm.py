@@ -1,4 +1,4 @@
-from botocore.exceptions import ClientError
+from botocore.exceptions import ClientError, ConnectionError, HTTPClientError
 from dlt.extract import DltResource
 
 from ..auth import AWSAuth
@@ -28,8 +28,8 @@ def ssm_parameters(region: AWSRegion, auth: AWSAuth):
                 ResourceId=parameter_name,
             )
             return response.get("TagList", [])
-        except ClientError as error:
-            errors.handle(error, "tags", ())
+        except (ClientError, ConnectionError, HTTPClientError) as error:
+            errors.handle(error, "tags", (), operation="ListTagsForResource")
             return []
 
     @safe_defer

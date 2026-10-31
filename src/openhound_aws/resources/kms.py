@@ -1,4 +1,4 @@
-from botocore.exceptions import ClientError
+from botocore.exceptions import ClientError, ConnectionError, HTTPClientError
 from dlt.extract import DltResource
 
 from ..auth import AWSAuth
@@ -29,8 +29,10 @@ def kms_keys(region: AWSRegion, auth: AWSAuth):
         try:
             key_rotation_status = kms_client.get_key_rotation_status(KeyId=key_id)
             return key_rotation_status.get("KeyRotationEnabled")
-        except ClientError as error:
-            errors.handle(error, "key_rotation_enabled", ())
+        except (ClientError, ConnectionError, HTTPClientError) as error:
+            errors.handle(
+                error, "key_rotation_enabled", (), operation="GetKeyRotationStatus"
+            )
             return None
 
     def _get_grants(key_id: str, errors: ReadErrors) -> list[dict]:
@@ -40,8 +42,8 @@ def kms_keys(region: AWSRegion, auth: AWSAuth):
             for page in paginator.paginate(KeyId=key_id):
                 kms_grants.extend(page.get("Grants", []))
             return kms_grants
-        except ClientError as error:
-            errors.handle(error, "grants", ())
+        except (ClientError, ConnectionError, HTTPClientError) as error:
+            errors.handle(error, "grants", (), operation="ListGrants")
             return []
 
     def _get_tags(key_id: str, errors: ReadErrors) -> list[dict[str, str]]:
@@ -51,16 +53,16 @@ def kms_keys(region: AWSRegion, auth: AWSAuth):
             for page in paginator.paginate(KeyId=key_id):
                 kms_tags.extend(page.get("Tags", []))
             return kms_tags
-        except ClientError as error:
-            errors.handle(error, "tags", ())
+        except (ClientError, ConnectionError, HTTPClientError) as error:
+            errors.handle(error, "tags", (), operation="ListResourceTags")
             return []
 
     def _get_policy(key_id: str, errors: ReadErrors) -> dict:
         try:
             key_policy = kms_client.get_key_policy(KeyId=key_id, PolicyName="default")
             return key_policy.get("Policy")
-        except ClientError as error:
-            errors.handle(error, "key_policy", ())
+        except (ClientError, ConnectionError, HTTPClientError) as error:
+            errors.handle(error, "key_policy", (), operation="GetKeyPolicy")
             return None
 
     @safe_defer
@@ -85,8 +87,8 @@ def kms_keys(region: AWSRegion, auth: AWSAuth):
                 target_key_id = alias.get("TargetKeyId")
                 if target_key_id:
                     aliases_by_key_id.setdefault(target_key_id, []).append(alias)
-    except ClientError as error:
-        alias_errors.handle(error, "aliases", ())
+    except (ClientError, ConnectionError, HTTPClientError) as error:
+        alias_errors.handle(error, "aliases", (), operation="ListAliases")
         aliases_by_key_id = {}
 
     paginator = kms_client.get_paginator("list_keys")

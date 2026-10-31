@@ -1,4 +1,4 @@
-from botocore.exceptions import ClientError
+from botocore.exceptions import ClientError, ConnectionError, HTTPClientError
 from dlt.extract import DltResource
 
 from ..auth import AWSAuth
@@ -24,24 +24,34 @@ def lambda_functions(region: AWSRegion, auth: AWSAuth):
     def _get_function_url(function_arn: str, errors: ReadErrors):
         try:
             return lambda_client.get_function_url_config(FunctionName=function_arn)
-        except ClientError as error:
-            errors.handle(error, "function_url_config", ("ResourceNotFoundException",))
+        except (ClientError, ConnectionError, HTTPClientError) as error:
+            errors.handle(
+                error,
+                "function_url_config",
+                ("ResourceNotFoundException",),
+                operation="GetFunctionUrlConfig",
+            )
             return None
 
     def _get_policy(function_arn: str, errors: ReadErrors):
         try:
             policy = lambda_client.get_policy(FunctionName=function_arn)
             return policy.get("Policy")
-        except ClientError as error:
-            errors.handle(error, "resource_policy", ("ResourceNotFoundException",))
+        except (ClientError, ConnectionError, HTTPClientError) as error:
+            errors.handle(
+                error,
+                "resource_policy",
+                ("ResourceNotFoundException",),
+                operation="GetPolicy",
+            )
             return None
 
     def _get_tags(function_arn: str, errors: ReadErrors):
         try:
             response = lambda_client.list_tags(Resource=function_arn)
             return response.get("Tags", {})
-        except ClientError as error:
-            errors.handle(error, "tags", ())
+        except (ClientError, ConnectionError, HTTPClientError) as error:
+            errors.handle(error, "tags", (), operation="ListTags")
             return {}
 
     @safe_defer
