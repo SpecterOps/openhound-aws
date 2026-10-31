@@ -1,20 +1,16 @@
 import logging
 from typing import Any
 
-from botocore.exceptions import ClientError
+from botocore.exceptions import ClientError, ConnectionError, HTTPClientError
 
 from ..auth import DEFAULT_REGION, AWSAuth
 from ..main import app
 from ..models import Account, AWSRegion
-from .common import _account_id
+from .common import ReadErrors, _account_id
 
 logger = logging.getLogger(__name__)
 
-# The management profile cannot read Organizations; collect without names.
-ORGANIZATION_ABSENT_CODES = {
-    "AccessDeniedException",
-    "AWSOrganizationsNotInUseException",
-}
+ORGANIZATION_ABSENT_CODES = ("AWSOrganizationsNotInUseException",)
 
 
 @app.resource(
@@ -27,7 +23,13 @@ def accounts(auth: AWSAuth):
     Names and ARNs come from AWS Organizations when a management profile is
     configured.
     """
-    organization_accounts = _organization_accounts(auth)
+    errors = ReadErrors(
+        "arn:aws:iam::"
+        + (auth.management_ctx.account_id if auth.management_ctx else "unknown")
+        + ":root",
+        "organizations",
+    )
+    organization_accounts = _organization_accounts(auth, errors)
     for context in auth.contexts:
         row: dict[str, str] = {"AccountId": context.account_id}
         account = organization_accounts.get(context.account_id, {})
@@ -35,10 +37,12 @@ def accounts(auth: AWSAuth):
             row["Arn"] = account["Arn"]
         if account.get("Name"):
             row["Name"] = account["Name"]
-        yield row
+        yield {**row, **errors.fields}
 
 
-def _organization_accounts(auth: AWSAuth) -> dict[str, dict[str, Any]]:
+def _organization_accounts(
+    auth: AWSAuth, errors: ReadErrors | None = None
+) -> dict[str, dict[str, Any]]:
     ctx = auth.management_ctx
     if ctx is None:
         return {}
@@ -50,13 +54,14 @@ def _organization_accounts(auth: AWSAuth) -> dict[str, dict[str, Any]]:
             for account in page.get("Accounts", []):
                 if account.get("Id"):
                     accounts[account["Id"]] = account
-    except ClientError as error:
-        code = error.response.get("Error", {}).get("Code")
-        if code not in ORGANIZATION_ABSENT_CODES:
-            raise
-        logger.warning(
-            "Collecting accounts without names: organizations:ListAccounts returned %s",
-            code,
+    except (ClientError, ConnectionError, HTTPClientError) as error:
+        if errors is None:
+            errors = ReadErrors(f"arn:aws:iam::{ctx.account_id}:root", "organizations")
+        errors.handle(
+            error,
+            "organization_account_name",
+            ORGANIZATION_ABSENT_CODES,
+            operation="ListAccounts",
         )
         return {}
 

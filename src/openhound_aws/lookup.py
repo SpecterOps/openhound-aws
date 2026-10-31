@@ -66,6 +66,19 @@ class AWSLookup(LookupManager):
         )
         return row[0] if row else None
 
+    def account_s3_read_status(self, account_id: str) -> list[tuple[str, str, bool]]:
+        """Return support-read completeness for the owning account node."""
+        return self._find_all_objects(
+            f"""SELECT
+                collection_errors,
+                unknown_attributes,
+                collection_partial
+            FROM {self.schema}.s3_account_public_access_blocks
+            WHERE account_id = ?;
+            """,
+            [account_id],
+        )
+
     # Wildcard resource policies revisit every principal for multiple actions.
     # Cache this small, finite principal inventory to avoid LRU thrashing.
     @lru_cache(maxsize=None)

@@ -17,6 +17,7 @@ from openhound_aws.graph import (
 from openhound_aws.kinds import edges as ek
 from openhound_aws.kinds import nodes as nk
 from openhound_aws.main import app
+from openhound_aws.models.collection import ReadStatus
 
 
 class SSMParameterMetadata(BaseModel):
@@ -87,7 +88,7 @@ class SSMParameterProperties(NodeProperties):
         ),
     ],
 )
-class SSMParameter(BaseAsset):
+class SSMParameter(ReadStatus, BaseAsset):
     model_config = ConfigDict(populate_by_name=True)
     dlt_config: ClassVar[DltConfig] = {"return_validated_models": True}
     service: ClassVar[str] = "ssm"
@@ -118,6 +119,7 @@ class SSMParameter(BaseAsset):
     @property
     def as_node(self) -> AWSNode:
         properties = SSMParameterProperties(
+            **self.read_status_properties,
             name=f"{self.account_id}:{self.parameter.name}",
             displayname=self.parameter.name,
             account_id=self.account_id,

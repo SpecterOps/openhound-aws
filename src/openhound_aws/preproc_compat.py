@@ -18,6 +18,15 @@ def _rows_with_schema(reader: DltResource) -> Iterator[Any]:
     yield from reader
 
 
+def _with_read_status_defaults(row: dict[str, Any]) -> dict[str, Any]:
+    # Filesystem rows bypass model validation, and successful collection rows
+    # omit these defaults. Restore them before loading the non-null columns.
+    row.setdefault("collection_partial", False)
+    row.setdefault("collection_errors", "[]")
+    row.setdefault("unknown_attributes", [])
+    return row
+
+
 @dlt.source(name="aws_resource_files", max_table_nesting=0)
 def _resource_files_with_schemas(
     root: Path,
@@ -30,10 +39,13 @@ def _resource_files_with_schemas(
     # Define the original filesystem reader as the source
     source = core_resource_files(root, resources, glob, file_type)
     for resource, path in resources.items():
+        reader = source.resources[resource]
+        if "CollectionPartial" in table_schemas[path]:
+            reader.add_map(_with_read_status_defaults)
         # Now yield a new DLT resource, which combines the original
         # file-based reader and yields the table schema by default now as well
         yield dlt.resource(
-            _rows_with_schema(source.resources[resource]),
+            _rows_with_schema(reader),
             name=resource,
             columns=table_schemas[path],
         )

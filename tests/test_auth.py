@@ -342,11 +342,11 @@ def test_convert_reads_the_survey_output_without_surveying(monkeypatch):
 
 
 @pytest.mark.parametrize(
-    ("code", "raises"),
-    [("AccessDeniedException", False), ("ThrottlingException", True)],
+    "code",
+    ["AccessDeniedException", "InvalidSignatureException", "ThrottlingException"],
 )
-def test_account_names_tolerate_only_missing_organizations_access(
-    config_file, opened, code, raises, caplog
+def test_account_name_failures_preserve_accounts_with_unknown_names(
+    config_file, opened, code, caplog
 ):
     auth = AWSAuth(config_file)
     auth.management_ctx.session.organizations.error = ClientError(
@@ -355,12 +355,13 @@ def test_account_names_tolerate_only_missing_organizations_access(
 
     rows = list(accounts.__wrapped__(auth))
 
-    if raises:
-        # Unexpected errors propagate to the openhound resource error handler.
-        assert rows == []
-        assert "Error in resource 'accounts'" in caplog.text
-    else:
-        assert rows[0] == {"AccountId": MANAGEMENT}
+    assert [row["AccountId"] for row in rows] == [MANAGEMENT, MEMBER, OTHER]
+    assert all(row["CollectionPartial"] for row in rows)
+    assert all(
+        row["UnknownAttributes"] == ["organization_account_name"] for row in rows
+    )
+    assert "collection is partial" in caplog.text
+    assert code in caplog.text and "organizations:ListAccounts" in caplog.text
 
 
 def test_dlt_resolves_settings_from_a_legacy_credentials_section(monkeypatch, tmp_path):
@@ -390,3 +391,32 @@ def test_collection_modules_do_not_import_the_survey_stage():
             else:
                 continue
             assert "survey" not in imported, f"{module.name} imports {imported}"
+
+
+@pytest.mark.parametrize("budget", [None, 7])
+def test_adaptive_retries_reach_client_from_source(tmp_path, monkeypatch, budget):
+    """Exercise source -> auth -> SDK session -> real botocore client config."""
+    from botocore.client import BaseClient
+
+    path = tmp_path / "config"
+    path.write_text(
+        "[profile sample]\nbloodhound_collect = true\n"
+        "aws_access_key_id = testing\naws_secret_access_key = testing\n"
+        "region = us-east-1\n"
+    )
+    configs = []
+
+    def api_call(client, operation, params):
+        assert operation == "GetCallerIdentity"
+        configs.append(client.meta.config.retries)
+        return {"Account": MANAGEMENT}
+
+    monkeypatch.setattr(BaseClient, "_make_api_call", api_call)
+    collection = source_module.source(
+        credentials=AWSCredentials(aws_config_file=str(path)),
+        **({} if budget is None else {"max_attempts": budget}),
+    )
+    assert list(collection.resources["accounts"])
+    assert configs == [
+        {"mode": "adaptive", "total_max_attempts": (11 if budget is None else 8)}
+    ]

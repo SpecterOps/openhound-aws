@@ -212,7 +212,7 @@ class AWSAuth:
         max_pool_connections: int = 50,
         connect_timeout: int = 15,
         read_timeout: int = 15,
-        max_attempts: int = 3,
+        max_attempts: int = 10,
     ):
         self.config_file = Path(config_file).expanduser()
         self.credentials_file = credentials_file
@@ -221,7 +221,7 @@ class AWSAuth:
             max_pool_connections=max_pool_connections,
             connect_timeout=connect_timeout,
             read_timeout=read_timeout,
-            retries={"max_attempts": max_attempts, "mode": "standard"},
+            retries={"max_attempts": max_attempts, "mode": "adaptive"},
         )
         self._lock = RLock()
         self._loaded = False

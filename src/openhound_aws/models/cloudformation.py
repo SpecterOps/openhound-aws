@@ -18,6 +18,7 @@ from openhound_aws.graph import (
 from openhound_aws.kinds import edges as ek
 from openhound_aws.kinds import nodes as nk
 from openhound_aws.main import app
+from openhound_aws.models.collection import ReadStatus
 
 
 class CloudFormationStackSetData(BaseModel):
@@ -205,7 +206,7 @@ class CloudFormationStack(BaseAsset):
         ),
     ],
 )
-class CloudFormationStackSet(BaseAsset):
+class CloudFormationStackSet(ReadStatus, BaseAsset):
     model_config = ConfigDict(extra="allow", populate_by_name=True)
     dlt_config: ClassVar[DltConfig] = {"return_validated_models": True}
     service: ClassVar[str] = "cloudformation"
@@ -222,6 +223,7 @@ class CloudFormationStackSet(BaseAsset):
     @property
     def as_node(self) -> AWSNode:
         properties = CloudFormationStackSetProperties(
+            **self.read_status_properties,
             name=f"{self.account_id}:{self.stack_set.stack_set_name}",
             displayname=self.stack_set.stack_set_name,
             account_id=self.account_id,

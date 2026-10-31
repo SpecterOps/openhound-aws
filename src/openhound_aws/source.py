@@ -64,7 +64,7 @@ def source(
     max_pool_connections: int = 50,
     connect_timeout: int = 5,
     read_timeout: int = 15,
-    max_attempts: int = 3,
+    max_attempts: int = 10,
     bucket_policy: BucketPolicyConfiguration = dlt.config.value,
     survey: bool = False,
 ):

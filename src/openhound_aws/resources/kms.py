@@ -1,4 +1,4 @@
-from botocore.exceptions import ClientError
+from botocore.exceptions import ClientError, ConnectionError, HTTPClientError
 from dlt.extract import DltResource
 
 from ..auth import AWSAuth
@@ -8,7 +8,7 @@ from ..models import (
     KMSKey,
     ResourcePolicyAsset,
 )
-from .common import resource_identity, safe_defer
+from .common import ReadErrors, resource_identity, safe_defer
 
 
 @app.transformer(name="kms_keys", parallelized=True, columns=KMSKey, primary_key="Arn")
@@ -25,53 +25,61 @@ def kms_keys(region: AWSRegion, auth: AWSAuth):
     )
     aliases_by_key_id: dict[str, list[dict]] = {}
 
-    def _rotation_status(key_id: str) -> bool:
+    def _rotation_status(key_id: str, errors: ReadErrors) -> bool:
         try:
             key_rotation_status = kms_client.get_key_rotation_status(KeyId=key_id)
             return key_rotation_status.get("KeyRotationEnabled")
-        except ClientError:
+        except (ClientError, ConnectionError, HTTPClientError) as error:
+            errors.handle(
+                error, "key_rotation_enabled", (), operation="GetKeyRotationStatus"
+            )
             return None
 
-    def _get_grants(key_id: str) -> list[dict]:
+    def _get_grants(key_id: str, errors: ReadErrors) -> list[dict]:
         paginator = kms_client.get_paginator("list_grants")
         try:
             kms_grants = []
             for page in paginator.paginate(KeyId=key_id):
-                for grant in page.get("Grants", []):
-                    kms_grants.append(grant)
+                kms_grants.extend(page.get("Grants", []))
             return kms_grants
-        except ClientError:
+        except (ClientError, ConnectionError, HTTPClientError) as error:
+            errors.handle(error, "grants", (), operation="ListGrants")
             return []
 
-    def _get_tags(key_id: str) -> list[dict[str, str]]:
+    def _get_tags(key_id: str, errors: ReadErrors) -> list[dict[str, str]]:
         try:
             paginator = kms_client.get_paginator("list_resource_tags")
             kms_tags = []
             for page in paginator.paginate(KeyId=key_id):
-                for tag in page.get("Tags", []):
-                    kms_tags.append(tag)
+                kms_tags.extend(page.get("Tags", []))
             return kms_tags
-        except ClientError:
+        except (ClientError, ConnectionError, HTTPClientError) as error:
+            errors.handle(error, "tags", (), operation="ListResourceTags")
             return []
 
-    def _get_policy(key_id: str) -> dict:
+    def _get_policy(key_id: str, errors: ReadErrors) -> dict:
         try:
             key_policy = kms_client.get_key_policy(KeyId=key_id, PolicyName="default")
             return key_policy.get("Policy")
-        except ClientError:
+        except (ClientError, ConnectionError, HTTPClientError) as error:
+            errors.handle(error, "key_policy", (), operation="GetKeyPolicy")
             return None
 
     @safe_defer
     def _get_details(kms_key: dict) -> dict:
-        key_id = kms_key["KeyMetadata"]["KeyId"]
-        return {
+        key_id = kms_key["Arn"]
+        errors = ReadErrors(key_id, "kms")
+        errors.errors.extend(alias_errors.errors)
+        details = {
             **kms_key,
-            "Tags": _get_tags(key_id),
-            "Policy": _get_policy(key_id),
-            "Grants": _get_grants(key_id),
-            "KeyRotationStatus": _rotation_status(key_id),
+            "Tags": _get_tags(key_id, errors),
+            "Policy": _get_policy(key_id, errors),
+            "Grants": _get_grants(key_id, errors),
+            "KeyRotationStatus": _rotation_status(key_id, errors),
         }
+        return {**details, **errors.fields}
 
+    alias_errors = ReadErrors(f"arn:aws:kms:{region_name}:{ctx.account_id}:*", "kms")
     try:
         alias_paginator = kms_client.get_paginator("list_aliases")
         for alias_page in alias_paginator.paginate():
@@ -79,7 +87,8 @@ def kms_keys(region: AWSRegion, auth: AWSAuth):
                 target_key_id = alias.get("TargetKeyId")
                 if target_key_id:
                     aliases_by_key_id.setdefault(target_key_id, []).append(alias)
-    except ClientError:
+    except (ClientError, ConnectionError, HTTPClientError) as error:
+        alias_errors.handle(error, "aliases", (), operation="ListAliases")
         aliases_by_key_id = {}
 
     paginator = kms_client.get_paginator("list_keys")
