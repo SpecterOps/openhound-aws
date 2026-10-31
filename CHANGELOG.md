@@ -7,7 +7,7 @@ source and `COMPATIBILITY.md` records the schema each release emits.
 
 ## [Unreleased]
 
-Reserved version: 0.4.0 (MINOR: the `openhound` framework floor moved to 0.4.x).
+## [0.4.0] - 2026-10-31
 
 ### Added
 
@@ -16,13 +16,14 @@ Reserved version: 0.4.0 (MINOR: the `openhound` framework floor moved to 0.4.x).
   with stable `AWS_` keys and categories. The legacy loader files under
   `extension/saved_searches/` and `extension/privilege_zone_rules/` are
   generated from them (the rule file is now `tier-zero-account-roots.json`),
-  and CI checks them and the bhe-extensions bundle copies for drift.
+  and the integration suite checks generated copies for drift.
 - BED-10235 Generate organization AWS profiles for cross-account collection.
 - BED-10240 Retain SAML metadata in raw provider collection.
+- Log the openhound-aws collector version at command and scheduler startup.
 
 ### Changed
 
-- OHAWS-10 (OHAWS-8/OHAWS-9): emit schema v0.0.5 without the unused
+- Emit schema v0.0.5 without the unused
   standalone inline-policy kind; preserve inline support data, principal
   policy documents and permission evaluation. Replace `AWS_CanGetParameter`
   with traversable `AWS_CanGetSSMParameter` for same-account IAM users/roles.
@@ -39,8 +40,8 @@ Reserved version: 0.4.0 (MINOR: the `openhound` framework floor moved to 0.4.x).
   consumers must adopt the new name with the coordinated schema/collector pair.
   Tenant migration and legacy compatibility implementation remain deferred.
 
-- CI compares against bhe-extensions `aws`, its AWS integration branch, instead
-  of `dev` (`main` still pairs with `main`).
+- The integration suite checks the collector against the AWS schema integration
+  branch; released revisions pair with released schema assets.
 - BED-10248 Explore panels use bounded shortest paths for controls and role
   assumptions; saved-query execution and matching corrected; trust-rewrite
   composite panel aligned with recorded evidence.
@@ -55,12 +56,12 @@ Reserved version: 0.4.0 (MINOR: the `openhound` framework floor moved to 0.4.x).
   management account are always collected.
 - `extension/schema.json` synchronized with the Community schema v0.0.5
   (shortest-path panels and coordinated parameter changes).
-- CI: tests run on `dev` pushes and pull requests to `main` or `dev`, with a
-  job that verifies the schema copy against `bhe-extensions` and that
-  `Cargo.toml` matches `extension.yaml`.
-- CI: the image workflow resolves the version from `extension.yaml`, tags
-  `vX.Y.Z` on `main` before building, refuses to overwrite a published image
-  version, and pushes `:vX.Y.Z`, `:X.Y`, `:<sha>`, and `:latest`.
+- CI tests dev pushes and pull requests to main or dev. Image builds verify
+  Cargo.toml against extension.yaml and the declared schema against the shipped
+  schema copy.
+- CI builds commit and branch images on pushes. Publishing a GitHub Release
+  creates the git tag and retags the existing main image as :vX.Y.Z, :X.Y and
+  :latest; prereleases receive only :vX.Y.Z. CI never creates git tags.
 
 ### Fixed
 

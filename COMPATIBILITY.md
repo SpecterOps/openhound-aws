@@ -15,3 +15,4 @@ against a named release.
 | Collector | Schema | BloodHound validated | Harness commit | Date |
 | --- | --- | --- | --- | --- |
 | 0.3.4 | v0.0.3 | pending | 4725882 (harness `main`; pins openhound-aws f02ef94, bhe-extensions 7c9a1fb) | 2026-10-28 (backfilled from `main`) |
+| 0.4.0 | v0.0.5 | pending | 79ec201ade23eb2c1ddf0cbf338b81d2f5a6c42f | 2026-10-31 |
