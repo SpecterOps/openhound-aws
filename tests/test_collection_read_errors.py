@@ -1,0 +1,535 @@
+"""Optional AWS reads retain resources and distinguish unknown from absent."""
+
+import json
+from types import SimpleNamespace
+
+import dlt
+import pytest
+from botocore.exceptions import ClientError
+from test_deferred_resources import FakeS3, FakeSession, _bucket_policy
+
+from openhound_aws.models import Account, AWSRegion
+from openhound_aws.resources.lambda_function import lambda_functions
+from openhound_aws.resources.s3 import s3_buckets
+
+ACCOUNT = "123456789012"
+ARN = f"arn:aws:lambda:us-east-1:{ACCOUNT}:function:example"
+
+
+class LambdaClient:
+    def __init__(self, code):
+        self.code = code
+
+    def get_paginator(self, operation):
+        return SimpleNamespace(
+            paginate=lambda: [
+                {"Functions": [{"FunctionName": "example", "FunctionArn": ARN}]}
+            ]
+        )
+
+    def get_policy(self, **kwargs):
+        raise ClientError(
+            {"Error": {"Code": self.code}, "ResponseMetadata": {"HTTPStatusCode": 403}},
+            "GetPolicy",
+        )
+
+    def get_function_url_config(self, **kwargs):
+        return {"FunctionUrl": "https://example", "AuthType": "AWS_IAM"}
+
+    def list_tags(self, **kwargs):
+        return {"Tags": {}}
+
+
+def collect_lambda(client):
+    ctx = SimpleNamespace(
+        account_id=ACCOUNT,
+        endpoint_url=None,
+        session=SimpleNamespace(client=lambda *a, **kw: client),
+    )
+    regions = dlt.resource(
+        [AWSRegion(AccountId=ACCOUNT, RegionName="us-east-1")], name="test_read_regions"
+    )
+    rows = list(regions | lambda_functions({ACCOUNT: ctx}))
+    assert len(rows) == 1
+    return rows[0]
+
+
+@pytest.mark.parametrize(
+    "code", ["AccessDenied", "InvalidSignatureException", "ThrottlingException"]
+)
+def test_lambda_failed_policy_is_unknown_and_collection_is_partial(code, caplog):
+    function = collect_lambda(LambdaClient(code))
+    properties = function.as_node.properties
+    assert function.policy is None
+    assert properties.unknown_attributes == ["resource_policy"]
+    assert properties.collection_partial is True
+    assert json.loads(properties.collection_errors) == [
+        {
+            "resource_arn": ARN,
+            "operation": "lambda:GetPolicy",
+            "attribute": "resource_policy",
+            "error_code": code,
+        }
+    ]
+    assert "collection is partial" in caplog.text
+    assert (
+        ARN in caplog.text and "lambda:GetPolicy" in caplog.text and code in caplog.text
+    )
+
+
+def test_lambda_absent_policy_is_known(caplog):
+    function = collect_lambda(LambdaClient("ResourceNotFoundException"))
+    assert function.policy is None
+    assert function.as_node.properties.unknown_attributes == []
+    assert function.as_node.properties.collection_partial is False
+    assert "collection is partial" not in caplog.text
+
+
+def collect_bucket(client):
+    ctx = SimpleNamespace(
+        account_id=ACCOUNT, endpoint_url=None, session=FakeSession(client)
+    )
+    accounts = dlt.resource([Account(AccountId=ACCOUNT)], name="test_read_accounts")
+    rows = list(accounts | s3_buckets({ACCOUNT: ctx}, _bucket_policy()))
+    assert len(rows) == 1
+    return rows[0]
+
+
+class PolicyS3(FakeS3):
+    def __init__(self, code):
+        super().__init__(tag_error="NoSuchTagSet")
+        self.code = code
+
+    def get_bucket_policy(self, **kwargs):
+        raise ClientError(
+            {"Error": {"Code": self.code}, "ResponseMetadata": {"HTTPStatusCode": 403}},
+            "GetBucketPolicy",
+        )
+
+
+@pytest.mark.parametrize(
+    "code", ["AccessDenied", "InvalidSignatureException", "SlowDown"]
+)
+def test_s3_failed_policy_is_unknown_and_collection_is_partial(code, caplog):
+    bucket = collect_bucket(PolicyS3(code))
+    assert bucket.policy is None
+    assert bucket.has_bucket_policy is None
+    assert bucket.as_node.properties.unknown_attributes == ["bucket_policy"]
+    assert bucket.as_node.properties.collection_partial is True
+    assert code in caplog.text and "s3:GetBucketPolicy" in caplog.text
+    assert bucket.arn in caplog.text and "collection is partial" in caplog.text
+
+
+def test_s3_absent_policy_is_known(caplog):
+    bucket = collect_bucket(PolicyS3("NoSuchBucketPolicy"))
+    assert bucket.policy is None
+    assert bucket.has_bucket_policy is False
+    assert bucket.as_node.properties.unknown_attributes == []
+    assert bucket.as_node.properties.collection_partial is False
+    assert "collection is partial" not in caplog.text
+
+
+@pytest.mark.parametrize(
+    "service, code", [("lambda", "TooManyRequestsException"), ("s3", "SlowDown")]
+)
+def test_policy_throttling_is_retried_by_botocore_then_reported(
+    service, code, monkeypatch, caplog
+):
+    """Inject HTTP failures below botocore so its real retry handlers execute."""
+    import boto3
+    from botocore.awsrequest import AWSResponse
+    from botocore.config import Config
+
+    client = boto3.client(
+        service,
+        region_name="us-east-1",
+        aws_access_key_id="testing",
+        aws_secret_access_key="testing",
+        config=Config(retries={"mode": "adaptive", "max_attempts": 1}),
+    )
+    requests = []
+    body = (
+        json.dumps({"Type": "User", "message": "throttled"}).encode()
+        if service == "lambda"
+        else b"<Error><Code>SlowDown</Code><Message>throttled</Message></Error>"
+    )
+
+    class Raw:
+        def stream(self, **kwargs):
+            yield body
+
+    def send(request):
+        requests.append(request)
+        return AWSResponse(
+            request.url,
+            429 if service == "lambda" else 503,
+            {"x-amzn-errortype": code, "content-type": "application/json"},
+            Raw(),
+        )
+
+    monkeypatch.setattr(client._endpoint.http_session, "send", send)
+    # Remove random retry delay; keep the real retry decision/budget and limiter.
+    monkeypatch.setattr("botocore.endpoint.time.sleep", lambda delay: None)
+    if service == "lambda":
+        adapter = LambdaClient(code)
+        adapter.get_policy = client.get_policy
+        resource = collect_lambda(adapter)
+        attribute = "resource_policy"
+    else:
+        adapter = PolicyS3(code)
+        adapter.get_bucket_policy = client.get_bucket_policy
+        resource = collect_bucket(adapter)
+        attribute = "bucket_policy"
+    assert len(requests) == 2
+    assert resource.as_node.properties.unknown_attributes == [attribute]
+    assert resource.as_node.properties.collection_partial
+    assert code in caplog.text
+
+
+def test_failed_policy_metadata_survives_collection_output_and_node_conversion(
+    tmp_path, caplog
+):
+    import gzip
+    from dataclasses import asdict
+
+    from openhound.core.collect import Collector
+    from openhound.core.progress import Progress
+
+    from openhound_aws.models import LambdaFunction
+
+    client = LambdaClient("InvalidSignatureException")
+    ctx = SimpleNamespace(
+        account_id=ACCOUNT,
+        endpoint_url=None,
+        session=SimpleNamespace(client=lambda *a, **kw: client),
+    )
+    regions = dlt.resource(
+        [AWSRegion(AccountId=ACCOUNT, RegionName="us-east-1")],
+        name="test_output_regions",
+    )
+    source = dlt.source(
+        lambda: regions | lambda_functions({ACCOUNT: ctx}), name="aws"
+    )()
+    output = tmp_path / "raw"
+    result = Collector("read_failure", output, progress=Progress.log).run(source)
+    assert not result.has_failed_jobs
+    records = []
+    for path in output.rglob("*.jsonl.gz"):
+        if "lambda_functions" in path.parts:
+            with gzip.open(path, "rt") as stream:
+                records.extend(json.loads(line) for line in stream)
+    assert len(records) == 1
+    assert records[0]["collection_partial"] is True
+    assert records[0]["unknown_attributes"] == ["resource_policy"]
+    restored = LambdaFunction.model_validate(records[0])
+    properties = asdict(restored.as_node.properties)
+    assert properties["collection_partial"] is True
+    assert properties["unknown_attributes"] == ["resource_policy"]
+    assert (
+        json.loads(properties["collection_errors"])[0]["error_code"]
+        == "InvalidSignatureException"
+    )
+    assert "collection is partial" in caplog.text
+
+
+@pytest.mark.parametrize(
+    "operation, attribute, absence",
+    [
+        ("get_bucket_acl", "acl", None),
+        ("get_bucket_policy_status", "policy_is_public", "NoSuchBucketPolicy"),
+        (
+            "get_public_access_block",
+            "public_access_block",
+            "NoSuchPublicAccessBlockConfiguration",
+        ),
+        (
+            "get_bucket_ownership_controls",
+            "ownership_controls",
+            "OwnershipControlsNotFoundError",
+        ),
+        ("get_bucket_tagging", "tags", "NoSuchTagSet"),
+    ],
+)
+def test_other_s3_reads_distinguish_absence_from_failure(
+    operation, attribute, absence, caplog
+):
+    def client_with_error(code):
+        client = FakeS3(tag_error="NoSuchTagSet")
+
+        def fail(**kwargs):
+            raise ClientError({"Error": {"Code": code}}, operation)
+
+        setattr(client, operation, fail)
+        return client
+
+    bucket = collect_bucket(client_with_error("AccessDenied"))
+    assert bucket.as_node.properties.unknown_attributes == [attribute]
+    assert bucket.as_node.properties.collection_partial
+    assert operation in caplog.text and bucket.arn in caplog.text
+    if absence:
+        caplog.clear()
+        bucket = collect_bucket(client_with_error(absence))
+        assert bucket.as_node.properties.unknown_attributes == []
+        assert not bucket.as_node.properties.collection_partial
+        assert "collection is partial" not in caplog.text
+
+
+def test_lambda_url_and_tag_failures_do_not_claim_absence(caplog):
+    client = LambdaClient("ResourceNotFoundException")
+
+    def fail_url(**kwargs):
+        raise ClientError({"Error": {"Code": "AccessDenied"}}, "GetFunctionUrlConfig")
+
+    def fail_tags(**kwargs):
+        raise ClientError({"Error": {"Code": "InvalidSignatureException"}}, "ListTags")
+
+    client.get_function_url_config = fail_url
+    client.list_tags = fail_tags
+    function = collect_lambda(client)
+    properties = function.as_node.properties
+    assert properties.unknown_attributes == ["function_url_config", "tags"]
+    assert properties.has_function_url is None
+    assert properties.is_publicly_accessible is None
+    assert (
+        "lambda:GetFunctionUrlConfig" in caplog.text
+        and "lambda:ListTags" in caplog.text
+    )
+
+
+def test_kms_failures_mark_every_failed_attribute_unknown():
+    from openhound_aws.resources.kms import kms_keys
+
+    key_arn = f"arn:aws:kms:us-east-1:{ACCOUNT}:key/example"
+
+    class KMS:
+        def get_paginator(self, operation):
+            if operation == "list_keys":
+                return SimpleNamespace(
+                    paginate=lambda: [{"Keys": [{"KeyId": "example"}]}]
+                )
+
+            def fail(**kwargs):
+                raise ClientError(
+                    {"Error": {"Code": "AccessDeniedException"}}, operation
+                )
+
+            return SimpleNamespace(paginate=fail)
+
+        def describe_key(self, **kwargs):
+            return {"KeyMetadata": {"KeyId": "example", "Arn": key_arn}}
+
+        def get_key_policy(self, **kwargs):
+            raise ClientError(
+                {"Error": {"Code": "AccessDeniedException"}}, "GetKeyPolicy"
+            )
+
+        def get_key_rotation_status(self, **kwargs):
+            raise ClientError(
+                {"Error": {"Code": "AccessDeniedException"}}, "GetKeyRotationStatus"
+            )
+
+    ctx = SimpleNamespace(
+        account_id=ACCOUNT,
+        endpoint_url=None,
+        session=SimpleNamespace(client=lambda *a, **kw: KMS()),
+    )
+    regions = dlt.resource(
+        [AWSRegion(AccountId=ACCOUNT, RegionName="us-east-1")],
+        name="test_kms_read_regions",
+    )
+    [key] = list(regions | kms_keys({ACCOUNT: ctx}))
+    assert key.as_node.properties.unknown_attributes == [
+        "aliases",
+        "grants",
+        "key_policy",
+        "key_rotation_enabled",
+        "tags",
+    ]
+    assert len(json.loads(key.collection_errors)) == 5
+    assert key.as_node.properties.collection_partial
+
+
+def test_ssm_tag_failure_is_retained():
+    from openhound_aws.resources.ssm import ssm_parameters
+
+    class SSM:
+        def get_paginator(self, operation):
+            return SimpleNamespace(
+                paginate=lambda: [
+                    {"Parameters": [{"Name": "/app/config", "Type": "String"}]}
+                ]
+            )
+
+        def list_tags_for_resource(self, **kwargs):
+            raise ClientError(
+                {"Error": {"Code": "InvalidSignatureException"}}, "ListTagsForResource"
+            )
+
+    ctx = SimpleNamespace(
+        account_id=ACCOUNT,
+        endpoint_url=None,
+        session=SimpleNamespace(client=lambda *a, **kw: SSM()),
+    )
+    regions = dlt.resource(
+        [AWSRegion(AccountId=ACCOUNT, RegionName="us-east-1")],
+        name="test_ssm_read_regions",
+    )
+    [parameter] = list(regions | ssm_parameters({ACCOUNT: ctx}))
+    assert parameter.as_node.properties.unknown_attributes == ["tags"]
+    assert (
+        json.loads(parameter.collection_errors)[0]["resource_arn"]
+        == f"arn:aws:ssm:us-east-1:{ACCOUNT}:parameter/app/config"
+    )
+
+
+def test_cloudformation_failed_details_preserve_stackset_identity():
+    from openhound_aws.resources.cloudformation import cloudformation_stack_sets
+
+    class CloudFormation:
+        def get_paginator(self, operation):
+            return SimpleNamespace(
+                paginate=lambda **kw: [
+                    {
+                        "Summaries": [
+                            {"StackSetName": "app", "StackSetId": "app:example"}
+                        ]
+                    }
+                ]
+            )
+
+        def describe_stack_set(self, **kwargs):
+            raise ClientError({"Error": {"Code": "AccessDenied"}}, "DescribeStackSet")
+
+    ctx = SimpleNamespace(
+        account_id=ACCOUNT,
+        endpoint_url=None,
+        session=SimpleNamespace(client=lambda *a, **kw: CloudFormation()),
+    )
+    regions = dlt.resource(
+        [AWSRegion(AccountId=ACCOUNT, RegionName="us-east-1")],
+        name="test_stackset_read_regions",
+    )
+    [stackset] = list(regions | cloudformation_stack_sets({ACCOUNT: ctx}))
+    assert (
+        stackset.arn
+        == f"arn:aws:cloudformation:us-east-1:{ACCOUNT}:stackset/app:example"
+    )
+    assert stackset.as_node.properties.unknown_attributes == ["stack_set_details"]
+    assert stackset.as_node.properties.collection_partial
+
+
+@pytest.mark.parametrize("provider", ["saml", "oidc"])
+def test_iam_provider_details_failures_are_unknown(provider):
+    from openhound_aws.resources.iam import oidc_providers, saml_providers
+
+    arn = f"arn:aws:iam::{ACCOUNT}:{provider}-provider/example"
+
+    class IAM:
+        def list_saml_providers(self):
+            return {"SAMLProviderList": [{"Arn": arn}]}
+
+        def list_open_id_connect_providers(self):
+            return {"OpenIDConnectProviderList": [{"Arn": arn}]}
+
+        def get_saml_provider(self, **kwargs):
+            raise ClientError({"Error": {"Code": "AccessDenied"}}, "GetSAMLProvider")
+
+        def get_open_id_connect_provider(self, **kwargs):
+            raise ClientError(
+                {"Error": {"Code": "AccessDenied"}}, "GetOpenIDConnectProvider"
+            )
+
+    ctx = SimpleNamespace(
+        account_id=ACCOUNT,
+        endpoint_url=None,
+        session=SimpleNamespace(client=lambda *a, **kw: IAM()),
+    )
+    accounts = dlt.resource(
+        [Account(AccountId=ACCOUNT)], name="test_provider_read_accounts"
+    )
+    transformer = saml_providers if provider == "saml" else oidc_providers
+    rows = list(accounts | transformer({ACCOUNT: ctx}))
+    assert len(rows) == 1
+    assert rows[0].as_node.properties.unknown_attributes == ["provider_details"]
+    assert rows[0].as_node.properties.collection_partial
+
+
+def test_org_policy_content_and_targets_failures_are_unknown():
+    from test_deferred_resources import FakeOrganizations
+
+    from openhound_aws.models.org_policy import ServiceControlPolicy
+    from openhound_aws.resources.organizations import _organization_policies
+
+    ctx = SimpleNamespace(
+        account_id=ACCOUNT,
+        endpoint_url=None,
+        session=SimpleNamespace(client=lambda *a, **kw: FakeOrganizations()),
+    )
+    [deferred] = list(
+        _organization_policies(
+            SimpleNamespace(organization_ctx=ctx), "SERVICE_CONTROL_POLICY"
+        )
+    )
+    policy = ServiceControlPolicy.model_validate(
+        {
+            **deferred(),
+            "Arn": f"arn:aws:organizations::{ACCOUNT}:policy/o-example/service_control_policy/p-example",
+            "Type": "SERVICE_CONTROL_POLICY",
+        }
+    )
+    assert policy.as_node.properties.unknown_attributes == ["content", "targets"]
+    assert policy.as_node.properties.collection_partial
+
+
+@pytest.mark.parametrize(
+    "code, unknown",
+    [("AccessDenied", True), ("NoSuchPublicAccessBlockConfiguration", False)],
+)
+def test_account_public_access_block_distinguishes_absence_from_failure(code, unknown):
+    from openhound_aws.resources.s3 import s3_account_public_access_blocks
+
+    class S3Control:
+        def get_public_access_block(self, **kwargs):
+            raise ClientError({"Error": {"Code": code}}, "GetPublicAccessBlock")
+
+    ctx = SimpleNamespace(
+        account_id=ACCOUNT,
+        endpoint_url=None,
+        session=SimpleNamespace(
+            region_name="us-east-1", client=lambda *a, **kw: S3Control()
+        ),
+    )
+    accounts = dlt.resource(
+        [Account(AccountId=ACCOUNT)], name="test_public_access_accounts"
+    )
+    [row] = list(accounts | s3_account_public_access_blocks({ACCOUNT: ctx}))
+    assert row.get("CollectionPartial", False) is unknown
+    assert row.get("UnknownAttributes", []) == (
+        ["public_access_block"] if unknown else []
+    )
+
+
+def test_deferred_resource_failure_logs_known_arn_operation_and_code(caplog):
+    from openhound_aws.resources.common import safe_defer
+
+    @safe_defer
+    def failed_detail(record):
+        raise ClientError({"Error": {"Code": "InvalidSignatureException"}}, "GetPolicy")
+
+    assert failed_detail({"FunctionArn": ARN})() is None
+    assert ARN in caplog.text
+    assert "GetPolicy" in caplog.text and "InvalidSignatureException" in caplog.text
+    assert "collection is partial" in caplog.text
+
+
+@pytest.mark.parametrize("code", ["NoSuchBucket", "ResourceNotFoundException", "404"])
+def test_s3_policy_does_not_treat_other_not_found_codes_as_attribute_absence(code):
+    bucket = collect_bucket(PolicyS3(code))
+    assert bucket.has_bucket_policy is None
+    assert bucket.as_node.properties.unknown_attributes == ["bucket_policy"]
+
+
+def test_s3_tag_absence_allowlist_uses_the_documented_service_code():
+    bucket = collect_bucket(FakeS3(tag_error="NoSuchTagSetError"))
+    assert bucket.tags_known is False
+    assert bucket.as_node.properties.unknown_attributes == ["tags"]

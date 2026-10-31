@@ -17,6 +17,7 @@ from openhound_aws.graph import (
 from openhound_aws.kinds import edges as ek
 from openhound_aws.kinds import nodes as nk
 from openhound_aws.main import app
+from openhound_aws.models.collection import ReadStatus
 
 
 class SAMLProviderTags(BaseModel):
@@ -59,7 +60,7 @@ class SAMLProviderProperties(NodeProperties):
         ),
     ],
 )
-class SAMLProvider(BaseAsset):
+class SAMLProvider(ReadStatus, BaseAsset):
     model_config = ConfigDict(populate_by_name=True)
     dlt_config: ClassVar[DltConfig] = {"return_validated_models": True}
     service: ClassVar[str] = "iam"
@@ -90,6 +91,7 @@ class SAMLProvider(BaseAsset):
     @property
     def as_node(self) -> AWSNode:
         properties = SAMLProviderProperties(
+            **self.read_status_properties,
             name=f"{self.account_id}:{self.provider_name}",
             displayname=self.provider_name,
             account_id=self.account_id,

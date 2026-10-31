@@ -17,6 +17,7 @@ from openhound_aws.graph import (
 from openhound_aws.kinds import edges as ek
 from openhound_aws.kinds import nodes as nk
 from openhound_aws.main import app
+from openhound_aws.models.collection import ReadStatus
 from openhound_aws.permissions.dispatcher import account_permission_edges
 
 
@@ -129,7 +130,7 @@ class AccountProperties(NodeProperties):
         ),
     ],
 )
-class Account(BaseAsset):
+class Account(ReadStatus, BaseAsset):
     model_config = ConfigDict(populate_by_name=True)
     dlt_config: ClassVar[DltConfig] = {"return_validated_models": True}
     service: ClassVar[str] = "aws"
@@ -154,6 +155,7 @@ class Account(BaseAsset):
             account_name = account_name_lookup(self.account_id)
         account_name = account_name or self.account_id
         properties = AccountProperties(
+            **self.read_status_properties,
             name=account_name,
             displayname=account_name,
             account_id=self.account_id,

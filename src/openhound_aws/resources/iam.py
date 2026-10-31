@@ -17,7 +17,7 @@ from ..models import (
     SAMLProvider,
     User,
 )
-from .common import _account_id, resource_identity, safe_defer
+from .common import ReadErrors, _account_id, resource_identity, safe_defer
 
 
 def _policy_document(policy: AADPolicy):
@@ -246,8 +246,10 @@ def saml_providers(account: Account, auth: AWSAuth):
     def _get_provider_details(provider_content: dict):
         try:
             detail = iam.get_saml_provider(SAMLProviderArn=provider_content["Arn"])
-        except ClientError:
-            return provider_content
+        except ClientError as error:
+            errors = ReadErrors(provider_content["Arn"], "iam")
+            errors.handle(error, "provider_details", ())
+            return {**provider_content, **errors.fields}
 
         return {
             **provider_content,
@@ -285,8 +287,10 @@ def oidc_providers(account: Account, auth: AWSAuth):
             detail = iam.get_open_id_connect_provider(
                 OpenIDConnectProviderArn=provider_content["Arn"]
             )
-        except ClientError:
-            return provider_content
+        except ClientError as error:
+            errors = ReadErrors(provider_content["Arn"], "iam")
+            errors.handle(error, "provider_details", ())
+            return {**provider_content, **errors.fields}
 
         return {
             **provider_content,

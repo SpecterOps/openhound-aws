@@ -12,7 +12,7 @@ from ..models import (
     S3Bucket,
     S3Object,
 )
-from .common import resource_identity, safe_defer
+from .common import ReadErrors, resource_identity, safe_defer
 
 
 def _is_explicitly_included(value: str, rules: list[Rule]) -> bool:
@@ -37,70 +37,85 @@ def s3_buckets(
     ctx = auth[account.account_id]
     s3 = ctx.session.client("s3", endpoint_url=ctx.endpoint_url)
 
-    def _get_acl(s3_client, bucket_name: str):
+    def _get_acl(s3_client, bucket_name: str, errors: ReadErrors):
         try:
             acl = s3_client.get_bucket_acl(Bucket=bucket_name)
             acl.pop("ResponseMetadata", None)
             return acl
-        except ClientError:
+        except ClientError as error:
+            errors.handle(error, "acl", ())
             return None
 
-    def _get_policy(s3_client, bucket_name: str):
+    def _get_policy(s3_client, bucket_name: str, errors: ReadErrors):
         try:
             response = s3_client.get_bucket_policy(Bucket=bucket_name)
             return response.get("Policy")
-        except ClientError:
+        except ClientError as error:
+            errors.handle(error, "bucket_policy", ("NoSuchBucketPolicy",))
             return None
 
-    def _get_policy_is_public(s3_client, bucket_name: str):
+    def _get_policy_is_public(s3_client, bucket_name: str, errors: ReadErrors):
         try:
             response = s3_client.get_bucket_policy_status(Bucket=bucket_name)
             return response.get("PolicyStatus", {}).get("IsPublic")
-        except ClientError:
+        except ClientError as error:
+            errors.handle(error, "policy_is_public", ("NoSuchBucketPolicy",))
             return None
 
-    def _get_public_access_block(s3_client, bucket_name: str):
+    def _get_public_access_block(s3_client, bucket_name: str, errors: ReadErrors):
         try:
             response = s3_client.get_public_access_block(Bucket=bucket_name)
             return response.get("PublicAccessBlockConfiguration")
-        except ClientError:
+        except ClientError as error:
+            errors.handle(
+                error, "public_access_block", ("NoSuchPublicAccessBlockConfiguration",)
+            )
             return None
 
-    def _get_ownership_controls(s3_client, bucket_name: str):
+    def _get_ownership_controls(s3_client, bucket_name: str, errors: ReadErrors):
         try:
             response = s3_client.get_bucket_ownership_controls(Bucket=bucket_name)
             return response.get("OwnershipControls")
-        except ClientError:
+        except ClientError as error:
+            errors.handle(
+                error, "ownership_controls", ("OwnershipControlsNotFoundError",)
+            )
             return None
 
-    def _get_tags(s3_client, bucket_name: str):
+    def _get_tags(s3_client, bucket_name: str, errors: ReadErrors):
         try:
             response = s3_client.get_bucket_tagging(Bucket=bucket_name)
             return response.get("TagSet", []), True
         except ClientError as err:
-            error_code = err.response.get("Error", {}).get("Code")
-            if error_code in {"NoSuchTagSet", "NoSuchTagSetError"}:
-                return [], True
-            return [], False
+            known = errors.handle(err, "tags", ("NoSuchTagSet",))
+            return [], known
 
     @safe_defer
     def _get_details(target_bucket: dict, bucket_client):
         bucket_name = target_bucket["Bucket"]["Name"]
-        policy = _get_policy(bucket_client, bucket_name)
-        tags, tags_known = _get_tags(bucket_client, bucket_name)
-        return {
+        errors = ReadErrors(target_bucket["Arn"], "s3")
+        policy = _get_policy(bucket_client, bucket_name, errors)
+        tags, tags_known = _get_tags(bucket_client, bucket_name, errors)
+        details = {
             **target_bucket,
-            "Acl": _get_acl(bucket_client, bucket_name),
+            "Acl": _get_acl(bucket_client, bucket_name, errors),
             "Policy": policy,
-            "HasBucketPolicy": policy is not None,
-            "PolicyIsPublic": _get_policy_is_public(bucket_client, bucket_name),
-            "PublicAccessBlockConfiguration": _get_public_access_block(
-                bucket_client, bucket_name
+            "HasBucketPolicy": (
+                None
+                if any(e["attribute"] == "bucket_policy" for e in errors.errors)
+                else policy is not None
             ),
-            "OwnershipControls": _get_ownership_controls(bucket_client, bucket_name),
+            "PolicyIsPublic": _get_policy_is_public(bucket_client, bucket_name, errors),
+            "PublicAccessBlockConfiguration": _get_public_access_block(
+                bucket_client, bucket_name, errors
+            ),
+            "OwnershipControls": _get_ownership_controls(
+                bucket_client, bucket_name, errors
+            ),
             "Tags": tags,
             "TagsKnown": tags_known,
         }
+        return {**details, **errors.fields}
 
     if bucket_policy.include:
         response = s3.list_buckets()
@@ -110,7 +125,10 @@ def s3_buckets(
                 continue
 
             location = s3.get_bucket_location(Bucket=bucket_name)
-            region_name = {"EU": "eu-west-1"}.get(location.get("LocationConstraint"), location.get("LocationConstraint") or "us-east-1")
+            region_name = {"EU": "eu-west-1"}.get(
+                location.get("LocationConstraint"),
+                location.get("LocationConstraint") or "us-east-1",
+            )
             bucket_client = ctx.session.client(
                 "s3", region_name=region_name, endpoint_url=ctx.endpoint_url
             )
@@ -191,15 +209,19 @@ def s3_account_public_access_blocks(account: Account, auth: AWSAuth):
         "s3control", region_name=region_name, endpoint_url=ctx.endpoint_url
     )
     config = None
+    errors = ReadErrors(f"arn:aws:iam::{ctx.account_id}:root", "s3control")
     try:
         response = s3control.get_public_access_block(AccountId=ctx.account_id)
         config = response.get("PublicAccessBlockConfiguration")
-    except ClientError:
-        pass
+    except ClientError as error:
+        errors.handle(
+            error, "public_access_block", ("NoSuchPublicAccessBlockConfiguration",)
+        )
     yield {
         "AccountId": ctx.account_id,
         "Region": region_name,
         "PublicAccessBlockConfiguration": config,
+        **errors.fields,
     }
 
 

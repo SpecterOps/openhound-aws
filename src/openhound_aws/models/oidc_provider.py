@@ -17,6 +17,7 @@ from openhound_aws.graph import (
 from openhound_aws.kinds import edges as ek
 from openhound_aws.kinds import nodes as nk
 from openhound_aws.main import app
+from openhound_aws.models.collection import ReadStatus
 
 
 class OIDCProviderTags(BaseModel):
@@ -61,7 +62,7 @@ class OIDCProviderProperties(NodeProperties):
         ),
     ],
 )
-class OIDCProvider(BaseAsset):
+class OIDCProvider(ReadStatus, BaseAsset):
     model_config = ConfigDict(populate_by_name=True)
     dlt_config: ClassVar[DltConfig] = {"return_validated_models": True}
     service: ClassVar[str] = "iam"
@@ -94,6 +95,7 @@ class OIDCProvider(BaseAsset):
     def as_node(self) -> AWSNode:
         provider_url = self.provider_url
         properties = OIDCProviderProperties(
+            **self.read_status_properties,
             name=f"{self.account_id}:{provider_url or self.arn}",
             displayname=provider_url or self.arn.rsplit("/", 1)[-1],
             account_id=self.account_id,

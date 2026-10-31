@@ -4,7 +4,7 @@ from dlt.extract import DltResource
 from ..auth import AWSAuth
 from ..main import app
 from ..models import AWSRegion, SSMManagedInstance, SSMParameter
-from .common import resource_identity, safe_defer
+from .common import ReadErrors, resource_identity, safe_defer
 
 
 @app.transformer(name="ssm_parameters", parallelized=True, columns=SSMParameter)
@@ -21,20 +21,26 @@ def ssm_parameters(region: AWSRegion, auth: AWSAuth):
     )
     paginator = ssm.get_paginator("describe_parameters")
 
-    def _get_tags(parameter_name: str):
+    def _get_tags(parameter_name: str, errors: ReadErrors):
         try:
             response = ssm.list_tags_for_resource(
                 ResourceType="Parameter",
                 ResourceId=parameter_name,
             )
             return response.get("TagList", [])
-        except ClientError:
+        except ClientError as error:
+            errors.handle(error, "tags", ())
             return []
 
     @safe_defer
     def _get_details(parameter: dict):
         parameter_name = parameter["Parameter"]["Name"]
-        return {**parameter, "Tags": _get_tags(parameter_name)}
+        errors = ReadErrors(
+            f"arn:aws:ssm:{region_name}:{ctx.account_id}:parameter/{parameter_name.lstrip('/')}",
+            "ssm",
+        )
+        tags = _get_tags(parameter_name, errors)
+        return {**parameter, "Tags": tags, **errors.fields}
 
     for page in paginator.paginate():
         for parameter in page.get("Parameters", []):

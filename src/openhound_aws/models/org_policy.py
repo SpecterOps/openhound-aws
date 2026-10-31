@@ -17,6 +17,7 @@ from openhound_aws.graph import (
 from openhound_aws.kinds import edges as ek
 from openhound_aws.kinds import nodes as nk
 from openhound_aws.main import app
+from openhound_aws.models.collection import ReadStatus
 
 
 class OrganizationPolicyTarget(BaseModel):
@@ -104,7 +105,7 @@ def _account_policy_edges(
         )
     ],
 )
-class ServiceControlPolicy(BaseAsset):
+class ServiceControlPolicy(ReadStatus, BaseAsset):
     model_config = ConfigDict(populate_by_name=True)
     dlt_config: ClassVar[DltConfig] = {"return_validated_models": True}
 
@@ -123,6 +124,7 @@ class ServiceControlPolicy(BaseAsset):
     @property
     def as_node(self) -> AWSNode:
         properties = ServiceControlPolicyProperties(
+            **self.read_status_properties,
             name=self.name,
             displayname=self.name,
             account_id=self.account_id,
@@ -166,7 +168,7 @@ class ServiceControlPolicy(BaseAsset):
         )
     ],
 )
-class ResourceControlPolicy(BaseAsset):
+class ResourceControlPolicy(ReadStatus, BaseAsset):
     model_config = ConfigDict(populate_by_name=True)
     dlt_config: ClassVar[DltConfig] = {"return_validated_models": True}
 
@@ -185,6 +187,7 @@ class ResourceControlPolicy(BaseAsset):
     @property
     def as_node(self) -> AWSNode:
         properties = ResourceControlPolicyProperties(
+            **self.read_status_properties,
             name=self.name,
             displayname=self.name,
             account_id=self.account_id,
