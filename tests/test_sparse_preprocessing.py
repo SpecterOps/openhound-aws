@@ -3,6 +3,7 @@ import json
 from importlib import import_module
 
 import duckdb
+import pytest
 from openhound.core.progress import Progress
 
 from openhound_aws.main import PREPROC_RESOURCES, app
@@ -36,16 +37,34 @@ def test_preprocessing_inputs_have_registered_dlt_schemas() -> None:
     assert set(PREPROC_RESOURCES.values()) <= schema_tables
 
 
+@pytest.mark.parametrize("collection_partial", [None, True])
 def test_sparse_account_preprocessing_materializes_empty_tables(
     tmp_path,
     monkeypatch,
+    collection_partial,
 ) -> None:
     import_module("openhound_aws.source")
     input_path = tmp_path / "input"
     accounts_path = input_path / "accounts"
     accounts_path.mkdir(parents=True)
+    account = {"account_id": ACCOUNT_ID}
+    errors = "[]"
+    unknown_attributes = []
+    if collection_partial is not None:
+        account["collection_partial"] = collection_partial
+        errors = json.dumps([
+            {
+                "resource_arn": f"arn:aws:iam::{ACCOUNT_ID}:root",
+                "operation": "organizations:ListAccounts",
+                "attribute": "organization_account",
+                "error_code": "AccessDeniedException",
+            }
+        ])
+        unknown_attributes = ["organization_account"]
+        account["collection_errors"] = errors
+        account["unknown_attributes"] = unknown_attributes
     with gzip.open(accounts_path / "accounts.jsonl.gz", "wt") as output:
-        output.write(json.dumps({"account_id": ACCOUNT_ID}) + "\n")
+        output.write(json.dumps(account) + "\n")
 
     monkeypatch.setenv("DLT_DATA_DIR", str(tmp_path / "dlt"))
     lookup_path = tmp_path / "lookup.duckdb"
@@ -99,6 +118,14 @@ def test_sparse_account_preprocessing_materializes_empty_tables(
     } & tables
     assert not {table for table in tables if table.endswith("_unordered")}
     assert con.execute("SELECT count(*) FROM aws.accounts").fetchone() == (1,)
+    assert con.execute("SELECT collection_partial FROM aws.accounts").fetchone() == (
+        collection_partial is True,
+    )
+    stored_errors, stored_unknown = con.execute(
+        "SELECT collection_errors, unknown_attributes FROM aws.accounts"
+    ).fetchone()
+    assert json.loads(stored_errors) == json.loads(errors)
+    assert json.loads(stored_unknown) == unknown_attributes
     for table in expected_raw_tables - {"accounts"}:
         assert con.execute(f"SELECT count(*) FROM aws.{table}").fetchone() == (0,)
     for table in CONVERSION_LOOKUP_TABLES - {"native_conversion_resource_batches"}:
