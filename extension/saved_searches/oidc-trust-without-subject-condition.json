@@ -1,5 +1,5 @@
 {
   "name": "AWS: OIDC Trust Without Subject Condition",
-  "query": "MATCH p=(r:AWS_Role)-[]->()\nWHERE r.assume_role_policy_document CONTAINS 'oidc-provider' AND NOT r.assume_role_policy_document CONTAINS 'sub'\nRETURN p\nLIMIT 1000",
-  "description": "Roles whose trust policy federates an OIDC provider but sets no `sub` (subject) condition — the trust is scoped only to the provider, not to a specific subject. For providers like GitHub Actions this means any workflow/repo under that provider can assume the role. Surfaces over-permissive OIDC trust relationships."
+  "query": "MATCH p=(:AWS_OIDCProvider)-[t:AWS_CanAssumeRoleWithWebIdentity]->(r:AWS_Role)\nWHERE NOT COALESCE(t.trust_policy_conditions, '') =~ '(?s).*\"([^\"]*:)?sub\"[[:space:]]*:.*'\nRETURN p\nLIMIT 1000",
+  "description": "OIDC provider-to-role assumption edges whose trust statement has no sub (subject) condition key. Inspects the statement-specific trust_policy_conditions on AWS_CanAssumeRoleWithWebIdentity, so conditions on other statements and incidental sub text do not hide a result. Returns the provider and role with their assumption edge. A present sub key can still be overly broad; this query only detects its absence."
 }
