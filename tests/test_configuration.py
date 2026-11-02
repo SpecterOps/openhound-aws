@@ -29,13 +29,19 @@ def read_config(path):
 
 
 def generate(
-    tmp_path, *, runtime_source, management_role_name="ManagementCollector", **kwargs
+    tmp_path,
+    *,
+    runtime_source,
+    management_role_name="ManagementCollector",
+    member_role_source="management",
+    **kwargs,
 ):
     return generate_organization_config(
         tmp_path / "generated",
         management_account_id=MANAGEMENT,
         accounts=ACCOUNTS,
         member_role_name="MemberCollector",
+        member_role_source=member_role_source,
         management_role_name=management_role_name,
         role_session_name="openhound-test",
         runtime_source=runtime_source,
@@ -353,3 +359,63 @@ def test_boto3_resolves_environment_source_for_generated_profiles(
     resolved = session.get_credentials()
     assert isinstance(resolved, DeferredRefreshableCredentials)
     assert resolved.method == "assume-role"
+
+
+@pytest.mark.parametrize("member_role_source", ["source", "management"])
+@pytest.mark.parametrize(
+    "root",
+    [
+        RuntimeSource(credential_source="Environment"),
+        RuntimeSource(credential_source="Ec2InstanceMetadata"),
+        RuntimeSource(credential_source="EcsContainer"),
+        RuntimeSource(profile_name="tooling"),
+        RuntimeSource(
+            profile_name="openhound-runtime-web-identity",
+            web_identity_role_arn="arn:aws:iam::999999999999:role/Runtime",
+            web_identity_token_file="/runtime/token",
+        ),
+    ],
+)
+def test_explicit_member_path_uses_configured_root(tmp_path, member_role_source, root):
+    config = read_config(
+        generate(tmp_path, runtime_source=root, member_role_source=member_role_source)
+    )
+    member = config[f"profile openhound-account-{MEMBER}"]
+    if member_role_source == "management":
+        assert member["source_profile"] == "openhound-management"
+        assert "credential_source" not in member
+    elif root.profile_name:
+        assert member["source_profile"] == root.profile_name
+        assert "credential_source" not in member
+    else:
+        assert member["credential_source"] == root.credential_source
+        assert "source_profile" not in member
+
+
+@pytest.mark.parametrize(
+    "root",
+    [
+        RuntimeSource(credential_source="Ec2InstanceMetadata"),
+        RuntimeSource(credential_source="EcsContainer"),
+        RuntimeSource(profile_name="management"),
+        RuntimeSource(
+            profile_name="openhound-runtime-web-identity",
+            web_identity_role_arn=f"arn:aws:iam::{MANAGEMENT}:role/Runtime",
+            web_identity_token_file="/runtime/token",
+        ),
+    ],
+)
+def test_member_paths_write_identical_configs_without_management_hop(tmp_path, root):
+    source = generate(
+        tmp_path / "source",
+        runtime_source=root,
+        management_role_name=None,
+        member_role_source="source",
+    ).read_text()
+    management = generate(
+        tmp_path / "management",
+        runtime_source=root,
+        management_role_name=None,
+        member_role_source="management",
+    ).read_text()
+    assert source == management
