@@ -49,11 +49,17 @@ source and `COMPATIBILITY.md` records the schema each release emits.
 - Collection is driven by an AWS config: every `bloodhound_collect` profile is
   collected, and `bloodhound_organization_management` marks the profile that
   supplies Organizations data. Without `aws_config_file`, `collect` surveys the
-  organization from `management_account_id` and writes a config whose chains
-  run source identity, then `management_role_name`, then
-  `collector_assumed_role_name`. Breaking: credential settings are renamed or
-  removed (see `docs/authentication.md`); every enabled region and the
-  management account are always collected.
+  organization from `management_account_id` and writes the config. Breaking:
+  survey configuration requires `member_role_source`: `source` preserves 0.3.x
+  direct member assumptions; `management` chains through management. Any starting
+  identity in the management account is used without an extra hop unless an
+  explicit `management_role_name` requests a different role. `source_config_file`
+  supplies read-only starting-profile input for mounted configurations.
+  `aws_config_file` conflicts with explicitly configured survey settings.
+  Credential settings are renamed or removed (see `docs/authentication.md`);
+  every enabled region and the management account are always collected. Surveys
+  log the resolved provider and root directive; collection ends with an account
+  and skipped-profile summary.
 - `extension/schema.json` synchronized with the Community schema v0.0.5
   (shortest-path panels and coordinated parameter changes).
 - CI tests dev pushes and pull requests to main or dev. Image builds verify

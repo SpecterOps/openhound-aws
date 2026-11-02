@@ -245,6 +245,7 @@ def test_dlt_resolves_the_credentials_section() -> None:
         AWSCredentials,
         {
             "management_account_id": MANAGEMENT,
+            "member_role_source": "source",
             "management_role_name": "CollectorRole",
             "collector_assumed_role_name": "OrganizationAccountAccessRole",
         },
@@ -273,7 +274,7 @@ def test_dlt_resolves_the_credentials_section() -> None:
         ),
         ({}, "Set aws_config_file"),
         (
-            {"management_account_id": MANAGEMENT},
+            {"management_account_id": MANAGEMENT, "member_role_source": "source"},
             "collector_assumed_role_name is required",
         ),
     ],
@@ -287,9 +288,7 @@ def test_operator_config_file_is_used_without_a_survey(tmp_path, monkeypatch):
     monkeypatch.setattr(
         source_module, "survey_organization", lambda settings: pytest.fail("surveyed")
     )
-    credentials = AWSCredentials(
-        aws_config_file=str(tmp_path / "operator"), management_account_id=MANAGEMENT
-    )
+    credentials = AWSCredentials(aws_config_file=str(tmp_path / "operator"))
 
     assert resolve_aws_config_file(credentials, survey=True) == tmp_path / "operator"
 
@@ -304,14 +303,19 @@ def test_collect_surveys_when_no_config_file_is_set(tmp_path, monkeypatch):
     monkeypatch.setattr(source_module, "survey_organization", fake_survey)
     credentials = AWSCredentials(
         management_account_id=MANAGEMENT,
+        member_role_source="source",
         collector_assumed_role_name="OrganizationAccountAccessRole",
         collector_profile_name="tooling",
+        source_config_file="/mounted/config",
     )
 
     assert resolve_aws_config_file(credentials, survey=True) == tmp_path / "surveyed"
     assert seen[0].management_account_id == MANAGEMENT
     assert seen[0].effective_management_role_name == "OrganizationAccountAccessRole"
     assert seen[0].collector_profile_name == "tooling"
+    assert seen[0].source_config_file == "/mounted/config"
+    assert seen[0].member_role_source == "source"
+    assert seen[0].runtime_auth_mode == "auto"
     assert seen[0].collector_assumed_role_session_name == "openhound-aws-collection"
 
 
@@ -321,6 +325,7 @@ def test_survey_only_stops_after_writing_the_config(tmp_path, monkeypatch):
     )
     credentials = AWSCredentials(
         management_account_id=MANAGEMENT,
+        member_role_source="source",
         collector_assumed_role_name="OrganizationAccountAccessRole",
         survey_only=True,
     )
@@ -335,6 +340,7 @@ def test_convert_reads_the_survey_output_without_surveying(monkeypatch):
     )
     credentials = AWSCredentials(
         management_account_id=MANAGEMENT,
+        member_role_source="source",
         collector_assumed_role_name="OrganizationAccountAccessRole",
     )
 
@@ -420,3 +426,158 @@ def test_adaptive_retries_reach_client_from_source(tmp_path, monkeypatch, budget
     assert configs == [
         {"mode": "adaptive", "total_max_attempts": (11 if budget is None else 8)}
     ]
+
+
+@pytest.mark.parametrize(
+    ("key", "value"),
+    [
+        ("management_account_id", MANAGEMENT),
+        ("management_role_name", "Role"),
+        ("collector_assumed_role_name", "Role"),
+        ("collector_assumed_role_session_name", "session"),
+        ("collector_profile_name", "source"),
+        ("source_config_file", "/input"),
+        ("member_role_source", "source"),
+        ("survey_only", False),
+        ("runtime_auth_mode", "auto"),
+    ],
+)
+def test_finished_config_rejects_each_explicit_survey_setting(key, value):
+    credentials = initialize_credentials(
+        AWSCredentials, {"aws_config_file": "/c", key: value}
+    )
+    with pytest.raises(ConfigurationError, match=key):
+        credentials.validate()
+
+
+def test_finished_config_accepts_absent_survey_defaults():
+    initialize_credentials(AWSCredentials, {"aws_config_file": "/c"}).validate()
+
+
+@pytest.mark.parametrize("member_role_source", [None, "auto", "invalid"])
+def test_survey_requires_an_explicit_member_path(member_role_source):
+    credentials = initialize_credentials(
+        AWSCredentials,
+        {
+            "management_account_id": MANAGEMENT,
+            "collector_assumed_role_name": "Role",
+            "member_role_source": member_role_source,
+        },
+    )
+    with pytest.raises(
+        ConfigurationError, match="member_role_source.*source.*management"
+    ):
+        credentials.validate()
+
+
+def test_finished_config_lists_all_conflicting_keys():
+    with pytest.raises(ConfigurationError) as error:
+        AWSCredentials(
+            aws_config_file="/c",
+            management_account_id=MANAGEMENT,
+            collector_profile_name="source",
+            runtime_auth_mode="auto",
+            survey_only=False,
+        ).validate()
+    for key in (
+        "management_account_id",
+        "collector_profile_name",
+        "runtime_auth_mode",
+        "survey_only",
+    ):
+        assert key in str(error.value)
+
+
+@pytest.mark.parametrize(
+    ("key", "value"), [("runtime_auth_mode", "auto"), ("survey_only", "false")]
+)
+def test_explicit_environment_settings_conflict_through_dlt(monkeypatch, key, value):
+    monkeypatch.setenv("SOURCES__AWS__CREDENTIALS__AWS_CONFIG_FILE", "/c")
+    monkeypatch.setenv("SOURCES__AWS__CREDENTIALS__" + key.upper(), value)
+    with pytest.raises(ConfigurationError, match=key):
+        source_module.source()
+
+
+def test_summary_retains_accounts_and_skip_reasons(config_file, opened, caplog):
+    opened.profiles[f"openhound-account-{MEMBER}"] = denied()
+    caplog.set_level(logging.INFO)
+    auth = AWSAuth(config_file)
+    auth.load()
+    assert "AWS collection summary" not in caplog.text
+    auth.log_summary()
+    records = [
+        r.message for r in caplog.records if "AWS collection summary" in r.message
+    ]
+    assert len(records) == 1
+    assert f"collected: {MANAGEMENT}, {OTHER}" in records[0]
+    assert MEMBER in records[0] and "AccessDenied" in records[0]
+    assert f"openhound-account-{MEMBER}" in records[0]
+
+
+def test_summary_does_not_invent_account_ids_for_failed_profiles(
+    tmp_path, opened, caplog
+):
+    config = tmp_path / "config"
+    config.write_text(
+        CONFIG
+        + "\n[profile unknown]\nbloodhound_collect = true\ncredential_process = /operator/credentials\n"
+    )
+    opened.profiles["unknown"] = denied()
+    caplog.set_level(logging.INFO)
+    auth = AWSAuth(config)
+    auth.load()
+    auth.log_summary()
+    summary = next(
+        r.message for r in caplog.records if "AWS collection summary" in r.message
+    )
+    assert "unknown (AccessDenied)" in summary
+
+
+@pytest.mark.parametrize("fails", [False, True])
+def test_collect_logs_one_summary_after_pipeline_returns(
+    config_file, opened, caplog, tmp_path, monkeypatch, fails
+):
+    from openhound.core.app import Contract
+    from openhound.core.collect import Collector
+    from openhound.core.progress import Progress
+
+    from openhound_aws.main import app
+
+    monkeypatch.setenv("SOURCES__AWS__CREDENTIALS__AWS_CONFIG_FILE", str(config_file))
+    opened.profiles[f"openhound-account-{MEMBER}"] = denied()
+    caplog.set_level(logging.INFO)
+    events = []
+    load_info = SimpleNamespace(load_packages=[])
+
+    def run(pipeline, source):
+        assert "AWS collection summary" not in caplog.text
+        assert source.resources["accounts"] is not None
+        events.append("collected")
+        if fails:
+            raise RuntimeError("pipeline failed")
+        return load_info
+
+    monkeypatch.setattr(Collector, "run", run)
+
+    def collect():
+        return app.collector(
+            output_path=tmp_path,
+            resources=None,
+            progress=Progress.log,
+            tables_contract=Contract.evolve,
+            columns_contract=Contract.evolve,
+            data_type_contract=Contract.discard_row,
+        )
+
+    if fails:
+        with pytest.raises(RuntimeError, match="pipeline failed"):
+            collect()
+    else:
+        assert collect() is load_info
+    assert events == ["collected"]
+    summaries = [
+        r.message for r in caplog.records if "AWS collection summary" in r.message
+    ]
+    assert len(summaries) == 1
+    assert MEMBER in summaries[0] and "AccessDenied" in summaries[0]
+    assert ("interrupted" if fails else "completed") in summaries[0]

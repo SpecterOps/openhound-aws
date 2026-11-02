@@ -17,6 +17,7 @@ from botocore.exceptions import BotoCoreError, ClientError
 
 from openhound_aws.configure import (
     WEB_IDENTITY_PROFILE,
+    MemberRoleSource,
     RuntimeAuthMode,
     RuntimeSource,
     SelectedAuthMode,
@@ -61,10 +62,12 @@ class SurveySettings:
 
     management_account_id: str
     collector_assumed_role_name: str
+    member_role_source: MemberRoleSource
     management_role_name: str | None = None
     collector_profile_name: str | None = None
     collector_assumed_role_session_name: str = DEFAULT_ROLE_SESSION_NAME
     runtime_auth_mode: RuntimeAuthMode = "auto"
+    source_config_file: str | None = None
     credentials_file: str | None = None
     endpoint_url: str | None = None
     output_directory: Path | None = None
@@ -81,7 +84,11 @@ class SurveySettings:
 def _source_session(settings: SurveySettings, auth_mode: SelectedAuthMode) -> Session:
     """Source identity: the named profile, else the runtime identity."""
     if settings.collector_profile_name is None and auth_mode == "web_identity":
-        bootstrap = settings.directory / ".bootstrap-config"
+        bootstrap = settings.directory.expanduser() / ".bootstrap-config"
+        if bootstrap.is_symlink() or bootstrap.resolve() in {
+            Path(path).expanduser().resolve() for path in _user_aws_files(settings)
+        }:
+            raise SurveyError("Bootstrap config must be separate from user AWS files")
         bootstrap_web_identity_config(
             bootstrap,
             RuntimeSource(
@@ -100,7 +107,11 @@ def _source_session(settings: SurveySettings, auth_mode: SelectedAuthMode) -> Se
             credentials_file=settings.credentials_file,
         )
     return sdk_session(
-        settings.collector_profile_name, credentials_file=settings.credentials_file
+        settings.collector_profile_name,
+        config_file=Path(settings.source_config_file).expanduser()
+        if settings.source_config_file
+        else None,
+        credentials_file=settings.credentials_file,
     )
 
 
@@ -168,6 +179,10 @@ def _source_profile_config(
         botocore_session.set_config_variable(
             "credentials_file", str(Path(settings.credentials_file).expanduser())
         )
+    if settings.source_config_file:
+        botocore_session.set_config_variable(
+            "config_file", str(Path(settings.source_config_file).expanduser())
+        )
     full_config = botocore_session.full_config
     profiles = full_config.get("profiles", {})
     sso_sessions = full_config.get("sso_sessions", {})
@@ -202,6 +217,7 @@ def _source_profile_config(
 
 def _user_aws_files(settings: SurveySettings) -> tuple[str | Path, ...]:
     return (
+        *((settings.source_config_file,) if settings.source_config_file else ()),
         os.environ.get("AWS_CONFIG_FILE") or Path.home() / ".aws" / "config",
         settings.credentials_file
         or os.environ.get("AWS_SHARED_CREDENTIALS_FILE")
@@ -217,23 +233,44 @@ def _describe_source(settings: SurveySettings) -> str:
 
 def survey_organization(settings: SurveySettings) -> Path:
     """Inventory the organization and write the AWS config for collection."""
-    auth_mode = select_runtime_auth_mode(settings.runtime_auth_mode)
+    auth_mode = (
+        "default_chain"
+        if settings.collector_profile_name
+        else select_runtime_auth_mode(settings.runtime_auth_mode)
+    )
     source = _source_session(settings, auth_mode)
     management_account_id = settings.management_account_id
     role_name = settings.effective_management_role_name
     try:
-        caller_arn = _client(source, "sts", settings).get_caller_identity()["Arn"]
+        caller = _client(source, "sts", settings).get_caller_identity()
+        caller_arn = caller["Arn"]
         runtime_source = runtime_source_for_session(
             source,
             profile_name=settings.collector_profile_name,
             auth_mode=auth_mode,
         )
+        root_directive = (
+            f"source_profile = {runtime_source.profile_name}"
+            if runtime_source.profile_name
+            else f"credential_source = {runtime_source.credential_source}"
+        )
+        credentials = source.get_credentials()
+        if credentials is None:
+            raise ValueError("boto3 could not resolve source credentials")
+        logger.info(
+            "Survey source identity %s: boto3 credentials method = %s; root directive: %s",
+            caller_arn,
+            credentials.method,
+            root_directive,
+        )
         management_role_name: str | None
-        if _is_role_session(caller_arn, management_account_id, role_name):
+        if caller["Account"] == management_account_id and (
+            settings.management_role_name is None
+            or _is_role_session(caller_arn, management_account_id, role_name)
+        ):
             logger.info(
-                "Source identity %s already is %s in management account %s",
+                "Source identity %s is the management identity in account %s; no role assumed",
                 caller_arn,
-                role_name,
                 management_account_id,
             )
             management = source
@@ -262,6 +299,7 @@ def survey_organization(settings: SurveySettings) -> Path:
             management_account_id=management_account_id,
             accounts=accounts,
             member_role_name=settings.collector_assumed_role_name,
+            member_role_source=settings.member_role_source,
             management_role_name=management_role_name,
             role_session_name=settings.collector_assumed_role_session_name,
             runtime_source=runtime_source,

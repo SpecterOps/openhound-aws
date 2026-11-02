@@ -50,11 +50,11 @@ REMOVED_SETTINGS = {
     "org_role_session_name": "collector_assumed_role_session_name",
     "region_name": "nothing; every enabled region is collected",
     "include_management_account": "nothing; the management account is always collected",
-    "source_account": "nothing; the source identity is collector_profile_name or the runtime identity",
+    "source_account": 'member_role_source = "source", plus collector_profile_name for the starting identity',
     "auto_generate_config": "nothing; the survey runs when aws_config_file is unset",
-    "generated_config_dir": "aws_config_file, to use a config from another location",
+    "generated_config_dir": "aws_config_file for a finished config, or source_config_file for survey input",
     "stop_after_config_generation": "survey_only",
-    "config_file": "aws_config_file",
+    "config_file": "aws_config_file for a finished config, or source_config_file for survey input",
 }
 
 
@@ -132,8 +132,11 @@ class AWSCredentials(CredentialsConfiguration):
     collector_profile_name: str | None = None
     collector_assumed_role_name: str | None = None
     collector_assumed_role_session_name: str | None = None
-    runtime_auth_mode: RuntimeAuthMode = "auto"
-    survey_only: bool = False
+    source_config_file: str | None = None
+    member_role_source: str | None = None
+    # None preserves whether defaults were explicitly configured, including false.
+    runtime_auth_mode: RuntimeAuthMode | None = None
+    survey_only: bool | None = None
 
     profile_name: str | None = None
     profile_names: list[str] | None = None
@@ -155,6 +158,31 @@ class AWSCredentials(CredentialsConfiguration):
             )
             raise ConfigurationError(
                 f"Removed AWS credential settings are configured: {details}"
+            )
+        survey_keys = (
+            "management_account_id",
+            "management_role_name",
+            "collector_assumed_role_name",
+            "collector_assumed_role_session_name",
+            "collector_profile_name",
+            "source_config_file",
+            "member_role_source",
+            "survey_only",
+            "runtime_auth_mode",
+        )
+        configured = [key for key in survey_keys if getattr(self, key) is not None]
+        if self.aws_config_file is not None and configured:
+            raise ConfigurationError(
+                "aws_config_file conflicts with survey settings: "
+                + ", ".join(configured)
+            )
+        if (
+            self.aws_config_file is None
+            and configured
+            and self.member_role_source not in ("source", "management")
+        ):
+            raise ConfigurationError(
+                "member_role_source is required; use source or management"
             )
         if self.aws_config_file is None and self.management_account_id is None:
             raise ConfigurationError(
@@ -225,6 +253,7 @@ class AWSAuth:
         )
         self._lock = RLock()
         self._loaded = False
+        self._skipped: list[str] = []
         self._contexts: dict[str, SourceContext] = {}
         self._management_ctx: SourceContext | None = None
 
@@ -277,6 +306,11 @@ class AWSAuth:
                 if error is not None:
                     if not isinstance(error, (BotoCoreError, ClientError, KeyError)):
                         raise error
+                    role_arn = profiles[profile_name].get("role_arn", "")
+                    parts = role_arn.split(":", 5)
+                    account = parts[4] if len(parts) == 6 else ""
+                    label = f"{account} via {profile_name}" if account else profile_name
+                    self._skipped.append(f"{label} ({error_reason(error)})")
                     logger.error(
                         "Skipping AWS profile %s: failed to authenticate (%s)%s",
                         profile_name,
@@ -290,6 +324,10 @@ class AWSAuth:
                 context = future.result()
                 existing = self._contexts.get(context.account_id)
                 if existing is not None:
+                    self._skipped.append(
+                        f"{context.account_id} via {profile_name} "
+                        f"(already collected through {existing.profile_name})"
+                    )
                     logger.warning(
                         "Skipping AWS profile %s: account %s is already collected "
                         "through profile %s",
@@ -309,6 +347,15 @@ class AWSAuth:
                     "nothing to collect"
                 )
             self._loaded = True
+
+    def log_summary(self, *, completed: bool = True) -> None:
+        """Report the authentication inventory after the collection pipeline ends."""
+        logger.info(
+            "AWS collection summary (%s): collected: %s; skipped: %s",
+            "completed" if completed else "interrupted",
+            ", ".join(self._contexts) or "none",
+            "; ".join(self._skipped) or "none",
+        )
 
     def _open(self, profile_name: str) -> SourceContext:
         session = profile_session(

@@ -18,6 +18,8 @@ from boto3.session import Session
 from botocore.config import Config
 from botocore.exceptions import ClientError
 
+MemberRoleSource = Literal["source", "management"]
+
 RuntimeAuthMode = Literal["auto", "web_identity", "default_chain"]
 SelectedAuthMode = Literal["web_identity", "default_chain"]
 
@@ -81,6 +83,8 @@ def runtime_source_for_session(
     """Map boto3's resolved provider to an AWS-supported profile source."""
     environ = os.environ if environ is None else environ
     credentials = session.get_credentials()
+    if profile_name:
+        return RuntimeSource(profile_name=profile_name)
     if auth_mode == "web_identity" or (
         credentials is not None
         and credentials.method == "assume-role-with-web-identity"
@@ -215,6 +219,7 @@ def generate_organization_config(
     management_account_id: str,
     accounts: list[dict[str, str]],
     member_role_name: str,
+    member_role_source: MemberRoleSource,
     management_role_name: str | None,
     role_session_name: str,
     runtime_source: RuntimeSource,
@@ -226,11 +231,14 @@ def generate_organization_config(
 
     ``management_role_name`` is the role the source identity assumes in the
     management account. ``None`` means the source identity already is the
-    management identity, so no management hop is written. Every member profile
-    chains through the management profile. Profiles to collect carry
+    management identity, so no management hop is written. Members use the
+    starting identity for ``source`` or the management profile for ``management``.
+    Profiles to collect carry
     ``bloodhound_collect = true``; the management profile also carries
     ``bloodhound_organization_management = true``.
     """
+    if member_role_source not in ("source", "management"):
+        raise ValueError("member_role_source must be source or management")
     for label, value in (
         ("member_role_name", member_role_name),
         ("role_session_name", role_session_name),
@@ -240,8 +248,6 @@ def generate_organization_config(
         if not value or any(character in value for character in "\r\n"):
             raise ValueError(f"Invalid {label} for generated AWS config")
     directory = directory.expanduser().resolve()
-    directory.mkdir(parents=True, exist_ok=True, mode=0o700)
-    directory.chmod(0o700)
     config_path = directory / "config"
     bootstrap_path = directory / ".bootstrap-config"
     if config_path.is_symlink():
@@ -249,11 +255,13 @@ def generate_organization_config(
             f"Generated AWS config must not be a symbolic link: {config_path}"
         )
     protected = {Path(path).expanduser().resolve() for path in protected_config_paths}
-    if config_path.resolve() in protected:
+    if config_path.resolve() in protected or bootstrap_path.resolve() in protected:
         raise ValueError(
             "Generated AWS config directory must be separate from user AWS files"
         )
 
+    directory.mkdir(parents=True, exist_ok=True, mode=0o700)
+    directory.chmod(0o700)
     if config_path.exists():
         stamp = datetime.now(UTC).strftime("%Y%m%dT%H%M%S%fZ")
         backup = directory / f"config.{stamp}.bak"
@@ -277,7 +285,7 @@ def generate_organization_config(
             "role_session_name": "openhound-runtime",
         }
 
-    # The management profile and the source every member profile chains from.
+    # Choose the management identity independently of the member path.
     member_source: RuntimeSource
     if management_role_name is not None:
         management_profile = MANAGEMENT_PROFILE
@@ -301,12 +309,15 @@ def generate_organization_config(
         # for a named profile, so those cannot be the management identity.
         if runtime_source.credential_source == "Environment":
             raise ValueError(
-                "Environment credentials that already are the management role "
-                "cannot be written to an AWS config; set collector_profile_name "
-                "or use credentials that assume management_role_name"
+                "Environment credentials that already are the management identity "
+                "cannot be written to an AWS config; put the credentials in a "
+                "credentials_file and set collector_profile_name to its profile"
             )
         management_profile = MANAGEMENT_PROFILE
         config[_profile_section(management_profile)] = {}
+        member_source = runtime_source
+
+    if member_role_source == "source":
         member_source = runtime_source
 
     management_section = config[_profile_section(management_profile)]

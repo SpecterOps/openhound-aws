@@ -20,7 +20,7 @@ references:
 
 credentials:
   - name: aws_config_file
-    description: AWS config file to collect from. Every profile with bloodhound_collect = true is collected, and the profile with bloodhound_organization_management = true also supplies AWS Organizations data. When set, no organization survey runs.
+    description: AWS config file to collect from. Every profile with bloodhound_collect = true is collected, and the profile with bloodhound_organization_management = true also supplies AWS Organizations data. When set, no organization survey runs; conflicts with every explicitly configured survey setting.
     required: false
   - name: credentials_file
     description: Optional AWS shared credentials file path for profiles that reference static credentials. The file may be absent for runtime providers.
@@ -32,10 +32,10 @@ credentials:
     description: AWS Organizations management account ID. When aws_config_file is unset, collect surveys this organization and writes the AWS config it collects from.
     required: false
   - name: management_role_name
-    description: Role the source identity assumes in the management account for the survey, Organizations data, and management-account collection. Defaults to collector_assumed_role_name. Not assumed again when the source identity already is this role.
+    description: Role the source identity assumes in the management account for the survey, Organizations data, and management-account collection. Defaults to collector_assumed_role_name. When omitted, any starting identity in the management account is used without a hop; when explicit, it is assumed unless already that role.
     required: false
   - name: collector_assumed_role_name
-    description: Role assumed in every member account, through the management role. Required for the organization survey.
+    description: Role assumed in every member account using member_role_source. Required for the organization survey.
     required: false
   - name: collector_assumed_role_session_name
     description: STS role session name written on every surveyed profile. Defaults to openhound-aws-collection.
@@ -43,11 +43,17 @@ credentials:
   - name: collector_profile_name
     description: AWS SDK profile used as the survey's source identity. When omitted, the runtime identity (EKS Pod Identity, IRSA, ECS, EC2, or environment) is used.
     required: false
+  - name: source_config_file
+    description: Read-only AWS config input for the survey starting profile and its dependencies. Defaults to AWS_CONFIG_FILE or ~/.aws/config; use with collector_profile_name and optionally credentials_file for mounted files.
+    required: false
+  - name: member_role_source
+    description: Required whenever a survey runs. Use source to assume each member role directly from the starting identity (0.3.x behavior), or management to chain through the management identity. Both write the same file when no management hop is needed.
+    required: false
   - name: runtime_auth_mode
-    description: Runtime credential selection when collector_profile_name is omitted. Supported values are auto, web_identity, and default_chain. Defaults to auto.
+    description: Runtime credential selection when collector_profile_name is omitted. Supported values are auto, web_identity, and default_chain. Defaults to auto, which promotes IRSA over static environment credentials when both exist; default_chain keeps SDK precedence.
     required: false
   - name: survey_only
-    description: Write the surveyed AWS config and stop, so it can be reviewed or edited and then passed as aws_config_file. Defaults to false.
+    description: Write the surveyed AWS config and stop, so it can be reviewed before collection. Defaults to false.
     required: false
 
 parameters:

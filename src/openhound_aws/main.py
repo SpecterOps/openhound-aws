@@ -1,7 +1,11 @@
 import logging
+from functools import wraps
 from importlib import import_module
+from typing import Any
 
 import typer
+from dlt.common.pipeline import LoadInfo
+from dlt.extract.source import DltSource
 from openhound.core.app import OpenHound
 from openhound.core.collect import CollectContext
 from openhound.core.convert import ConvertContext
@@ -51,12 +55,17 @@ def collect(ctx: CollectContext):
     """
     log_startup("collect")
 
-    from openhound_aws.auth import CollectionAuthenticationError, ConfigurationError
+    from openhound_aws.auth import (
+        AWSAuth,
+        CollectionAuthenticationError,
+        ConfigurationError,
+    )
     from openhound_aws.source import source as aws_source
     from openhound_aws.survey import SurveyError, SurveyOnly
 
+    authenticated: list[AWSAuth] = []
     try:
-        return aws_source(survey=True)
+        collection = aws_source(survey=True, on_authenticated=authenticated.append)
     except SurveyOnly as done:
         typer.echo(str(done))
         raise typer.Exit(code=0) from None
@@ -67,6 +76,25 @@ def collect(ctx: CollectContext):
     ) as error:
         logging.getLogger(__name__).error("%s", error)
         raise typer.Exit(code=1) from None
+
+    # The framework runs the returned source after this callback exits. Wrap
+    # only this command's runner to report completion and preserve LoadInfo for
+    # the managed scheduler, resource selection and normal framework handling.
+    run = ctx.pipeline.run
+
+    @wraps(run)
+    def run_with_summary(source_object: DltSource, **kwargs: Any) -> LoadInfo:
+        completed = False
+        try:
+            result = run(source_object, **kwargs)
+            completed = True
+            return result
+        finally:
+            for auth in authenticated:
+                auth.log_summary(completed=completed)
+
+    ctx.pipeline.run = run_with_summary
+    return collection
 
 
 @app.preproc(transformer=transforms)

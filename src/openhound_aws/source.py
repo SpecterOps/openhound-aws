@@ -1,9 +1,11 @@
+from collections.abc import Callable
 from pathlib import Path
+from typing import cast
 
 import dlt
 
 from .auth import AWSAuth, AWSCredentials, BucketPolicyConfiguration
-from .configure import generated_config_file
+from .configure import MemberRoleSource, generated_config_file
 from .main import app
 from .resources.account import all_resources as account_resources
 from .resources.cloudformation import all_resources as cloudformation_resources
@@ -41,6 +43,8 @@ def resolve_aws_config_file(credentials: AWSCredentials, *, survey: bool) -> Pat
     config_path = survey_organization(
         SurveySettings(
             management_account_id=credentials.management_account_id,
+            member_role_source=cast(MemberRoleSource, credentials.member_role_source),
+            source_config_file=credentials.source_config_file,
             collector_assumed_role_name=credentials.collector_assumed_role_name,
             management_role_name=credentials.management_role_name,
             collector_profile_name=credentials.collector_profile_name,
@@ -48,7 +52,7 @@ def resolve_aws_config_file(credentials: AWSCredentials, *, survey: bool) -> Pat
                 credentials.collector_assumed_role_session_name
                 or DEFAULT_ROLE_SESSION_NAME
             ),
-            runtime_auth_mode=credentials.runtime_auth_mode,
+            runtime_auth_mode=credentials.runtime_auth_mode or "auto",
             credentials_file=credentials.credentials_file,
             endpoint_url=credentials.endpoint_url,
         )
@@ -67,11 +71,13 @@ def source(
     max_attempts: int = 10,
     bucket_policy: BucketPolicyConfiguration = dlt.config.value,
     survey: bool = False,
+    on_authenticated: Callable[[AWSAuth], None] | None = None,
 ):
     """DLT source, defines AWS collection resources and transformers.
 
     ``survey`` is set only by ``collect``: it surveys the organization when no
     ``aws_config_file`` is configured and authenticates every profile up front.
+    ``on_authenticated`` gives the command its inventory for completion reporting.
     """
     auth = AWSAuth(
         resolve_aws_config_file(credentials, survey=survey),
@@ -84,6 +90,8 @@ def source(
     )
     if survey:
         auth.load()
+        if on_authenticated is not None:
+            on_authenticated(auth)
 
     account_resource_group = account_resources(auth)
     # bucket_policy = bucket_policy(auth)

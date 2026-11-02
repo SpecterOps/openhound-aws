@@ -74,6 +74,7 @@ def isolated_aws(tmp_path, monkeypatch):
 def settings(tmp_path, **kwargs) -> SurveySettings:
     values = {
         "management_account_id": MANAGEMENT,
+        "member_role_source": "management",
         "collector_assumed_role_name": "OrganizationAccountAccessRole",
         "management_role_name": "CollectorRole",
         "collector_assumed_role_session_name": "openhound-test",
@@ -218,3 +219,197 @@ def test_collect_stops_with_an_error_when_the_survey_cannot_authenticate(
 
     assert stopped.value.exit_code == 1
     assert "Cannot survey the AWS organization" in caplog.text
+
+
+@pytest.mark.parametrize(
+    ("service", "caller"),
+    [
+        ("iam", "user/collector"),
+        ("iam", "role/Other"),
+        ("sts", "assumed-role/Other/session"),
+    ],
+)
+@pytest.mark.parametrize("explicit_role", [None, "CollectorRole"])
+def test_management_account_match_respects_explicit_role(
+    tmp_path, monkeypatch, isolated_aws, service, caller, explicit_role
+):
+    source = FakeSession(
+        f"arn:aws:{service}::{MANAGEMENT}:{caller}", "container-role", ACCOUNTS
+    )
+    calls = install(monkeypatch, source, FakeSession("unused", "env", ACCOUNTS))
+    config = read(
+        survey_organization(settings(tmp_path, management_role_name=explicit_role))
+    )
+    if explicit_role:
+        assert calls == [(MANAGEMENT, "CollectorRole")]
+        assert "role_arn" in config["profile openhound-management"]
+    else:
+        assert calls == []
+        assert "role_arn" not in config["profile openhound-management"]
+
+
+@pytest.mark.parametrize(
+    ("method", "directive"),
+    [
+        ("env", "credential_source = Environment"),
+        ("iam-role", "credential_source = Ec2InstanceMetadata"),
+        ("container-role", "credential_source = EcsContainer"),
+        (
+            "assume-role-with-web-identity",
+            "source_profile = openhound-runtime-web-identity",
+        ),
+    ],
+)
+def test_survey_logs_resolved_provider_and_written_directive(
+    tmp_path, monkeypatch, isolated_aws, caplog, method, directive
+):
+    caplog.set_level("INFO")
+    token = tmp_path / "token"
+    token.write_text("private-token")
+    if method == "assume-role-with-web-identity":
+        monkeypatch.setenv("AWS_ROLE_ARN", f"arn:aws:iam::{SOURCE}:role/Runtime")
+        monkeypatch.setenv("AWS_WEB_IDENTITY_TOKEN_FILE", str(token))
+    source = FakeSession(f"arn:aws:sts::{SOURCE}:assumed-role/Runtime/session", method)
+    install(monkeypatch, source, FakeSession("unused", "env", ACCOUNTS))
+    path = survey_organization(settings(tmp_path))
+    assert method in caplog.text
+    assert directive in caplog.text
+    assert directive in path.read_text()
+    assert "private-token" not in caplog.text
+
+
+def test_source_config_file_copies_chain_and_sso_without_keys(
+    tmp_path, monkeypatch, isolated_aws
+):
+    mounted = tmp_path / "mounted-config"
+    mounted.write_text(
+        f"[profile starting]\nrole_arn = arn:aws:iam::{SOURCE}:role/Hub\nsource_profile = sso\n"
+        "[profile sso]\nsso_session = corp\nsso_account_id = 999999999999\n"
+        "aws_access_key_id = private-key\naws_secret_access_key = private-secret\n"
+        "[sso-session corp]\nsso_start_url = https://example.com/start\nsso_region = us-east-1\n"
+    )
+    before = mounted.read_bytes()
+    source = FakeSession(
+        f"arn:aws:sts::{SOURCE}:assumed-role/Hub/session",
+        "assume-role",
+        profile="starting",
+    )
+    install(monkeypatch, source, FakeSession("unused", "env", ACCOUNTS))
+    path = survey_organization(
+        settings(
+            tmp_path, collector_profile_name="starting", source_config_file=str(mounted)
+        )
+    )
+    config = read(path)
+    assert config["profile starting"]["source_profile"] == "sso"
+    assert config["profile sso"]["sso_session"] == "corp"
+    assert config["sso-session corp"]["sso_region"] == "us-east-1"
+    assert "private-" not in path.read_text()
+    assert mounted.read_bytes() == before
+
+
+def test_source_session_uses_mounted_config(tmp_path, isolated_aws, monkeypatch):
+    mounted = tmp_path / "mounted-config"
+    mounted.write_text(
+        "[profile starting]\ncredential_process = /operator/credentials\nregion = eu-west-2\n"
+    )
+    session = survey_module._source_session(
+        settings(
+            tmp_path, collector_profile_name="starting", source_config_file=str(mounted)
+        ),
+        "default_chain",
+    )
+    assert session.region_name == "eu-west-2"
+    assert (
+        session._session.full_config["profiles"]["starting"]["credential_process"]
+        == "/operator/credentials"
+    )
+
+
+def test_survey_refuses_to_overwrite_source_config(tmp_path, monkeypatch, isolated_aws):
+    generated = tmp_path / "generated"
+    generated.mkdir()
+    mounted = generated / "config"
+    mounted.write_text(
+        "[profile starting]\ncredential_process = /operator/credentials\n"
+    )
+    before = mounted.read_bytes()
+    install(
+        monkeypatch,
+        FakeSession(
+            f"arn:aws:iam::{SOURCE}:user/start", "custom-process", profile="starting"
+        ),
+        FakeSession("unused", "env", ACCOUNTS),
+    )
+    with pytest.raises(SurveyError, match="separate from user AWS files"):
+        survey_organization(
+            settings(
+                tmp_path,
+                collector_profile_name="starting",
+                source_config_file=str(mounted),
+            )
+        )
+    assert mounted.read_bytes() == before
+
+
+@pytest.mark.parametrize("member_role_source", ["source", "management"])
+def test_environment_management_identity_names_credentials_file_workaround(
+    tmp_path, monkeypatch, isolated_aws, member_role_source
+):
+    source = FakeSession(f"arn:aws:iam::{MANAGEMENT}:user/ci", "env", ACCOUNTS)
+    calls = install(monkeypatch, source)
+    with pytest.raises(SurveyError, match="credentials_file.*collector_profile_name"):
+        survey_organization(
+            settings(
+                tmp_path,
+                management_role_name=None,
+                member_role_source=member_role_source,
+            )
+        )
+    assert calls == []
+    assert not (tmp_path / "generated" / "config").exists()
+
+
+def test_named_profile_wins_over_runtime_irsa_environment(
+    tmp_path, monkeypatch, isolated_aws, caplog
+):
+    caplog.set_level("INFO")
+    token = tmp_path / "token"
+    token.write_text("token")
+    monkeypatch.setenv("AWS_ROLE_ARN", f"arn:aws:iam::{SOURCE}:role/Runtime")
+    monkeypatch.setenv("AWS_WEB_IDENTITY_TOKEN_FILE", str(token))
+    isolated_aws.write_text(
+        "[profile operator]\ncredential_process = /operator/credentials\n"
+    )
+    source = FakeSession(
+        f"arn:aws:sts::{SOURCE}:assumed-role/Hub/session",
+        "custom-process",
+        profile="operator",
+    )
+    install(monkeypatch, source, FakeSession("unused", "env", ACCOUNTS))
+    config = read(
+        survey_organization(settings(tmp_path, collector_profile_name="operator"))
+    )
+    assert config["profile openhound-management"]["source_profile"] == "operator"
+    assert "profile openhound-runtime-web-identity" not in config
+    assert (
+        "custom-process" in caplog.text and "source_profile = operator" in caplog.text
+    )
+
+
+def test_web_identity_bootstrap_refuses_to_overwrite_source_input(
+    tmp_path, isolated_aws, monkeypatch
+):
+    directory = tmp_path / "generated"
+    directory.mkdir()
+    mounted = directory / ".bootstrap-config"
+    mounted.write_text("operator input")
+    token = tmp_path / "token"
+    token.write_text("token")
+    monkeypatch.setenv("AWS_ROLE_ARN", f"arn:aws:iam::{SOURCE}:role/Runtime")
+    monkeypatch.setenv("AWS_WEB_IDENTITY_TOKEN_FILE", str(token))
+    with pytest.raises(SurveyError, match="separate from user AWS files"):
+        survey_module._source_session(
+            settings(tmp_path, source_config_file=str(mounted)), "web_identity"
+        )
+    assert mounted.read_text() == "operator input"
