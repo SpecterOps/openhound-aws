@@ -1,5 +1,11 @@
 name: aws
-version: 0.3.4
+version: 0.4.0
+
+# The AWS OpenGraph schema this collector emits. Declarative: it must equal
+# extension/schema.json .schema.version, and CI fails when it does not.
+schema:
+  name: SOAWS
+  version: v0.0.5
 description: "AWS resource collector for OpenHound"
 authors:
   - name: Joey Dreijer
@@ -13,53 +19,41 @@ references:
     url: https://github.com/specterops/openhound
 
 credentials:
-  - name: profile_name
-    description: AWS SDK profile for single-account or organization collection. Optional for organization collection when the runtime provides credentials.
-    required: false
-  - name: profile_names
-    description: AWS SDK profiles for collecting independent accounts. Do not combine with organization settings.
-    required: false
-  - name: runtime_auth_mode
-    description: Runtime credential selection for organization collection. Supported values are auto, web_identity, and default_chain. Defaults to auto.
-    required: false
-  - name: auto_generate_config
-    description: Generate collector-owned AWS role profiles from AWS Organizations. Defaults to true for organization collection; set false to use a supplied AWS config file.
-    required: false
-  - name: stop_after_config_generation
-    description: Stop after generating profiles so they can be reviewed or edited. Disable auto_generate_config before rerunning to preserve edits.
-    required: false
-  - name: generated_config_dir
-    description: Directory for generated AWS config and backups. Defaults to $XDG_CONFIG_HOME/openhound/aws or ~/.config/openhound/aws.
-    required: false
-  - name: region_name
-    description: Optional region override. Otherwise use the selected AWS profile or SDK region configuration.
-    required: false
-  - name: config_file
-    description: AWS SDK config file path. Overrides AWS_CONFIG_FILE for this session; defaults to normal SDK resolution when omitted.
+  - name: aws_config_file
+    description: AWS config file to collect from. Every profile with bloodhound_collect = true is collected, and the profile with bloodhound_organization_management = true also supplies AWS Organizations data. When set, no organization survey runs; conflicts with every explicitly configured survey setting.
     required: false
   - name: credentials_file
-    description: Optional AWS shared credentials file path. Overrides AWS_SHARED_CREDENTIALS_FILE for this session; the file may be absent for runtime providers.
+    description: Optional AWS shared credentials file path for profiles that reference static credentials. The file may be absent for runtime providers.
     required: false
   - name: endpoint_url
     description: Optional AWS API endpoint override.
     required: false
-  - name: org_role_name
-    description: Target collection role assumed in each active member account. The generated AWS config determines the source profile chain from the organization strategy. Required for organization collection.
-    required: false
-  - name: org_role_session_name
-    description: STS session name used when assuming member-account roles. Defaults to openhound-aws-org-collection.
-    required: false
-  - name: include_management_account
-    description: Whether to collect resources from the management account in addition to organization metadata and policies. Defaults to false.
-    required: false
-  - name: source_account
-    description: Account ID that owns the configured source identity. When set, the collector assumes the management and member roles directly from this account.
-    required: false
   - name: management_account_id
-    description: AWS Organizations management account ID. When omitted for dedicated source-account collection, the collector calls organizations:DescribeOrganization to discover it.
+    description: AWS Organizations management account ID. When aws_config_file is unset, collect surveys this organization and writes the AWS config it collects from.
     required: false
   - name: management_role_name
-    description: Role assumed in the AWS Organizations management account for account discovery and management-account collection. Defaults to org_role_name.
+    description: Role the source identity assumes in the management account for the survey, Organizations data, and management-account collection. Defaults to collector_assumed_role_name. When omitted, any starting identity in the management account is used without a hop; when explicit, it is assumed unless already that role.
+    required: false
+  - name: collector_assumed_role_name
+    description: Role assumed in every member account using member_role_source. Required for the organization survey.
+    required: false
+  - name: collector_assumed_role_session_name
+    description: STS role session name written on every surveyed profile. Defaults to openhound-aws-collection.
+    required: false
+  - name: collector_profile_name
+    description: AWS SDK profile used as the survey's source identity. When omitted, the runtime identity (EKS Pod Identity, IRSA, ECS, EC2, or environment) is used.
+    required: false
+  - name: source_config_file
+    description: Read-only AWS config input for the survey starting profile and its dependencies. Defaults to AWS_CONFIG_FILE or ~/.aws/config; use with collector_profile_name and optionally credentials_file for mounted files.
+    required: false
+  - name: member_role_source
+    description: Required whenever a survey runs. Use source to assume each member role directly from the starting identity (0.3.x behavior), or management to chain through the management identity. Both write the same file when no management hop is needed.
+    required: false
+  - name: runtime_auth_mode
+    description: Runtime credential selection when collector_profile_name is omitted. Supported values are auto, web_identity, and default_chain. Defaults to auto, which promotes IRSA over static environment credentials when both exist; default_chain keeps SDK precedence.
+    required: false
+  - name: survey_only
+    description: Write the surveyed AWS config and stop, so it can be reviewed before collection. Defaults to false.
     required: false
 
 parameters:

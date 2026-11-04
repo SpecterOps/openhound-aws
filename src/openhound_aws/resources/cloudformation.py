@@ -1,4 +1,4 @@
-from botocore.exceptions import ClientError
+from botocore.exceptions import ClientError, ConnectionError, HTTPClientError
 from dlt.extract import DltResource
 
 from ..auth import AWSAuth
@@ -9,7 +9,7 @@ from ..models import (
     CloudFormationStackResource,
     CloudFormationStackSet,
 )
-from .common import resource_identity
+from .common import ReadErrors, resource_identity
 
 
 @app.transformer(
@@ -60,15 +60,6 @@ def cloudformation_stack_resources(stack: CloudFormationStack, auth: AWSAuth):
             }
 
 
-def _expected_stack_set_client_error(error: ClientError) -> bool:
-    code = error.response.get("Error", {}).get("Code")
-    return code in {
-        "AccessDenied",
-        "AccessDeniedException",
-        "StackSetNotFoundException",
-    }
-
-
 @app.transformer(
     name="cloudformation_stack_sets", parallelized=True, columns=CloudFormationStackSet
 )
@@ -89,14 +80,24 @@ def cloudformation_stack_sets(region: AWSRegion, auth: AWSAuth):
                 if not stack_set_name:
                     continue
 
+                arn = (
+                    summary.get("StackSetARN")
+                    or f"arn:aws:cloudformation:{region_name}:{ctx.account_id}:stackset/{summary.get('StackSetId') or stack_set_name + ':*'}"
+                )
+                errors = ReadErrors(arn, "cloudformation")
                 try:
                     detail = cloudformation.describe_stack_set(
                         StackSetName=stack_set_name
                     ).get("StackSet", {})
-                except ClientError as error:
-                    if _expected_stack_set_client_error(error):
+                except (ClientError, ConnectionError, HTTPClientError) as error:
+                    if errors.handle(
+                        error,
+                        "stack_set_details",
+                        ("StackSetNotFoundException",),
+                        operation="DescribeStackSet",
+                    ):
                         continue
-                    raise
+                    detail = {**summary, "StackSetARN": arn}
 
                 if not detail.get("StackSetARN"):
                     continue
@@ -105,11 +106,15 @@ def cloudformation_stack_sets(region: AWSRegion, auth: AWSAuth):
                     "AccountId": ctx.account_id,
                     "Region": region_name,
                     "StackSet": detail,
+                    **errors.fields,
                 }
 
-    except ClientError as error:
-        if _expected_stack_set_client_error(error):
-            return
+    except (ClientError, ConnectionError, HTTPClientError) as error:
+        errors = ReadErrors(
+            f"arn:aws:cloudformation:{region_name}:{ctx.account_id}:stackset/*",
+            "cloudformation",
+        )
+        errors.handle(error, "stack_set_inventory", (), operation="ListStackSets")
         raise
 
 

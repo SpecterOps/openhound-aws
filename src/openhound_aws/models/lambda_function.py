@@ -18,6 +18,7 @@ from openhound_aws.graph import (
 from openhound_aws.kinds import edges as ek
 from openhound_aws.kinds import nodes as nk
 from openhound_aws.main import app
+from openhound_aws.models.collection import ReadStatus
 from openhound_aws.models.iam import ResourcePolicy
 
 
@@ -69,8 +70,8 @@ class LambdaFunctionProperties(NodeProperties):
     timeout: int | None = None
     last_modified: str | None = None
     description: str | None = None
-    has_function_url: bool = False
-    is_publicly_accessible: bool = False
+    has_function_url: bool | None = False
+    is_publicly_accessible: bool | None = False
     function_url: str | None = None
     function_url_auth_type: str | None = None
     kms_key_arn: str | None = None
@@ -109,7 +110,7 @@ class LambdaFunctionProperties(NodeProperties):
         ),
     ],
 )
-class LambdaFunction(BaseAsset):
+class LambdaFunction(ReadStatus, BaseAsset):
     model_config = ConfigDict(populate_by_name=True)
     dlt_config: ClassVar[DltConfig] = {"return_validated_models": True}
     service: ClassVar[str] = "lambda"
@@ -150,6 +151,7 @@ class LambdaFunction(BaseAsset):
     @property
     def as_node(self) -> AWSNode:
         properties = LambdaFunctionProperties(
+            **self.read_status_properties,
             name=f"{self.account_id}:{self.function.function_name}",
             displayname=self.function.function_name,
             account_id=self.account_id,
@@ -164,8 +166,16 @@ class LambdaFunction(BaseAsset):
             timeout=self.function.timeout,
             last_modified=self.function.last_modified,
             description=self.function.description,
-            has_function_url=self.function_url_config is not None,
-            is_publicly_accessible=self.function_url_auth_type == "NONE",
+            has_function_url=(
+                None
+                if "function_url_config" in self.unknown_attributes
+                else self.function_url_config is not None
+            ),
+            is_publicly_accessible=(
+                None
+                if "function_url_config" in self.unknown_attributes
+                else self.function_url_auth_type == "NONE"
+            ),
             function_url=self.function_url,
             function_url_auth_type=self.function_url_auth_type,
             kms_key_arn=self.function.kms_key_arn,

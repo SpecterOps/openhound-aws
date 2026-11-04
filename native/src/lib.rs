@@ -240,10 +240,9 @@ impl RequestContext<'_> {
         if normalized == "ec2:managedresourceoperator" {
             return self.resource.resource_tags_known.then_some(&[]);
         }
-        // Native KMS permission requests model direct calls. `kms:ViaService`
-        // is populated only when an integrated AWS service forwards the
-        // request, so it is known absent here rather than unknown.
-        if normalized == "kms:viaservice" {
+        // Ordinary KMS requests are direct calls. A service prerequisite pass
+        // supplies an explicit forwarding context; never infer it for direct edges.
+        if normalized == "kms:viaservice" && !self.resource.values.contains_key(&normalized) {
             return Some(&[]);
         }
         // Resource-specific request values take precedence over principal

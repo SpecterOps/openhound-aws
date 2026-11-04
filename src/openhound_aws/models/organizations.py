@@ -16,6 +16,7 @@ from openhound_aws.graph import (
 from openhound_aws.kinds import edges as ek
 from openhound_aws.kinds import nodes as nk
 from openhound_aws.main import app
+from openhound_aws.models.collection import ReadStatus
 
 
 class OrganizationData(BaseModel):
@@ -27,7 +28,7 @@ class OrganizationData(BaseModel):
     management_account_id: str | None = Field(alias="ManagementAccountId", default=None)
 
 
-class OrganizationRelationship(BaseModel):
+class OrganizationRelationship(ReadStatus):
     """Immediate parent-child relationship in an AWS organization."""
 
     model_config = ConfigDict(populate_by_name=True)
@@ -73,7 +74,7 @@ class OrganizationProperties(NodeProperties):
         )
     ],
 )
-class Organization(BaseAsset):
+class Organization(ReadStatus, BaseAsset):
     model_config = ConfigDict(populate_by_name=True)
     dlt_config: ClassVar[DltConfig] = {"return_validated_models": True}
 
@@ -88,6 +89,7 @@ class Organization(BaseAsset):
             or self.organization.master_account_id
         )
         properties = OrganizationProperties(
+            **self.read_status_properties,
             name=self.organization.organization_id,
             displayname=self.organization.organization_id,
             account_id=self.account_id,

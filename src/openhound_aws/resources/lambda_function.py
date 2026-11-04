@@ -1,10 +1,10 @@
-from botocore.exceptions import ClientError
+from botocore.exceptions import ClientError, ConnectionError, HTTPClientError
 from dlt.extract import DltResource
 
 from ..auth import AWSAuth
 from ..main import app
 from ..models import AWSRegion, LambdaFunction, ResourcePolicyAsset
-from .common import resource_identity, safe_defer
+from .common import ReadErrors, resource_identity, safe_defer
 
 
 @app.transformer(name="lambda_functions", parallelized=True, columns=LambdaFunction)
@@ -21,35 +21,50 @@ def lambda_functions(region: AWSRegion, auth: AWSAuth):
     )
     paginator = lambda_client.get_paginator("list_functions")
 
-    def _get_function_url(function_arn: str):
+    def _get_function_url(function_arn: str, errors: ReadErrors):
         try:
             return lambda_client.get_function_url_config(FunctionName=function_arn)
-        except ClientError:
+        except (ClientError, ConnectionError, HTTPClientError) as error:
+            errors.handle(
+                error,
+                "function_url_config",
+                ("ResourceNotFoundException",),
+                operation="GetFunctionUrlConfig",
+            )
             return None
 
-    def _get_policy(function_arn: str):
+    def _get_policy(function_arn: str, errors: ReadErrors):
         try:
             policy = lambda_client.get_policy(FunctionName=function_arn)
             return policy.get("Policy")
-        except ClientError:
+        except (ClientError, ConnectionError, HTTPClientError) as error:
+            errors.handle(
+                error,
+                "resource_policy",
+                ("ResourceNotFoundException",),
+                operation="GetPolicy",
+            )
             return None
 
-    def _get_tags(function_arn: str):
+    def _get_tags(function_arn: str, errors: ReadErrors):
         try:
             response = lambda_client.list_tags(Resource=function_arn)
             return response.get("Tags", {})
-        except ClientError:
+        except (ClientError, ConnectionError, HTTPClientError) as error:
+            errors.handle(error, "tags", (), operation="ListTags")
             return {}
 
     @safe_defer
     def _get_details(function: dict):
         function_arn = function["FunctionArn"]
-        return {
+        errors = ReadErrors(function_arn, "lambda")
+        details = {
             **function,
-            "Policy": _get_policy(function_arn),
-            "FunctionUrlConfig": _get_function_url(function_arn),
-            "Tags": _get_tags(function_arn),
+            "Policy": _get_policy(function_arn, errors),
+            "FunctionUrlConfig": _get_function_url(function_arn, errors),
+            "Tags": _get_tags(function_arn, errors),
         }
+        return {**details, **errors.fields}
 
     for page in paginator.paginate():
         for function in page.get("Functions", []):

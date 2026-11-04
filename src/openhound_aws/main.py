@@ -1,7 +1,11 @@
 import logging
+from functools import wraps
 from importlib import import_module
+from typing import Any
 
 import typer
+from dlt.common.pipeline import LoadInfo
+from dlt.extract.source import DltSource
 from openhound.core.app import OpenHound
 from openhound.core.collect import CollectContext
 from openhound.core.convert import ConvertContext
@@ -9,6 +13,7 @@ from openhound.core.preproc import PreProcContext
 
 from openhound_aws.lookup import AWSLookup
 from openhound_aws.preproc_compat import materialize_empty_resource_schemas
+from openhound_aws.runtime import log_startup
 from openhound_aws.transforms import transforms
 
 app = OpenHound("aws", source_kind="AWS", help="OpenGraph collector for AWS")
@@ -48,17 +53,48 @@ def collect(ctx: CollectContext):
     Args:
         ctx (CollectContext): Returns DLT pipeline context.
     """
-    from openhound_aws.auth import ConfigReviewRequired, ManagementAuthenticationError
-    from openhound_aws.source import source as aws_source
+    log_startup("collect")
 
+    from openhound_aws.auth import (
+        AWSAuth,
+        CollectionAuthenticationError,
+        ConfigurationError,
+    )
+    from openhound_aws.source import source as aws_source
+    from openhound_aws.survey import SurveyError, SurveyOnly
+
+    authenticated: list[AWSAuth] = []
     try:
-        return aws_source(validate_authentication=True)
-    except ConfigReviewRequired as review:
-        typer.echo(str(review))
+        collection = aws_source(survey=True, on_authenticated=authenticated.append)
+    except SurveyOnly as done:
+        typer.echo(str(done))
         raise typer.Exit(code=0) from None
-    except ManagementAuthenticationError as error:
+    except (
+        CollectionAuthenticationError,
+        ConfigurationError,
+        SurveyError,
+    ) as error:
         logging.getLogger(__name__).error("%s", error)
         raise typer.Exit(code=1) from None
+
+    # The framework runs the returned source after this callback exits. Wrap
+    # only this command's runner to report completion and preserve LoadInfo for
+    # the managed scheduler, resource selection and normal framework handling.
+    run = ctx.pipeline.run
+
+    @wraps(run)
+    def run_with_summary(source_object: DltSource, **kwargs: Any) -> LoadInfo:
+        completed = False
+        try:
+            result = run(source_object, **kwargs)
+            completed = True
+            return result
+        finally:
+            for auth in authenticated:
+                auth.log_summary(completed=completed)
+
+    ctx.pipeline.run = run_with_summary
+    return collection
 
 
 @app.preproc(transformer=transforms)
@@ -68,6 +104,7 @@ def preproc(ctx: PreProcContext):
     Args:
         ctx (PreProcContext): Returns DLT pipeline context.
     """
+    log_startup("preprocess")
 
     # We'll patch the preprocessor to deal with empty rows
     # i.e. resources with no results
@@ -87,6 +124,8 @@ def convert(ctx: ConvertContext):
     Args:
         ctx (ConvertContext): Returns DLT pipeline context.
     """
+    log_startup("convert")
+
     from openhound_aws.source import source as aws_source
 
     extras: dict[str, object] = {}

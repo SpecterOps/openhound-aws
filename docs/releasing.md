@@ -1,0 +1,169 @@
+# Releasing the collector
+
+This is the tagging contract for `openhound-aws`: what git tags exist, what
+image tags land in ECR, and which event creates each one.
+`.github/workflows/publish-image.yml` enforces it; this document is the
+reason it looks the way it does. The collector is versioned together with
+the AWS OpenGraph schema it emits; `COMPATIBILITY.md` records which collector
+and schema versions were validated together. This file covers only this
+repository's artifacts.
+
+## The rule
+
+**`main` is the integration line, not the latest release.** Every commit on
+`main` is built and pushed to ECR, and every commit on `main` is expected to
+be releasable, but publishing is a separate human act. `:latest` moves only
+when a GitHub Release is published.
+
+A push never releases. A bare pushed git tag never releases either: no
+workflow reacts to it. The release event is **publishing a GitHub Release**
+whose tag is `vX.Y.Z`; publishing creates the tag.
+
+## Tags
+
+| Event | Git tag | ECR tags |
+| --- | --- | --- |
+| push to `dev` | none | `<sha>`, `dev` |
+| push to `main` | none | `<sha>`, `main` |
+| GitHub Release published | the release's `vX.Y.Z` | `vX.Y.Z`, `X.Y`, `latest` |
+| GitHub *pre*release published | the release's `vX.Y.Z` | `vX.Y.Z` only |
+
+`<sha>` is the full commit SHA and is the image's identity. Everything else
+is a name for one of those.
+
+- `vX.Y.Z` is immutable. The workflow refuses to publish a version ECR
+  already holds; bump `extension.yaml` instead.
+- `X.Y` and `latest` are moving pointers for consumers who want the newest
+  release in a line.
+- `main` and `dev` are moving pointers for integration deployments and smoke
+  environments. Anything that must be reproducible pins `<sha>` or `vX.Y.Z`.
+
+This is the `docker/metadata-action` convention (`type=sha`,
+`type=ref,event=branch`, semver tags and `latest` only on a release) and the
+push build uses that action so the shape is recognisable.
+
+## Versions
+
+`extension.yaml` `version` is the single source; `Cargo.toml` must equal it.
+Every build checks both, so a mismatch fails at push time rather than at
+release time.
+
+Because `main` is always expected to be releasable, the bump happens at the
+*front* of the work. A task that warrants a new version updates
+`extension.yaml`, `Cargo.toml`, the `CHANGELOG.md` `[Unreleased]` section
+and `COMPATIBILITY.md` in its own PR into `dev`. Later tasks in the same
+train reuse that reserved version, raising it only when they need a higher
+bump class.
+
+`extension.yaml` also declares the AWS OpenGraph schema the collector emits
+(`schema.name`, `schema.version`). That is a declaration, not a second
+source: the schema itself is `extension/schema.json`, a verbatim copy of the
+published schema at that version, and every build fails if the declaration
+and the copy disagree. The pair is stamped into the image as the label
+`io.specterops.openhound.schema` (for example `SOAWS/v0.0.5`), so a running
+image answers which schema it emits without consulting the repository. The
+dependency runs one way — the collector declares the schema it needs, the
+schema never lists collectors — and `COMPATIBILITY.md` records which pairs
+were validated at each release.
+
+Every push to `main` checks that `v$(version)` does not already exist as a
+git tag. That catches the one way `main` stops being releasable: the version
+on `main` has already shipped and nobody reserved the next one.
+
+## Cutting a release
+
+1. Release preparation lands in `dev` first: the changelog's
+   `## [Unreleased]` becomes `## [X.Y.Z] - YYYY-MM-DD`, the
+   `COMPATIBILITY.md` row is added with the schema version this build emits
+   and the integration-suite commit that validated the pair.
+2. CI on `dev` tests the candidate and builds `:<sha>` / `:dev`.
+3. Open the `dev` → `main` PR, get it reviewed, and merge it with a merge
+   commit. CI on `main` verifies the version is not already released and
+   builds `:<sha>` / `:main` for the merge commit.
+4. Publish a GitHub Release on `main` with tag `vX.Y.Z`, where `X.Y.Z`
+   equals `extension.yaml` at that commit. Leave the body empty.
+5. CI retags the existing `main` image — no build runs — and writes the
+   Release body from `CHANGELOG.md`: the `## [X.Y.Z]` section followed by the
+   `COMPATIBILITY.md` row for `X.Y.Z`.
+
+The job fails without touching ECR if the release tag and `extension.yaml`
+disagree, the tagged commit is not on `main`, `main` has no build for it,
+`CHANGELOG.md` has no dated `## [X.Y.Z]` section or still has entries under
+`[Unreleased]`, or `COMPATIBILITY.md` has no row for `X.Y.Z` naming the
+schema the build declares.
+
+## Changelog
+
+`CHANGELOG.md` follows Keep a Changelog and is the source of the release
+notes, not a by-product of them. Every change adds its entry under
+`## [Unreleased]` in the same pull request, so the changelog is written by
+the people who made the changes while they remember why. Release
+preparation renames that section to `## [X.Y.Z] - YYYY-MM-DD`. The Release
+body on GitHub is generated from that section by CI at publish time, so the
+two cannot drift, and a version with no section cannot be published.
+
+## Where this deviates from the common pattern, and why
+
+Each choice below is a departure from what most repositories do. The reason
+is stated so it can be re-judged when circumstances change; if a reason stops
+holding, revert to the common pattern rather than keeping the deviation.
+
+### Release trigger: `release: published`, not `push: tags: v*`
+
+The common pattern publishes when a `v*` tag is pushed. This repository
+publishes when a GitHub Release is published.
+
+Reason: a release here is not just a version marker. The release process
+produces notes, a compatibility row and a validated candidate, and the
+Release object is where the notes live and where a prerelease is declared.
+Keying publication to the Release means a `vX.Y.Z` image cannot exist without
+those, and the prerelease flag can gate `:latest` without a naming
+convention. A tag push carries none of that. The cost is one extra click over
+pushing a tag. The common pattern with a tag ruleset restricting who creates
+`v*` tags would cover the access concern equally well; it would not cover the
+notes-and-prerelease concern, which is the one that matters here.
+
+### Releases retag the `main` image instead of rebuilding
+
+The common pattern rebuilds the image on the tag event. This repository
+points the release tags at the manifest `main` already pushed as `:<sha>`,
+with `docker buildx imagetools create`.
+
+Reason: the image that ships should be the exact digest that has been running
+as `:main` in integration deployments since the merge, not a fresh build that
+can differ because a base image moved or a build step behaved differently on
+the day. It also means a release cannot fail for build reasons: by the time
+the Release is published the artifact already exists, and the job only
+verifies and renames. The cost is a constraint: a release can only point at a
+commit `main` has already built, and the job enforces that.
+
+The guarantee is precise: digest identity holds from the `main` build to the
+release. The `dev` build of the same tree is a separate build with its own
+digest, because the `dev` → `main` merge commit is a different commit. It is
+the smoke artifact for the candidate, not the artifact that ships. `main`
+accepts changes only through reviewed pull requests, a rule set above this
+repository, so a fast-forward that would make the two builds one is not
+available; the merge commit is the ordinary pattern and needs no further
+justification.
+
+### The image carries the plain `X.Y.Z` on every branch
+
+The common pattern bakes a per-branch version string such as
+`0.4.0-dev.<sha>` into non-release builds. Here every build, on every branch,
+reports the plain `X.Y.Z` from `extension.yaml`.
+
+Reason: the version answers "which collector contract and schema does this
+implement", and that is the same for every build of a given tree. Which build
+it is lives in the `org.opencontainers.image.revision` label and the
+`:<sha>` tag, which `docker/metadata-action` sets. Keeping one version string
+also keeps the `dev` and `main` builds of the same tree identical in their
+build arguments, so the only thing that distinguishes them is the commit.
+
+### CI never creates git tags
+
+The previous workflow created `vX.Y.Z` on every push to `main`. That was the
+real departure from convention, and it is gone: it forced every merge to
+`main` to be a release and made a merge with an unbumped version fail CI.
+Release tooling that does create tags (release-please, semantic-release)
+gates it behind a release PR a human merges, which is the same decision
+point as publishing a Release here.

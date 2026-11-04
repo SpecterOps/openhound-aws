@@ -1,0 +1,18 @@
+# Compatibility
+
+One row per collector release: the AWS schema version the collector emits, the
+BloodHound release the pair was validated against, and the integration-harness
+commit that validated it. Before updating a tenant's schema, confirm the
+collector running for that tenant appears in a row with the target schema
+version.
+
+The schema the current source emits is declared in `extension.yaml`
+(`schema.version`) and enforced against `extension/schema.json` on every
+build; a row here records the pair at the moment a version was released. Rows
+are added as part of release preparation (see `docs/releasing.md`). The BloodHound column reads `pending` until the pair has been validated
+against a named release.
+
+| Collector | Schema | BloodHound validated | Harness commit | Date |
+| --- | --- | --- | --- | --- |
+| 0.3.4 | v0.0.3 | pending | 4725882 (harness `main`; pins openhound-aws f02ef94, bhe-extensions 7c9a1fb) | 2026-10-28 (backfilled from `main`) |
+| 0.4.0 | v0.0.5 | pending | 79ec201ade23eb2c1ddf0cbf338b81d2f5a6c42f | 2026-10-31 |

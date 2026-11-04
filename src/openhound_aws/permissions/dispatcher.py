@@ -49,6 +49,7 @@ from openhound_aws.permissions.types import (
 if TYPE_CHECKING:
     from openhound_aws.lookup import AWSLookup
 
+
 @dataclass(slots=True)
 class AccountKMSContext:
     """KMS evaluators and identifier aliases shared within one account pass."""
@@ -64,6 +65,7 @@ class AccountProjectionContext:
     account_id: str
     lookup: AWSLookup
     kms_context: AccountKMSContext | None = None
+    ssm_kms_context: AccountKMSContext | None = None
 
 
 ProjectionHandler = Callable[
@@ -251,6 +253,8 @@ def build_account_kms_context(
     resource_account_id: str,
     lookup: AWSLookup,
     permission_rows: Iterable[tuple],
+    *,
+    ssm_forwarded: bool = False,
 ) -> AccountKMSContext:
     """Load and compile each account KMS key exactly once."""
     permissions_by_key: dict[str, list[tuple]] = defaultdict(list)
@@ -261,27 +265,38 @@ def build_account_kms_context(
     )
 
     known_key_arns = {row[0] for row in key_contexts}
-    key_contexts = (*key_contexts, *(
-        (key_arn, None, None, "[]", None)
-        for key_arn in sorted(set(permissions_by_key) - known_key_arns)
-    ))
+    key_contexts = (
+        *key_contexts,
+        *(
+            (key_arn, None, None, "[]", None)
+            for key_arn in sorted(set(permissions_by_key) - known_key_arns)
+        ),
+    )
 
     evaluators_by_arn: dict[str, KMSPermissionProjector] = {}
     evaluators_by_identifier: dict[str, KMSPermissionProjector] = {}
-    for key_arn, key_id, key_manager, aliases_json, key_state in key_contexts:
+    for key_arn, _key_id, key_manager, aliases_json, key_state in key_contexts:
         evaluator = KMSPermissionProjector(
             key_manager,
             permission_rows=permissions_by_key.get(key_arn, ()),
             key_state=key_state,
+            ssm_forwarded=ssm_forwarded,
         )
         evaluators_by_arn[key_arn] = evaluator
         evaluators_by_identifier[key_arn] = evaluator
-        if key_id:
-            evaluators_by_identifier[key_id] = evaluator
+        # Bare key IDs and aliases are regional. Index only qualified identities
+        # so an alias in another region cannot overwrite this key's evaluator.
+        key_prefix = key_arn.rsplit(":", 1)[0] + ":"
         for alias in json.loads(aliases_json or "[]"):
-            for value in (alias.get("AliasName"), alias.get("AliasArn")):
-                if value:
-                    evaluators_by_identifier[value] = evaluator
+            alias_name = alias.get("AliasName")
+            alias_arn = alias.get("AliasArn")
+            if alias_name:
+                qualified_alias = key_prefix + alias_name
+                if alias_arn and alias_arn != qualified_alias:
+                    continue
+                evaluators_by_identifier[qualified_alias] = evaluator
+            elif alias_arn and alias_arn.startswith(key_prefix + "alias/"):
+                evaluators_by_identifier[alias_arn] = evaluator
 
     return AccountKMSContext(
         evaluators_by_arn=evaluators_by_arn,
@@ -365,6 +380,17 @@ def account_ssm_permission_edges(
         if resource_context is None:
             continue
         region, parameter = resource_context
+        if parameter.get("Type") == "SecureString" and parameter.get("KeyId"):
+            if context.ssm_kms_context is None:
+                context.ssm_kms_context = build_account_kms_context(
+                    context.account_id,
+                    context.lookup,
+                    context.lookup.ssm_kms_permission_rows(context.account_id),
+                    ssm_forwarded=True,
+                )
+            kms_context = context.ssm_kms_context
+        else:
+            kms_context = context.kms_context
         permissions = SSMParameterPermissionProjector(
             context.account_id,
             region,
@@ -372,7 +398,7 @@ def account_ssm_permission_edges(
             parameter.get("KeyId"),
             context.lookup,
             permission_rows=tuple(permission_rows),
-            kms_permissions=context.kms_context.evaluators_by_identifier,
+            kms_permissions=kms_context.evaluators_by_identifier,
         )
         for candidate in permissions.permission_candidates:
             yield permission_edge(candidate)

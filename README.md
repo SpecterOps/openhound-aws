@@ -24,7 +24,6 @@
   <a href="https://github.com/specterops"><img src="https://img.shields.io/endpoint?url=https%3A%2F%2Fraw.githubusercontent.com%2Fspecterops%2F.github%2Fmain%2Fconfig%2Fshield.json&style=flat" alt="Sponsored by SpecterOps"/></a>
 </p>
 
-
 <p align="center">
   <a href="https://x.com/SpecterOps"><img src="https://img.shields.io/twitter/follow/SpecterOps?style=social" alt="@SpecterOps on Twitter"/></a>
   <a href="https://www.linkedin.com/company/specterops/"><img src="https://custom-icon-badges.demolab.com/badge/LinkedIn-0A66C2?logo=linkedin-white&logoColor=fff" alt="Connect on LinkedIn"/></a>
@@ -34,7 +33,7 @@
 ---
 
 ## About
-OpenHound is a standardized framework for building OpenGraph collectors and converters. Built on [DLT](https://dlthub.com/docs/intro) (Data Load Tool) and [Typer](https://typer.tiangolo.com/), it provides a consistent workflow for collecting, processing, and converting data from any source into BloodHound-compatible graphs. The OpenHound-aws extension collects AWS IAM resources transforms these into useable nodes and edges for BloodHound.
+OpenHound is a standardized framework for building OpenGraph collectors and converters. Built on [DLT](https://dlthub.com/docs/intro) (Data Load Tool) and [Typer](https://typer.tiangolo.com/), it provides a consistent workflow for collecting, processing, and converting data from any source into BloodHound-compatible graphs. The OpenHound-aws extension collects AWS IAM resources and transforms these into usable nodes and edges for BloodHound.
 
 [![Python Version](https://img.shields.io/badge/Python-3.13-brightgreen.svg)](#about)
 
@@ -45,7 +44,27 @@ OpenHound is a standardized framework for building OpenGraph collectors and conv
 - [CLI reference](https://didactic-adventure-wrzl3gr.pages.github.io/cli)
 - [AWS authentication](docs/authentication.md)
 - [AWS runtime credentials](docs/runtime-credentials.md)
+- [Releasing and image tags](docs/releasing.md)
 
+## Extension assets
+
+`extension/bundle/pz_rules.json` and `extension/bundle/saved_queries.json` are the
+canonical Privilege Zone rules and saved queries, in the OpenGraph
+extension-bundle format. Everything else is generated from them; edit only these
+two files, commit, then regenerate:
+
+- `extension/saved_searches/` and `extension/privilege_zone_rules/`: the legacy
+  files OpenHound's `searches` and `rules` commands upload.
+- `bhe-extensions/bundles/aws/`: the copies, with provenance, that the BloodHound
+  Enterprise bundle `SOAWS-v<version>.zip` is built from.
+
+```bash
+/workspace/scripts/check-extension-assets --fix
+```
+
+CI fails when a generated copy differs from these files.
 
 ## Acknowledgments
 TODO
+See CHANGELOG.md for release history.
+See COMPATIBILITY.md for the supported BloodHound and OpenHound versions.

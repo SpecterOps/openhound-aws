@@ -1,8 +1,0 @@
-{
-  "name": "AWS: Tier Zero Account Roots",
-  "description": "The account root principal has unconditional, unrestricted control over every resource in the account and cannot be denied by IAM policies. Every AWS account root is Tier Zero.",
-  "cypher": "MATCH (n:AWS_Account)\nRETURN n",
-  "enabled": true,
-  "zone": "Tier Zero",
-  "allow_disable": true
-}

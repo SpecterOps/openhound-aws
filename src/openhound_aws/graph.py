@@ -87,12 +87,19 @@ class NodeProperties(BaseProperties):
         arn: The unique AWS Resource Name (ARN)
         account_id: The AWS account ID of the resource.
         region: The AWS region of the resource.
+        unknown_attributes: Attributes whose reads failed; empty values for these
+            attributes must not be treated as evidence of absence.
+        collection_errors: JSON read failures with ARN, operation and error code.
+        collection_partial: Whether this node has recorded unread attributes.
     """
 
     arn: str | None
     account_id: str | None
     region: str | None
     environmentid: str
+    unknown_attributes: list[str] = field(default_factory=list, kw_only=True)
+    collection_errors: str = field(default="[]", kw_only=True)
+    collection_partial: bool = field(default=False, kw_only=True)
 
 
 @dataclass

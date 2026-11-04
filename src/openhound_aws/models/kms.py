@@ -18,6 +18,7 @@ from openhound_aws.graph import (
 from openhound_aws.kinds import edges as ek
 from openhound_aws.kinds import nodes as nk
 from openhound_aws.main import app
+from openhound_aws.models.collection import ReadStatus
 from openhound_aws.models.iam import ResourcePolicy
 
 
@@ -99,7 +100,7 @@ class KMSKeyProperties(NodeProperties):
         ),
     ],
 )
-class KMSKey(BaseAsset):
+class KMSKey(ReadStatus, BaseAsset):
     model_config = ConfigDict(populate_by_name=True)
     dlt_config: ClassVar[DltConfig] = {"return_validated_models": True}
     service: ClassVar[str] = "kms"
@@ -138,6 +139,7 @@ class KMSKey(BaseAsset):
     @property
     def as_node(self) -> AWSNode:
         properties = KMSKeyProperties(
+            **self.read_status_properties,
             name=f"{self.account_id}:{self.display_name}",
             displayname=self.display_name,
             account_id=self.account_id,
