@@ -1,5 +1,7 @@
 import ast
+import json
 import logging
+import os
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -182,6 +184,15 @@ def test_second_profile_for_the_same_account_is_skipped(tmp_path, opened, caplog
 
     assert [ctx.account_id for ctx in auth.contexts] == [MANAGEMENT, MEMBER, OTHER]
     assert "already collected" in caplog.text
+    caplog.set_level(logging.INFO)
+    auth.log_summary()
+    summary = next(
+        r.message for r in caplog.records if "AWS collection summary:" in r.message
+    )
+    assert json.loads(summary.split("AWS collection summary: ", 1)[1]) == {
+        "collected": [MANAGEMENT, MEMBER, OTHER],
+        "skipped": {},
+    }
 
 
 def test_config_without_a_management_marker_collects_no_organization_data(
@@ -509,9 +520,11 @@ def test_summary_retains_accounts_and_skip_reasons(config_file, opened, caplog):
         r.message for r in caplog.records if "AWS collection summary" in r.message
     ]
     assert len(records) == 1
-    assert f"collected: {MANAGEMENT}, {OTHER}" in records[0]
-    assert MEMBER in records[0] and "AccessDenied" in records[0]
-    assert f"openhound-account-{MEMBER}" in records[0]
+    assert json.loads(records[0].split("AWS collection summary: ", 1)[1]) == {
+        "collected": [MANAGEMENT, OTHER],
+        "skipped": {MEMBER: "AccessDenied"},
+    }
+    assert f"openhound-account-{MEMBER}" in caplog.text
 
 
 def test_summary_does_not_invent_account_ids_for_failed_profiles(
@@ -530,7 +543,10 @@ def test_summary_does_not_invent_account_ids_for_failed_profiles(
     summary = next(
         r.message for r in caplog.records if "AWS collection summary" in r.message
     )
-    assert "unknown (AccessDenied)" in summary
+    assert json.loads(summary.split("AWS collection summary: ", 1)[1]) == {
+        "collected": [MANAGEMENT, MEMBER, OTHER],
+        "skipped": {"unknown": "AccessDenied"},
+    }
 
 
 @pytest.mark.parametrize("fails", [False, True])
@@ -580,4 +596,156 @@ def test_collect_logs_one_summary_after_pipeline_returns(
     ]
     assert len(summaries) == 1
     assert MEMBER in summaries[0] and "AccessDenied" in summaries[0]
-    assert ("interrupted" if fails else "completed") in summaries[0]
+    summary = json.loads(summaries[0].split("AWS collection summary: ", 1)[1])
+    assert summary == {
+        "collected": [] if fails else [MANAGEMENT, OTHER],
+        "skipped": (
+            {
+                MEMBER: "AccessDenied",
+                MANAGEMENT: "collection interrupted",
+                OTHER: "collection interrupted",
+            }
+            if fails
+            else {MEMBER: "AccessDenied"}
+        ),
+    }
+    assert (
+        "AWS collection interrupted" if fails else "AWS collection completed"
+    ) in caplog.text
+
+
+@pytest.mark.parametrize(
+    ("root_config", "method", "directive", "chain"),
+    [
+        (root_config, method, directive, chain)
+        for root_config, method, directive in [
+            ("", "shared-credentials-file", "source_profile = uat-start"),
+            (
+                "credential_source = Environment",
+                "env",
+                "credential_source = Environment",
+            ),
+            (
+                "credential_source = Ec2InstanceMetadata",
+                "iam-role",
+                "credential_source = Ec2InstanceMetadata",
+            ),
+            (
+                "credential_source = EcsContainer",
+                "container-role",
+                "credential_source = EcsContainer",
+            ),
+            (
+                "web_identity_token_file = {token}",
+                "assume-role-with-web-identity",
+                "source_profile = openhound-runtime-web-identity",
+            ),
+            ("runtime", "iam-role", "credential_source = Ec2InstanceMetadata"),
+            ("runtime", "container-role", "credential_source = EcsContainer"),
+        ]
+        for chain in (["root"] if root_config == "runtime" else ["nested", "root"])
+    ],
+)
+def test_finished_config_logs_resolved_root_provider(
+    tmp_path, monkeypatch, caplog, root_config, method, directive, chain
+):
+    from datetime import UTC, datetime, timedelta
+
+    from botocore.client import BaseClient
+    from botocore.utils import ContainerMetadataFetcher, InstanceMetadataFetcher
+
+    # Exercise real profile-chain resolution. Only AWS I/O is replaced.
+    for key in tuple(os.environ):
+        if key.startswith("AWS_"):
+            monkeypatch.delenv(key)
+    token = tmp_path / "token"
+    token.write_text("private-token")
+    credentials = tmp_path / "credentials"
+    credentials.write_text(
+        "[uat-start]\naws_access_key_id = private-key\naws_secret_access_key = private-secret\n"
+        if method == "shared-credentials-file"
+        else ""
+    )
+    monkeypatch.setenv("AWS_SHARED_CREDENTIALS_FILE", str(credentials))
+    monkeypatch.setenv("AWS_CONFIG_FILE", str(tmp_path / "empty-config"))
+    monkeypatch.setenv("AWS_EC2_METADATA_DISABLED", "true")
+    expires = (datetime.now(UTC) + timedelta(hours=1)).isoformat()
+    if method in ("env", "assume-role-with-web-identity"):
+        # In the IRSA case this must not override the explicit web-identity profile.
+        monkeypatch.setenv("AWS_ACCESS_KEY_ID", "private-env-key")
+        monkeypatch.setenv("AWS_SECRET_ACCESS_KEY", "private-env-secret")
+    elif method == "iam-role":
+        monkeypatch.setattr(
+            InstanceMetadataFetcher,
+            "retrieve_iam_role_credentials",
+            lambda self: {
+                "role_name": "Runtime",
+                "access_key": "private-key",
+                "secret_key": "private-secret",
+                "token": "private-session",
+                "expiry_time": expires,
+            },
+        )
+    elif method == "container-role":
+        monkeypatch.setenv("AWS_CONTAINER_CREDENTIALS_RELATIVE_URI", "/credentials")
+        monkeypatch.setattr(
+            ContainerMetadataFetcher,
+            "retrieve_full_uri",
+            lambda *a, **k: {
+                "AccessKeyId": "private-key",
+                "SecretAccessKey": "private-secret",
+                "Token": "private-session",
+                "Expiration": expires,
+            },
+        )
+    root_name = (
+        "openhound-runtime-web-identity"
+        if method == "assume-role-with-web-identity"
+        else "uat-start"
+    )
+    config = tmp_path / "operator-config"
+    root = (
+        f"role_arn = arn:aws:iam::{OTHER}:role/Runtime\n{root_config.format(token=token)}\n"
+        if root_config
+        else "region = us-east-1\n"
+    )
+    if root_config == "runtime":
+        root = "region = us-east-1\n"
+    config.write_text(
+        f"[profile {root_name}]\n{root}\n"
+        f"[profile management]\nrole_arn = arn:aws:iam::{MANAGEMENT}:role/Collector\n"
+        f"source_profile = {root_name}\n\n"
+        f"[profile member]\nrole_arn = arn:aws:iam::{MEMBER}:role/Collector\n"
+        "source_profile = management\nbloodhound_collect = true\n"
+    )
+    if chain == "root":
+        config.write_text(f"[profile {root_name}]\n{root}bloodhound_collect = true\n")
+    before = config.read_bytes()
+
+    def api_call(client, operation, params):
+        if operation in ("AssumeRole", "AssumeRoleWithWebIdentity"):
+            return {
+                "Credentials": {
+                    "AccessKeyId": "private-assumed-key",
+                    "SecretAccessKey": "private-assumed-secret",
+                    "SessionToken": "private-assumed-session",
+                    "Expiration": expires,
+                }
+            }
+        assert operation == "GetCallerIdentity"
+        # Force deferred role credentials to resolve, just as a signed API call does.
+        client._request_signer._credentials.get_frozen_credentials()
+        return {"Account": MEMBER}
+
+    monkeypatch.setattr(BaseClient, "_make_api_call", api_call)
+    caplog.set_level(logging.INFO, logger="openhound_aws.auth")
+    auth = AWSAuth(config, credentials_file=str(credentials))
+    auth.load()
+    assert [ctx.account_id for ctx in auth.contexts] == [MEMBER]
+    lines = [r.message for r in caplog.records if r.name == "openhound_aws.auth"]
+    assert any(
+        f"boto3 credentials method = {method};" in line and directive in line
+        for line in lines
+    )
+    assert config.read_bytes() == before
+    assert "private-" not in "\n".join(lines)

@@ -258,10 +258,12 @@ def survey_organization(settings: SurveySettings) -> Path:
         if credentials is None:
             raise ValueError("boto3 could not resolve source credentials")
         logger.info(
-            "Survey source identity %s: boto3 credentials method = %s; root directive: %s",
+            "Survey source identity %s: boto3 credentials method = %s; "
+            "root directive: %s; member_role_source = %s",
             caller_arn,
             credentials.method,
             root_directive,
+            settings.member_role_source,
         )
         management_role_name: str | None
         if caller["Account"] == management_account_id and (

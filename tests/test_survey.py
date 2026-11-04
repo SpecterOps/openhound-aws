@@ -260,8 +260,9 @@ def test_management_account_match_respects_explicit_role(
         ),
     ],
 )
+@pytest.mark.parametrize("member_role_source", ["source", "management"])
 def test_survey_logs_resolved_provider_and_written_directive(
-    tmp_path, monkeypatch, isolated_aws, caplog, method, directive
+    tmp_path, monkeypatch, isolated_aws, caplog, method, directive, member_role_source
 ):
     caplog.set_level("INFO")
     token = tmp_path / "token"
@@ -271,7 +272,10 @@ def test_survey_logs_resolved_provider_and_written_directive(
         monkeypatch.setenv("AWS_WEB_IDENTITY_TOKEN_FILE", str(token))
     source = FakeSession(f"arn:aws:sts::{SOURCE}:assumed-role/Runtime/session", method)
     install(monkeypatch, source, FakeSession("unused", "env", ACCOUNTS))
-    path = survey_organization(settings(tmp_path))
+    path = survey_organization(
+        settings(tmp_path, member_role_source=member_role_source)
+    )
+    assert f"member_role_source = {member_role_source}" in caplog.text
     assert method in caplog.text
     assert directive in caplog.text
     assert directive in path.read_text()
