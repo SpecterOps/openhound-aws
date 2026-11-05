@@ -28,6 +28,7 @@ from openhound_aws.configure import (
     runtime_source_for_session,
     sdk_session,
     select_runtime_auth_mode,
+    web_identity_token_path,
 )
 
 logger = logging.getLogger(__name__)
@@ -94,10 +95,8 @@ def _source_session(settings: SurveySettings, auth_mode: SelectedAuthMode) -> Se
             RuntimeSource(
                 profile_name=WEB_IDENTITY_PROFILE,
                 web_identity_role_arn=os.environ["AWS_ROLE_ARN"],
-                web_identity_token_file=str(
-                    Path(os.environ["AWS_WEB_IDENTITY_TOKEN_FILE"])
-                    .expanduser()
-                    .resolve()
+                web_identity_token_file=web_identity_token_path(
+                    os.environ["AWS_WEB_IDENTITY_TOKEN_FILE"]
                 ),
             ),
         )

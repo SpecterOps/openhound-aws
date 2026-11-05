@@ -46,6 +46,18 @@ class RuntimeSource:
     web_identity_token_file: str | None = None
 
 
+def web_identity_token_path(value: str) -> str:
+    """Absolute token path, without resolving symlinks.
+
+    Kubernetes serves a projected service-account token through a symlink chain whose
+    target directory is replaced on every refresh (``..2026_11_05_01_13_05.1038325770``).
+    Resolving the link bakes that rotating directory into the generated configuration, so
+    the collector loses the token as soon as the kubelet refreshes it. Expand ``~`` and
+    normalise a relative path, then keep the path exactly as the runtime presented it.
+    """
+    return os.path.abspath(os.path.expanduser(value))
+
+
 def has_web_identity_environment(environ: Mapping[str, str] | None = None) -> bool:
     environ = os.environ if environ is None else environ
     role_arn = environ.get("AWS_ROLE_ARN")
@@ -92,8 +104,8 @@ def runtime_source_for_session(
         return RuntimeSource(
             profile_name=WEB_IDENTITY_PROFILE,
             web_identity_role_arn=environ["AWS_ROLE_ARN"],
-            web_identity_token_file=str(
-                Path(environ["AWS_WEB_IDENTITY_TOKEN_FILE"]).expanduser().resolve()
+            web_identity_token_file=web_identity_token_path(
+                environ["AWS_WEB_IDENTITY_TOKEN_FILE"]
             ),
         )
     if credentials is None:

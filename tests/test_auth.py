@@ -749,3 +749,17 @@ def test_finished_config_logs_resolved_root_provider(
     )
     assert config.read_bytes() == before
     assert "private-" not in "\n".join(lines)
+
+
+def test_web_identity_token_path_keeps_the_rotating_kubernetes_symlink(tmp_path):
+    """A projected service-account token must stay addressed by its stable path."""
+    from openhound_aws.configure import web_identity_token_path
+
+    data = tmp_path / "..2026_11_05_01_13_05.1038325770"
+    data.mkdir()
+    (data / "token").write_text("jwt")
+    link = tmp_path / "token"
+    link.symlink_to(data / "token")
+    assert web_identity_token_path(str(link)) == str(link)
+    assert web_identity_token_path("~/token").startswith("/")
+    assert web_identity_token_path(str(tmp_path) + "/./token") == str(link)
