@@ -1,28 +1,6 @@
--- Convert the independent sources for each resource into the same statement-program
--- shape used by IAM-style policies. A request selects one source by its local ID.
-CREATE OR REPLACE TEMP TABLE native_authorization_source_programs AS
-SELECT
-    resource_id,
-    list(struct_pack(
-        statement_id := statement_id,
-        evaluation_type := evaluation_type,
-        evaluation_scope := evaluation_scope,
-        policy_identifier := NULL::VARCHAR,
-        policy_version := NULL::VARCHAR,
-        has_condition := condition IS NOT NULL,
-        statement := json_object(
-            'Effect',
-            'Allow',
-            'Condition',
-            condition
-        )
-    ) ORDER BY source_id) AS authorization_sources
-FROM native_authorization_sources
-WHERE resource_id IN (SELECT target_id FROM native_resource_target_batch)
-GROUP BY resource_id;
-
 -- Serialize one Rust resource program per evaluation target. It contains resource
--- condition context, applicable IAM-style resource policies, and independent sources.
+-- condition context and applicable IAM-style resource policies. Independent sources
+-- are attached only for the bounded request chunk during conversion.
 -- partition_id groups at most native_resource_partition_size() programs per Rust call.
 INSERT INTO __SCHEMA__.native_resource_programs
 SELECT
@@ -74,10 +52,9 @@ SELECT
                 FILTER (WHERE policies.statement_id IS NOT NULL),
             []
         ),
-        authorization_sources := coalesce(
-            source_programs.authorization_sources,
-            []
-        )
+        -- Independent sources stay scalar until the bounded conversion request
+        -- chunk selects them. Even one KMS key can have thousands of grants.
+        authorization_sources := []
     ))::VARCHAR AS program
 FROM native_resource_target_batch targets
 LEFT JOIN __SCHEMA__.account_organization_context organizations
@@ -87,8 +64,6 @@ LEFT JOIN __SCHEMA__.resource_condition_context resource_context
 LEFT JOIN __SCHEMA__.resource_policy_statements policies
   ON policies.policy_resource_arn = targets.arn
   OR starts_with(targets.arn, policies.policy_resource_arn || '/')
-LEFT JOIN native_authorization_source_programs source_programs
-  ON source_programs.resource_id = targets.target_id
 GROUP BY
     targets.target_id,
     targets.arn,
@@ -97,6 +72,5 @@ GROUP BY
     organizations.org_id,
     organizations.org_path,
     resource_context.resource_tags_known,
-    resource_context.tags,
-    source_programs.authorization_sources
+    resource_context.tags
 ORDER BY resource_id;

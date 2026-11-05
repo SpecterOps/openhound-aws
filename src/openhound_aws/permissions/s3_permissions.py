@@ -130,6 +130,7 @@ class S3Permissions(S3ResourcePolicyEvaluator):
         *,
         policy_is_public: bool | None = None,
         candidate_rows: Iterable[S3PermissionCandidateRow | tuple] = (),
+        candidates_ordered_by_principal: bool = False,
         statement_rows: Iterable[ResourcePolicyStatementRow | tuple] = (),
         authorization_context: S3AuthorizationContext | None = None,
         object_request_rows: Iterable[S3ObjectPermissionRequestRow | tuple] = (),
@@ -147,8 +148,10 @@ class S3Permissions(S3ResourcePolicyEvaluator):
         self._candidate_rows = (
             tuple(candidate_rows)
             if isinstance(candidate_rows, Iterator)
+            and not candidates_ordered_by_principal
             else candidate_rows
         )
+        self._candidates_ordered_by_principal = candidates_ordered_by_principal
         self._authorization_context = authorization_context or S3AuthorizationContext()
         self._object_request_rows = object_request_rows
         if isinstance(object_request_rows, (Collection, Iterator)):
@@ -1023,6 +1026,18 @@ class S3Permissions(S3ResourcePolicyEvaluator):
             key=lambda permission: permission.principal_arn,
         ):
             yield from self.project(principal_permissions)
+
+    @property
+    def permission_candidates(self) -> Iterator[PermissionEdgeCandidate]:
+        """Consolidate ordered bucket grants one principal at a time."""
+        if not self._candidates_ordered_by_principal:
+            yield from super().permission_candidates
+            return
+        for _, permissions in groupby(
+            self._evaluate_permissions(),
+            key=lambda permission: permission.principal_arn,
+        ):
+            yield from self.project(permissions)
 
     def _evaluate_permissions(self) -> Iterator[EvaluatedPermission]:
         """Finalize compact identity requests and consume SQL-final direct grants."""

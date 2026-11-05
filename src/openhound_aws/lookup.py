@@ -4,6 +4,7 @@ from functools import lru_cache, partial
 from itertools import groupby, islice
 
 import duckdb
+from dlt.common import json
 from duckdb import DuckDBPyConnection
 from openhound.core.lookup import LookupManager, logger
 
@@ -269,7 +270,7 @@ class AWSLookup(LookupManager):
                     requires_resource_context, requires_condition_evaluation
                 FROM {self.schema}.s3_permission_candidates
                 WHERE resource_arn = ? AND authorization_source != 'identity'
-                ORDER BY action, principal_arn, authorization_source""",
+                ORDER BY principal_arn, action, authorization_source""",
                 [bucket_arn],
             )
             while rows := cursor.fetchmany(64):
@@ -486,13 +487,18 @@ class AWSLookup(LookupManager):
         *,
         batch_size: int = 8192,
     ) -> Iterator[tuple]:
-        """Form bounded native batches from account-clustered scalar rows."""
+        """Form native batches with at most 1,024 request/source payloads.
+
+        Sources are resource-local in storage and remapped to chunk-local indexes
+        before Rust sees them, so grant counts never enlarge resource programs.
+        """
         if batch_size < 1:
             raise ValueError("batch_size must be greater than zero")
         header_cursor = self.client.cursor()
         resource_cursor = self.client.cursor()
         request_cursor = self.client.cursor()
         organization_cursor = self.client.cursor()
+        source_cursor = self.client.cursor()
         fields = (
             "principal_id",
             "action",
@@ -544,7 +550,7 @@ class AWSLookup(LookupManager):
                         raise RuntimeError(
                             f"native resource batch {partition_id} is missing"
                         )
-                    while chunk := list(islice(partition_rows, batch_size)):
+                    while chunk := list(islice(partition_rows, min(batch_size, 1024))):
                         requests = [
                             dict(zip(fields, row[1:], strict=True)) for row in chunk
                         ]
@@ -571,12 +577,63 @@ class AWSLookup(LookupManager):
                         for request in requests:
                             for key in ("scp_program_id", "rcp_program_id"):
                                 request[key] = local_ids.get(request[key], sentinel)
+                        resource_programs = resource_row[0]
+                        source_keys = sorted(
+                            {
+                                (
+                                    request["resource_id"],
+                                    request["authorization_source_id"],
+                                )
+                                for request in requests
+                                if request["authorization_source_id"] != sentinel
+                            }
+                        )
+                        if source_keys:
+                            # Fetch at most one source per request. Resource-wide
+                            # grant arrays never cross the Python/Rust boundary.
+                            sources = source_cursor.execute(
+                                f"""SELECT resource_id, source_id, program
+                                FROM {self.schema}.native_conversion_authorization_sources
+                                WHERE partition_id = ? AND (resource_id, source_id) IN (
+                                    SELECT unnest(?), unnest(?)
+                                ) ORDER BY resource_id, source_id""",
+                                [
+                                    partition_id,
+                                    [key[0] for key in source_keys],
+                                    [key[1] for key in source_keys],
+                                ],
+                            ).fetchall()
+                            if len(sources) != len(source_keys):
+                                raise RuntimeError(
+                                    "native authorization source is missing"
+                                )
+                            payloads = [
+                                json.loads(program) for program in resource_programs
+                            ]
+                            source_ids = {}
+                            for resource_id, source_id, program in sources:
+                                selected = payloads[resource_id][
+                                    "authorization_sources"
+                                ]
+                                source_ids[(resource_id, source_id)] = len(selected)
+                                selected.append(json.loads(program))
+                            for request in requests:
+                                if request["authorization_source_id"] != sentinel:
+                                    request["authorization_source_id"] = source_ids[
+                                        (
+                                            request["resource_id"],
+                                            request["authorization_source_id"],
+                                        )
+                                    ]
+                            resource_programs = [
+                                json.dumps(payload) for payload in payloads
+                            ]
                         yield (
                             account_id,
                             partition_id,
                             header[1],
                             [row[1] for row in programs],
-                            resource_row[0],
+                            resource_programs,
                             requests,
                         )
         except duckdb.Error as err:
@@ -585,6 +642,7 @@ class AWSLookup(LookupManager):
                 "OpenHound AWS version"
             ) from err
         finally:
+            source_cursor.close()
             organization_cursor.close()
             request_cursor.close()
             resource_cursor.close()

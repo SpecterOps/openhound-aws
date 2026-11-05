@@ -7027,3 +7027,84 @@ def test_s3_object_batches_preserve_interleaved_policy_grants() -> None:
         f"arn:aws:iam::{ACCOUNT_ID}:user/p{i:03d}" in principals for i in range(70)
     )
     assert {p.action for p in permissions} == {"s3:GetObject", "s3:DeleteObject"}
+
+def test_kms_source_evidence_survives_request_chunk_remapping() -> None:
+    from openhound_aws.permissions.native_evaluation import (
+        evaluate_native_account_batches,
+    )
+
+    con = _setup_connection()
+    _insert_kms_key(
+        con,
+        GRANTED_KEY_ARN,
+        grants=[
+            {
+                "GrantId": f"g{i}",
+                "GranteePrincipal": USER_ARN,
+                "Operations": ["Decrypt"],
+                "Constraints": {"EncryptionContextEquals": {"tenant": f"tenant-{i}"}},
+            }
+            for i in range(3)
+        ],
+    )
+    transforms(con)
+    batches = AWSLookup(con).iter_native_conversion_batches_for_account(
+        ACCOUNT_ID, batch_size=1
+    )
+    rows = evaluate_native_account_batches(ACCOUNT_ID, batches).kms
+    assert len(rows) == 1
+    evidence = ConditionEvidence.from_json(rows[0][7])
+    assert len(evidence.any_of) == 3
+    assert {
+        alternative.statement_id
+        for path in evidence.any_of
+        for scope in path.all_of
+        for alternative in scope.alternatives
+    } == {"g0", "g1", "g2"}
+    for i in range(3):
+        assert f"tenant-{i}" in evidence.to_json()
+    con.close()
+
+
+@pytest.mark.parametrize("inventory", ["organization_targets", "instance_profiles"])
+def test_large_inventory_arrays_complete_under_memory_budget(
+    tmp_path: Path, inventory: str
+) -> None:
+    con = _setup_connection(str(tmp_path / "inventory.db"))
+    con.execute("SET memory_limit = '512MB'; SET threads = 1")
+    if inventory == "organization_targets":
+        con.execute(
+            "INSERT INTO aws.organizations VALUES (?, json(?))",
+            [ACCOUNT_ID, _json({"Id": "o-example"})],
+        )
+        con.execute(
+            "INSERT INTO aws.service_control_policies VALUES (?, 'p-example', 'example', json('{}'), json(?))",
+            [
+                ACCOUNT_ID,
+                _json(
+                    [{"TargetId": f"{i:012d}", "Type": "ACCOUNT"} for i in range(5000)]
+                ),
+            ],
+        )
+    else:
+        con.execute(
+            "INSERT INTO aws.roles VALUES (?, ?, now(), 'application', 'AROAAPPLICATION', json('{\"Statement\": []}'), 'r1', 'l1', json(?))",
+            [
+                f"arn:aws:iam::{ACCOUNT_ID}:role/application",
+                ACCOUNT_ID,
+                _json(
+                    [
+                        {"Arn": f"arn:aws:iam::{ACCOUNT_ID}:instance-profile/p{i}"}
+                        for i in range(5000)
+                    ]
+                ),
+            ],
+        )
+    transforms(con)
+    table = (
+        "organization_policy_attachments"
+        if inventory == "organization_targets"
+        else "instance_profile_roles"
+    )
+    assert con.execute(f"SELECT count(*) FROM aws.{table}").fetchone() == (5000,)
+    con.close()

@@ -10,12 +10,16 @@
 -- These rows are used later by EC2 instance conversion.
 CREATE
 OR REPLACE TABLE __SCHEMA__.instance_profile_roles AS
-SELECT DISTINCT roles.account_id,
-                json_extract_string(profiles.value, '$.Arn') AS instance_profile_arn,
-                roles.arn AS role_arn
-FROM __SCHEMA__.roles roles
-CROSS JOIN json_each(coalesce(roles.instance_profile_list, '[]'::JSON)) profiles
-WHERE json_extract_string(profiles.value, '$.Arn') IS NOT NULL;
+WITH profiles AS (
+    SELECT account_id, arn AS role_arn,
+           unnest(json_extract(coalesce(instance_profile_list, '[]'::JSON), '$[*]')) AS profile
+    FROM __SCHEMA__.roles
+)
+SELECT DISTINCT account_id,
+                json_extract_string(profile, '$.Arn') AS instance_profile_arn,
+                role_arn
+FROM profiles
+WHERE json_extract_string(profile, '$.Arn') IS NOT NULL;
 
 -- This query materializes all principal-local inputs needed for concrete
 -- permissions-boundary and identity-policy reevaluation.

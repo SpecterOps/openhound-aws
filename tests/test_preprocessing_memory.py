@@ -194,6 +194,53 @@ def _write_collection(root: Path, size: int, shape: str = "balanced") -> None:
             ),
         )
 
+    if shape in {"kms", "kms_payload"}:
+        key = "arn:aws:kms:us-east-1:123456789012:key/granted"
+        keys = [key + str(i) for i in range(64)] if shape == "kms_payload" else [key]
+        write(
+            "kms_keys",
+            [
+                {
+                    "arn": key,
+                    "account_id": accounts[0],
+                    "region": "us-east-1",
+                    "key_metadata": {"Arn": key, "KeyManager": "CUSTOMER"},
+                    "tags": [],
+                    "aliases": [],
+                    "grants": [
+                        {
+                            "GrantId": f"{i:064d}",
+                            "GranteePrincipal": f"arn:aws:iam::{accounts[0]}:user/u0",
+                            "Operations": ["Decrypt"]
+                            if shape == "kms_payload"
+                            else ["Decrypt", "Encrypt"],
+                            "Constraints": {
+                                "EncryptionContextEquals": {"tenant": str(i)}
+                            },
+                        }
+                        for i in range(1 if shape == "kms_payload" else 1500)
+                    ],
+                }
+                for key in keys
+            ],
+        )
+        folder = root / "resources_with_identities"
+        with gzip.open(folder / "synthetic.jsonl.gz", "at") as stream:
+            for key in keys:
+                stream.write(
+                    json.dumps(
+                        {
+                            "arn": key,
+                            "owning_account_id": accounts[0],
+                            "region": "us-east-1",
+                            "resource_type": "kms:key",
+                            "service": "kms",
+                            "properties": [],
+                        }
+                    )
+                    + "\n"
+                )
+
     if shape == "s3_objects":
         write(
             "s3_objects",
@@ -216,12 +263,19 @@ def _run_child(root: Path, size: int, limit: str, shape: str = "balanced") -> No
     from openhound_aws import preproc_compat, transforms
     from openhound_aws.main import app
 
-    _write_collection(root / "input", size, shape)
+    _write_collection(
+        root / "input",
+        4 if shape == "s3_consumer" else size,
+        "s3" if shape == "s3_consumer" else shape,
+    )
     os.environ["DLT_DATA_DIR"] = str(root / "dlt")
     connect = duckdb.connect
 
     def limited_connect(*args, **kwargs):
-        kwargs["config"] = {"memory_limit": limit, "threads": "2"}
+        kwargs["config"] = {
+            "memory_limit": limit,
+            "threads": "1" if shape.startswith("kms") else "2",
+        }
         return connect(*args, **kwargs)
 
     duckdb.connect = limited_connect
@@ -255,6 +309,18 @@ def _run_child(root: Path, size: int, limit: str, shape: str = "balanced") -> No
         started = time.monotonic()
         try:
             result = execute(con, schema, filename, parameters)
+            if (
+                shape == "kms_payload"
+                and filename == "56_native_independent_permission_requests.sql"
+            ):
+                # Isolate serialization from collected-array expansion: 64 keys,
+                # 5,000 independent constrained grants each, already normalized.
+                con.execute("""CREATE OR REPLACE TEMP TABLE native_independent_permission_requests AS
+                    SELECT * REPLACE (
+                        source_statement_id || j::VARCHAR AS source_statement_id,
+                        json_object('EncryptionContextEquals', json_object('tenant', j::VARCHAR)) AS source_condition
+                    ) FROM native_independent_permission_requests CROSS JOIN range(5000) t(j)
+                    WHERE source_evaluation_type = 'kms_grant'""")
             if (
                 shape == "selector_catalog"
                 and filename == "60_identity_action_setup.sql"
@@ -315,12 +381,20 @@ def _run_child(root: Path, size: int, limit: str, shape: str = "balanced") -> No
         stop.set()
         sampler.join()
 
-    con = connect(str(root / "lookup.duckdb"), read_only=True)
+    con = connect(
+        str(root / "lookup.duckdb"),
+        read_only=True,
+        config={"memory_limit": limit, "threads": 1},
+    )
     count = con.execute(
         "SELECT count(*) FROM aws.native_conversion_requests"
     ).fetchone()[0]
     assert count == (
-        size * (104 if shape == "not_action" else 106)
+        8
+        if shape == "s3_consumer"
+        else size * size + (320000 if shape == "kms_payload" else 3000)
+        if shape in {"kms", "kms_payload"}
+        else size * (104 if shape == "not_action" else 106)
         if shape in {"not_action", "broad_action"}
         else size * 2
         if shape
@@ -396,6 +470,94 @@ def _run_child(root: Path, size: int, limit: str, shape: str = "balanced") -> No
         assert con.execute(
             "SELECT sum(len(object_arns)) FROM aws.conversion_s3_partitions"
         ).fetchone() == (1_000_000,)
+    if shape in {"kms", "kms_payload"}:
+        from openhound_aws.lookup import AWSLookup
+
+        seen = 0
+        for batch in AWSLookup(con).iter_native_conversion_batches_for_account(
+            "123456789012"
+        ):
+            payloads = [json.loads(program) for program in batch[4]]
+            assert sum(len(p["authorization_sources"]) for p in payloads) <= 1024
+            for request in batch[5]:
+                source_id = request["authorization_source_id"]
+                if source_id == NO_PROGRAM:
+                    continue
+                source = payloads[request["resource_id"]]["authorization_sources"][
+                    source_id
+                ]
+                assert source["evaluation_type"] == "kms_grant"
+                assert (
+                    source["evaluation_scope"]
+                    == payloads[request["resource_id"]]["arn"]
+                )
+                assert source["statement"]["Condition"]["EncryptionContextEquals"][
+                    "tenant"
+                ].isdigit()
+                seen += 1
+        assert seen == (320000 if shape == "kms_payload" else 3000)
+
+    if shape == "s3_consumer":
+        from openhound_aws.lookup import AWSLookup
+        from openhound_aws.permissions.dispatcher import (
+            AccountProjectionContext,
+            account_s3_permission_edges,
+        )
+
+        con.close()
+        con = connect(
+            str(root / "lookup.duckdb"), config={"memory_limit": limit, "threads": 1}
+        )
+        con.execute(
+            """INSERT INTO aws.s3_permission_candidates
+            (principal_arn, principal_account_id, action, resource_arn, resource_account_id,
+             resource_type, authorization_source, boundary_mode, evaluation_arn,
+             policy_resource_arn, resource_has_policy, evaluation_complete,
+             contains_policy_variables, requires_resource_context, requires_condition_evaluation)
+            SELECT 'arn:aws:iam::123456789012:user/p' || lpad(i::VARCHAR, 8, '0'), '123456789012',
+                   's3:GetObject', 'arn:aws:s3:::synthetic-0', '123456789012',
+                   's3:bucket', 's3_acl', 'deny_only', 'arn:aws:s3:::synthetic-0',
+                   'arn:aws:s3:::synthetic-0', false, true, false, false, false
+            FROM range(?) t(i)""",
+            [size],
+        )
+        lookup = AWSLookup(con)
+        consumed = 0
+        candidates = lookup._iter_s3_candidates
+
+        def measured_candidates(bucket):
+            nonlocal consumed
+            for candidate in candidates(bucket):
+                consumed += 1
+                yield candidate
+
+        lookup._iter_s3_candidates = measured_candidates
+        from openhound_aws.permissions import dispatcher
+
+        evaluators = []
+        permissions_class = dispatcher.S3Permissions
+
+        def capture_evaluator(*args, **kwargs):
+            evaluator = permissions_class(*args, **kwargs)
+            if evaluator.resource_arn == "arn:aws:s3:::synthetic-0":
+                evaluators.append(evaluator)
+            return evaluator
+
+        dispatcher.S3Permissions = capture_evaluator
+        edges = account_s3_permission_edges(
+            AccountProjectionContext("123456789012", lookup), ()
+        )
+        first = next(edges)
+        assert first is not None
+        # Assert backpressure through the real consumer, including projection.
+        assert consumed <= 128, consumed
+        assert 1 + sum(1 for _ in edges) == size
+        assert consumed == size
+        # Reuse the actual evaluator constructed by the dispatcher. Streaming
+        # must remain replayable rather than turning the cursor into one-shot input.
+        assert sum(1 for _ in evaluators[0].permission_candidates) == size
+        assert consumed == size * 2
+
     # Reaching the final index proves service input and finalization stages ran.
     assert con.execute(
         "SELECT count(*) FROM duckdb_indexes() WHERE index_name = 'role_trusted_services_account_id_idx'"
@@ -415,6 +577,67 @@ def _run_child(root: Path, size: int, limit: str, shape: str = "balanced") -> No
         ),
         flush=True,
     )
+
+
+def test_kms_grant_array_completes_offline(tmp_path: Path) -> None:
+    run = subprocess.run(
+        [sys.executable, __file__, str(tmp_path / "kms"), "4", "512MB", "kms"],
+        check=False,
+        capture_output=True,
+        text=True,
+        timeout=180,
+    )
+    assert run.returncode == 0, run.stdout + run.stderr
+    result = json.loads(run.stdout.splitlines()[-1])
+    print("kms", result)
+    assert result["peak_kib"] < 1200 * 1024
+
+
+def test_kms_source_payload_completes(tmp_path: Path) -> None:
+    run = subprocess.run(
+        [
+            sys.executable,
+            __file__,
+            str(tmp_path / "kms_payload"),
+            "4",
+            "512MB",
+            "kms_payload",
+        ],
+        check=False,
+        capture_output=True,
+        text=True,
+        timeout=180,
+    )
+    assert run.returncode == 0, run.stdout + run.stderr
+    result = json.loads(run.stdout.splitlines()[-1])
+    print("kms_payload", result)
+    assert result["peak_kib"] < 1400 * 1024
+
+
+def test_s3_dispatcher_streams_candidate_projection(tmp_path: Path) -> None:
+    peaks = []
+    for size in (100000, 500000):
+        run = subprocess.run(
+            [
+                sys.executable,
+                __file__,
+                str(tmp_path / str(size)),
+                str(size),
+                "512MB",
+                "s3_consumer",
+            ],
+            check=False,
+            capture_output=True,
+            text=True,
+            timeout=180,
+        )
+        assert run.returncode == 0, run.stdout + run.stderr
+        result = json.loads(run.stdout.splitlines()[-1])
+        print("s3_consumer", size, result)
+        peaks.append(result["peak_kib"])
+    # DuckDB may fill more of the fixed budget for the larger scalar sort.
+    assert peaks[1] < peaks[0] * 1.8
+    assert peaks[1] < 900 * 1024
 
 
 def test_preprocessing_memory_is_bounded(tmp_path: Path) -> None:

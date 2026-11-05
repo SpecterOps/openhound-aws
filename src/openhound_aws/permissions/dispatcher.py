@@ -4,8 +4,8 @@ from collections import defaultdict
 from collections.abc import Callable, Iterable, Iterator
 from dataclasses import dataclass, fields, replace
 from heapq import merge
-from itertools import chain, groupby
-from typing import TYPE_CHECKING
+from itertools import groupby
+from typing import TYPE_CHECKING, Any
 
 from dlt.common import json
 
@@ -48,6 +48,18 @@ from openhound_aws.permissions.types import (
 
 if TYPE_CHECKING:
     from openhound_aws.lookup import AWSLookup
+
+
+@dataclass(frozen=True, slots=True)
+class _S3CandidateRows:
+    """Replay ordered identity facts and a bucket's bounded scalar cursor."""
+
+    identity: Iterable[S3PermissionCandidateRow]
+    direct: Iterable[S3PermissionCandidateRow | tuple[Any, ...]]
+
+    def __iter__(self) -> Iterator[S3PermissionCandidateRow]:
+        direct = (S3PermissionCandidateRow.from_lookup_row(row) for row in self.direct)
+        return merge(self.identity, direct, key=lambda row: row.principal_arn)
 
 
 @dataclass(slots=True)
@@ -436,10 +448,14 @@ def account_s3_permission_edges(
                 "s3:bucket",
                 context.lookup,
                 policy_is_public=partition.policy_is_public,
-                candidate_rows=chain(
-                    identity_by_bucket.get(partition.bucket_arn, ()),
+                candidate_rows=_S3CandidateRows(
+                    sorted(
+                        identity_by_bucket.pop(partition.bucket_arn, ()),
+                        key=lambda row: row.principal_arn,
+                    ),
                     partition.candidates,
                 ),
+                candidates_ordered_by_principal=True,
                 statement_rows=partition.statements,
                 authorization_context=S3AuthorizationContext(
                     object_ownership=partition.object_ownership,

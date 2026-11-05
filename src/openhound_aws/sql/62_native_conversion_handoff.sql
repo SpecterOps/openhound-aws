@@ -51,13 +51,31 @@ ORDER BY
     requests.action,
     requests.output_arn;
 
--- The three native_conversion_* tables are now the durable Python/Rust handoff.
+-- Persist each independent source as one small payload, never as a key-wide
+-- list. Lookup selects only source IDs referenced by a bounded request chunk.
+CREATE OR REPLACE TABLE __SCHEMA__.native_conversion_authorization_sources AS
+SELECT
+    (resource_id // native_resource_partition_size())::UINTEGER AS partition_id,
+    (resource_id % native_resource_partition_size())::UINTEGER AS resource_id,
+    source_id,
+    to_json(struct_pack(
+        statement_id := statement_id,
+        evaluation_type := evaluation_type,
+        evaluation_scope := evaluation_scope,
+        policy_identifier := NULL::VARCHAR,
+        policy_version := NULL::VARCHAR,
+        has_condition := condition IS NOT NULL,
+        statement := json_object('Effect', 'Allow', 'Condition', condition)
+    ))::VARCHAR AS program
+FROM native_authorization_sources
+ORDER BY partition_id, resource_id, source_id;
+
+-- The native_conversion_* tables are now the durable Python/Rust handoff.
 -- Remove all global IDs, expansion tables, and temporary program relations so the
 -- lookup database retains only conversion inputs and later service lookups.
 DROP TABLE native_account_organization_programs;
 DROP TABLE native_dispatch_principal_programs;
 DROP TABLE native_dispatch_permission_requests;
-DROP TABLE IF EXISTS native_authorization_source_programs;
 DROP TABLE IF EXISTS native_resource_target_batch;
 DROP TABLE native_authorization_sources;
 DROP TABLE __SCHEMA__.native_principal_programs;
