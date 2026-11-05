@@ -4,13 +4,15 @@ name: Build and push image to ECR
 #
 #   push to dev / main        -> build :<sha> if this commit has no image yet,
 #                                then point :<branch> at it
-#   GitHub Release published  -> no build; point :vX.Y.Z, :X.Y and :latest at
-#                                the existing :<sha> (prerelease: vX.Y.Z only)
+#   GitHub full Release       -> no build; point :vX.Y.Z, :X.Y and :latest at
+#                                the existing :<sha>
+#   GitHub prerelease         -> :vX.Y.Z-rcN only; N is a positive decimal
+#                                integer without leading zeroes; GA stays free
 #
 # A commit is built once. dev -> main lands as a merge commit, so main builds
-# that commit and the release retags main's build; the dev build is the smoke
-# artifact. Nothing here creates git tags; publishing the release creates its
-# tag.
+# that new commit afresh. Digest identity holds from main to release, not from
+# dev to main; dev's build is the smoke artifact. Nothing here creates git tags;
+# publishing the release creates its tag.
 on:
   workflow_dispatch:
   push:
@@ -221,7 +223,15 @@ jobs:
       - name: Check the release tag against extension.yaml
         run: |
           set -euo pipefail
-          if [[ "$TAG" != "v${VERSION}" ]]; then
+          if [[ "$PRERELEASE" == "true" ]]; then
+            # Compare the version literally; only the suffix is a regex:
+            # -rcN, where N is a positive decimal integer without leading zeroes.
+            suffix="${TAG#"v${VERSION}"}"
+            if [[ "$suffix" == "$TAG" || ! "$suffix" =~ ^-rc[1-9][0-9]*$ ]]; then
+              echo "::error::prerelease tag ${TAG} must be v${VERSION}-rcN, where N is a positive integer without leading zeroes"
+              exit 1
+            fi
+          elif [[ "$TAG" != "v${VERSION}" ]]; then
             echo "::error::release tag ${TAG} does not match extension.yaml version ${VERSION} at that commit"
             exit 1
           fi
@@ -304,7 +314,7 @@ jobs:
             exit 1
           fi
           if output="$(aws ecr describe-images --repository-name "$REPOSITORY" --image-ids "imageTag=${TAG}" 2>&1)"; then
-            echo "::error::${REPOSITORY}:${TAG} already exists; published versions are immutable, bump extension.yaml"
+            echo "::error::${REPOSITORY}:${TAG} already exists; published tags are immutable; choose the next rc number for a prerelease or bump extension.yaml and Cargo.toml for a full release"
             exit 1
           elif [[ "$output" != *ImageNotFoundException* ]]; then
             echo "::error::could not query ECR for ${TAG}: ${output}"
