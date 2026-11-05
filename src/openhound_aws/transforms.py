@@ -150,57 +150,44 @@ def _identity_target_count(
     return int(row[0]) if row else 0
 
 
-def populate_identity_selector_target_maps(
-    con: duckdb.DuckDBPyConnection,
-    schema: str,
-    *,
-    batch_targets: int = 500,
-) -> int:
-    """Resolve each shared static resource selector once per target shard."""
-    if batch_targets < 1:
-        raise ValueError("batch_targets must be greater than zero")
-
-    target_count = _identity_target_count(con, schema)
-    for target_start in range(0, target_count, batch_targets):
-        target_end = min(target_count, target_start + batch_targets)
-        _execute_sql(
-            con,
-            schema,
-            "60_identity_selector_target_map_batch.sql",
-            [target_start, batch_targets, target_start, target_end],
-        )
-
-    return target_count
-
-
 def materialize_identity_candidate_routes(
     con: duckdb.DuckDBPyConnection,
     schema: str,
     *,
     batch_targets: int = 500,
 ) -> None:
-    """Persist resolved identity routes in bounded target batches."""
-    target_count = populate_identity_selector_target_maps(
-        con,
-        schema,
-        batch_targets=batch_targets,
-    )
-    _execute_sql(con, schema, "60_identity_route_setup.sql")
+    """Bound both principal/statement and target expansion before wide joins."""
+    if batch_targets < 1:
+        raise ValueError("batch_targets must be greater than zero")
 
-    for target_start in range(0, target_count, batch_targets):
-        target_end = min(target_count, target_start + batch_targets)
+    target_count = _identity_target_count(con, schema)
+    _execute_sql(con, schema, "60_identity_route_setup.sql")
+    row = _execute_sql(con, schema, "60_identity_principal_batch_count.sql").fetchone()
+    for start in range(0, int(row[0]) if row else 0, 32):
         _execute_sql(
-            con,
-            schema,
-            "60_identity_candidate_route_batch.sql",
-            [
-                target_start // batch_targets,
-                target_start,
-                target_end,
-                target_start,
-                target_end,
-            ],
+            con, schema, "60_identity_principal_batch_select.sql", [start, start + 32]
         )
+        _execute_sql(con, schema, "60_identity_selector_batch_select.sql")
+        for target_start in range(0, target_count, batch_targets):
+            target_end = min(target_count, target_start + batch_targets)
+            _execute_sql(
+                con,
+                schema,
+                "60_identity_selector_target_map_batch.sql",
+                [target_start, batch_targets, target_start, target_end],
+            )
+            _execute_sql(
+                con,
+                schema,
+                "60_identity_candidate_route_batch.sql",
+                [
+                    target_start // batch_targets,
+                    target_start,
+                    target_end,
+                    target_start,
+                    target_end,
+                ],
+            )
 
     _execute_sql(con, schema, "60_identity_route_cleanup.sql")
 
@@ -275,6 +262,21 @@ def materialize_conversion_headers(con: duckdb.DuckDBPyConnection, schema: str) 
         )
 
 
+def materialize_s3_principal_inputs(
+    con: duckdb.DuckDBPyConnection, schema: str
+) -> None:
+    """Serialize S3 principal context with bounded ordered aggregate state."""
+    _execute_sql(con, schema, "106_s3_principal_setup.sql")
+    row = _execute_sql(con, schema, "106_s3_principal_batch_count.sql").fetchone()
+    # Execute an empty batch too, so sparse collections get the same typed table.
+    for start in range(0, max(1, int(row[0]) if row else 0), 64):
+        _execute_sql(
+            con, schema, "106_s3_principal_batch_select.sql", [start, start + 64]
+        )
+        _execute_sql(con, schema, "106_s3_principal_program_batch.sql")
+    _execute_sql(con, schema, "106_s3_principal_cleanup.sql")
+
+
 def _run_sql_transforms(
     con: duckdb.DuckDBPyConnection,
     schema: str,
@@ -291,6 +293,8 @@ def _run_sql_transforms(
             materialize_resource_programs(con, schema)
         if filename == "62_native_conversion_handoff.sql":
             materialize_conversion_headers(con, schema)
+        if filename == "106_conversion_s3_partitions.sql":
+            materialize_s3_principal_inputs(con, schema)
         _execute_sql(con, schema, filename)
         if filename == "60_conversion_policy_routes.sql":
             materialize_identity_candidate_routes(con, schema)

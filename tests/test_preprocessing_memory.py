@@ -65,7 +65,12 @@ def _write_collection(root: Path, size: int, shape: str = "balanced") -> None:
                                     else "lambda:InvokeFunction"
                                 }
                             ),
-                            "Resource": "*",
+                            "Resource": [
+                                "arn:aws:lambda:*:*:function:*",
+                                f"arn:aws:lambda:*:*:function:unique-{i}-{j}",
+                            ]
+                            if shape == "selectors"
+                            else "*",
                         }
                         for j in range(32)
                     ]
@@ -93,7 +98,9 @@ def _write_collection(root: Path, size: int, shape: str = "balanced") -> None:
                 "properties": [],
             }
             for i in range(
-                4 if shape in {"principals", "not_action", "broad_action"} else size * 2
+                4
+                if shape in {"principals", "not_action", "broad_action", "s3"}
+                else size * 2
             )
         ),
     )
@@ -123,17 +130,35 @@ def _write_collection(root: Path, size: int, shape: str = "balanced") -> None:
                 },
             }
             for i in range(
-                4 if shape in {"principals", "not_action", "broad_action"} else size * 2
+                4
+                if shape in {"principals", "not_action", "broad_action", "s3"}
+                else size * 2
             )
         ),
     )
+
+    if shape == "s3":
+        write(
+            "s3_buckets",
+            (
+                {
+                    "arn": f"arn:aws:s3:::synthetic-{account}",
+                    "account_id": account,
+                    "bucket": {"name": f"synthetic-{account}"},
+                    "region": "us-east-1",
+                    "tags_known": False,
+                    "tags": [],
+                }
+                for account in accounts
+            ),
+        )
 
 
 def _run_child(root: Path, size: int, limit: str, shape: str = "balanced") -> None:
     import duckdb
     from openhound.core.progress import Progress
 
-    from openhound_aws import preproc_compat
+    from openhound_aws import preproc_compat, transforms
     from openhound_aws.main import app
 
     _write_collection(root / "input", size, shape)
@@ -157,6 +182,25 @@ def _run_child(root: Path, size: int, limit: str, shape: str = "balanced") -> No
             settings.update(memory_limit=memory, threads=threads)
 
         preproc_compat.configure_preprocessing_memory = measured_configure
+    # Keep stage timing and spill evidence with the process-level RSS measurement.
+    stages: dict[str, dict[str, float | int]] = {}
+    active_stage = "ingestion"
+    execute = transforms._execute_sql
+
+    def measured_execute(con, schema, filename, parameters=None):
+        nonlocal active_stage
+        active_stage = filename.split("_", 1)[0]
+        metrics = stages.setdefault(
+            active_stage, {"seconds": 0.0, "calls": 0, "spill_bytes": 0}
+        )
+        started = time.monotonic()
+        try:
+            return execute(con, schema, filename, parameters)
+        finally:
+            metrics["seconds"] += time.monotonic() - started
+            metrics["calls"] += 1
+
+    transforms._execute_sql = measured_execute
     stop = threading.Event()
     peak_spill = 0
 
@@ -170,6 +214,8 @@ def _run_child(root: Path, size: int, limit: str, shape: str = "balanced") -> No
                 except FileNotFoundError:
                     pass
             peak_spill = max(peak_spill, size_on_disk)
+            if metrics := stages.get(active_stage):
+                metrics["spill_bytes"] = max(metrics["spill_bytes"], size_on_disk)
 
     sampler = threading.Thread(target=sample_spill)
     sampler.start()
@@ -192,7 +238,9 @@ def _run_child(root: Path, size: int, limit: str, shape: str = "balanced") -> No
         size * (104 if shape == "not_action" else 106)
         if shape in {"not_action", "broad_action"}
         else size * 2
-        if shape == "principals"
+        if shape in {"principals", "s3"}
+        else size * size * 3
+        if shape == "selectors"
         else size * size
     ), count
     if shape in {"not_action", "broad_action"}:
@@ -247,6 +295,13 @@ def _run_child(root: Path, size: int, limit: str, shape: str = "balanced") -> No
             assert len(decisions) == expected
             assert all(not row[3].endswith(":blocked") for row in decisions)
         assert any(row[0].endswith(f"u{size - 1}") for row in decisions)
+    if shape == "s3":
+        assert con.execute(
+            "SELECT count(*), sum(len(statements)) FROM aws.conversion_s3_principal_inputs"
+        ).fetchone() == (size, size * 33)
+        assert con.execute(
+            "SELECT count(*) FROM aws.conversion_s3_partitions"
+        ).fetchone() == (2,)
     # Reaching the final index proves service input and finalization stages ran.
     assert con.execute(
         "SELECT count(*) FROM duckdb_indexes() WHERE index_name = 'role_trusted_services_account_id_idx'"
@@ -258,7 +313,9 @@ def _run_child(root: Path, size: int, limit: str, shape: str = "balanced") -> No
                 "peak_kib": resource.getrusage(resource.RUSAGE_SELF).ru_maxrss,
                 "seconds": time.monotonic() - started,
                 "requests": count,
+                "stages": stages,
                 "spill_bytes": peak_spill,
+                "database_bytes": (root / "lookup.duckdb").stat().st_size,
                 **settings,
             }
         ),
@@ -305,6 +362,23 @@ def test_complex_programs_complete(tmp_path: Path, shape: str, size: int) -> Non
 def test_broad_action_programs_complete(tmp_path: Path, shape: str) -> None:
     run = subprocess.run(
         [sys.executable, __file__, str(tmp_path / shape), "1000", "512MB", shape],
+        check=False,
+        capture_output=True,
+        text=True,
+        timeout=180,
+    )
+    assert run.returncode == 0, run.stdout + run.stderr
+    result = json.loads(run.stdout.splitlines()[-1])
+    print(shape, result)
+    assert result["peak_kib"] < 1200 * 1024
+
+
+@pytest.mark.parametrize("shape,size", [("selectors", 1000), ("s3", 2000)])
+def test_populated_route_programs_complete(
+    tmp_path: Path, shape: str, size: int
+) -> None:
+    run = subprocess.run(
+        [sys.executable, __file__, str(tmp_path / shape), str(size), "512MB", shape],
         check=False,
         capture_output=True,
         text=True,

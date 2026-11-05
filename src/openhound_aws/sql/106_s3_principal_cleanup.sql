@@ -1,0 +1,3 @@
+DROP TABLE conversion_s3_principal_keys;
+DROP TABLE conversion_s3_principal_batch;
+DROP TABLE conversion_s3_principal_input_batch;

@@ -44,4 +44,3 @@ JOIN matched_actions matches USING (statement_id)
 WHERE statements.policy_eval_type = 'identity'
   AND statements.effect = 'Allow'
 ORDER BY principal_account_id, principal_arn, action, statement_id;
-
