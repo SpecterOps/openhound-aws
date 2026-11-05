@@ -1,4 +1,4 @@
-from collections.abc import Iterable
+from collections.abc import Iterable, Sequence
 from dataclasses import dataclass, field
 from enum import StrEnum
 from typing import Any, Self
@@ -192,16 +192,16 @@ class EvaluatedIdentityRoute:
 class AccountPermissionRows:
     """Consolidated native rows shared by one account's projection handlers."""
 
-    standard: tuple[tuple, ...]
-    principal: tuple[tuple, ...]
-    eks: tuple[tuple, ...]
-    role: tuple[tuple, ...]
-    kms: tuple[tuple, ...]
-    lambda_: tuple[tuple, ...]
-    ec2: tuple[tuple, ...]
-    ssm: tuple[tuple, ...]
-    s3: tuple[S3PermissionCandidateRow, ...]
-    all: tuple[tuple, ...] = ()
+    standard: Sequence[tuple]
+    principal: Sequence[tuple]
+    eks: Sequence[tuple]
+    role: Sequence[tuple]
+    kms: Sequence[tuple]
+    lambda_: Sequence[tuple]
+    ec2: Sequence[tuple]
+    ssm: Sequence[tuple]
+    s3: Sequence[S3PermissionCandidateRow]
+    all: Sequence[tuple] = ()
 
 
 PermissionLookupRow = tuple[

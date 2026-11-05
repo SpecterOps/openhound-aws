@@ -8,7 +8,7 @@ import subprocess
 import sys
 import threading
 import time
-from collections.abc import Iterable
+from collections.abc import Iterable, Iterator
 from pathlib import Path
 from typing import Any
 
@@ -1103,9 +1103,300 @@ def test_transformer_error_fails_preprocessing(
         app.preprocessor(**kwargs)
 
 
+def test_lambda_projection_streams_resource_groups() -> None:
+    import duckdb
+
+    from openhound_aws.lookup import AWSLookup
+    from openhound_aws.permissions.dispatcher import (
+        AccountProjectionContext,
+        account_lambda_permission_edges,
+    )
+
+    consumed = 0
+
+    def rows() -> Iterator[tuple]:
+        nonlocal consumed
+        for function in range(10):
+            for user in range(100):
+                consumed += 1
+                yield (
+                    f"arn:aws:iam::123456789012:user/u{user:05d}",
+                    "123456789012",
+                    "lambda:InvokeFunction",
+                    f"arn:aws:lambda:us-east-1:123456789012:function:f{function:05d}",
+                    "123456789012",
+                    "lambda:function",
+                    False,
+                    "[]",
+                )
+
+    with duckdb.connect() as con:
+        edges = account_lambda_permission_edges(
+            AccountProjectionContext("123456789012", AWSLookup(con)), rows()
+        )
+        assert next(edges).kind == "AWS_CanInvokeLambdaFunction"
+        assert consumed <= 101
+        assert 1 + sum(1 for _ in edges) == 1000
+
+
+@pytest.mark.memory_pressure
+def test_kms_context_keeps_permissions_on_disk(tmp_path: Path) -> None:
+    run = subprocess.run(
+        [
+            sys.executable,
+            __file__,
+            str(tmp_path / "kms-context"),
+            "1000",
+            "512MB",
+            "native_kms",
+        ],
+        check=False,
+        capture_output=True,
+        text=True,
+        timeout=600,
+    )
+    assert run.returncode == 0, run.stdout + run.stderr
+    result = json.loads(run.stdout.splitlines()[-1])
+    print("native_kms", result, flush=True)
+    assert result["peak_kib"] < 600 * 1024
+
+
+@pytest.mark.memory_pressure
+def test_s3_identity_results_stay_on_disk(tmp_path: Path) -> None:
+    run = subprocess.run(
+        [
+            sys.executable,
+            __file__,
+            str(tmp_path / "s3-identity"),
+            "1000",
+            "512MB",
+            "native_s3",
+        ],
+        check=False,
+        capture_output=True,
+        text=True,
+        timeout=600,
+    )
+    assert run.returncode == 0, run.stdout + run.stderr
+    result = json.loads(run.stdout.splitlines()[-1])
+    print("native_s3", result, flush=True)
+    assert result["peak_kib"] < 600 * 1024
+
+
+def _run_native_account_child(
+    root: Path,
+    users: int,
+    limit: str,
+    *,
+    kms: bool = False,
+    s3: bool = False,
+) -> None:
+    import duckdb
+
+    from openhound_aws.lookup import AWSLookup
+    from openhound_aws.permissions.native_evaluation import (
+        evaluate_native_account_batches,
+    )
+
+    # Retain collected-file preprocessing as the source of the native contract.
+    _run_child(root, 4, limit)
+    con = duckdb.connect(str(root / "lookup.duckdb"), read_only=not s3)
+    seed = next(
+        AWSLookup(con).iter_native_conversion_batches_for_account("123456789012")
+    )
+    principal = json.loads(seed[2][0])
+    principal["identity"] = principal["identity"][:1]
+    if kms:
+        principal["identity"][0]["statement"]["Action"] = "kms:Decrypt"
+    resource_program = json.loads(seed[4][0])
+    request = next(r for r in seed[5] if r["consumer"] == "primary")
+    if kms:
+        resource_program["resource_type"] = "kms:key"
+        request = dict(request, action="kms:Decrypt", output_resource_type="kms:key")
+    if s3:
+        principal["identity"][0]["statement"]["Action"] = "s3:ListBucket"
+        resource_program["resource_type"] = "s3:bucket"
+        request = dict(
+            request, action="s3:ListBucket", output_resource_type="s3:bucket"
+        )
+    functions = 1000 if users == 1000 else 2000
+
+    def batches() -> Iterator[tuple[Any, ...]]:
+        for start in range(0, users, 64):
+            principals = []
+            for index in range(start, min(users, start + 64)):
+                payload = json.loads(json.dumps(principal))
+                payload["principal_arn"] = (
+                    f"arn:aws:iam::123456789012:user/u{index:05d}"
+                )
+                principals.append(json.dumps(payload))
+            for offset in range(0, functions, 512):
+                resources = []
+                resource_arns = []
+                for index in range(offset, min(functions, offset + 512)):
+                    payload = json.loads(json.dumps(resource_program))
+                    payload["arn"] = (
+                        f"arn:aws:lambda:us-east-1:123456789012:function:f{index:05d}"
+                    )
+                    if kms:
+                        payload["arn"] = (
+                            f"arn:aws:kms:us-east-1:123456789012:key/k{index:05d}"
+                        )
+                    if s3:
+                        payload["arn"] = f"arn:aws:s3:::b{index:05d}"
+                    resources.append(json.dumps(payload))
+                    resource_arns.append(payload["arn"])
+                requests = []
+                for principal_id in range(len(principals)):
+                    for resource_id in range(len(resources)):
+                        requests.append(
+                            dict(
+                                request,
+                                principal_id=principal_id,
+                                resource_id=resource_id,
+                                output_arn=resource_arns[resource_id],
+                                output_account_id="123456789012",
+                            )
+                        )
+                        if len(requests) == 1024:
+                            yield (
+                                "123456789012",
+                                0,
+                                principals,
+                                [],
+                                resources,
+                                requests,
+                            )
+                            requests = []
+                if requests:
+                    yield ("123456789012", 0, principals, [], resources, requests)
+
+    started = time.monotonic()
+    rows = evaluate_native_account_batches("123456789012", batches(), connection=con)
+    expected = users * functions
+    if s3:
+        from openhound_aws.permissions.dispatcher import (
+            AccountProjectionContext,
+            account_s3_permission_edges,
+        )
+
+        con.execute(
+            """INSERT INTO aws.conversion_s3_partitions
+            (account_id, bucket_arn, partition_id, object_ownership, ignore_public_acls,
+             restrict_public_buckets, resource_tags, resource_tags_known, policy_is_public,
+             statements, object_arns)
+            SELECT '123456789012', 'arn:aws:s3:::b' || lpad(i::VARCHAR, 5, '0'), 0,
+                   'BucketOwnerEnforced', false, false, '{}', true, false, NULL, []
+            FROM range(?) t(i)""",
+            [functions],
+        )
+        edges = account_s3_permission_edges(
+            AccountProjectionContext("123456789012", AWSLookup(con)), rows.s3
+        )
+        assert next(edges).kind == "AWS_CanListBucket"
+        edges.close()
+        print(
+            json.dumps(
+                {
+                    "peak_kib": resource.getrusage(resource.RUSAGE_SELF).ru_maxrss,
+                    "seconds": time.monotonic() - started,
+                    "routes": expected,
+                }
+            ),
+            flush=True,
+        )
+        return
+    if kms:
+        from openhound_aws.permissions.dispatcher import build_account_kms_context
+
+        context = build_account_kms_context("123456789012", AWSLookup(con), rows.kms)
+        assert len(context.evaluators_by_arn) == functions
+        for key in list(context.evaluators_by_arn)[::100]:
+            projector = context.evaluators_by_arn[key]
+            assert len(projector.permissions) == users
+            assert (
+                projector.effective_permission(
+                    "arn:aws:iam::123456789012:user/u00000", "kms:Decrypt"
+                )
+                is not None
+            )
+        print(
+            json.dumps(
+                {
+                    "peak_kib": resource.getrusage(resource.RUSAGE_SELF).ru_maxrss,
+                    "seconds": time.monotonic() - started,
+                    "routes": expected,
+                }
+            ),
+            flush=True,
+        )
+        return
+    # Replay both projection and full stream, checking uniqueness and stable order
+    # without materializing the outputs in the measuring process.
+    for selected, key in [
+        (rows.all, lambda r: (r[0], r[5], r[3], r[2])),
+        (rows.lambda_, lambda r: (r[3], r[2], r[0])),
+    ]:
+        count = 0
+        previous = None
+        for row in selected:
+            current = key(row)
+            assert previous is None or previous < current
+            assert row[2] == "lambda:InvokeFunction"
+            previous = current
+            count += 1
+        assert count == expected, (count, expected)
+    print(
+        json.dumps(
+            {
+                "peak_kib": resource.getrusage(resource.RUSAGE_SELF).ru_maxrss,
+                "seconds": time.monotonic() - started,
+                "routes": expected,
+            }
+        ),
+        flush=True,
+    )
+
+
+@pytest.mark.memory_pressure
+def test_native_account_results_are_bounded(tmp_path: Path) -> None:
+    peaks = []
+    for users, limit in [(1000, "2GB"), (5000, "2GB"), (5000, "512MB")]:
+        run = subprocess.run(
+            [
+                sys.executable,
+                __file__,
+                str(tmp_path / f"{users}-{limit}"),
+                str(users),
+                limit,
+                "native_account",
+            ],
+            check=False,
+            capture_output=True,
+            text=True,
+            timeout=600,
+        )
+        assert run.returncode == 0, run.stdout + run.stderr
+        result = json.loads(run.stdout.splitlines()[-1])
+        print("native_account", users, limit, result, flush=True)
+        assert result["peak_kib"] < 600 * 1024
+        peaks.append(result["peak_kib"])
+    assert peaks[1] < peaks[0] * 1.6
+
+
 if __name__ == "__main__":
     try:
-        if len(sys.argv) > 4 and sys.argv[4] == "s3_direct":
+        if len(sys.argv) > 4 and sys.argv[4] == "native_s3":
+            _run_native_account_child(
+                Path(sys.argv[1]), int(sys.argv[2]), sys.argv[3], s3=True
+            )
+        elif len(sys.argv) > 4 and sys.argv[4] == "native_kms":
+            _run_native_account_child(
+                Path(sys.argv[1]), int(sys.argv[2]), sys.argv[3], kms=True
+            )
+        elif len(sys.argv) > 4 and sys.argv[4] == "native_account":
+            _run_native_account_child(Path(sys.argv[1]), int(sys.argv[2]), sys.argv[3])
+        elif len(sys.argv) > 4 and sys.argv[4] == "s3_direct":
             _run_s3_direct_child(Path(sys.argv[1]), int(sys.argv[2]), sys.argv[3])
         else:
             _run_child(

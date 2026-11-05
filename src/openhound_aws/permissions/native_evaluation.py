@@ -2,11 +2,17 @@
 
 from __future__ import annotations
 
-from collections.abc import Iterable
+from collections.abc import Iterable, Iterator, Mapping, Sequence
 from dataclasses import dataclass
-from itertools import chain
-from typing import Any, Literal
+from itertools import chain, groupby, islice, zip_longest
+from pathlib import Path
+from tempfile import TemporaryDirectory
+from typing import Any, Literal, overload
+from uuid import uuid4
+from weakref import finalize
 
+import duckdb
+import pyarrow as pa
 from dlt.common import json
 
 from openhound_aws.native_policy_evaluator import (  # type: ignore[import-untyped]
@@ -35,6 +41,7 @@ from openhound_aws.permissions.types import (
     EvaluatedIdentityRoute,
     S3PermissionCandidateRow,
 )
+from openhound_aws.preproc_compat import configure_preprocessing_memory
 
 
 @dataclass(frozen=True, slots=True)
@@ -57,19 +64,6 @@ class _ResourceProgram:
     resource_type: str
     resource_policies: tuple[dict[str, Any], ...]
     authorization_sources: tuple[dict[str, Any], ...]
-
-
-@dataclass(slots=True)
-class _ConsolidatedPermission:
-    resource_has_policy: bool
-    evidence: ConditionEvidence
-    evidence_keys: set[str] | None
-
-
-@dataclass(slots=True)
-class _S3Permission:
-    resource_has_policy: bool
-    evidence: ConditionEvidence
 
 
 def _first(values: dict[str, list[str] | None], key: str) -> str | None:
@@ -102,9 +96,7 @@ def _resource_program(program: str) -> _ResourceProgram:
         account_id=payload.get("account_id"),
         resource_type=payload["resource_type"],
         resource_policies=tuple(payload.get("resource_policies") or ()),
-        authorization_sources=tuple(
-            payload.get("authorization_sources") or ()
-        ),
+        authorization_sources=tuple(payload.get("authorization_sources") or ()),
     )
 
 
@@ -117,8 +109,7 @@ _EvidenceTraceKey = tuple[
 
 def _evidence_trace_key(scopes: list[_ScopeEvidence]) -> _EvidenceTraceKey:
     return tuple(
-        (tuple(required), tuple(alternatives))
-        for required, alternatives in scopes
+        (tuple(required), tuple(alternatives)) for required, alternatives in scopes
     )
 
 
@@ -163,9 +154,7 @@ def _evidence_statement(
             policy_identifier = payload["statement_id"]
             policy_version = None
     effect: Literal["Allow", "Deny"] = (
-        "Deny"
-        if str(statement.get("Effect", "")).casefold() == "deny"
-        else "Allow"
+        "Deny" if str(statement.get("Effect", "")).casefold() == "deny" else "Allow"
     )
     return ConditionEvidence.from_scope(
         evaluation_type=payload["evaluation_type"],
@@ -174,9 +163,7 @@ def _evidence_statement(
         policy_identifier=policy_identifier,
         condition=statement.get("Condition") or None,
         resource=statement.get("Resource") if selector_unknown else None,
-        not_resource=(
-            statement.get("NotResource") if selector_unknown else None
-        ),
+        not_resource=(statement.get("NotResource") if selector_unknown else None),
         evaluation_resource_arn=resource.arn if selector_unknown else None,
         policy_version=policy_version,
         effect=effect,
@@ -243,242 +230,388 @@ def _empty_account_rows() -> AccountPermissionRows:
     )
 
 
-class _AccountRouteAccumulator:
-    """Consolidate streamed native routes without retaining account-wide objects."""
+def _close_result_store(
+    con: duckdb.DuckDBPyConnection, database: str, directory: TemporaryDirectory[str]
+) -> None:
+    try:
+        con.execute(f"DETACH {database}")
+    except duckdb.ConnectionException:
+        # Closing the owning lookup also closes its derived connections.
+        pass
+    finally:
+        con.close()
+        directory.cleanup()
 
-    def __init__(self, account_id: str) -> None:
-        self.account_id = account_id
-        self.permissions: dict[tuple, _ConsolidatedPermission] = {}
-        self.principal_permissions: dict[tuple, _ConsolidatedPermission] = {}
-        self.s3_permissions: dict[tuple, _S3Permission] = {}
 
-    def add(
-        self,
-        route: EvaluatedIdentityRoute,
-        *,
-        consumer: str = "primary",
-    ) -> None:
-        key = (
-            route.principal_arn,
-            route.principal_account_id,
-            route.action,
-            route.output_arn,
-            route.output_account_id,
-            route.output_resource_type,
-        )
-        permissions = (
-            self.principal_permissions
-            if consumer == "principal"
-            else self.permissions
-        )
-        existing = permissions.get(key)
-        if existing is None:
-            permissions[key] = _ConsolidatedPermission(
-                resource_has_policy=route.resource_has_policy,
-                evidence=route.condition_evidence,
-                evidence_keys=(
-                    {route.condition_evidence.to_json()}
-                    if route.condition_evidence
-                    else None
-                ),
-            )
+class _AccountResultStore:
+    """Persist evaluated facts in the caller's spillable DuckDB buffer pool.
+
+    Attached storage also works when the collected database is read-only. Each
+    replay owns a query result, so compositions can interleave projection scans.
+    """
+
+    def __init__(self, con: duckdb.DuckDBPyConnection | None) -> None:
+        if con is None:
+            con = duckdb.connect()
         else:
-            existing.resource_has_policy |= route.resource_has_policy
-            if not route.condition_evidence:
-                existing.evidence = empty_condition_evidence()
-                existing.evidence_keys = None
-            elif existing.evidence_keys is not None:
-                evidence_key = route.condition_evidence.to_json()
-                if evidence_key not in existing.evidence_keys:
-                    existing.evidence = existing.evidence.alternative(
-                        route.condition_evidence
-                    )
-                    existing.evidence_keys.add(evidence_key)
+            con = con.cursor()
+        configure_preprocessing_memory(con)
+        self.con = con
+        path = con.execute(
+            "SELECT path FROM duckdb_databases() WHERE database_name = current_database() AND path IS NOT NULL"
+        ).fetchone()
+        self.directory = TemporaryDirectory(
+            prefix="openhound-permissions-", dir=Path(path[0]).parent if path else None
+        )
+        self.database = "permissions_" + uuid4().hex
+        filename = str(Path(self.directory.name) / "results.duckdb").replace("'", "''")
+        con.execute(f"ATTACH '{filename}' AS {self.database} (READ_WRITE)")
+        self._cleanup = finalize(
+            self, _close_result_store, con, self.database, self.directory
+        )
+        self.table = f"{self.database}.routes"
+        con.execute(f"""CREATE TABLE {self.table} (
+            principal_arn VARCHAR, principal_account_id VARCHAR, action VARCHAR,
+            output_arn VARCHAR, output_account_id VARCHAR, output_resource_type VARCHAR,
+            resource_has_policy BOOLEAN, conditions VARCHAR, evaluation_arn VARCHAR,
+            consumer VARCHAR, projection VARCHAR, ordinal BIGINT)""")
+        self.pending: list[tuple] = []
+        self.ordinal = 0
 
-        if consumer != "primary":
-            return
-
+    def add(self, route: EvaluatedIdentityRoute, *, consumer: str) -> None:
         projection = ACTION_TO_PROJECTION.get(route.action)
-        if (
-            route.output_account_id != self.account_id
-            or route.output_resource_type != "s3:bucket"
-            or projection != PermissionProjection.S3
-        ):
+        self.pending.append(
+            (
+                route.principal_arn,
+                route.principal_account_id,
+                route.action,
+                route.output_arn,
+                route.output_account_id,
+                route.output_resource_type,
+                route.resource_has_policy,
+                route.condition_evidence.to_json(),
+                route.evaluation_arn,
+                consumer,
+                projection.value if projection else "",
+                self.ordinal,
+            )
+        )
+        self.ordinal += 1
+        if len(self.pending) >= 16384:
+            self.flush()
+
+    def flush(self) -> None:
+        if not self.pending:
             return
-        s3_key = (*key, route.evaluation_arn)
-        existing_s3 = self.s3_permissions.get(s3_key)
-        if existing_s3 is None:
-            self.s3_permissions[s3_key] = _S3Permission(
-                resource_has_policy=route.resource_has_policy,
-                evidence=route.condition_evidence,
-            )
-        else:
-            existing_s3.resource_has_policy |= route.resource_has_policy
-            existing_s3.evidence = existing_s3.evidence.alternative(
-                route.condition_evidence
-            )
-
-    def permission_rows(
-        self,
-        permissions: dict[tuple, _ConsolidatedPermission] | None = None,
-    ) -> list[tuple]:
-        selected = self.permissions if permissions is None else permissions
-        return [
-            (*key, value.resource_has_policy, value.evidence.to_json())
-            for key, value in selected.items()
+        names = [
+            row[0] for row in self.con.execute(f"DESCRIBE {self.table}").fetchall()
         ]
+        types = [pa.string()] * 6 + [pa.bool_()] + [pa.string()] * 4 + [pa.int64()]
+        batch = pa.Table.from_arrays(
+            [
+                pa.array(values, type=kind)
+                for values, kind in zip(zip(*self.pending), types, strict=True)
+            ],
+            names=names,
+        )
+        self.con.register("permission_batch", batch)
+        try:
+            self.con.execute(f"INSERT INTO {self.table} SELECT * FROM permission_batch")
+        finally:
+            self.con.unregister("permission_batch")
+        self.pending.clear()
 
-    def s3_rows(self) -> tuple[S3PermissionCandidateRow, ...]:
-        candidates = []
-        for key, value in self.s3_permissions.items():
-            conditions = value.evidence.to_json()
-            candidates.append(
-                S3PermissionCandidateRow(
-                    principal_arn=key[0],
-                    principal_account_id=key[1],
-                    action=key[2],
-                    resource_arn=key[3],
-                    resource_account_id=key[4],
-                    resource_type=key[5],
-                    authorization_source="identity",
-                    statement_id=None,
-                    condition=None,
-                    boundary_mode=None,
-                    conditions=conditions,
-                    evaluation_arn=key[6],
-                    policy_resource_arn=key[3].split("/", 1)[0],
-                    resource_has_policy=value.resource_has_policy,
-                    contains_policy_variables="${" in conditions,
-                    requires_resource_context=(
-                        "resourcetag/" in conditions.lower()
-                    ),
-                    requires_condition_evaluation=bool(value.evidence),
-                )
+
+class _StoredPermissionRows(Sequence):
+    """Replay consolidated rows without copying an account into Python."""
+
+    def __init__(
+        self,
+        store: _AccountResultStore,
+        where: str,
+        parameters: list[str],
+        order: str,
+        *,
+        s3: bool = False,
+    ) -> None:
+        self.store = store
+        self.where = where
+        self.parameters = parameters
+        self.order = order
+        self.s3 = s3
+
+    def __iter__(self) -> Iterator[Any]:
+        con = self.store.con.cursor()
+        try:
+            # All ordering/grouping columns are scalar and can spill. Evidence
+            # stays scalar until a single output route is consolidated in Python.
+            def rows() -> Iterator[tuple]:
+                groups = self.store.con.cursor()
+                first_column = self.order.split(",", 1)[0]
+                try:
+                    groups.execute(
+                        f"SELECT DISTINCT {first_column} FROM {self.store.table} "
+                        f"WHERE {self.where} ORDER BY {first_column}",
+                        self.parameters,
+                    )
+                    while keys := groups.fetchmany(64):
+                        con.execute(
+                            f"""SELECT principal_arn, principal_account_id, action,
+                            output_arn, output_account_id, output_resource_type,
+                            resource_has_policy, conditions, evaluation_arn
+                            FROM {self.store.table} WHERE {self.where}
+                              AND {first_column} IN (SELECT unnest(?))
+                            ORDER BY {self.order}, ordinal""",
+                            [*self.parameters, [key[0] for key in keys]],
+                        )
+                        while batch := con.fetchmany(1024):
+                            yield from batch
+                finally:
+                    groups.close()
+
+            def key(row: tuple) -> tuple:
+                return (*row[:6], row[8]) if self.s3 else row[:6]
+
+            for _, alternatives in groupby(rows(), key=key):
+                remaining = iter(alternatives)
+                first = next(remaining)
+                evidence = ConditionEvidence.from_json(first[7])
+                evidence_keys = {first[7]} if evidence else None
+                has_policy = first[6]
+                for row in remaining:
+                    has_policy |= row[6]
+                    if not ConditionEvidence.from_json(row[7]):
+                        evidence = empty_condition_evidence()
+                        evidence_keys = None
+                    elif evidence_keys is not None and row[7] not in evidence_keys:
+                        evidence = evidence.alternative(
+                            ConditionEvidence.from_json(row[7])
+                        )
+                        evidence_keys.add(row[7])
+                result = (*first[:6], has_policy, evidence.to_json())
+                yield _s3_candidate(result, first[8]) if self.s3 else result
+        finally:
+            con.close()
+
+    def __len__(self) -> int:
+        keys = "principal_arn, principal_account_id, action, output_arn, output_account_id, output_resource_type"
+        if self.s3:
+            keys += ", evaluation_arn"
+        con = self.store.con.cursor()
+        try:
+            result = con.execute(
+                f"SELECT count(*) FROM (SELECT DISTINCT {keys} FROM {self.store.table} WHERE {self.where})",
+                self.parameters,
+            ).fetchone()
+            assert result is not None
+            return result[0]
+        finally:
+            con.close()
+
+    @overload
+    def __getitem__(self, index: int) -> Any: ...
+
+    @overload
+    def __getitem__(self, index: slice) -> tuple: ...
+
+    def __getitem__(self, index: int | slice) -> Any:
+        if isinstance(index, slice):
+            start, stop, step = index.indices(len(self))
+            if step < 0:
+                return tuple(self[i] for i in range(start, stop, step))
+            return tuple(islice(iter(self), start, stop, step))
+        if index < 0:
+            index += len(self)
+        if index < 0:
+            raise IndexError(index)
+        try:
+            return next(islice(iter(self), index, index + 1))
+        except StopIteration:
+            raise IndexError(index) from None
+
+    def __eq__(self, other: object) -> bool:
+        if not isinstance(other, Sequence):
+            return NotImplemented
+        missing = object()
+        return all(a == b for a, b in zip_longest(self, other, fillvalue=missing))
+
+
+class _ResourcePermissionGroups(Mapping[str, Sequence]):
+    def __init__(self, rows: _StoredPermissionRows) -> None:
+        self.rows = rows
+        con = rows.store.con.cursor()
+        try:
+            self.resource_arns = tuple(
+                row[0]
+                for row in con.execute(
+                    f"SELECT DISTINCT output_arn FROM {rows.store.table} WHERE {rows.where} ORDER BY output_arn",
+                    rows.parameters,
+                ).fetchall()
             )
-        return tuple(
-            sorted(
-                candidates,
-                key=lambda row: (
-                    row.resource_arn,
-                    row.action,
-                    row.principal_arn,
-                ),
-            )
+        finally:
+            con.close()
+        self.key_set = frozenset(self.resource_arns)
+
+    def __iter__(self) -> Iterator[str]:
+        return iter(self.resource_arns)
+
+    def __len__(self) -> int:
+        return len(self.resource_arns)
+
+    def __getitem__(self, resource_arn: str) -> Sequence:
+        if resource_arn not in self.key_set:
+            raise KeyError(resource_arn)
+        order = self.rows.order
+        if self.rows.s3:
+            order = "principal_arn, action, output_arn, output_resource_type, principal_account_id, output_account_id, evaluation_arn"
+        return _StoredPermissionRows(
+            self.rows.store,
+            f"({self.rows.where}) AND output_arn = ?",
+            [*self.rows.parameters, resource_arn],
+            order,
+            s3=self.rows.s3,
         )
 
 
-def _account_rows(
-    account_id: str,
-    accumulator: _AccountRouteAccumulator,
-) -> AccountPermissionRows:
-    standard_actions = frozenset(
-        action
-        for action, projection in ACTION_TO_PROJECTION.items()
-        if projection == PermissionProjection.STANDARD
-    )
-
-    def by_principal(row: tuple) -> tuple:
-        return row[0], row[5], row[3], row[2]
-
-    def by_resource(row: tuple) -> tuple:
-        return row[3], row[2], row[0]
-
-    def has_projection(row: tuple, projection: PermissionProjection) -> bool:
-        return ACTION_TO_PROJECTION.get(row[2]) == projection
-
-    all_rows = tuple(sorted(accumulator.permission_rows(), key=by_principal))
-    principal_rows = tuple(
-        sorted(
-            accumulator.permission_rows(accumulator.principal_permissions),
-            key=by_principal,
+def resource_permission_groups(rows: Iterable) -> Mapping[str, Sequence]:
+    """Keep resource projections replayable; small compatibility inputs stay bounded."""
+    if isinstance(rows, _StoredPermissionRows):
+        return _ResourcePermissionGroups(rows)
+    iterator = iter(rows)
+    buffered = list(islice(iterator, 16385))
+    if len(buffered) <= 16384:
+        grouped: dict[str, list] = {}
+        for row in buffered:
+            arn = (
+                row.resource_arn
+                if isinstance(row, S3PermissionCandidateRow)
+                else row[3]
+            )
+            grouped.setdefault(arn, []).append(row)
+        if buffered and isinstance(buffered[0], S3PermissionCandidateRow):
+            for candidates in grouped.values():
+                candidates.sort(key=lambda candidate: candidate.principal_arn)
+        return grouped
+    store = _AccountResultStore(None)
+    is_s3 = isinstance(buffered[0], S3PermissionCandidateRow)
+    for row in chain(buffered, iterator):
+        if isinstance(row, S3PermissionCandidateRow):
+            values = (
+                row.principal_arn,
+                row.principal_account_id,
+                row.action,
+                row.resource_arn,
+                row.resource_account_id,
+                row.resource_type,
+                row.resource_has_policy,
+                row.conditions,
+            )
+            evaluation_arn = row.evaluation_arn
+        else:
+            values = row
+            evaluation_arn = row[3]
+        store.add(
+            EvaluatedIdentityRoute(
+                principal_arn=values[0],
+                principal_account_id=values[1],
+                action=values[2],
+                evaluation_arn=evaluation_arn,
+                evaluation_account_id=values[4],
+                evaluation_resource_type=values[5],
+                output_arn=values[3],
+                output_account_id=values[4],
+                output_resource_type=values[5],
+                resource_has_policy=values[6],
+                condition_evidence=ConditionEvidence.from_json(values[7]),
+            ),
+            consumer="primary",
+        )
+    store.flush()
+    return _ResourcePermissionGroups(
+        _StoredPermissionRows(
+            store,
+            "consumer = 'primary'",
+            [],
+            "output_arn, action, principal_arn, output_resource_type, principal_account_id, output_account_id"
+            + (", evaluation_arn" if is_s3 else ""),
+            s3=is_s3,
         )
     )
+
+
+def _s3_candidate(row: tuple, evaluation_arn: str) -> S3PermissionCandidateRow:
+    conditions = row[7]
+    return S3PermissionCandidateRow(
+        principal_arn=row[0],
+        principal_account_id=row[1],
+        action=row[2],
+        resource_arn=row[3],
+        resource_account_id=row[4],
+        resource_type=row[5],
+        authorization_source="identity",
+        statement_id=None,
+        condition=None,
+        boundary_mode=None,
+        conditions=conditions,
+        evaluation_arn=evaluation_arn,
+        policy_resource_arn=row[3].split("/", 1)[0],
+        resource_has_policy=row[6],
+        contains_policy_variables="${" in conditions,
+        requires_resource_context="resourcetag/" in conditions.lower(),
+        requires_condition_evaluation=bool(ConditionEvidence.from_json(conditions)),
+    )
+
+
+def _account_rows(account_id: str, store: _AccountResultStore) -> AccountPermissionRows:
+    store.flush()
+    by_principal = "principal_arn, output_resource_type, output_arn, action, principal_account_id, output_account_id"
+    by_resource = "output_arn, action, principal_arn, output_resource_type, principal_account_id, output_account_id"
+
+    def selected(
+        where: str,
+        parameters: list[str],
+        order: str = by_principal,
+        *,
+        s3: bool = False,
+    ) -> _StoredPermissionRows:
+        return _StoredPermissionRows(store, where, parameters, order, s3=s3)
+
+    def resource(
+        projection: PermissionProjection, resource_type: str
+    ) -> _StoredPermissionRows:
+        return selected(
+            "consumer = 'primary' AND output_account_id = ? AND output_resource_type = ? AND projection = ?",
+            [account_id, resource_type, projection.value],
+            by_resource,
+        )
 
     return AccountPermissionRows(
-        standard=tuple(
-            row
-            for row in all_rows
-            if row[1] == account_id
-            and row[2] in standard_actions
-            and (row[4] is None or row[1] == row[4])
+        standard=selected(
+            "consumer = 'primary' AND principal_account_id = ? AND projection = ? AND (output_account_id IS NULL OR output_account_id = principal_account_id)",
+            [account_id, PermissionProjection.STANDARD.value],
         ),
-        principal=tuple(
-            row
-            for row in principal_rows
-            if row[1] == account_id
+        principal=selected(
+            "consumer = 'principal' AND principal_account_id = ?", [account_id]
         ),
-        eks=tuple(
-            sorted(
-                (
-                    row
-                    for row in all_rows
-                    if row[1] == account_id and row[2] in EKS_COMPOSITION_ACTIONS
-                ),
-                key=lambda row: (row[0], row[3], row[2]),
-            )
+        eks=selected(
+            "consumer = 'primary' AND principal_account_id = ? AND action IN ("
+            + ",".join("?" for _ in EKS_COMPOSITION_ACTIONS)
+            + ")",
+            [account_id, *sorted(EKS_COMPOSITION_ACTIONS)],
+            "principal_arn, output_arn, action, output_resource_type, principal_account_id, output_account_id",
         ),
-        role=tuple(
-            sorted(
-                (
-                    row
-                    for row in all_rows
-                    if row[4] == account_id
-                    and row[5] == "iam:role"
-                    and has_projection(row, PermissionProjection.ROLE)
-                ),
-                key=by_resource,
-            )
+        role=resource(PermissionProjection.ROLE, "iam:role"),
+        kms=resource(PermissionProjection.KMS, "kms:key"),
+        lambda_=resource(PermissionProjection.LAMBDA, "lambda:function"),
+        ec2=resource(PermissionProjection.EC2, "ec2:instance"),
+        ssm=resource(PermissionProjection.SSM, "ssm:parameter"),
+        s3=selected(
+            "consumer = 'primary' AND output_account_id = ? AND output_resource_type = 's3:bucket' AND projection = ?",
+            [account_id, PermissionProjection.S3.value],
+            by_resource + ", evaluation_arn",
+            s3=True,
         ),
-        kms=tuple(
-            sorted(
-                (
-                    row
-                    for row in all_rows
-                    if row[4] == account_id
-                    and row[5] == "kms:key"
-                    and has_projection(row, PermissionProjection.KMS)
-                ),
-                key=by_resource,
-            )
-        ),
-        lambda_=tuple(
-            sorted(
-                (
-                    row
-                    for row in all_rows
-                    if row[4] == account_id
-                    and row[5] == "lambda:function"
-                    and has_projection(row, PermissionProjection.LAMBDA)
-                ),
-                key=by_resource,
-            )
-        ),
-        ec2=tuple(
-            sorted(
-                (
-                    row
-                    for row in all_rows
-                    if row[4] == account_id
-                    and row[5] == "ec2:instance"
-                    and has_projection(row, PermissionProjection.EC2)
-                ),
-                key=by_resource,
-            )
-        ),
-        ssm=tuple(
-            sorted(
-                (
-                    row
-                    for row in all_rows
-                    if row[4] == account_id
-                    and row[5] == "ssm:parameter"
-                    and has_projection(row, PermissionProjection.SSM)
-                ),
-                key=by_resource,
-            )
-        ),
-        s3=accumulator.s3_rows(),
-        all=all_rows,
+        all=selected("consumer = 'primary'", []),
     )
 
 
@@ -487,6 +620,7 @@ def evaluate_native_account_batches(
     batch_rows: Iterable[tuple[Any, ...]],
     *,
     kms_via_ssm: bool = False,
+    connection: duckdb.DuckDBPyConnection | None = None,
 ) -> AccountPermissionRows:
     """Evaluate bounded batches, optionally restricted to SSM-forwarded KMS actions.
 
@@ -501,10 +635,11 @@ def evaluate_native_account_batches(
     if first[2] is None:
         raise RuntimeError("native conversion batches are missing their account header")
 
-    accumulator = _AccountRouteAccumulator(account_id)
+    store = _AccountResultStore(connection)
     evidence_cache: dict[tuple[Any, ...], ConditionEvidence] = {}
 
     for row in chain((first,), rows):
+        evidence_cache.clear()
         if row[2] is not None:
             principal_json = list(row[2])
             if kms_via_ssm:
@@ -523,7 +658,6 @@ def evaluate_native_account_batches(
             organization_programs = tuple(
                 _organization_program(item) for item in organization_json
             )
-            evidence_cache.clear()
         resource_json = list(row[4] or ())
         requests = row[5] or ()
         if kms_via_ssm:
@@ -617,7 +751,7 @@ def evaluate_native_account_batches(
                 and principal.principal_arn == request["output_arn"]
             ):
                 continue
-            accumulator.add(
+            store.add(
                 EvaluatedIdentityRoute(
                     principal_arn=principal.principal_arn,
                     principal_account_id=principal.principal_account_id,
@@ -633,4 +767,4 @@ def evaluate_native_account_batches(
                 ),
                 consumer=request["consumer"],
             )
-    return _account_rows(account_id, accumulator)
+    return _account_rows(account_id, store)

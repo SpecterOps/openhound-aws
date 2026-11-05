@@ -1,7 +1,6 @@
 from __future__ import annotations
 
-from collections import defaultdict
-from collections.abc import Callable, Iterable, Iterator
+from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
 from dataclasses import dataclass, fields, replace
 from heapq import merge
 from itertools import groupby
@@ -25,6 +24,7 @@ from openhound_aws.permissions.eks_compositions import (
 )
 from openhound_aws.permissions.kms_permissions import KMSPermissionProjector
 from openhound_aws.permissions.lambda_permissions import LambdaPermissionProjector
+from openhound_aws.permissions.native_evaluation import resource_permission_groups
 from openhound_aws.permissions.principal_compositions import PrincipalCompositions
 from openhound_aws.permissions.principal_evaluation import (
     ROLE_SELF_PERMISSION_ACTIONS,
@@ -66,8 +66,8 @@ class _S3CandidateRows:
 class AccountKMSContext:
     """KMS evaluators and identifier aliases shared within one account pass."""
 
-    evaluators_by_arn: dict[str, KMSPermissionProjector]
-    evaluators_by_identifier: dict[str, KMSPermissionProjector]
+    evaluators_by_arn: Mapping[str, KMSPermissionProjector]
+    evaluators_by_identifier: Mapping[str, KMSPermissionProjector]
 
 
 @dataclass(slots=True)
@@ -268,36 +268,19 @@ def build_account_kms_context(
     *,
     ssm_forwarded: bool = False,
 ) -> AccountKMSContext:
-    """Load and compile each account KMS key exactly once."""
-    permissions_by_key: dict[str, list[tuple]] = defaultdict(list)
-    for row in permission_rows:
-        permissions_by_key[_resource_arn(row)].append(row)
-    key_contexts = tuple(
-        lookup.iter_kms_evaluation_contexts_for_account(resource_account_id)
-    )
-
-    known_key_arns = {row[0] for row in key_contexts}
-    key_contexts = (
-        *key_contexts,
-        *(
-            (key_arn, None, None, "[]", None)
-            for key_arn in sorted(set(permissions_by_key) - known_key_arns)
-        ),
-    )
-
-    evaluators_by_arn: dict[str, KMSPermissionProjector] = {}
-    evaluators_by_identifier: dict[str, KMSPermissionProjector] = {}
-    for key_arn, _key_id, key_manager, aliases_json, key_state in key_contexts:
-        evaluator = KMSPermissionProjector(
-            key_manager,
-            permission_rows=permissions_by_key.get(key_arn, ()),
-            key_state=key_state,
-            ssm_forwarded=ssm_forwarded,
-        )
-        evaluators_by_arn[key_arn] = evaluator
-        evaluators_by_identifier[key_arn] = evaluator
-        # Bare key IDs and aliases are regional. Index only qualified identities
-        # so an alias in another region cannot overwrite this key's evaluator.
+    """Index key metadata and replay permissions for one key at a time."""
+    permissions_by_key = resource_permission_groups(permission_rows)
+    contexts: dict[str, tuple[str | None, str | None]] = {}
+    aliases: dict[str, str] = {}
+    for (
+        key_arn,
+        _,
+        key_manager,
+        aliases_json,
+        key_state,
+    ) in lookup.iter_kms_evaluation_contexts_for_account(resource_account_id):
+        contexts[key_arn] = (key_manager, key_state)
+        aliases[key_arn] = key_arn
         key_prefix = key_arn.rsplit(":", 1)[0] + ":"
         for alias in json.loads(aliases_json or "[]"):
             alias_name = alias.get("AliasName")
@@ -306,14 +289,70 @@ def build_account_kms_context(
                 qualified_alias = key_prefix + alias_name
                 if alias_arn and alias_arn != qualified_alias:
                     continue
-                evaluators_by_identifier[qualified_alias] = evaluator
+                aliases[qualified_alias] = key_arn
             elif alias_arn and alias_arn.startswith(key_prefix + "alias/"):
-                evaluators_by_identifier[alias_arn] = evaluator
-
-    return AccountKMSContext(
-        evaluators_by_arn=evaluators_by_arn,
-        evaluators_by_identifier=evaluators_by_identifier,
+                aliases[alias_arn] = key_arn
+    for key in permissions_by_key:
+        contexts.setdefault(key, (None, None))
+        aliases[key] = key
+    evaluators = _KMSProjectors(
+        contexts, permissions_by_key, ssm_forwarded=ssm_forwarded
     )
+    return AccountKMSContext(
+        evaluators_by_arn=evaluators,
+        evaluators_by_identifier=_KMSAliases(aliases, evaluators),
+    )
+
+
+class _KMSProjectors(Mapping[str, KMSPermissionProjector]):
+    """Retain one key's permissions while replaying account-wide finalized facts."""
+
+    def __init__(
+        self,
+        contexts: dict[str, tuple[str | None, str | None]],
+        rows: Mapping[str, Sequence],
+        *,
+        ssm_forwarded: bool,
+    ) -> None:
+        self.contexts = contexts
+        self.rows = rows
+        self.ssm_forwarded = ssm_forwarded
+        self.cached_key: str | None = None
+        self.cached: KMSPermissionProjector | None = None
+
+    def __iter__(self) -> Iterator[str]:
+        return iter(self.contexts)
+
+    def __len__(self) -> int:
+        return len(self.contexts)
+
+    def __getitem__(self, key: str) -> KMSPermissionProjector:
+        manager, state = self.contexts[key]
+        if key != self.cached_key or self.cached is None:
+            self.cached = None
+            self.cached = KMSPermissionProjector(
+                manager,
+                permission_rows=self.rows.get(key, ()),
+                key_state=state,
+                ssm_forwarded=self.ssm_forwarded,
+            )
+            self.cached_key = key
+        return self.cached
+
+
+class _KMSAliases(Mapping[str, KMSPermissionProjector]):
+    def __init__(self, aliases: dict[str, str], evaluators: _KMSProjectors) -> None:
+        self.aliases = aliases
+        self.evaluators = evaluators
+
+    def __iter__(self) -> Iterator[str]:
+        return iter(self.aliases)
+
+    def __len__(self) -> int:
+        return len(self.aliases)
+
+    def __getitem__(self, key: str) -> KMSPermissionProjector:
+        return self.evaluators[self.aliases[key]]
 
 
 @projection_handler(PermissionProjection.LAMBDA, row_field="lambda_")
@@ -322,13 +361,8 @@ def account_lambda_permission_edges(
     rows: Iterable[tuple],
 ) -> Iterator[Edge]:
     """Project native-finalized Lambda permissions from account streams."""
-    permissions_by_function: dict[str, list[tuple]] = defaultdict(list)
-    for row in rows:
-        permissions_by_function[_resource_arn(row)].append(row)
-    for resource_arn in sorted(permissions_by_function):
-        permissions = LambdaPermissionProjector(
-            iter(permissions_by_function.get(resource_arn, ())),
-        )
+    for _, function_rows in groupby(rows, key=_resource_arn):
+        permissions = LambdaPermissionProjector(function_rows)
         for candidate in permissions.permission_candidates:
             yield permission_edge(candidate)
 
@@ -422,9 +456,7 @@ def account_s3_permission_edges(
     identity_rows: Iterable[S3PermissionCandidateRow],
 ) -> Iterator[Edge]:
     """Evaluate bucket and bounded object permissions from one account scan."""
-    identity_by_bucket: dict[str, list[S3PermissionCandidateRow]] = defaultdict(list)
-    for row in identity_rows:
-        identity_by_bucket[row.resource_arn].append(row)
+    identity_by_bucket = resource_permission_groups(identity_rows)
 
     iam_principals = tuple(
         context.lookup.iam_principals_for_account(context.account_id)
@@ -449,10 +481,7 @@ def account_s3_permission_edges(
                 context.lookup,
                 policy_is_public=partition.policy_is_public,
                 candidate_rows=_S3CandidateRows(
-                    sorted(
-                        identity_by_bucket.pop(partition.bucket_arn, ()),
-                        key=lambda row: row.principal_arn,
-                    ),
+                    identity_by_bucket.get(partition.bucket_arn, ()),
                     partition.candidates,
                 ),
                 candidates_ordered_by_principal=True,
