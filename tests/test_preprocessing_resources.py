@@ -1,0 +1,83 @@
+import os
+from pathlib import Path
+
+import duckdb
+import pytest
+
+from openhound_aws.preproc_compat import configure_preprocessing_memory
+
+
+@pytest.mark.parametrize(
+    "gib, quota, expected", [(4, 2, ("1.5 GiB", 2)), (64, 8, ("31.5 GiB", 8))]
+)
+def test_preprocessing_scales_to_container_and_preserves_caller_limits(
+    monkeypatch, gib, quota, expected
+):
+    def read_text(path, *args, **kwargs):
+        values = {
+            "/proc/meminfo": "MemAvailable:       134217728 kB\n",
+            "/proc/self/cgroup": "0::/\n",
+            "/sys/fs/cgroup/memory.max": str(gib * 1024**3),
+            "/sys/fs/cgroup/memory.current": str(1024**3),
+            "/sys/fs/cgroup/cpu.max": f"{quota * 100000} 100000",
+        }
+        if str(path) not in values:
+            raise FileNotFoundError(path)
+        return values[str(path)]
+
+    monkeypatch.setattr(Path, "read_text", read_text)
+    monkeypatch.setattr(os, "sched_getaffinity", lambda _: set(range(64)))
+    with duckdb.connect(config={"memory_limit": "100GB", "threads": 8}) as con:
+        configure_preprocessing_memory(con)
+        assert (
+            con.execute(
+                "SELECT current_setting('memory_limit'), current_setting('threads')"
+            ).fetchone()
+            == expected
+        )
+    with duckdb.connect(config={"memory_limit": "512MB", "threads": 1}) as con:
+        configure_preprocessing_memory(con)
+        assert con.execute(
+            "SELECT current_setting('memory_limit'), current_setting('threads')"
+        ).fetchone() == ("488.2 MiB", 1)
+
+
+def test_enclosing_container_limits_and_legacy_cgroups(monkeypatch):
+    values = {
+        "/proc/meminfo": "MemAvailable: 33554432 kB",
+        "/proc/self/cgroup": "0::/parent/worker",
+        "/sys/fs/cgroup/parent/memory.max": str(4 * 1024**3),
+        "/sys/fs/cgroup/parent/memory.current": str(1024**3),
+        "/sys/fs/cgroup/parent/cpu.max": "100000 100000",
+        "/sys/fs/cgroup/parent/worker/memory.max": "max",
+        "/sys/fs/cgroup/parent/worker/cpu.max": "max 100000",
+    }
+
+    def read_text(path, *args, **kwargs):
+        if str(path) not in values:
+            raise FileNotFoundError(path)
+        return values[str(path)]
+
+    monkeypatch.setattr(Path, "read_text", read_text)
+    monkeypatch.setattr(os, "sched_getaffinity", lambda _: set(range(64)))
+    with duckdb.connect(config={"memory_limit": "8GB", "threads": 8}) as con:
+        configure_preprocessing_memory(con)
+        assert con.execute(
+            "SELECT current_setting('memory_limit'), current_setting('threads')"
+        ).fetchone() == ("1.5 GiB", 1)
+    values.clear()
+    values.update(
+        {
+            "/proc/meminfo": "MemAvailable: 33554432 kB",
+            "/proc/self/cgroup": "4:memory:/worker\n3:cpu:/worker",
+            "/sys/fs/cgroup/memory/worker/memory.limit_in_bytes": str(4 * 1024**3),
+            "/sys/fs/cgroup/memory/worker/memory.usage_in_bytes": str(1024**3),
+            "/sys/fs/cgroup/cpu/worker/cpu.cfs_quota_us": "100000",
+            "/sys/fs/cgroup/cpu/worker/cpu.cfs_period_us": "100000",
+        }
+    )
+    with duckdb.connect(config={"memory_limit": "8GB", "threads": 8}) as con:
+        configure_preprocessing_memory(con)
+        assert con.execute(
+            "SELECT current_setting('memory_limit'), current_setting('threads')"
+        ).fetchone() == ("1.5 GiB", 1)

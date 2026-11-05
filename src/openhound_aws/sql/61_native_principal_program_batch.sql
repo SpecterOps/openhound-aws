@@ -134,4 +134,3 @@ SELECT
     program
 FROM programs
 ORDER BY principal_account_id, account_principal_id;
-

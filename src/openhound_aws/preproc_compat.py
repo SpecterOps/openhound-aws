@@ -1,3 +1,4 @@
+import os
 from collections.abc import Iterable, Iterator
 from functools import partial
 from pathlib import Path
@@ -52,20 +53,90 @@ def _resource_files_with_schemas(
         )
 
 
+def _read_resource_file(path: Path) -> str:
+    try:
+        return path.read_text().strip()
+    except OSError:
+        return ""
+
+
+def _available_resources() -> tuple[int, int]:
+    """Use host headroom constrained by Linux cgroup ancestors and CPU affinity."""
+    available = os.sysconf("SC_AVPHYS_PAGES") * os.sysconf("SC_PAGE_SIZE")
+    for line in _read_resource_file(Path("/proc/meminfo")).splitlines():
+        if line.startswith("MemAvailable:"):
+            available = int(line.split()[1]) * 1024
+    cores = (
+        len(os.sched_getaffinity(0))
+        if hasattr(os, "sched_getaffinity")
+        else (os.cpu_count() or 1)
+    )
+    groups = _read_resource_file(Path("/proc/self/cgroup")).splitlines()
+    for group in groups:
+        _, controllers, relative = group.split(":", 2)
+        if not controllers:
+            roots = [(Path("/sys/fs/cgroup"), relative, True)]
+        else:
+            roots = [
+                (Path("/sys/fs/cgroup") / controller, relative, False)
+                for controller in controllers.split(",")
+                if controller in {"memory", "cpu"}
+            ]
+        for root, relative_path, unified in roots:
+            directory = root / relative_path.lstrip("/")
+            # Namespace roots expose their limits directly; host mounts may expose
+            # the process beneath several enclosing cgroups. Check both layouts.
+            directories = [root]
+            if ".." not in directory.parts:
+                while directory != root:
+                    directories.append(directory)
+                    directory = directory.parent
+            for directory in directories:
+                limit = _read_resource_file(
+                    directory / ("memory.max" if unified else "memory.limit_in_bytes")
+                )
+                used = _read_resource_file(
+                    directory
+                    / ("memory.current" if unified else "memory.usage_in_bytes")
+                )
+                if limit.isdigit() and used.isdigit():
+                    available = min(available, max(1, int(limit) - int(used)))
+                quota = (
+                    _read_resource_file(directory / "cpu.max").split()
+                    if unified
+                    else [
+                        _read_resource_file(directory / "cpu.cfs_quota_us"),
+                        _read_resource_file(directory / "cpu.cfs_period_us"),
+                    ]
+                )
+                if (
+                    len(quota) == 2
+                    and all(value.isdigit() for value in quota)
+                    and int(quota[1]) > 0
+                ):
+                    cores = min(cores, max(1, int(quota[0]) // int(quota[1])))
+    return max(1, available), max(1, cores)
+
+
 def configure_preprocessing_memory(con: duckdb.DuckDBPyConnection) -> None:
-    """Leave room for DLT/native allocations and favor disk over parallel buffers."""
-    # DuckDB reports its limit using binary units. Preserve any tighter caller
-    # limit, including limits supplied by embedding applications and tests.
-    row = con.execute("SELECT current_setting('memory_limit')").fetchone()
+    """Spend half of effective available RAM; reserve the rest for Python/DLT."""
+    available, cores = _available_resources()
+    row = con.execute(
+        "SELECT current_setting('memory_limit'), current_setting('threads')"
+    ).fetchone()
     assert row is not None
     value, unit = row[0].split()
     units = {"bytes": 1, "KiB": 1024, "MiB": 1024**2, "GiB": 1024**3, "TiB": 1024**4}
-    if float(value) * units[unit] > 256_000_000:
-        con.execute("SET memory_limit = '256MB'")
-    con.execute("SET threads = 1")
+    budget = min(int(float(value) * units[unit]), available // 2)
+    # Preserve tighter caller settings. Bound concurrent operator buffers at
+    # small budgets, while allowing larger hosts to use their available cores.
+    threads = min(int(row[1]), cores, max(1, budget // 256_000_000))
+    if available // 2 < int(float(value) * units[unit]):
+        con.execute(f"SET memory_limit = '{budget}B'")
+    con.execute(f"SET threads = {threads}")
     con.execute("SET preserve_insertion_order = false")
-    # Persistent DuckDB already uses a database-specific .tmp directory beside
-    # the lookup file. Keep it instead of sharing /tmp between collections.
+    # Persistent DuckDB uses a database-specific .tmp directory beside the lookup.
+    # Keep this spill safety net instead of sharing /tmp between collections.
 
 
 def materialize_empty_resource_schemas(

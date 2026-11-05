@@ -222,6 +222,45 @@ def materialize_principal_programs(
     _execute_sql(con, schema, "61_native_principal_batch_cleanup.sql")
 
 
+def materialize_resource_programs(con: duckdb.DuckDBPyConnection, schema: str) -> None:
+    """Serialize organization and resource policy lists in fixed-size groups."""
+    _execute_sql(con, schema, "61_native_program_setup.sql")
+    row = _execute_sql(con, schema, "61_native_organization_batch_count.sql").fetchone()
+    for start in range(0, int(row[0]) if row else 0, 64):
+        _execute_sql(
+            con, schema, "61_native_organization_program_batch.sql", [start, start + 64]
+        )
+    _execute_sql(con, schema, "61_native_resource_program_setup.sql")
+    row = _execute_sql(con, schema, "61_native_resource_batch_count.sql").fetchone()
+    for start in range(0, int(row[0]) if row else 0, 64):
+        _execute_sql(
+            con, schema, "61_native_resource_batch_select.sql", [start, start + 64]
+        )
+        _execute_sql(con, schema, "61_native_resource_program_batch.sql")
+
+
+def materialize_conversion_headers(con: duckdb.DuckDBPyConnection, schema: str) -> None:
+    """Bound list aggregation during handoff as well as program compilation."""
+    _execute_sql(con, schema, "62_native_handoff_setup.sql")
+    offset = 0
+    while rows := _execute_sql(
+        con, schema, "62_native_account_header_keys.sql", [offset]
+    ).fetchall():
+        for account_id, partition_id in rows:
+            _execute_sql(
+                con,
+                schema,
+                "62_native_account_header_batch.sql",
+                [account_id, partition_id, account_id],
+            )
+        offset += len(rows)
+    row = _execute_sql(con, schema, "62_native_resource_handoff_count.sql").fetchone()
+    for partition_id in range(int(row[0]) if row else 0):
+        _execute_sql(
+            con, schema, "62_native_resource_handoff_batch.sql", [partition_id]
+        )
+
+
 def _run_sql_transforms(
     con: duckdb.DuckDBPyConnection,
     schema: str,
@@ -233,6 +272,9 @@ def _run_sql_transforms(
         started_at = perf_counter()
         if filename == "61_native_policy_evaluation.sql":
             materialize_principal_programs(con, schema)
+            materialize_resource_programs(con, schema)
+        if filename == "62_native_conversion_handoff.sql":
+            materialize_conversion_headers(con, schema)
         _execute_sql(con, schema, filename)
         if filename == "60_conversion_policy_routes.sql":
             materialize_identity_candidate_routes(con, schema)

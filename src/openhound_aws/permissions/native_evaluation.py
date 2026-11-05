@@ -501,25 +501,29 @@ def evaluate_native_account_batches(
     if first[2] is None:
         raise RuntimeError("native conversion batches are missing their account header")
 
-    principal_json = list(first[2])
-    if kms_via_ssm:
-        forwarded_principals = []
-        for program in principal_json:
-            payload = json.loads(program)
-            values = payload.setdefault("context", {}).setdefault("values", {})
-            values["kms:calleraccount"] = values.get("aws:principalaccount")
-            forwarded_principals.append(json.dumps(payload))
-        principal_json = forwarded_principals
-    organization_json = list(first[3] or ())
-    evaluator = NativeEvaluator(principal_json, organization_json)
-    principal_programs = tuple(_principal_program(item) for item in principal_json)
-    organization_programs = tuple(
-        _organization_program(item) for item in organization_json
-    )
     accumulator = _AccountRouteAccumulator(account_id)
     evidence_cache: dict[tuple[Any, ...], ConditionEvidence] = {}
 
     for row in chain((first,), rows):
+        if row[2] is not None:
+            principal_json = list(row[2])
+            if kms_via_ssm:
+                forwarded_principals = []
+                for program in principal_json:
+                    payload = json.loads(program)
+                    values = payload.setdefault("context", {}).setdefault("values", {})
+                    values["kms:calleraccount"] = values.get("aws:principalaccount")
+                    forwarded_principals.append(json.dumps(payload))
+                principal_json = forwarded_principals
+            organization_json = list(row[3] or ())
+            evaluator = NativeEvaluator(principal_json, organization_json)
+            principal_programs = tuple(
+                _principal_program(item) for item in principal_json
+            )
+            organization_programs = tuple(
+                _organization_program(item) for item in organization_json
+            )
+            evidence_cache.clear()
         resource_json = list(row[4] or ())
         requests = row[5] or ()
         if kms_via_ssm:

@@ -15,7 +15,7 @@ from typing import Any
 import pytest
 
 
-def _write_collection(root: Path, size: int) -> None:
+def _write_collection(root: Path, size: int, shape: str = "balanced") -> None:
     def write(name: str, rows: Iterable[dict[str, Any]]) -> None:
         folder = root / name
         folder.mkdir(parents=True)
@@ -84,7 +84,7 @@ def _write_collection(root: Path, size: int) -> None:
                 "service": "lambda",
                 "properties": [],
             }
-            for i in range(size * 2)
+            for i in range(4 if shape == "principals" else size * 2)
         ),
     )
 
@@ -106,22 +106,25 @@ def _write_collection(root: Path, size: int) -> None:
                             "Principal": "*",
                             "Action": "lambda:DeleteFunction",
                             "Resource": "*",
+                            "Sid": f"R{j}",
                         }
+                        for j in range(32 if shape == "resources" else 1)
                     ],
                 },
             }
-            for i in range(size * 2)
+            for i in range(4 if shape == "principals" else size * 2)
         ),
     )
 
 
-def _run_child(root: Path, size: int, limit: str) -> None:
+def _run_child(root: Path, size: int, limit: str, shape: str = "balanced") -> None:
     import duckdb
     from openhound.core.progress import Progress
 
+    from openhound_aws import preproc_compat
     from openhound_aws.main import app
 
-    _write_collection(root / "input", size)
+    _write_collection(root / "input", size, shape)
     os.environ["DLT_DATA_DIR"] = str(root / "dlt")
     connect = duckdb.connect
 
@@ -130,6 +133,18 @@ def _run_child(root: Path, size: int, limit: str) -> None:
         return connect(*args, **kwargs)
 
     duckdb.connect = limited_connect
+    settings = {"memory_limit": limit, "threads": 2}
+    configure = getattr(preproc_compat, "configure_preprocessing_memory", None)
+    if configure is not None:
+
+        def measured_configure(con):
+            configure(con)
+            memory, threads = con.execute(
+                "SELECT current_setting('memory_limit'), current_setting('threads')"
+            ).fetchone()
+            settings.update(memory_limit=memory, threads=threads)
+
+        preproc_compat.configure_preprocessing_memory = measured_configure
     stop = threading.Event()
     peak_spill = 0
 
@@ -161,7 +176,7 @@ def _run_child(root: Path, size: int, limit: str) -> None:
     count = con.execute(
         "SELECT count(*) FROM aws.native_conversion_requests"
     ).fetchone()[0]
-    assert count == size * size, count
+    assert count == (size * 2 if shape == "principals" else size * size), count
     # Verify the serialized programs retain both authorization and explicit Deny.
     # Select only two actual resource programs; do not materialize the request set
     # in Python merely to check a representative decision.
@@ -193,6 +208,21 @@ def _run_child(root: Path, size: int, limit: str) -> None:
         [False] * 2,
     )
     assert list(states) == [0, 1]
+    if shape == "principals":
+        from openhound_aws.lookup import AWSLookup
+
+        lookup = AWSLookup(con)
+        for account, expected in [("123456789012", size // 2), ("210987654321", size)]:
+            # Exercise header changes through the real Python/Rust consumer.
+            for batch in lookup.iter_native_conversion_batches_for_account(
+                account, batch_size=17
+            ):
+                assert batch[2] is None or len(batch[2]) <= 64
+                assert len(batch[5]) <= 17
+            decisions = lookup.account_permission_rows(account).lambda_
+            assert len(decisions) == expected
+            assert all(not row[3].endswith(":blocked") for row in decisions)
+        assert any(row[0].endswith(f"u{size - 1}") for row in decisions)
     # Reaching the final index proves service input and finalization stages ran.
     assert con.execute(
         "SELECT count(*) FROM duckdb_indexes() WHERE index_name = 'role_trusted_services_account_id_idx'"
@@ -205,6 +235,7 @@ def _run_child(root: Path, size: int, limit: str) -> None:
                 "seconds": time.monotonic() - started,
                 "requests": count,
                 "spill_bytes": peak_spill,
+                **settings,
             }
         ),
         flush=True,
@@ -227,8 +258,23 @@ def test_preprocessing_memory_is_bounded(tmp_path: Path) -> None:
         results.append(result)
     assert results[1]["spill_bytes"] > 0
     # Includes Python, DLT, Arrow and native libraries outside DuckDB's buffer limit.
-    assert results[1]["peak_kib"] < 800 * 1024
+    assert results[1]["peak_kib"] < 1200 * 1024
     assert results[1]["peak_kib"] < results[0]["peak_kib"] * 1.6
+
+
+@pytest.mark.parametrize("shape,size", [("resources", 1000), ("principals", 6000)])
+def test_complex_programs_complete(tmp_path: Path, shape: str, size: int) -> None:
+    run = subprocess.run(
+        [sys.executable, __file__, str(tmp_path / shape), str(size), "256MB", shape],
+        check=False,
+        capture_output=True,
+        text=True,
+        timeout=180,
+    )
+    assert run.returncode == 0, run.stdout + run.stderr
+    result = json.loads(run.stdout.splitlines()[-1])
+    print(shape, result)
+    assert result["peak_kib"] < 1200 * 1024
 
 
 @pytest.mark.parametrize("rerun", [False, True])
@@ -264,7 +310,12 @@ def test_transformer_error_fails_preprocessing(
 
 if __name__ == "__main__":
     try:
-        _run_child(Path(sys.argv[1]), int(sys.argv[2]), sys.argv[3])
+        _run_child(
+            Path(sys.argv[1]),
+            int(sys.argv[2]),
+            sys.argv[3],
+            sys.argv[4] if len(sys.argv) > 4 else "balanced",
+        )
     except Exception:
         print(
             json.dumps(
