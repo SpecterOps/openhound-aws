@@ -19,6 +19,7 @@ def lambda_functions(region: AWSRegion, auth: AWSAuth):
     lambda_client = ctx.session.client(
         "lambda", region_name=region_name, endpoint_url=ctx.endpoint_url
     )
+    # ListFunctions discovers identities; failed pages cannot yield unseen functions.
     paginator = lambda_client.get_paginator("list_functions")
 
     def _get_function_url(function_arn: str, errors: ReadErrors):
@@ -89,6 +90,7 @@ def lambda_functions(region: AWSRegion, auth: AWSAuth):
     columns=ResourcePolicyAsset,
 )
 def lambda_resource_policies(resource: LambdaFunction):
+    """Project collected data locally without AWS reads."""
     if resource.policy:
         yield {
             "resource_arn": resource.arn,

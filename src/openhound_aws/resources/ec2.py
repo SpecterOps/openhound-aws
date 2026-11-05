@@ -20,6 +20,7 @@ def ec2_instances(region: AWSRegion, auth: AWSAuth):
     ec2 = ctx.session.client(
         "ec2", region_name=region_name, endpoint_url=ctx.endpoint_url
     )
+    # DescribeInstances supplies inventory directly; failure has no per-instance identity.
     paginator = ec2.get_paginator("describe_instances")
     for page in paginator.paginate():
         for reservation in page.get("Reservations", []):

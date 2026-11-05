@@ -1,3 +1,9 @@
+"""Collect IAM inventories and provider details.
+
+Users, groups, roles, policies, inline policies, boundaries and attachments
+project GAAD records locally without making further AWS reads.
+"""
+
 from botocore.exceptions import ClientError, ConnectionError, HTTPClientError
 from dlt.extract import DltResource
 
@@ -76,6 +82,7 @@ def gaad(account: Account, auth: AWSAuth):
     """
     ctx = auth[_account_id(account)]
     iam = ctx.session.client("iam", endpoint_url=ctx.endpoint_url)
+    # GAAD is the identity inventory; failure cannot identify unseen principals/policies.
     paginator = iam.get_paginator("get_account_authorization_details")
     for page in paginator.paginate():
         yield _with_account(page, ctx)
@@ -163,6 +170,7 @@ def inline_policies(gaad_row: AccountAuthorizationDetails, auth: AWSAuth):
     columns=PrincipalPermissionsBoundary,
 )
 def permission_boundaries(gaad_row: AccountAuthorizationDetails, auth: AWSAuth):
+    """Project collected data locally without AWS reads."""
     ctx = auth[gaad_row.account_id]
     for user in gaad_row.user_detail_list:
         if user.permissions_boundary is not None:
@@ -240,6 +248,7 @@ def saml_providers(account: Account, auth: AWSAuth):
     """DLT resource, fetches IAM SAML identity providers."""
     ctx = auth[account.account_id]
     iam = ctx.session.client("iam", endpoint_url=ctx.endpoint_url)
+    # Discovery must fail visibly: no provider identities are known until this list succeeds.
     providers = iam.list_saml_providers().get("SAMLProviderList", [])
 
     @safe_defer
@@ -277,6 +286,7 @@ def oidc_providers(account: Account, auth: AWSAuth):
     ctx = auth[account.account_id]
     """DLT resource, fetches IAM OIDC identity providers."""
     iam = ctx.session.client("iam", endpoint_url=ctx.endpoint_url)
+    # Discovery must fail visibly: no provider identities are known until this list succeeds.
     providers = iam.list_open_id_connect_providers().get(
         "OpenIDConnectProviderList", []
     )

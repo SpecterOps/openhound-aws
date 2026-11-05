@@ -771,3 +771,405 @@ def test_kms_key_denied_describe_keeps_the_region_and_marks_that_key_unknown():
     assert denied.unknown_attributes == ["key_metadata"]
     assert json.loads(denied.collection_errors)[0]["operation"] == "kms:DescribeKey"
     assert by_arn[KmsClient.READABLE].as_node.properties.collection_partial is not True
+
+
+@pytest.mark.parametrize(
+    "code", ["AccessDenied", "NoSuchBucket", "SlowDown", "transport"]
+)
+def test_s3_location_failure_preserves_bucket_and_siblings(code):
+    class S3(FakeS3):
+        def list_buckets(self):
+            return {"Buckets": [{"Name": "denied"}, {"Name": "readable"}]}
+
+        def get_bucket_location(self, Bucket):
+            if Bucket == "denied":
+                if code == "transport":
+                    raise EndpointConnectionError(endpoint_url="https://aws.invalid")
+                raise ClientError({"Error": {"Code": code}}, "GetBucketLocation")
+            return {"LocationConstraint": "EU"}
+
+    client = S3(tag_error="NoSuchTagSet")
+    ctx = SimpleNamespace(
+        account_id=ACCOUNT, endpoint_url=None, session=FakeSession(client)
+    )
+    accounts = dlt.resource([Account(AccountId=ACCOUNT)], name="location_accounts")
+    rows = list(accounts | s3_buckets({ACCOUNT: ctx}, _bucket_policy()))
+    by_name = {row.bucket.name: row for row in rows}
+    assert set(by_name) == {"denied", "readable"}
+    denied = by_name["denied"]
+    assert denied.region is None
+    assert denied.as_node.properties.collection_partial
+    assert denied.unknown_attributes == ["region"]
+    assert json.loads(denied.collection_errors) == [
+        {
+            "resource_arn": "arn:aws:s3:::denied",
+            "operation": "s3:GetBucketLocation",
+            "attribute": "region",
+            "error_code": "EndpointConnectionError" if code == "transport" else code,
+        }
+    ]
+    assert by_name["readable"].region == "eu-west-1"
+    assert not by_name["readable"].collection_partial
+
+
+def eks_context(client):
+    return SimpleNamespace(
+        account_id=ACCOUNT,
+        endpoint_url=None,
+        session=SimpleNamespace(
+            region_name="us-east-1", client=lambda *a, **kw: client
+        ),
+    )
+
+
+def read_failure(code, operation):
+    if code == "transport":
+        return ReadTimeoutError(endpoint_url="https://aws.invalid")
+    return ClientError({"Error": {"Code": code}}, operation)
+
+
+@pytest.mark.parametrize(
+    "code",
+    [
+        "AccessDeniedException",
+        "ResourceNotFoundException",
+        "ThrottlingException",
+        "transport",
+    ],
+)
+def test_eks_cluster_detail_failure_preserves_listed_identity_and_siblings(code):
+    from openhound_aws.models import EKSCluster
+    from openhound_aws.resources.common import resource_identity
+    from openhound_aws.resources.eks import eks
+
+    class EKS:
+        def get_paginator(self, operation):
+            return SimpleNamespace(
+                paginate=lambda: [{"clusters": ["denied", "readable"]}]
+            )
+
+        def describe_cluster(self, name):
+            if name == "denied":
+                raise read_failure(code, "DescribeCluster")
+            return {
+                "cluster": {
+                    "name": name,
+                    "arn": f"arn:aws:eks:us-east-1:{ACCOUNT}:cluster/{name}",
+                }
+            }
+
+    ctx = eks_context(EKS())
+    accounts = dlt.resource([Account(AccountId=ACCOUNT)], name="eks_accounts")
+    rows = list(accounts | eks({ACCOUNT: ctx}))
+    by_name = {row.name: row for row in rows}
+    assert set(by_name) == {"denied", "readable"}
+    denied = by_name["denied"]
+    assert denied.collection_partial and denied.unknown_attributes == [
+        "cluster_details"
+    ]
+    assert denied.account_id == ACCOUNT and denied.region == "us-east-1"
+    assert denied.arn is None and denied.as_node is None
+    assert list(denied.edges) == []
+    assert EKSCluster.model_validate_json(denied.model_dump_json()).collection_partial
+    identities = list(
+        dlt.resource(rows, name="clusters")
+        | resource_identity(resource_type="eks:cluster")
+    )
+    assert len(identities) == 1
+    error = json.loads(denied.collection_errors)[0]
+    assert error == {
+        "resource_arn": "denied",
+        "operation": "eks:DescribeCluster",
+        "attribute": "cluster_details",
+        "error_code": "ReadTimeoutError" if code == "transport" else code,
+    }
+    assert not by_name["readable"].as_node.properties.collection_partial
+
+
+def known_cluster():
+    from openhound_aws.models import EKSCluster
+
+    return EKSCluster(
+        name="cluster",
+        arn=f"arn:aws:eks:us-east-1:{ACCOUNT}:cluster/cluster",
+        accountId=ACCOUNT,
+        region="us-east-1",
+    )
+
+
+@pytest.mark.parametrize(
+    "operation,attribute",
+    [
+        ("DescribeAccessEntry", "access_entry_details"),
+        ("ListAssociatedAccessPolicies", "policies"),
+    ],
+)
+@pytest.mark.parametrize(
+    "code",
+    [
+        "AccessDeniedException",
+        "ResourceNotFoundException",
+        "ThrottlingException",
+        "transport",
+    ],
+)
+def test_eks_access_entry_failed_read_preserves_other_reads_and_siblings(
+    operation, attribute, code
+):
+    from openhound_aws.resources.eks import eks_cluster_access_entries
+
+    denied = f"arn:aws:iam::{ACCOUNT}:role/denied"
+    readable = f"arn:aws:iam::{ACCOUNT}:role/readable"
+
+    class EKS:
+        def list_access_entries(self, **kwargs):
+            return {"accessEntries": [denied, readable]}
+
+        def describe_access_entry(self, principalArn, **kwargs):
+            if principalArn == denied and operation == "DescribeAccessEntry":
+                raise read_failure(code, operation)
+            return {
+                "accessEntry": {
+                    "principalArn": principalArn,
+                    "clusterName": "cluster",
+                    "accessEntryArn": "provider-arn",
+                    "kubernetesGroups": ["developers"],
+                    "username": "user",
+                }
+            }
+
+        def list_associated_access_policies(self, principalArn, **kwargs):
+            if principalArn == denied and operation == "ListAssociatedAccessPolicies":
+                raise read_failure(code, operation)
+            return {
+                "associatedAccessPolicies": [
+                    {
+                        "policyArn": "arn:aws:eks::aws:cluster-access-policy/AmazonEKSViewPolicy",
+                        "accessScope": {"type": "cluster", "namespaces": []},
+                    }
+                ]
+            }
+
+    clusters = dlt.resource([known_cluster()], name="access_clusters")
+    rows = list(clusters | eks_cluster_access_entries({ACCOUNT: eks_context(EKS())}))
+    by_principal = {row.principal_arn: row for row in rows}
+    assert set(by_principal) == {denied, readable}
+    row = by_principal[denied]
+    assert row.collection_partial and row.unknown_attributes == [attribute]
+    assert row.cluster_name == "cluster" and row.account_id == ACCOUNT
+    assert json.loads(row.collection_errors) == [
+        {
+            "resource_arn": denied,
+            "operation": f"eks:{operation}",
+            "attribute": attribute,
+            "error_code": "ReadTimeoutError" if code == "transport" else code,
+        }
+    ]
+    assert type(row).model_validate_json(row.model_dump_json()).unknown_attributes == [
+        attribute
+    ]
+    if operation == "DescribeAccessEntry":
+        assert row.policies and row.username is None
+    else:
+        assert row.username == "user" and row.kubernetes_groups == ["developers"]
+        assert not row.policies
+    assert not by_principal[readable].collection_partial
+
+
+@pytest.mark.parametrize(
+    "code",
+    [
+        "AccessDeniedException",
+        "ResourceNotFoundException",
+        "ThrottlingException",
+        "transport",
+    ],
+)
+def test_eks_nodegroup_detail_failure_keeps_name_without_inventing_native_arn(code):
+    from openhound_aws.resources.eks import eks_node_groups
+
+    class EKS:
+        def get_paginator(self, operation):
+            return SimpleNamespace(
+                paginate=lambda **kw: [{"nodegroups": ["denied", "readable"]}]
+            )
+
+        def describe_nodegroup(self, nodegroupName, **kwargs):
+            if nodegroupName == "denied":
+                raise read_failure(code, "DescribeNodegroup")
+            return {
+                "nodegroup": {
+                    "nodegroupName": nodegroupName,
+                    "nodegroupArn": f"arn:aws:eks:us-east-1:{ACCOUNT}:nodegroup/cluster/readable/native-id",
+                }
+            }
+
+    clusters = dlt.resource([known_cluster()], name="nodegroup_clusters")
+    rows = list(clusters | eks_node_groups({ACCOUNT: eks_context(EKS())}))
+    by_name = {row.nodegroup_name: row for row in rows}
+    assert set(by_name) == {"denied", "readable"}
+    row = by_name["denied"]
+    assert row.collection_partial and row.unknown_attributes == ["nodegroup_details"]
+    assert row.nodegroup_arn is None and row.as_node is None
+    assert row.cluster_name == "cluster" and row.cluster_arn == known_cluster().arn
+    assert row.region == "us-east-1" and row.account_id == ACCOUNT
+    assert list(row.edges) == []
+    assert type(row).model_validate_json(row.model_dump_json()).collection_partial
+    assert json.loads(row.collection_errors) == [
+        {
+            "resource_arn": "cluster/denied",
+            "operation": "eks:DescribeNodegroup",
+            "attribute": "nodegroup_details",
+            "error_code": "ReadTimeoutError" if code == "transport" else code,
+        }
+    ]
+    assert not by_name["readable"].as_node.properties.collection_partial
+
+
+@pytest.mark.parametrize(
+    "code",
+    [
+        "AccessDeniedException",
+        "ResourceNotFoundException",
+        "ThrottlingException",
+        "transport",
+    ],
+)
+def test_eks_pod_identity_detail_failure_preserves_list_metadata_and_siblings(code):
+    from openhound_aws.resources.eks import eks_pod_identity_associations
+
+    class EKS:
+        def list_pod_identity_associations(self, **kwargs):
+            return {
+                "associations": [
+                    {
+                        "associationId": name,
+                        "associationArn": f"arn:aws:eks:us-east-1:{ACCOUNT}:podidentityassociation/cluster/{name}",
+                        "namespace": "app",
+                        "serviceAccount": "service",
+                    }
+                    for name in ["denied", "readable"]
+                ]
+            }
+
+        def describe_pod_identity_association(self, associationId, **kwargs):
+            if associationId == "denied":
+                raise read_failure(code, "DescribePodIdentityAssociation")
+            return {
+                "association": {
+                    "associationId": associationId,
+                    "associationArn": f"arn:aws:eks:us-east-1:{ACCOUNT}:podidentityassociation/cluster/{associationId}",
+                    "namespace": "app",
+                    "serviceAccount": "service",
+                    "roleArn": f"arn:aws:iam::{ACCOUNT}:role/app",
+                }
+            }
+
+    clusters = dlt.resource([known_cluster()], name="pod_clusters")
+    rows = list(clusters | eks_pod_identity_associations({ACCOUNT: eks_context(EKS())}))
+    by_id = {row.association_id: row for row in rows}
+    assert set(by_id) == {"denied", "readable"}
+    row = by_id["denied"]
+    assert row.collection_partial and row.unknown_attributes == ["association_details"]
+    assert row.namespace == "app" and row.service_account == "service"
+    assert row.cluster_arn == known_cluster().arn and row.role_arn is None
+    assert list(row.edges) == []
+    assert type(row).model_validate_json(row.model_dump_json()).collection_partial
+    assert json.loads(row.collection_errors) == [
+        {
+            "resource_arn": row.association_arn,
+            "operation": "eks:DescribePodIdentityAssociation",
+            "attribute": "association_details",
+            "error_code": "ReadTimeoutError" if code == "transport" else code,
+        }
+    ]
+    assert not by_id["readable"].collection_partial
+    assert len(list(by_id["readable"].edges)) == 1
+
+
+@pytest.mark.parametrize(
+    "code",
+    ["StackSetNotFoundException", "AccessDenied", "ThrottlingException", "transport"],
+)
+def test_stackset_disappearance_is_partial_and_siblings_survive(code):
+    from openhound_aws.resources.cloudformation import cloudformation_stack_sets
+
+    class CF:
+        def get_paginator(self, operation):
+            return SimpleNamespace(
+                paginate=lambda **kw: [
+                    {
+                        "Summaries": [
+                            {"StackSetName": name, "StackSetId": f"{name}:native-id"}
+                            for name in ["denied", "readable"]
+                        ]
+                    }
+                ]
+            )
+
+        def describe_stack_set(self, StackSetName):
+            if StackSetName == "denied":
+                raise read_failure(code, "DescribeStackSet")
+            return {
+                "StackSet": {
+                    "StackSetName": StackSetName,
+                    "StackSetId": "readable:native-id",
+                    "StackSetARN": f"arn:aws:cloudformation:us-east-1:{ACCOUNT}:stackset/readable:native-id",
+                }
+            }
+
+    regions = dlt.resource(
+        [AWSRegion(AccountId=ACCOUNT, RegionName="us-east-1")], name="stackset_regions"
+    )
+    rows = list(regions | cloudformation_stack_sets({ACCOUNT: eks_context(CF())}))
+    by_name = {row.stack_set.stack_set_name: row for row in rows}
+    assert set(by_name) == {"denied", "readable"}
+    row = by_name["denied"]
+    assert row.as_node.properties.collection_partial
+    assert row.unknown_attributes == ["stack_set_details"]
+    assert json.loads(row.collection_errors) == [
+        {
+            "resource_arn": row.arn,
+            "operation": "cloudformation:DescribeStackSet",
+            "attribute": "stack_set_details",
+            "error_code": "ReadTimeoutError" if code == "transport" else code,
+        }
+    ]
+    assert not by_name["readable"].collection_partial
+
+
+def test_s3_unknown_region_and_multiple_failures_survive_downstream_collection():
+    from openhound_aws.models import S3Bucket
+    from openhound_aws.resources.s3 import s3_objects
+
+    class S3(FakeS3):
+        def get_bucket_location(self, **kwargs):
+            raise read_failure("AccessDenied", "GetBucketLocation")
+
+        def get_paginator(self, operation):
+            assert operation == "list_objects_v2"
+            return SimpleNamespace(
+                paginate=lambda **kw: [{"Contents": [{"Key": "app.txt"}]}]
+            )
+
+    client = S3(tag_error="AccessDenied")
+    ctx = SimpleNamespace(
+        account_id=ACCOUNT, endpoint_url=None, session=FakeSession(client)
+    )
+    bucket = collect_bucket(client)
+    assert bucket.unknown_attributes == ["region", "tags"]
+    assert len(json.loads(bucket.collection_errors)) == 2
+    restored = S3Bucket.model_validate_json(bucket.model_dump_json(by_alias=True))
+    assert restored.as_node.properties.unknown_attributes == ["region", "tags"]
+    buckets = dlt.resource([restored], name="unknown_region_buckets")
+    rows = list(
+        buckets
+        | s3_objects(
+            {ACCOUNT: ctx},
+            _bucket_policy(
+                {"match_bucket": ".*", "match_object": ".*", "include": True}
+            ),
+        )
+    )
+    assert len(rows) == 1
+    assert rows[0].as_node.properties.region is None
