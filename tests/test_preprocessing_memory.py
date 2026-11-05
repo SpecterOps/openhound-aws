@@ -56,7 +56,15 @@ def _write_collection(root: Path, size: int, shape: str = "balanced") -> None:
                         {
                             "Sid": f"S{j}",
                             "Effect": "Allow",
-                            "Action": "lambda:InvokeFunction",
+                            **(
+                                {"NotAction": "lambda:DeleteFunction"}
+                                if shape == "not_action"
+                                else {
+                                    "Action": "*"
+                                    if shape == "broad_action"
+                                    else "lambda:InvokeFunction"
+                                }
+                            ),
                             "Resource": "*",
                         }
                         for j in range(32)
@@ -84,7 +92,9 @@ def _write_collection(root: Path, size: int, shape: str = "balanced") -> None:
                 "service": "lambda",
                 "properties": [],
             }
-            for i in range(4 if shape == "principals" else size * 2)
+            for i in range(
+                4 if shape in {"principals", "not_action", "broad_action"} else size * 2
+            )
         ),
     )
 
@@ -112,7 +122,9 @@ def _write_collection(root: Path, size: int, shape: str = "balanced") -> None:
                     ],
                 },
             }
-            for i in range(4 if shape == "principals" else size * 2)
+            for i in range(
+                4 if shape in {"principals", "not_action", "broad_action"} else size * 2
+            )
         ),
     )
 
@@ -176,7 +188,19 @@ def _run_child(root: Path, size: int, limit: str, shape: str = "balanced") -> No
     count = con.execute(
         "SELECT count(*) FROM aws.native_conversion_requests"
     ).fetchone()[0]
-    assert count == (size * 2 if shape == "principals" else size * size), count
+    assert count == (
+        size * (104 if shape == "not_action" else 106)
+        if shape in {"not_action", "broad_action"}
+        else size * 2
+        if shape == "principals"
+        else size * size
+    ), count
+    if shape in {"not_action", "broad_action"}:
+        # NotAction must exclude DeleteFunction; wildcard Action must route it.
+        assert con.execute(
+            "SELECT EXISTS (SELECT 1 FROM aws.native_conversion_requests "
+            "WHERE action = 'lambda:DeleteFunction')"
+        ).fetchone() == (shape == "broad_action",)
     # Verify the serialized programs retain both authorization and explicit Deny.
     # Select only two actual resource programs; do not materialize the request set
     # in Python merely to check a representative decision.
@@ -266,6 +290,21 @@ def test_preprocessing_memory_is_bounded(tmp_path: Path) -> None:
 def test_complex_programs_complete(tmp_path: Path, shape: str, size: int) -> None:
     run = subprocess.run(
         [sys.executable, __file__, str(tmp_path / shape), str(size), "256MB", shape],
+        check=False,
+        capture_output=True,
+        text=True,
+        timeout=180,
+    )
+    assert run.returncode == 0, run.stdout + run.stderr
+    result = json.loads(run.stdout.splitlines()[-1])
+    print(shape, result)
+    assert result["peak_kib"] < 1200 * 1024
+
+
+@pytest.mark.parametrize("shape", ["not_action", "broad_action"])
+def test_broad_action_programs_complete(tmp_path: Path, shape: str) -> None:
+    run = subprocess.run(
+        [sys.executable, __file__, str(tmp_path / shape), "1000", "512MB", shape],
         check=False,
         capture_output=True,
         text=True,

@@ -100,7 +100,28 @@ def _available_resources() -> tuple[int, int]:
                     / ("memory.current" if unified else "memory.usage_in_bytes")
                 )
                 if limit.isdigit() and used.isdigit():
-                    available = min(available, max(1, int(limit) - int(used)))
+                    # Inactive file pages are reclaimable, unlike Python/native
+                    # allocations. Exclude dirty/writeback pages conservatively;
+                    # spill and database I/O must not erase the next run's budget.
+                    stats = {}
+                    for line in _read_resource_file(
+                        directory / "memory.stat"
+                    ).splitlines():
+                        key, value = line.split()
+                        stats[key] = int(value)
+                    prefix = "" if unified else "total_"
+                    reclaimable = max(
+                        0,
+                        stats.get(prefix + "inactive_file", 0)
+                        - stats.get("file_dirty" if unified else "total_dirty", 0)
+                        - stats.get(
+                            "file_writeback" if unified else "total_writeback", 0
+                        ),
+                    )
+                    reclaimable = min(reclaimable, int(used))
+                    available = min(
+                        available, max(1, int(limit) - int(used) + reclaimable)
+                    )
                 quota = (
                     _read_resource_file(directory / "cpu.max").split()
                     if unified

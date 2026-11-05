@@ -81,3 +81,41 @@ def test_enclosing_container_limits_and_legacy_cgroups(monkeypatch):
         assert con.execute(
             "SELECT current_setting('memory_limit'), current_setting('threads')"
         ).fetchone() == ("1.5 GiB", 1)
+
+
+@pytest.mark.parametrize("legacy", [False, True])
+def test_clean_container_cache_is_available_for_preprocessing(monkeypatch, legacy):
+    root = "/sys/fs/cgroup/memory" if legacy else "/sys/fs/cgroup"
+    values = {
+        "/proc/meminfo": "MemAvailable: 33554432 kB",
+        "/proc/self/cgroup": "4:memory:/" if legacy else "0::/",
+        f"{root}/{'memory.limit_in_bytes' if legacy else 'memory.max'}": str(
+            6 * 1024**3
+        ),
+        f"{root}/{'memory.usage_in_bytes' if legacy else 'memory.current'}": str(
+            6 * 1024**3 - 65536
+        ),
+        f"{root}/memory.stat": (
+            f"{'total_inactive_file' if legacy else 'inactive_file'} {5 * 1024**3}\n"
+            f"{'total_dirty' if legacy else 'file_dirty'} {1024**3}\n"
+            f"{'total_writeback' if legacy else 'file_writeback'} 0\n"
+        ),
+    }
+
+    def read_text(path, *args, **kwargs):
+        if str(path) not in values:
+            raise FileNotFoundError(path)
+        return values[str(path)]
+
+    monkeypatch.setattr(Path, "read_text", read_text)
+    with duckdb.connect(config={"memory_limit": "8GB", "threads": 1}) as con:
+        configure_preprocessing_memory(con)
+        # Four GiB of clean inactive cache plus 64 KiB free, with half reserved.
+        assert con.execute("SELECT current_setting('memory_limit')").fetchone() == (
+            "2.0 GiB",
+        )
+    with duckdb.connect(config={"memory_limit": "512MB", "threads": 1}) as con:
+        configure_preprocessing_memory(con)
+        assert con.execute("SELECT current_setting('memory_limit')").fetchone() == (
+            "488.2 MiB",
+        )

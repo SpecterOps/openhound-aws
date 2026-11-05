@@ -205,6 +205,20 @@ def materialize_identity_candidate_routes(
     _execute_sql(con, schema, "60_identity_route_cleanup.sql")
 
 
+def materialize_identity_action_routes(
+    con: duckdb.DuckDBPyConnection,
+    schema: str,
+) -> None:
+    """Bound wildcard and NotAction expansion before target routing."""
+    _execute_sql(con, schema, "60_identity_action_setup.sql")
+    row = _execute_sql(con, schema, "60_identity_action_batch_count.sql").fetchone()
+    for start in range(0, int(row[0]) if row else 0, 256):
+        _execute_sql(
+            con, schema, "60_identity_action_batch_select.sql", [start, start + 256]
+        )
+        _execute_sql(con, schema, "60_identity_action_batch.sql")
+
+
 def materialize_principal_programs(
     con: duckdb.DuckDBPyConnection,
     schema: str,
@@ -270,6 +284,8 @@ def _run_sql_transforms(
     for filename in filenames:
         logger.info("Transforming %s", filename)
         started_at = perf_counter()
+        if filename == "60_conversion_policy_routes.sql":
+            materialize_identity_action_routes(con, schema)
         if filename == "61_native_policy_evaluation.sql":
             materialize_principal_programs(con, schema)
             materialize_resource_programs(con, schema)
