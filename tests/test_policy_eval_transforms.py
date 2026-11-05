@@ -7067,6 +7067,7 @@ def test_kms_source_evidence_survives_request_chunk_remapping() -> None:
 
 
 @pytest.mark.parametrize("inventory", ["organization_targets", "instance_profiles"])
+@pytest.mark.memory_pressure
 def test_large_inventory_arrays_complete_under_memory_budget(
     tmp_path: Path, inventory: str
 ) -> None:

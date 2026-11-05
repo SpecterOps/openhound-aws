@@ -61,3 +61,9 @@ enable_mypy = true
 enabled = false
 enable_pylint = false
 enable_pydocstyle = false
+
+[tool.pytest.ini_options]
+addopts = "-m 'not memory_pressure'"
+markers = [
+    "memory_pressure: extended offline memory probes; run explicitly with -m memory_pressure",
+]

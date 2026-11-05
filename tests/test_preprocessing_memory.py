@@ -467,9 +467,20 @@ def _run_child(root: Path, size: int, limit: str, shape: str = "balanced") -> No
             "SELECT count(*) FROM aws.s3_object_permission_requests"
         ).fetchone() == (2_500_000,)
     if shape == "s3_objects":
-        assert con.execute(
-            "SELECT sum(len(object_arns)) FROM aws.conversion_s3_partitions"
-        ).fetchone() == (1_000_000,)
+        # Verify one payload at a time: a global list-column aggregate can
+        # decode every long object key into nonspillable verification state.
+        partitions = con.execute(
+            "SELECT bucket_arn, partition_id FROM aws.conversion_s3_partitions "
+            "WHERE partition_id > 0"
+        ).fetchall()
+        object_count = 0
+        for bucket, partition_id in partitions:
+            object_count += con.execute(
+                "SELECT len(object_arns) FROM aws.conversion_s3_partitions "
+                "WHERE bucket_arn = ? AND partition_id = ?",
+                [bucket, partition_id],
+            ).fetchone()[0]
+        assert object_count == 1_000_000
     if shape in {"kms", "kms_payload"}:
         from openhound_aws.lookup import AWSLookup
 
@@ -579,6 +590,7 @@ def _run_child(root: Path, size: int, limit: str, shape: str = "balanced") -> No
     )
 
 
+@pytest.mark.memory_pressure
 def test_kms_grant_array_completes_offline(tmp_path: Path) -> None:
     run = subprocess.run(
         [sys.executable, __file__, str(tmp_path / "kms"), "4", "512MB", "kms"],
@@ -593,6 +605,7 @@ def test_kms_grant_array_completes_offline(tmp_path: Path) -> None:
     assert result["peak_kib"] < 1200 * 1024
 
 
+@pytest.mark.memory_pressure
 def test_kms_source_payload_completes(tmp_path: Path) -> None:
     run = subprocess.run(
         [
@@ -614,6 +627,7 @@ def test_kms_source_payload_completes(tmp_path: Path) -> None:
     assert result["peak_kib"] < 1400 * 1024
 
 
+@pytest.mark.memory_pressure
 def test_s3_dispatcher_streams_candidate_projection(tmp_path: Path) -> None:
     peaks = []
     for size in (100000, 500000):
@@ -661,6 +675,7 @@ def test_preprocessing_memory_is_bounded(tmp_path: Path) -> None:
 
 
 @pytest.mark.parametrize("shape,size", [("resources", 1000), ("principals", 6000)])
+@pytest.mark.memory_pressure
 def test_complex_programs_complete(tmp_path: Path, shape: str, size: int) -> None:
     run = subprocess.run(
         [sys.executable, __file__, str(tmp_path / shape), str(size), "256MB", shape],
@@ -676,6 +691,7 @@ def test_complex_programs_complete(tmp_path: Path, shape: str, size: int) -> Non
 
 
 @pytest.mark.parametrize("shape", ["not_action", "broad_action"])
+@pytest.mark.memory_pressure
 def test_broad_action_programs_complete(tmp_path: Path, shape: str) -> None:
     run = subprocess.run(
         [sys.executable, __file__, str(tmp_path / shape), "1000", "512MB", shape],
@@ -691,6 +707,7 @@ def test_broad_action_programs_complete(tmp_path: Path, shape: str) -> None:
 
 
 @pytest.mark.parametrize("shape,size", [("selectors", 1000), ("s3", 2000)])
+@pytest.mark.memory_pressure
 def test_populated_route_programs_complete(
     tmp_path: Path, shape: str, size: int
 ) -> None:
@@ -708,6 +725,7 @@ def test_populated_route_programs_complete(
 
 
 @pytest.mark.parametrize("shape,size", [("s3_requests", 1000), ("s3_objects", 4)])
+@pytest.mark.memory_pressure
 def test_s3_packaging_completes(tmp_path: Path, shape: str, size: int) -> None:
     run = subprocess.run(
         [sys.executable, __file__, str(tmp_path / shape), str(size), "512MB", shape],
@@ -722,6 +740,7 @@ def test_s3_packaging_completes(tmp_path: Path, shape: str, size: int) -> None:
     assert result["peak_kib"] < 2000 * 1024
 
 
+@pytest.mark.memory_pressure
 def test_selector_catalog_completes_before_action_batching(tmp_path: Path) -> None:
     run = subprocess.run(
         [
@@ -743,6 +762,7 @@ def test_selector_catalog_completes_before_action_batching(tmp_path: Path) -> No
     assert result["peak_kib"] < 2000 * 1024
 
 
+@pytest.mark.memory_pressure
 def test_organization_lists_are_batched_across_accounts(tmp_path: Path) -> None:
     import duckdb
 
@@ -798,6 +818,7 @@ def test_organization_lists_are_batched_across_accounts(tmp_path: Path) -> None:
         )
 
 
+@pytest.mark.memory_pressure
 def test_s3_scalar_handoff_replays_large_bucket_inputs(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -862,6 +883,7 @@ def test_s3_scalar_handoff_replays_large_bucket_inputs(
             assert sum(1 for _ in partition.candidates) == 500000
 
 
+@pytest.mark.memory_pressure
 def test_s3_not_action_expansion_is_bounded(tmp_path: Path) -> None:
     import duckdb
 
