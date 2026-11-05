@@ -73,7 +73,7 @@ class S3Object(BaseAsset):
     resource_type: ClassVar[str] = "s3:object"
 
     account_id: str = Field(alias="AccountId")
-    region: str = Field(alias="Region")
+    region: str | None = Field(alias="Region", default=None)
     bucket_name: str = Field(alias="BucketName")
     bucket_arn: str = Field(alias="BucketArn")
     has_bucket_policy: bool | None = Field(alias="HasBucketPolicy", default=None)

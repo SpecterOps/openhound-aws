@@ -24,6 +24,7 @@ def cloudformation_stacks(region: AWSRegion, auth: AWSAuth):
     cloudformation = ctx.session.client(
         "cloudformation", region_name=region_name, endpoint_url=ctx.endpoint_url
     )
+    # This is stack inventory itself; failed pages cannot identify unseen stacks.
     paginator = cloudformation.get_paginator("describe_stacks")
     for page in paginator.paginate():
         for stack in page.get("Stacks", []):
@@ -47,6 +48,8 @@ def cloudformation_stack_resources(stack: CloudFormationStack, auth: AWSAuth):
     cloudformation = ctx.session.client(
         "cloudformation", region_name=stack.region, endpoint_url=ctx.endpoint_url
     )
+    # Failure is scoped to this stack; its node remains in the parent table.
+    # Child identities are unavailable, so propagate rather than claim an empty inventory.
     paginator = cloudformation.get_paginator("list_stack_resources")
     for page in paginator.paginate(StackName=stack.stack.stack_id):
         for resource in page.get("StackResourceSummaries", []):
@@ -72,6 +75,7 @@ def cloudformation_stack_sets(region: AWSRegion, auth: AWSAuth):
         region_name=region_name,
         endpoint_url=ctx.endpoint_url,
     )
+    # List failure cannot identify unseen StackSets; log inventory failure and propagate.
     paginator = cloudformation.get_paginator("list_stack_sets")
     try:
         for page in paginator.paginate(Status="ACTIVE"):
@@ -90,13 +94,13 @@ def cloudformation_stack_sets(region: AWSRegion, auth: AWSAuth):
                         StackSetName=stack_set_name
                     ).get("StackSet", {})
                 except (ClientError, ConnectionError, HTTPClientError) as error:
-                    if errors.handle(
+                    # Disappearance after listing leaves details unknown, not absent.
+                    errors.handle(
                         error,
                         "stack_set_details",
-                        ("StackSetNotFoundException",),
+                        (),
                         operation="DescribeStackSet",
-                    ):
-                        continue
+                    )
                     detail = {**summary, "StackSetARN": arn}
 
                 if not detail.get("StackSetARN"):

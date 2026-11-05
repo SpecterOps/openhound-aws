@@ -19,6 +19,7 @@ def ssm_parameters(region: AWSRegion, auth: AWSAuth):
     ssm = ctx.session.client(
         "ssm", region_name=region_name, endpoint_url=ctx.endpoint_url
     )
+    # Inventory provides identities directly; failed pages cannot yield unseen parameters.
     paginator = ssm.get_paginator("describe_parameters")
 
     def _get_tags(parameter_name: str, errors: ReadErrors):
@@ -69,6 +70,7 @@ def ssm_managed_instances(region: AWSRegion, auth: AWSAuth):
     ssm = ctx.session.client(
         "ssm", region_name=region_name, endpoint_url=ctx.endpoint_url
     )
+    # This is instance inventory itself; no per-instance identities exist on failure.
     paginator = ssm.get_paginator("describe_instance_information")
     for page in paginator.paginate():
         for instance in page.get("InstanceInformationList", []):

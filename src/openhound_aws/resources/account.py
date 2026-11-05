@@ -76,6 +76,7 @@ def regions(account: Account, auth: AWSAuth):
     ec2 = ctx.session.client(
         "ec2", region_name=default_region, endpoint_url=ctx.endpoint_url
     )
+    # Region discovery seeds inventory; failure provides no enabled region identities.
     response = ec2.describe_regions(
         Filters=[
             {

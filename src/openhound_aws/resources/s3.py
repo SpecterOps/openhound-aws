@@ -1,3 +1,4 @@
+import json
 import re
 
 from botocore.exceptions import ClientError, ConnectionError, HTTPClientError
@@ -112,6 +113,7 @@ def s3_buckets(
     def _get_details(target_bucket: dict, bucket_client):
         bucket_name = target_bucket["Bucket"]["Name"]
         errors = ReadErrors(target_bucket["Arn"], "s3")
+        errors.errors.extend(json.loads(target_bucket.get("CollectionErrors", "[]")))
         policy = _get_policy(bucket_client, bucket_name, errors)
         tags, tags_known = _get_tags(bucket_client, bucket_name, errors)
         details = {
@@ -136,17 +138,23 @@ def s3_buckets(
         return {**details, **errors.fields}
 
     if bucket_policy.include:
+        # Bucket identity discovery must fail visibly, not claim an empty account.
         response = s3.list_buckets()
         for bucket in response.get("Buckets", []):
             bucket_name = bucket.get("Name")
             if not bucket_name:
                 continue
 
-            location = s3.get_bucket_location(Bucket=bucket_name)
-            region_name = {"EU": "eu-west-1"}.get(
-                location.get("LocationConstraint"),
-                location.get("LocationConstraint") or "us-east-1",
-            )
+            errors = ReadErrors(f"arn:aws:s3:::{bucket_name}", "s3")
+            region_name = None
+            try:
+                location = s3.get_bucket_location(Bucket=bucket_name)
+                region_name = {"EU": "eu-west-1"}.get(
+                    location.get("LocationConstraint"),
+                    location.get("LocationConstraint") or "us-east-1",
+                )
+            except (ClientError, ConnectionError, HTTPClientError) as error:
+                errors.handle(error, "region", (), operation="GetBucketLocation")
             bucket_client = ctx.session.client(
                 "s3", region_name=region_name, endpoint_url=ctx.endpoint_url
             )
@@ -156,6 +164,7 @@ def s3_buckets(
                     "Arn": f"arn:aws:s3:::{bucket_name}",
                     "Region": region_name,
                     "Bucket": bucket,
+                    **errors.fields,
                 },
                 bucket_client,
             )
@@ -185,6 +194,8 @@ def s3_objects(
         "s3", region_name=bucket.region, endpoint_url=ctx.endpoint_url
     )
     seen = 0
+    # Failure is scoped to this bucket; the bucket node remains collected.
+    # Unseen object identities cannot be emitted, so propagate inventory failures.
     paginator = s3.get_paginator("list_objects_v2")
     pages = paginator.paginate(
         Bucket=bucket.bucket.name,
@@ -252,6 +263,7 @@ def s3_account_public_access_blocks(account: Account, auth: AWSAuth):
     columns=ResourcePolicyAsset,
 )
 def s3_resource_policies(resource: S3Bucket):
+    """Project collected data locally without AWS reads."""
     if resource.policy:
         yield {
             "resource_arn": resource.arn,

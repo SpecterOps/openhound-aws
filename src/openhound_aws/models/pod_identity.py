@@ -1,5 +1,7 @@
 from collections.abc import Iterator
+from typing import ClassVar
 
+from dlt.common.libs.pydantic import DltConfig
 from openhound.core.asset import BaseAsset, EdgeDef
 from openhound.core.models.entries_dataclass import ConditionalEdgePath, PropertyMatch
 from pydantic import ConfigDict, Field
@@ -12,6 +14,7 @@ from openhound_aws.graph import (
 from openhound_aws.kinds import edges as ek
 from openhound_aws.kinds import nodes as nk
 from openhound_aws.main import app
+from openhound_aws.models.collection import ReadStatus
 
 
 @app.asset(
@@ -31,24 +34,29 @@ from openhound_aws.main import app
         ),
     ],
 )
-class EKSPodIdentity(BaseAsset):
+class EKSPodIdentity(ReadStatus, BaseAsset):
     model_config = ConfigDict(populate_by_name=True)
+    dlt_config: ClassVar[DltConfig] = {"return_validated_models": True}
 
     cluster_name: str = Field(alias="clusterName")
     cluster_arn: str | None = Field(alias="clusterArn", default=None)
-    association_arn: str = Field(alias="associationArn")
+    association_arn: str | None = Field(alias="associationArn", default=None)
     owner_arn: str | None = Field(alias="ownerArn", default=None)
-    role_arn: str = Field(alias="roleArn")
-    service_account: str = Field(alias="serviceAccount")
+    role_arn: str | None = Field(alias="roleArn", default=None)
+    service_account: str | None = Field(alias="serviceAccount", default=None)
     association_id: str = Field(alias="associationId")
-    namespace: str
+    namespace: str | None = None
+    account_id: str | None = Field(alias="accountId", default=None)
+    region: str | None = None
 
     @property
     def as_node(self) -> None:
         return None
 
     @property
-    def _service_account_path(self) -> ConditionalEdgePath:
+    def _service_account_path(self) -> ConditionalEdgePath | None:
+        if self.service_account is None or self.namespace is None:
+            return None
         return ConditionalEdgePath(
             kind=nk.K8S_SERVICE_ACCOUNT,
             property_matchers=[
@@ -59,18 +67,22 @@ class EKSPodIdentity(BaseAsset):
         )
 
     @property
-    def _role_path(self) -> EdgePath:
+    def _role_path(self) -> EdgePath | None:
+        if self.role_arn is None:
+            return None
         return EdgePath(value=self.role_arn, match_by="id")
 
     @property
     def _aws_to_kube(self):
+        if self._role_path is None or self._service_account_path is None:
+            return None
         return Edge(
             kind=ek.KUBE_RUNS_AS, start=self._role_path, end=self._service_account_path
         )
 
     @property
     def _kube_to_aws(self):
-        if self.cluster_arn is None:
+        if self.cluster_arn is None or self.role_arn is None:
             return None
 
         return Edge(

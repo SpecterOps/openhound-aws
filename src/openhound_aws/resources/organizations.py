@@ -26,6 +26,7 @@ def organizations(auth: AWSAuth):
     organizations_client = ctx.session.client(
         "organizations", endpoint_url=ctx.endpoint_url
     )
+    # Organization discovery has no resource identity on failure; log and propagate.
     try:
         organization = organizations_client.describe_organization().get("Organization")
         if not organization or not organization.get("Arn"):
@@ -74,6 +75,9 @@ def _organization_relationship_rows(
         errors.handle(error, "child_name", (), operation="ListAccounts")
         account_names = {}
 
+    # Each parent list discovers child identities. A failed subtree cannot be
+    # invented or declared empty; propagate with inventory diagnostics below.
+    # Organization/root records remain in their separately collected table.
     children_paginator = organizations_client.get_paginator("list_children")
     pending_parents = [(root["Id"], "ROOT") for root in organization.roots]
 
@@ -166,6 +170,7 @@ def _organization_policies(auth: AWSAuth, policy_type: str):
 
         return {**policy, **errors.fields}
 
+    # Policy discovery has no unseen policy identities on failure; log and propagate.
     try:
         policy_paginator = organizations_client.get_paginator("list_policies")
 
