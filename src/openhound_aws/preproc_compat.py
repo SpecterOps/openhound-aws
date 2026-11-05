@@ -4,6 +4,7 @@ from pathlib import Path
 from typing import Any
 
 import dlt
+import duckdb
 import openhound.core.preproc as core_preproc
 from dlt.extract import DltResource
 from openhound.core.preproc import PreProcessor
@@ -51,6 +52,22 @@ def _resource_files_with_schemas(
         )
 
 
+def configure_preprocessing_memory(con: duckdb.DuckDBPyConnection) -> None:
+    """Leave room for DLT/native allocations and favor disk over parallel buffers."""
+    # DuckDB reports its limit using binary units. Preserve any tighter caller
+    # limit, including limits supplied by embedding applications and tests.
+    row = con.execute("SELECT current_setting('memory_limit')").fetchone()
+    assert row is not None
+    value, unit = row[0].split()
+    units = {"bytes": 1, "KiB": 1024, "MiB": 1024**2, "GiB": 1024**3, "TiB": 1024**4}
+    if float(value) * units[unit] > 256_000_000:
+        con.execute("SET memory_limit = '256MB'")
+    con.execute("SET threads = 1")
+    con.execute("SET preserve_insertion_order = false")
+    # Persistent DuckDB already uses a database-specific .tmp directory beside
+    # the lookup file. Keep it instead of sharing /tmp between collections.
+
+
 def materialize_empty_resource_schemas(
     preprocessor: PreProcessor,
     registered_resources: Iterable[DltResource],
@@ -87,7 +104,12 @@ def materialize_empty_resource_schemas(
         )
         try:
             # Run the preprocessor with using our modified _resource_files_with_schemas source
-            return original_run(resources, filters)
+            # Keep one connection alive across ingestion and transformation so
+            # DLT and the framework inherit the same bounded database settings.
+            preprocessor.output_file.parent.mkdir(parents=True, exist_ok=True)
+            with duckdb.connect(str(preprocessor.output_file)) as con:
+                configure_preprocessing_memory(con)
+                return original_run(resources, filters)
 
         finally:
             core_preproc.resource_files = original_resource_files

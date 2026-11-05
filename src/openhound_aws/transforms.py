@@ -205,6 +205,23 @@ def materialize_identity_candidate_routes(
     _execute_sql(con, schema, "60_identity_route_cleanup.sql")
 
 
+def materialize_principal_programs(
+    con: duckdb.DuckDBPyConnection,
+    schema: str,
+) -> None:
+    """Bound the number of nonspillable ordered statement aggregates in flight."""
+    _execute_sql(con, schema, "61_native_principal_program_setup.sql")
+    row = _execute_sql(con, schema, "61_native_principal_batch_count.sql").fetchone()
+    for start in range(0, int(row[0]) if row else 0, 64):
+        _execute_sql(
+            con, schema, "61_native_principal_batch_select.sql", [start, start + 64]
+        )
+        _execute_sql(con, schema, "61_native_principal_program_batch.sql")
+    # The empty collection still needs the temporary table for uniform cleanup.
+    _execute_sql(con, schema, "61_native_principal_batch_select.sql", [0, 0])
+    _execute_sql(con, schema, "61_native_principal_batch_cleanup.sql")
+
+
 def _run_sql_transforms(
     con: duckdb.DuckDBPyConnection,
     schema: str,
@@ -214,6 +231,8 @@ def _run_sql_transforms(
     for filename in filenames:
         logger.info("Transforming %s", filename)
         started_at = perf_counter()
+        if filename == "61_native_policy_evaluation.sql":
+            materialize_principal_programs(con, schema)
         _execute_sql(con, schema, filename)
         if filename == "60_conversion_policy_routes.sql":
             materialize_identity_candidate_routes(con, schema)
@@ -263,16 +282,21 @@ def transforms(
     batch_targets: int = 500,
 ) -> None:
     """Build conversion lookup data through four explicit preprocessing stages."""
-    create_permission_catalogs(con, schema)
+    try:
+        create_permission_catalogs(con, schema)
 
-    logger.info("Transform stage: policy normalization")
-    normalize_policies(con, schema)
+        logger.info("Transform stage: policy normalization")
+        normalize_policies(con, schema)
 
-    logger.info("Transform stage: permission requests")
-    build_permission_requests(con, schema)
+        logger.info("Transform stage: permission requests")
+        build_permission_requests(con, schema)
 
-    logger.info("Transform stage: service conversion inputs")
-    build_service_inputs(con, schema)
+        logger.info("Transform stage: service conversion inputs")
+        build_service_inputs(con, schema)
 
-    logger.info("Transform stage: lookup finalization")
-    finalize_conversion_lookups(con, schema)
+        logger.info("Transform stage: lookup finalization")
+        finalize_conversion_lookups(con, schema)
+    except duckdb.Error as error:
+        # OpenHound 0.4 catches DuckDB errors and otherwise reports partial output
+        # as success. Cross that boundary with an exception it does not swallow.
+        raise RuntimeError(f"AWS preprocessing failed: {error}") from error

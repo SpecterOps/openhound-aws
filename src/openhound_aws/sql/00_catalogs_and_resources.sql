@@ -3,7 +3,6 @@
 -- These transforms favor bounded memory over preserving source insertion order and
 -- allow DuckDB to spill large selector/resource intermediates outside the database.
 SET preserve_insertion_order=false;
-SET temp_directory = '/tmp/duckdb.tmp/';
 
 -- This query synthesizes global, account-scoped resources required for policy evaluation.
 -- It uses action_target_rules and collected accounts.
