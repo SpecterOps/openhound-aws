@@ -590,6 +590,124 @@ def _run_child(root: Path, size: int, limit: str, shape: str = "balanced") -> No
     )
 
 
+def _run_s3_direct_child(root: Path, size: int, limit: str) -> None:
+    # Reuse the populated SQL fixture, then scale normalized inputs to isolate
+    # conversion from preprocessing. Twenty shared policies, forty statements
+    # each, fit the IAM managed-policy attachment and document-size quotas.
+    from test_policy_eval_transforms import (
+        ACCOUNT_ID,
+        BUCKET_ARN,
+        OBJECT_ARN,
+        _insert_s3_bucket,
+        _setup_connection,
+    )
+
+    from openhound_aws.lookup import AWSLookup
+    from openhound_aws.permissions.dispatcher import (
+        AccountProjectionContext,
+        account_s3_permission_edges,
+    )
+    from openhound_aws.transforms import transforms
+
+    root.mkdir(parents=True)
+    con = _setup_connection(str(root / "lookup.duckdb"))
+    con.execute("SET memory_limit = '" + limit + "'")
+    con.execute("SET threads = 1")
+    _insert_s3_bucket(con, acl={})
+    policy = {
+        "Statement": {
+            "Effect": "Allow",
+            "Principal": "*",
+            "Action": "s3:GetObject",
+            "Resource": OBJECT_ARN,
+        }
+    }
+    con.execute(
+        "INSERT INTO aws.resource_policies VALUES (?, 's3:bucket', ?::JSON)",
+        [BUCKET_ARN, json.dumps(policy)],
+    )
+    transforms(con)
+    con.execute(
+        """CREATE OR REPLACE TABLE aws.principal_condition_context AS
+        SELECT * REPLACE (
+            'arn:aws:iam::123456789012:user/p' || lpad(i::VARCHAR, 8, '0') AS principal_arn,
+            'p' || i::VARCHAR AS username, 'AIDA' || i::VARCHAR AS userid
+        ) FROM aws.principal_condition_context CROSS JOIN range(?) t(i)
+        WHERE principal_type = 'IAMUser'""",
+        [size],
+    )
+    con.execute("""CREATE OR REPLACE TABLE aws.principal_constraint_inputs AS
+        SELECT c.principal_arn, true AS has_context, c.account_id,
+               c.principal_type, c.username, c.userid, c.tags::VARCHAR AS tags,
+               c.principal_tags_known, c.org_id, c.org_path, false AS has_boundary,
+               'policy-' || (j // 40)::VARCHAR || '-' || (j % 40)::VARCHAR AS statement_id,
+               'identity' AS policy_eval_type,
+               'policy-' || (j // 40)::VARCHAR AS evaluation_scope,
+               'policy-' || (j // 40)::VARCHAR AS policy_identifier,
+               json_object('Sid', 'S' || (j % 40)::VARCHAR, 'Effect', 'Allow',
+                   'Action', 's3:GetObject', 'Resource',
+                   'arn:aws:s3:::other-bucket/object-' || (j % 40)::VARCHAR)::VARCHAR AS statement_json,
+               NULL::VARCHAR AS condition, '2012-10-17' AS policy_version
+        FROM aws.principal_condition_context c CROSS JOIN range(800) t(j)""")
+    con.execute("CHECKPOINT")
+    print(
+        json.dumps(
+            {
+                "phase": "inputs",
+                "peak_kib": resource.getrusage(resource.RUSAGE_SELF).ru_maxrss,
+            }
+        ),
+        flush=True,
+    )
+    lookup = AWSLookup(con)
+    started = time.monotonic()
+    seen = set()
+    for edge in account_s3_permission_edges(
+        AccountProjectionContext(ACCOUNT_ID, lookup), ()
+    ):
+        assert edge.end.value == OBJECT_ARN
+        assert edge.start.value not in seen
+        seen.add(edge.start.value)
+    assert len(seen) == size
+    print(
+        json.dumps(
+            {
+                "peak_kib": resource.getrusage(resource.RUSAGE_SELF).ru_maxrss,
+                "seconds": time.monotonic() - started,
+                "edges": len(seen),
+            }
+        ),
+        flush=True,
+    )
+    con.close()
+
+
+@pytest.mark.memory_pressure
+def test_s3_direct_object_dispatch_is_bounded(tmp_path: Path) -> None:
+    peaks = []
+    for size, limit in ((1000, "2GB"), (5000, "2GB"), (5000, "512MB")):
+        run = subprocess.run(
+            [
+                sys.executable,
+                __file__,
+                str(tmp_path / (str(size) + limit)),
+                str(size),
+                limit,
+                "s3_direct",
+            ],
+            capture_output=True,
+            text=True,
+            timeout=240,
+            check=False,
+        )
+        assert run.returncode == 0, run.stdout + run.stderr
+        result = json.loads(run.stdout.splitlines()[-1])
+        print("s3_direct", size, limit, result)
+        assert result["peak_kib"] < 1000 * 1024
+        peaks.append(result["peak_kib"])
+    assert peaks[1] < peaks[0] * 1.8
+
+
 @pytest.mark.memory_pressure
 def test_kms_grant_array_completes_offline(tmp_path: Path) -> None:
     run = subprocess.run(
@@ -987,12 +1105,15 @@ def test_transformer_error_fails_preprocessing(
 
 if __name__ == "__main__":
     try:
-        _run_child(
-            Path(sys.argv[1]),
-            int(sys.argv[2]),
-            sys.argv[3],
-            sys.argv[4] if len(sys.argv) > 4 else "balanced",
-        )
+        if len(sys.argv) > 4 and sys.argv[4] == "s3_direct":
+            _run_s3_direct_child(Path(sys.argv[1]), int(sys.argv[2]), sys.argv[3])
+        else:
+            _run_child(
+                Path(sys.argv[1]),
+                int(sys.argv[2]),
+                sys.argv[3],
+                sys.argv[4] if len(sys.argv) > 4 else "balanced",
+            )
     except Exception:
         print(
             json.dumps(

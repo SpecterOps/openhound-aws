@@ -917,23 +917,62 @@ class S3Permissions(S3ResourcePolicyEvaluator):
                     principal_accounts[principal_arn] = principal_account_id
                     actions_by_principal.setdefault(principal_arn, set()).add(action)
 
-        direct_requests = tuple(
-            S3ObjectPermissionRequestRow(
-                principal_arn=principal_arn,
-                principal_account_id=principal_accounts[principal_arn],
-                action=action,
+        principals = iter(sorted(actions_by_principal))
+        while principal_batch := tuple(islice(principals, 64)):
+            # Python constraint programs and contexts cannot spill. Release the
+            # previous batch before fetching the next, including across object
+            # partitions. Identity evaluation owns a separate evaluator/cache.
+            self._object_constraint_programs.clear()
+            self._object_request_contexts.clear()
+            direct_requests = tuple(
+                S3ObjectPermissionRequestRow(
+                    principal_arn=principal_arn,
+                    principal_account_id=principal_accounts[principal_arn],
+                    action=action,
+                )
+                for principal_arn in principal_batch
+                for action in sorted(actions_by_principal[principal_arn])
             )
-            for principal_arn in sorted(actions_by_principal)
-            for action in sorted(actions_by_principal[principal_arn])
-        )
-        self._prepare_object_constraint_programs(direct_requests)
+            self._prepare_object_constraint_programs(direct_requests)
 
-        for principal_arn in sorted(actions_by_principal):
-            principal_account_id = principal_accounts[principal_arn]
-            for action in sorted(actions_by_principal[principal_arn]):
-                routes = routes_by_action[action]
-                for route in routes:
-                    if principal_arn in route.exact_principals:
+            for principal_arn in principal_batch:
+                principal_account_id = principal_accounts[principal_arn]
+                for action in sorted(actions_by_principal[principal_arn]):
+                    routes = routes_by_action[action]
+                    for route in routes:
+                        if principal_arn in route.exact_principals:
+                            context = self._object_context(
+                                route.target,
+                                principal_arn,
+                                principal_account_id,
+                            )
+                            permission = self.independent_source_permission(
+                                route.target,
+                                principal_arn,
+                                principal_account_id,
+                                boundary_mode=(
+                                    BoundaryMode.REQUIRE_ALLOW
+                                    if ":role/" in principal_arn
+                                    else BoundaryMode.DENY_ONLY
+                                ),
+                                require_policy_allow=True,
+                                statements=route.statements,
+                                statements_match_action_resource=(
+                                    route.selectors_preselected
+                                ),
+                                context=context,
+                                prepared_constraints=self._object_constraint_programs[
+                                    (principal_arn, action)
+                                ],
+                            )
+                            if permission is not None:
+                                yield permission
+
+                        if (
+                            not route.wildcard_statements
+                            or principal_arn not in wildcard_principal_arns
+                        ):
+                            continue
                         context = self._object_context(
                             route.target,
                             principal_arn,
@@ -943,16 +982,10 @@ class S3Permissions(S3ResourcePolicyEvaluator):
                             route.target,
                             principal_arn,
                             principal_account_id,
-                            boundary_mode=(
-                                BoundaryMode.REQUIRE_ALLOW
-                                if ":role/" in principal_arn
-                                else BoundaryMode.DENY_ONLY
-                            ),
+                            boundary_mode=BoundaryMode.DENY_ONLY,
                             require_policy_allow=True,
-                            statements=route.statements,
-                            statements_match_action_resource=(
-                                route.selectors_preselected
-                            ),
+                            statements=route.wildcard_statements,
+                            statements_match_action_resource=route.selectors_preselected,
                             context=context,
                             prepared_constraints=self._object_constraint_programs[
                                 (principal_arn, action)
@@ -960,32 +993,6 @@ class S3Permissions(S3ResourcePolicyEvaluator):
                         )
                         if permission is not None:
                             yield permission
-
-                    if (
-                        not route.wildcard_statements
-                        or principal_arn not in wildcard_principal_arns
-                    ):
-                        continue
-                    context = self._object_context(
-                        route.target,
-                        principal_arn,
-                        principal_account_id,
-                    )
-                    permission = self.independent_source_permission(
-                        route.target,
-                        principal_arn,
-                        principal_account_id,
-                        boundary_mode=BoundaryMode.DENY_ONLY,
-                        require_policy_allow=True,
-                        statements=route.wildcard_statements,
-                        statements_match_action_resource=route.selectors_preselected,
-                        context=context,
-                        prepared_constraints=self._object_constraint_programs[
-                            (principal_arn, action)
-                        ],
-                    )
-                    if permission is not None:
-                        yield permission
 
     def _evaluate_object_permissions(
         self,
