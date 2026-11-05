@@ -4,21 +4,13 @@
 -- Rust which organization attachment scopes must each contribute an Allow.
 CREATE OR REPLACE TEMP TABLE native_organization_program_keys AS
 WITH scopes AS (
-    -- Determine the organization attachment scopes applicable to each account before
-    -- collecting their statements into one program.
-    SELECT
-        policy_eval_type,
-        target_account_id,
-        list(DISTINCT attachment_target_id ORDER BY attachment_target_id)
-            AS required_scopes
+    SELECT DISTINCT policy_eval_type, target_account_id
     FROM __SCHEMA__.effective_organization_policy_accounts
-    WHERE policy_document IS NOT NULL
-      AND policy_eval_type IN ('scp', 'rcp')
-    GROUP BY policy_eval_type, target_account_id
+    WHERE policy_document IS NOT NULL AND policy_eval_type IN ('scp', 'rcp')
 )
 SELECT
     (row_number() OVER (ORDER BY policy_eval_type, target_account_id) - 1)::UINTEGER AS program_id,
-    policy_eval_type, target_account_id, required_scopes
+    policy_eval_type, target_account_id
 FROM scopes;
 
 CREATE OR REPLACE TABLE __SCHEMA__.native_organization_programs (

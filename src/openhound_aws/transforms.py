@@ -79,6 +79,18 @@ def _execute_sql(
     """Execute one static SQL file with optional bound values."""
     query = _read_sql(filename, schema)
     if parameters is None:
+        if filename == "110_lookup_indexes.sql":
+            # ART construction cannot always fit even when the underlying scalar
+            # tables spilled successfully. Indexes only accelerate lookups: an
+            # unaffordable index may be omitted without losing a single row.
+            for statement in con.extract_statements(query):
+                try:
+                    con.execute(statement)
+                except duckdb.OutOfMemoryException:
+                    logger.warning(
+                        "Skipping optional lookup index: insufficient DuckDB memory"
+                    )
+            return con
         return con.execute(query)
     return con.execute(query, parameters)
 
@@ -252,7 +264,7 @@ def materialize_conversion_headers(con: duckdb.DuckDBPyConnection, schema: str) 
                 con,
                 schema,
                 "62_native_account_header_batch.sql",
-                [account_id, partition_id, account_id],
+                [account_id, partition_id],
             )
         offset += len(rows)
     row = _execute_sql(con, schema, "62_native_resource_handoff_count.sql").fetchone()
@@ -277,6 +289,53 @@ def materialize_s3_principal_inputs(
     _execute_sql(con, schema, "106_s3_principal_cleanup.sql")
 
 
+def materialize_s3_partitions(con: duckdb.DuckDBPyConnection, schema: str) -> None:
+    """Bound total policy/object list state; leave requests and candidates scalar."""
+    _execute_sql(con, schema, "106_conversion_s3_partitions.sql")
+    row = _execute_sql(con, schema, "106_s3_partition_counts.sql").fetchone()
+    assert row is not None
+    buckets, objects = row
+    for start in range(0, max(1, buckets), 64):
+        _execute_sql(con, schema, "106_s3_bucket_batch_select.sql", [start, start + 64])
+        _execute_sql(con, schema, "106_s3_bucket_partition_batch.sql")
+    for start in range(0, objects, 65536):
+        _execute_sql(
+            con, schema, "106_s3_object_batch_select.sql", [start, start + 65536]
+        )
+        _execute_sql(con, schema, "106_s3_object_partition_batch.sql")
+    _execute_sql(con, schema, "106_s3_partition_cleanup.sql")
+
+
+def materialize_account_organization_context(
+    con: duckdb.DuckDBPyConnection, schema: str
+) -> None:
+    """Bound the total ordered hierarchy string state before principal context."""
+    _execute_sql(con, schema, "40_account_context_setup.sql")
+    row = _execute_sql(con, schema, "40_account_context_count.sql").fetchone()
+    assert row is not None
+    count = row[0]
+    for start in range(0, max(1, count), 64):
+        _execute_sql(con, schema, "40_account_context_select.sql", [start, start + 64])
+        _execute_sql(con, schema, "40_account_context_batch.sql")
+    _execute_sql(con, schema, "40_account_context_cleanup.sql")
+
+
+def materialize_s3_identity_actions(
+    con: duckdb.DuckDBPyConnection, schema: str
+) -> None:
+    """Bound correlated action/pattern expansion before scalar bucket routing."""
+    _execute_sql(con, schema, "106_s3_identity_action_setup.sql")
+    row = _execute_sql(con, schema, "106_s3_identity_action_count.sql").fetchone()
+    assert row is not None
+    count = row[0]
+    for start in range(0, max(1, count), 256):
+        _execute_sql(
+            con, schema, "106_s3_identity_action_select.sql", [start, start + 256]
+        )
+        _execute_sql(con, schema, "106_s3_identity_action_batch.sql")
+    _execute_sql(con, schema, "106_s3_identity_action_cleanup.sql")
+
+
 def _run_sql_transforms(
     con: duckdb.DuckDBPyConnection,
     schema: str,
@@ -286,6 +345,8 @@ def _run_sql_transforms(
     for filename in filenames:
         logger.info("Transforming %s", filename)
         started_at = perf_counter()
+        if filename == "40_condition_evaluation.sql":
+            materialize_account_organization_context(con, schema)
         if filename == "60_conversion_policy_routes.sql":
             materialize_identity_action_routes(con, schema)
         if filename == "61_native_policy_evaluation.sql":
@@ -293,9 +354,13 @@ def _run_sql_transforms(
             materialize_resource_programs(con, schema)
         if filename == "62_native_conversion_handoff.sql":
             materialize_conversion_headers(con, schema)
+        if filename == "106_s3_object_permission_requests.sql":
+            materialize_s3_identity_actions(con, schema)
         if filename == "106_conversion_s3_partitions.sql":
             materialize_s3_principal_inputs(con, schema)
-        _execute_sql(con, schema, filename)
+            materialize_s3_partitions(con, schema)
+        else:
+            _execute_sql(con, schema, filename)
         if filename == "60_conversion_policy_routes.sql":
             materialize_identity_candidate_routes(con, schema)
         logger.info(

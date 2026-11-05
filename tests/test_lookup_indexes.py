@@ -155,3 +155,25 @@ def test_lookup_index_transform_creates_expected_indexes() -> None:
     )
 
     assert indexes == EXPECTED_LOOKUP_INDEXES
+
+
+def test_optional_index_pressure_preserves_complete_tables(tmp_path) -> None:
+    from openhound_aws.transforms import finalize_conversion_lookups
+
+    with duckdb.connect(
+        str(tmp_path / "indexes.db"), config={"memory_limit": "32MB", "threads": 1}
+    ) as con:
+        _setup_index_tables(con)
+        con.execute("""INSERT INTO aws.principal_condition_context
+            SELECT 'arn:' || i::VARCHAR || repeat('x', 256) FROM range(200000) t(i)""")
+        finalize_conversion_lookups(con, "aws")
+        assert con.execute(
+            "SELECT count(*) FROM aws.principal_condition_context"
+        ).fetchone() == (200000,)
+        assert con.execute(
+            "SELECT count(*) FROM duckdb_indexes() WHERE table_name = 'principal_condition_context'"
+        ).fetchone() == (0,)
+        # Other, affordable indexes still run after the large optional index.
+        assert con.execute(
+            "SELECT count(*) FROM duckdb_indexes() WHERE table_name = 'role_trusted_services'"
+        ).fetchone() == (1,)

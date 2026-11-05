@@ -6,42 +6,30 @@
 -- selectors retain their patterns; '*' and variable-bearing selectors become compact
 -- broad modes so later phases avoid eagerly expanding them against every target.
 CREATE OR REPLACE TEMP TABLE identity_statement_selector_programs AS
-WITH statement_patterns AS (
-    -- Present positive and negative resource patterns through one normalized column.
-    SELECT statement_id, resource_pattern AS pattern
-    FROM resource_patterns
-    WHERE policy_eval_type = 'identity'
-      AND effect = 'Allow'
-
-    UNION ALL
-
-    SELECT statement_id, not_resource_pattern AS pattern
-    FROM not_resource_patterns
-    WHERE policy_eval_type = 'identity'
-      AND effect = 'Allow'
-), normalized AS (
-    -- Recover statement flags even when a selector expands to no pattern rows.
+WITH normalized AS (
+    -- Selectors already live in one collected statement JSON. Normalize that
+    -- bounded value directly: a global ordered list aggregate retains every
+    -- statement's state and cannot spill, even when each selector is just '*'.
     SELECT
-        statements.statement_id,
-        statements.has_resource_variables,
-        statements.has_resource,
-        statements.has_not_resource,
-        coalesce(
-            list(
-                DISTINCT patterns.pattern
-                ORDER BY patterns.pattern
-            ) FILTER (WHERE patterns.pattern IS NOT NULL),
-            []::VARCHAR[]
-        ) AS selector_patterns
-    FROM __SCHEMA__.policy_statements statements
-    LEFT JOIN statement_patterns patterns USING (statement_id)
-    WHERE statements.policy_eval_type = 'identity'
-      AND statements.effect = 'Allow'
-    GROUP BY
-        statements.statement_id,
-        statements.has_resource_variables,
-        statements.has_resource,
-        statements.has_not_resource
+        statement_id,
+        has_resource_variables,
+        has_resource,
+        has_not_resource,
+        list_sort(list_distinct(json_extract_string(
+            CASE
+                WHEN has_resource != has_not_resource THEN
+                    CASE json_type(statement_json,
+                        CASE WHEN has_resource THEN '$.Resource' ELSE '$.NotResource' END)
+                        WHEN 'ARRAY' THEN json_extract(statement_json,
+                            CASE WHEN has_resource THEN '$.Resource' ELSE '$.NotResource' END)
+                        ELSE json_array(json_extract(statement_json,
+                            CASE WHEN has_resource THEN '$.Resource' ELSE '$.NotResource' END))
+                    END
+                ELSE '[]'::JSON
+            END, '$[*]'
+        ))) AS selector_patterns
+    FROM __SCHEMA__.policy_statements
+    WHERE policy_eval_type = 'identity' AND effect = 'Allow'
 ), programs AS (
     -- Reduce IAM selector shapes to the four routing behaviors used downstream:
     -- include, exclude, broad all/dynamic, or none.
@@ -80,14 +68,18 @@ FROM programs;
 -- Deduplicate identical selector programs across statements. Bounded pattern matching
 -- is performed once per selector ID rather than once per policy statement.
 CREATE OR REPLACE TABLE __SCHEMA__.identity_resource_selector_programs AS
+WITH shared AS (
+    -- A scalar sort/window can spill; retain one representative without a
+    -- variable-size first(list) aggregate over all selector groups.
+    SELECT selector_key, selector_mode, selector_patterns,
+           statement_id AS representative_statement_id
+    FROM identity_statement_selector_programs
+    QUALIFY row_number() OVER (PARTITION BY selector_key ORDER BY statement_id) = 1
+)
 SELECT
     (row_number() OVER (ORDER BY selector_key) - 1)::UINTEGER AS selector_id,
-    selector_key,
-    first(selector_mode) AS selector_mode,
-    first(selector_patterns) AS selector_patterns,
-    min(statement_id) AS representative_statement_id
-FROM identity_statement_selector_programs
-GROUP BY selector_key
+    selector_key, selector_mode, selector_patterns, representative_statement_id
+FROM shared
 ORDER BY selector_id;
 
 -- Retain the statement-to-shared-selector association for action route construction.

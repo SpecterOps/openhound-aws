@@ -7004,3 +7004,26 @@ def test_secure_parameter_regional_key_identity(manager, identifier, authorizati
                 ("ssm:GetParameter", PARAMETER_ARN),
                 ("kms:Decrypt", east),
             }
+
+
+def test_s3_object_batches_preserve_interleaved_policy_grants() -> None:
+    con = _setup_connection()
+    _insert_s3_bucket(con, acl={})
+    con.execute("""INSERT INTO aws.users (arn, account_id, user_name, user_id, group_list)
+        SELECT 'arn:aws:iam::123456789012:user/p' || lpad(i::VARCHAR, 3, '0'),
+               '123456789012', 'p' || i::VARCHAR, 'AIDA' || i::VARCHAR, '[]'::JSON
+        FROM range(70) t(i)""")
+    con.execute("""INSERT INTO aws.inline_policies
+        SELECT 'User', user_name, user_id, arn, 'objects',
+               '{"Statement":{"Effect":"Allow","Action":"s3:GetObject","Resource":"arn:aws:s3:::example-bucket/*"}}'::JSON,
+               account_id FROM aws.users WHERE user_name LIKE 'p%'""")
+    con.execute("""INSERT INTO aws.resource_policies VALUES
+        ('arn:aws:s3:::example-bucket', 's3:bucket',
+         '{"Statement":{"Effect":"Allow","Principal":"*","Action":["s3:GetObject","s3:DeleteObject"],"Resource":"arn:aws:s3:::example-bucket/*"}}'::JSON)""")
+    transforms(con)
+    permissions = _s3_object_permissions(con, OBJECT_ARN)
+    principals = {p.principal_arn for p in permissions}
+    assert all(
+        f"arn:aws:iam::{ACCOUNT_ID}:user/p{i:03d}" in principals for i in range(70)
+    )
+    assert {p.action for p in permissions} == {"s3:GetObject", "s3:DeleteObject"}

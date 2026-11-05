@@ -1,5 +1,6 @@
-from collections.abc import Collection, Iterator
-from functools import lru_cache
+from collections.abc import Callable, Collection, Iterable, Iterator
+from dataclasses import replace
+from functools import lru_cache, partial
 from itertools import groupby, islice
 
 import duckdb
@@ -14,7 +15,19 @@ from openhound_aws.permissions.types import (
     ConstraintPolicyStatementRow,
     PrincipalConstraintInput,
     S3ConversionPartition,
+    S3ObjectPermissionRequestRow,
+    S3PermissionCandidateRow,
 )
+
+
+class _ReplayableRows[T](Iterable[T]):
+    """Reopen a bounded cursor for each pass over a bucket's scalar rows."""
+
+    def __init__(self, rows: Callable[[], Iterator[T]]) -> None:
+        self._rows = rows
+
+    def __iter__(self) -> Iterator[T]:
+        return self._rows()
 
 
 class AWSLookup(LookupManager):
@@ -84,19 +97,19 @@ class AWSLookup(LookupManager):
     # Cache this small, finite principal inventory to avoid LRU thrashing.
     @lru_cache(maxsize=None)
     def principal_condition_values(
-            self, principal_arn: str
+        self, principal_arn: str
     ) -> (
-            tuple[
-                str | None,
-                str | None,
-                str | None,
-                str | None,
-                str,
-                bool,
-                str | None,
-                str | None,
-            ]
-            | None
+        tuple[
+            str | None,
+            str | None,
+            str | None,
+            str | None,
+            str,
+            bool,
+            str | None,
+            str | None,
+        ]
+        | None
     ):
         """Return the statically known policy-condition values for a principal."""
         return self._find_single_row(
@@ -153,8 +166,8 @@ class AWSLookup(LookupManager):
         )
 
     def iam_principals_for_account(
-            self,
-            account_id: str,
+        self,
+        account_id: str,
     ) -> tuple[tuple[str, str, str], ...]:
         """Return only the IAM inventory reachable by one account's policies."""
         return tuple(
@@ -171,8 +184,8 @@ class AWSLookup(LookupManager):
         )
 
     def preload_s3_principal_constraint_inputs(
-            self,
-            target_account_id: str,
+        self,
+        target_account_id: str,
     ) -> None:
         """Cache all principal programs used by one account's S3 partitions."""
         rows = self._find_all_objects(
@@ -194,9 +207,7 @@ class AWSLookup(LookupManager):
             [target_account_id],
         )
         for row in rows:
-            condition_values = (
-                tuple(row[2:10]) if row[1] else None
-            )
+            condition_values = tuple(row[2:10]) if row[1] else None
             statements = tuple(
                 ConstraintPolicyStatementRow(
                     statement_id=statement["statement_id"],
@@ -228,11 +239,51 @@ class AWSLookup(LookupManager):
             [principal_arn],
         )
 
+    def _iter_s3_object_requests(
+        self, bucket_arn: str
+    ) -> Iterator[S3ObjectPermissionRequestRow]:
+        cursor = self.client.cursor()
+        try:
+            cursor.execute(
+                f"""SELECT principal_arn, principal_account_id, action
+                FROM {self.schema}.s3_object_permission_requests
+                WHERE bucket_arn = ? ORDER BY principal_arn, action""",
+                [bucket_arn],
+            )
+            while rows := cursor.fetchmany(64):
+                yield from (S3ObjectPermissionRequestRow(*row) for row in rows)
+        finally:
+            cursor.close()
+
+    def _iter_s3_candidates(
+        self, bucket_arn: str
+    ) -> Iterator[S3PermissionCandidateRow]:
+        cursor = self.client.cursor()
+        try:
+            cursor.execute(
+                f"""SELECT principal_arn, principal_account_id, action,
+                    resource_arn, resource_account_id, resource_type,
+                    authorization_source, statement_id, condition::VARCHAR,
+                    boundary_mode, conditions, evaluation_arn, policy_resource_arn,
+                    resource_has_policy, evaluation_complete, contains_policy_variables,
+                    requires_resource_context, requires_condition_evaluation
+                FROM {self.schema}.s3_permission_candidates
+                WHERE resource_arn = ? AND authorization_source != 'identity'
+                ORDER BY action, principal_arn, authorization_source""",
+                [bucket_arn],
+            )
+            while rows := cursor.fetchmany(64):
+                yield from (
+                    S3PermissionCandidateRow.from_lookup_row(row) for row in rows
+                )
+        finally:
+            cursor.close()
+
     def iter_s3_conversion_partitions_for_account(
-            self,
-            account_id: str,
-            *,
-            batch_size: int = 64,
+        self,
+        account_id: str,
+        *,
+        batch_size: int = 64,
     ) -> Iterator[S3ConversionPartition]:
         """Stream pre-grouped S3 inputs through one simple account scan."""
         if batch_size < 1:
@@ -251,9 +302,9 @@ class AWSLookup(LookupManager):
                     resource_tags,
                     resource_tags_known,
                     policy_is_public,
-                    candidates,
+                    NULL AS candidates,
                     statements,
-                    object_requests,
+                    NULL AS object_requests,
                     object_arns
                 FROM {self.schema}.conversion_s3_partitions
                 WHERE account_id = ?
@@ -261,9 +312,20 @@ class AWSLookup(LookupManager):
                 [account_id],
             )
             while rows := cursor.fetchmany(batch_size):
-                yield from (
-                    S3ConversionPartition.from_lookup_row(row) for row in rows
-                )
+                for row in rows:
+                    partition = S3ConversionPartition.from_lookup_row(row)
+                    if partition.partition_id == 0:
+                        bucket_arn = partition.bucket_arn
+                        partition = replace(
+                            partition,
+                            candidates=_ReplayableRows(
+                                partial(self._iter_s3_candidates, bucket_arn)
+                            ),
+                            object_requests=_ReplayableRows(
+                                partial(self._iter_s3_object_requests, bucket_arn)
+                            ),
+                        )
+                    yield partition
         except duckdb.CatalogException as err:
             logger.error("DuckDB lookup failed, missing table: %s", err)
         except duckdb.Error as err:
@@ -286,8 +348,8 @@ class AWSLookup(LookupManager):
 
     @lru_cache(maxsize=2)
     def role_trusted_services(
-            self,
-            account_id: str,
+        self,
+        account_id: str,
     ) -> list[tuple[str, str]]:
         """Return raw role/service trust pairs for one collected account."""
         return self._find_all_objects(
@@ -303,7 +365,7 @@ class AWSLookup(LookupManager):
 
     @lru_cache
     def organization_policy_accounts(
-            self, policy_eval_type: str, policy_id: str
+        self, policy_eval_type: str, policy_id: str
     ) -> list[tuple[str]]:
         """Return accounts structurally covered by one SCP or RCP."""
         return self._find_all_objects(
@@ -319,7 +381,7 @@ class AWSLookup(LookupManager):
 
     @lru_cache
     def instance_profile_role(
-            self, account_id: str, instance_profile_arn: str
+        self, account_id: str, instance_profile_arn: str
     ) -> str | None:
         """Resolve an instance profile to its attached role within one account."""
         return self._find_single_object(
@@ -383,8 +445,8 @@ class AWSLookup(LookupManager):
 
     @lru_cache(maxsize=2)
     def principal_policy_relationships(
-            self,
-            account_id: str,
+        self,
+        account_id: str,
     ) -> list[tuple[str, str, str]]:
         """Return raw policy attachments and boundaries for one account."""
         return self._find_all_objects(
@@ -430,6 +492,7 @@ class AWSLookup(LookupManager):
         header_cursor = self.client.cursor()
         resource_cursor = self.client.cursor()
         request_cursor = self.client.cursor()
+        organization_cursor = self.client.cursor()
         fields = (
             "principal_id",
             "action",
@@ -463,7 +526,6 @@ class AWSLookup(LookupManager):
                     ORDER BY partition_id""",
                     [account_id, header[0]],
                 )
-                first_batch = True
                 rows = (
                     row
                     for chunk in iter(lambda: request_cursor.fetchmany(batch_size), [])
@@ -483,29 +545,55 @@ class AWSLookup(LookupManager):
                             f"native resource batch {partition_id} is missing"
                         )
                     while chunk := list(islice(partition_rows, batch_size)):
+                        requests = [
+                            dict(zip(fields, row[1:], strict=True)) for row in chunk
+                        ]
+                        sentinel = 2**32 - 1
+                        program_ids = sorted(
+                            {
+                                request[key]
+                                for request in requests
+                                for key in ("scp_program_id", "rcp_program_id")
+                                if request[key] != sentinel
+                            }
+                        )
+                        programs = organization_cursor.execute(
+                            f"""SELECT program_id, program
+                            FROM {self.schema}.native_conversion_organization_programs
+                            WHERE account_id = ? AND program_id IN ? ORDER BY program_id""",
+                            [account_id, program_ids],
+                        ).fetchall()
+                        if len(programs) != len(program_ids):
+                            raise RuntimeError("native organization program is missing")
+                        local_ids = {
+                            row[0]: index for index, row in enumerate(programs)
+                        }
+                        for request in requests:
+                            for key in ("scp_program_id", "rcp_program_id"):
+                                request[key] = local_ids.get(request[key], sentinel)
                         yield (
                             account_id,
                             partition_id,
-                            header[1] if first_batch else None,
-                            header[2] if first_batch else None,
+                            header[1],
+                            [row[1] for row in programs],
                             resource_row[0],
-                            [dict(zip(fields, row[1:], strict=True)) for row in chunk],
+                            requests,
                         )
-                        first_batch = False
         except duckdb.Error as err:
             raise RuntimeError(
                 "native conversion lookup failed; run preprocessing with the current "
                 "OpenHound AWS version"
             ) from err
         finally:
+            organization_cursor.close()
             request_cursor.close()
             resource_cursor.close()
             header_cursor.close()
 
     @lru_cache(maxsize=2)
     def account_permission_rows(
-            self,
-            account_id: str,
+        self,
+        account_id: str,
     ) -> AccountPermissionRows:
         """Return one shared native evaluation for all projection handlers."""
         return evaluate_native_account_batches(
@@ -522,11 +610,11 @@ class AWSLookup(LookupManager):
         ).kms
 
     def iter_resource_permission_contexts_for_account(
-            self,
-            account_id: str,
-            *,
-            resource_types: Collection[str],
-            batch_size: int = 2048,
+        self,
+        account_id: str,
+        *,
+        resource_types: Collection[str],
+        batch_size: int = 2048,
     ) -> Iterator[tuple]:
         """Stream preprocessed model state for account-owned permission edges."""
         if batch_size < 1:
@@ -559,8 +647,8 @@ class AWSLookup(LookupManager):
             cursor.close()
 
     def iter_kms_evaluation_contexts_for_account(
-            self,
-            account_id: str,
+        self,
+        account_id: str,
     ) -> Iterator[tuple[str, str | None, str | None, str, str | None]]:
         """Return every key field shared by edge and prerequisite evaluation."""
         yield from self._find_all_objects(
@@ -579,17 +667,19 @@ class AWSLookup(LookupManager):
 
     @lru_cache(maxsize=256)
     def principal_constraint_statements(
-            self, principal_arn: str
+        self, principal_arn: str
     ) -> tuple[ConstraintPolicyStatementRow, ...]:
         """Return identity and boundary statements for concrete reevaluation."""
         return self.principal_constraint_inputs((principal_arn,))[0].statements
 
     def principal_constraint_inputs(
-            self,
-            principal_arns: Collection[str],
+        self,
+        principal_arns: Collection[str],
     ) -> tuple[PrincipalConstraintInput, ...]:
         """Load unseen principal contexts and constraints in one bounded query."""
         requested = tuple(dict.fromkeys(principal_arns))
+        if len(self._principal_constraint_inputs) + len(requested) > 128:
+            self._principal_constraint_inputs.clear()
         missing = tuple(
             principal_arn
             for principal_arn in requested
@@ -677,9 +767,9 @@ class AWSLookup(LookupManager):
 
     @lru_cache
     def organization_constraint_statements(
-            self,
-            policy_eval_type: str,
-            account_id: str,
+        self,
+        policy_eval_type: str,
+        account_id: str,
     ) -> tuple[ConstraintPolicyStatementRow, ...]:
         """Return effective SCP or RCP statements for concrete reevaluation."""
         return tuple(
@@ -705,9 +795,9 @@ class AWSLookup(LookupManager):
 
     @lru_cache
     def organization_policy_scopes(
-            self,
-            policy_eval_type: str,
-            account_id: str,
+        self,
+        policy_eval_type: str,
+        account_id: str,
     ) -> tuple[str, ...]:
         """Return every required organization attachment scope for an account."""
         return tuple(

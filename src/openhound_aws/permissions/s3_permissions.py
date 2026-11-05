@@ -2,7 +2,7 @@ from collections.abc import Collection, Iterable, Iterator
 from dataclasses import dataclass
 from functools import cached_property
 from heapq import merge
-from itertools import groupby
+from itertools import groupby, islice
 from typing import TYPE_CHECKING
 
 from openhound_aws.permissions.catalog import (
@@ -132,9 +132,7 @@ class S3Permissions(S3ResourcePolicyEvaluator):
         candidate_rows: Iterable[S3PermissionCandidateRow | tuple] = (),
         statement_rows: Iterable[ResourcePolicyStatementRow | tuple] = (),
         authorization_context: S3AuthorizationContext | None = None,
-        object_request_rows: Iterable[
-            S3ObjectPermissionRequestRow | tuple
-        ] = (),
+        object_request_rows: Iterable[S3ObjectPermissionRequestRow | tuple] = (),
         iam_principals: Iterable[tuple[str, str, str]] = (),
     ) -> None:
         """Bind S3 policy and ACL evaluation to one bucket or object."""
@@ -146,17 +144,22 @@ class S3Permissions(S3ResourcePolicyEvaluator):
             statement_rows=statement_rows,
         )
         self.policy_is_public = policy_is_public
-        self._candidate_rows = tuple(
-            S3PermissionCandidateRow.from_lookup_row(row)
-            for row in candidate_rows
+        self._candidate_rows = (
+            tuple(candidate_rows)
+            if isinstance(candidate_rows, Iterator)
+            else candidate_rows
         )
-        self._authorization_context = (
-            authorization_context or S3AuthorizationContext()
-        )
-        self._object_request_rows = tuple(
-            S3ObjectPermissionRequestRow.from_lookup_row(row)
-            for row in object_request_rows
-        )
+        self._authorization_context = authorization_context or S3AuthorizationContext()
+        self._object_request_rows = object_request_rows
+        if isinstance(object_request_rows, (Collection, Iterator)):
+            normalized_requests: set[S3ObjectPermissionRequestRow] = {
+                S3ObjectPermissionRequestRow.from_lookup_row(row)
+                for row in object_request_rows
+            }
+            ordered_requests = sorted(
+                normalized_requests, key=lambda row: (row.principal_arn, row.action)
+            )
+            self._object_request_rows = tuple(ordered_requests)
         self._iam_principals = tuple(iam_principals)
         self._target_statement_rows: dict[
             tuple[str, str],
@@ -175,7 +178,10 @@ class S3Permissions(S3ResourcePolicyEvaluator):
     @property
     def candidate_rows(self) -> Iterator[S3PermissionCandidateRow]:
         """Stream request-grain S3 authorization sources expanded by DuckDB."""
-        yield from self._candidate_rows
+        yield from (
+            S3PermissionCandidateRow.from_lookup_row(row)
+            for row in self._candidate_rows
+        )
 
     @property
     def _bucket_arn(self) -> str:
@@ -580,9 +586,7 @@ class S3Permissions(S3ResourcePolicyEvaluator):
         if not request_rows:
             return
 
-        principal_arns = tuple(
-            sorted({row.principal_arn for row in request_rows})
-        )
+        principal_arns = tuple(sorted({row.principal_arn for row in request_rows}))
         inputs = {
             constraint_input.principal_arn: constraint_input
             for constraint_input in self.lookup.principal_constraint_inputs(
@@ -590,9 +594,7 @@ class S3Permissions(S3ResourcePolicyEvaluator):
             )
         }
         prepared_principal_rows = {
-            principal_arn: prepare_constraint_statements(
-                constraint_input.statements
-            )
+            principal_arn: prepare_constraint_statements(constraint_input.statements)
             for principal_arn, constraint_input in inputs.items()
         }
         prepared_organization_rows: dict[
@@ -644,16 +646,14 @@ class S3Permissions(S3ResourcePolicyEvaluator):
                     "rcp",
                     self.resource_account_id,
                 )
-            self._object_constraint_programs[key] = (
-                prepare_principal_constraints(
-                    row.action,
-                    prepared_principal_rows[row.principal_arn],
-                    has_boundary=constraint_input.has_boundary,
-                    scp_statements=scp_rows,
-                    scp_scopes=scp_scopes,
-                    rcp_statements=principal_rcp_rows,
-                    rcp_scopes=principal_rcp_scopes,
-                )
+            self._object_constraint_programs[key] = prepare_principal_constraints(
+                row.action,
+                prepared_principal_rows[row.principal_arn],
+                has_boundary=constraint_input.has_boundary,
+                scp_statements=scp_rows,
+                scp_scopes=scp_scopes,
+                rcp_statements=principal_rcp_rows,
+                rcp_scopes=principal_rcp_scopes,
             )
             self._object_request_contexts[row.principal_arn] = (
                 EvaluationContext.from_principal_values(
@@ -666,9 +666,7 @@ class S3Permissions(S3ResourcePolicyEvaluator):
             )
             if self.auth_context.resource_tags_known:
                 self._object_request_contexts[row.principal_arn] = (
-                    self._object_request_contexts[
-                        row.principal_arn
-                    ].model_copy(
+                    self._object_request_contexts[row.principal_arn].model_copy(
                         update={
                             "resource_tags": EvaluationContext._parse_tags(
                                 self.auth_context.resource_tags
@@ -747,14 +745,41 @@ class S3Permissions(S3ResourcePolicyEvaluator):
         covered_namespace_capabilities: Collection[tuple[str, str]],
     ) -> Iterator[EvaluatedPermission]:
         """Evaluate each compact request across one bucket's bounded inventory."""
-        request_rows = tuple(
-            sorted(
-                dict.fromkeys(
-                    self._object_request_rows
-                ),
-                key=lambda row: (row.principal_arn, row.action),
+        rows = iter(self._object_request_rows)
+        while batch := tuple(islice(rows, 64)):
+            # Ordered scalar request scans avoid a bucket-sized Python tuple and
+            # bound compiled constraint/context caches even for a single huge bucket.
+            request_rows = tuple(
+                sorted(
+                    {
+                        S3ObjectPermissionRequestRow.from_lookup_row(row)
+                        for row in batch
+                    },
+                    key=lambda row: (row.principal_arn, row.action),
+                )
             )
-        )
+            # Identity and direct-policy generators are merged lazily. Their
+            # caches must be independent: evicting identity batches must not
+            # invalidate direct-policy programs still being consumed.
+            evaluator = S3Permissions(
+                self.resource_arn,
+                self.resource_account_id,
+                self.resource_type,
+                self.lookup,
+                policy_is_public=self.policy_is_public,
+                statement_rows=self.statements,
+                authorization_context=self._authorization_context,
+            )
+            yield from evaluator._object_identity_permission_batch(
+                object_arns, covered_namespace_capabilities, request_rows
+            )
+
+    def _object_identity_permission_batch(
+        self,
+        object_arns: tuple[str, ...],
+        covered_namespace_capabilities: Collection[tuple[str, str]],
+        request_rows: tuple[S3ObjectPermissionRequestRow, ...],
+    ) -> Iterator[EvaluatedPermission]:
         request_rows = tuple(
             row
             for row in request_rows

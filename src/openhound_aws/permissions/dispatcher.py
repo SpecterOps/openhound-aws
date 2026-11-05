@@ -414,7 +414,6 @@ def account_s3_permission_edges(
     for row in identity_rows:
         identity_by_bucket[row.resource_arn].append(row)
 
-    context.lookup.preload_s3_principal_constraint_inputs(context.account_id)
     iam_principals = tuple(
         context.lookup.iam_principals_for_account(context.account_id)
     )

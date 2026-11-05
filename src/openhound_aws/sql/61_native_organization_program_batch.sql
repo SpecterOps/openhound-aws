@@ -1,5 +1,17 @@
 INSERT INTO __SCHEMA__.native_organization_programs
-WITH programs AS (
+WITH selected AS MATERIALIZED (
+    SELECT program_id, policy_eval_type, target_account_id
+    FROM native_organization_program_keys WHERE program_id >= ? AND program_id < ?
+), scopes AS (
+    -- Bound the total number of scope lists before collecting any statements.
+    SELECT selected.program_id, selected.policy_eval_type, selected.target_account_id,
+           list(DISTINCT policies.attachment_target_id ORDER BY policies.attachment_target_id) AS required_scopes
+    FROM selected
+    JOIN __SCHEMA__.effective_organization_policy_accounts policies
+      USING (policy_eval_type, target_account_id)
+    WHERE policies.policy_document IS NOT NULL
+    GROUP BY selected.program_id, selected.policy_eval_type, selected.target_account_id
+), programs AS (
 
     -- Preserve statement scope and ordering so the generic evaluator can apply each
     -- organization-policy layer and return stable evidence.
@@ -23,11 +35,10 @@ WITH programs AS (
             ) FILTER (WHERE statements.statement_id IS NOT NULL),
             []
         ) AS statements
-    FROM native_organization_program_keys scopes
+    FROM scopes
     LEFT JOIN __SCHEMA__.organization_policy_statements statements
       ON statements.policy_eval_type = scopes.policy_eval_type
      AND statements.target_account_id = scopes.target_account_id
-    WHERE scopes.program_id >= ? AND scopes.program_id < ?
     GROUP BY
         scopes.program_id,
         scopes.policy_eval_type,

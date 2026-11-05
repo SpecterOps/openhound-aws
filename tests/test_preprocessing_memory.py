@@ -18,19 +18,23 @@ import pytest
 def _write_collection(root: Path, size: int, shape: str = "balanced") -> None:
     def write(name: str, rows: Iterable[dict[str, Any]]) -> None:
         folder = root / name
-        folder.mkdir(parents=True)
+        folder.mkdir(parents=True, exist_ok=True)
         with gzip.open(folder / "synthetic.jsonl.gz", "wt") as stream:
             for row in rows:
                 stream.write(json.dumps(row) + "\n")
 
-    accounts = ["123456789012", "210987654321"]
+    accounts = (
+        [f"{i:012d}" for i in range(100)]
+        if shape == "selector_catalog"
+        else ["123456789012", "210987654321"]
+    )
     write("accounts", ({"account_id": account} for account in accounts))
     write(
         "users",
         (
             {
-                "arn": f"arn:aws:iam::{accounts[i % 2]}:user/u{i}",
-                "account_id": accounts[i % 2],
+                "arn": f"arn:aws:iam::{accounts[i % len(accounts)]}:user/u{i}",
+                "account_id": accounts[i % len(accounts)],
                 "user_name": f"u{i}",
                 "user_id": f"AIDA{i}",
                 "path": "/",
@@ -48,9 +52,9 @@ def _write_collection(root: Path, size: int, shape: str = "balanced") -> None:
                 "entity_type": "User",
                 "entity_name": f"u{i}",
                 "entity_id": f"AIDA{i}",
-                "entity_arn": f"arn:aws:iam::{accounts[i % 2]}:user/u{i}",
+                "entity_arn": f"arn:aws:iam::{accounts[i % len(accounts)]}:user/u{i}",
                 "policy_name": "synthetic",
-                "account_id": accounts[i % 2],
+                "account_id": accounts[i % len(accounts)],
                 "policy_document": {
                     "Statement": [
                         {
@@ -86,12 +90,31 @@ def _write_collection(root: Path, size: int, shape: str = "balanced") -> None:
             for i in range(size)
         ),
     )
+    if shape == "s3_requests":
+        # One actual object action per principal, all same-account buckets.
+        folder = root / "inline_policies"
+        with gzip.open(folder / "synthetic.jsonl.gz", "rt") as stream:
+            policies = [json.loads(line) for line in stream]
+        for policy in policies:
+            policy["policy_document"]["Statement"] = [
+                {"Effect": "Allow", "Action": "lambda:InvokeFunction", "Resource": "*"},
+                {
+                    "Effect": "Deny",
+                    "Action": "lambda:InvokeFunction",
+                    "Resource": "*:function:blocked",
+                },
+                {"Effect": "Allow", "Action": "s3:GetObject", "Resource": "*"},
+            ]
+        # Replace the generated file without accumulating the expanded request set.
+        (folder / "synthetic.jsonl.gz").unlink()
+        write("inline_policies", policies)
+
     write(
         "resources_with_identities",
         (
             {
-                "arn": f"arn:aws:lambda:{['us-east-1', 'us-west-2'][i % 2]}:{accounts[i % 2]}:function:{'blocked' if i == 2 else f'f{i}'}",
-                "owning_account_id": accounts[i % 2],
+                "arn": f"arn:aws:lambda:{['us-east-1', 'us-west-2'][i % 2]}:{accounts[i % len(accounts)]}:function:{'blocked' if i == 2 else f'f{i}'}",
+                "owning_account_id": accounts[i % len(accounts)],
                 "region": ["us-east-1", "us-west-2"][i % 2],
                 "resource_type": "lambda:function",
                 "service": "lambda",
@@ -99,7 +122,16 @@ def _write_collection(root: Path, size: int, shape: str = "balanced") -> None:
             }
             for i in range(
                 4
-                if shape in {"principals", "not_action", "broad_action", "s3"}
+                if shape
+                in {
+                    "principals",
+                    "not_action",
+                    "broad_action",
+                    "s3",
+                    "s3_requests",
+                    "s3_objects",
+                    "selector_catalog",
+                }
                 else size * 2
             )
         ),
@@ -112,7 +144,7 @@ def _write_collection(root: Path, size: int, shape: str = "balanced") -> None:
                 "resource_type": "lambda:function",
                 "resource_arn": (
                     f"arn:aws:lambda:{['us-east-1', 'us-west-2'][i % 2]}:"
-                    f"{accounts[i % 2]}:function:"
+                    f"{accounts[i % len(accounts)]}:function:"
                     f"{'blocked' if i == 2 else f'f{i}'}"
                 ),
                 "policy": {
@@ -131,25 +163,48 @@ def _write_collection(root: Path, size: int, shape: str = "balanced") -> None:
             }
             for i in range(
                 4
-                if shape in {"principals", "not_action", "broad_action", "s3"}
+                if shape
+                in {
+                    "principals",
+                    "not_action",
+                    "broad_action",
+                    "s3",
+                    "s3_requests",
+                    "s3_objects",
+                    "selector_catalog",
+                }
                 else size * 2
             )
         ),
     )
 
-    if shape == "s3":
+    if shape in {"s3", "s3_requests", "s3_objects", "selector_catalog"}:
         write(
             "s3_buckets",
             (
                 {
-                    "arn": f"arn:aws:s3:::synthetic-{account}",
-                    "account_id": account,
-                    "bucket": {"name": f"synthetic-{account}"},
+                    "arn": f"arn:aws:s3:::synthetic-{i}",
+                    "account_id": accounts[i % len(accounts)],
+                    "bucket": {"name": f"synthetic-{i}"},
                     "region": "us-east-1",
                     "tags_known": False,
                     "tags": [],
                 }
-                for account in accounts
+                for i in range(5000 if shape == "s3_requests" else 2)
+            ),
+        )
+
+    if shape == "s3_objects":
+        write(
+            "s3_objects",
+            (
+                {
+                    "bucket_arn": f"arn:aws:s3:::synthetic-{i % 2}",
+                    "bucket_name": f"synthetic-{i % 2}",
+                    "account_id": accounts[i % len(accounts)],
+                    "object": {"Key": f"{i:08d}" + "x" * 400},
+                }
+                for i in range(1_000_000)
             ),
         )
 
@@ -182,6 +237,10 @@ def _run_child(root: Path, size: int, limit: str, shape: str = "balanced") -> No
             settings.update(memory_limit=memory, threads=threads)
 
         preproc_compat.configure_preprocessing_memory = measured_configure
+
+    class CatalogComplete(Exception):
+        pass
+
     # Keep stage timing and spill evidence with the process-level RSS measurement.
     stages: dict[str, dict[str, float | int]] = {}
     active_stage = "ingestion"
@@ -195,7 +254,19 @@ def _run_child(root: Path, size: int, limit: str, shape: str = "balanced") -> No
         )
         started = time.monotonic()
         try:
-            return execute(con, schema, filename, parameters)
+            result = execute(con, schema, filename, parameters)
+            if (
+                shape == "selector_catalog"
+                and filename == "60_identity_action_setup.sql"
+            ):
+                assert con.execute(
+                    "SELECT count(*) FROM aws.identity_statement_selectors"
+                ).fetchone() == (size * 32,)
+                assert con.execute(
+                    "SELECT count(*) FROM aws.identity_resource_selector_programs"
+                ).fetchone() == (1,)
+                raise CatalogComplete
+            return result
         finally:
             metrics["seconds"] += time.monotonic() - started
             metrics["calls"] += 1
@@ -226,6 +297,20 @@ def _run_child(root: Path, size: int, limit: str, shape: str = "balanced") -> No
             output_file=root / "lookup.duckdb",
             progress=Progress.log,
         )
+    except CatalogComplete:
+        print(
+            json.dumps(
+                {
+                    "peak_kib": resource.getrusage(resource.RUSAGE_SELF).ru_maxrss,
+                    "seconds": time.monotonic() - started,
+                    "spill_bytes": peak_spill,
+                    "stages": stages,
+                    **settings,
+                }
+            ),
+            flush=True,
+        )
+        return
     finally:
         stop.set()
         sampler.join()
@@ -238,7 +323,8 @@ def _run_child(root: Path, size: int, limit: str, shape: str = "balanced") -> No
         size * (104 if shape == "not_action" else 106)
         if shape in {"not_action", "broad_action"}
         else size * 2
-        if shape in {"principals", "s3"}
+        if shape
+        in {"principals", "s3", "s3_requests", "s3_objects", "selector_catalog"}
         else size * size * 3
         if shape == "selectors"
         else size * size
@@ -302,6 +388,14 @@ def _run_child(root: Path, size: int, limit: str, shape: str = "balanced") -> No
         assert con.execute(
             "SELECT count(*) FROM aws.conversion_s3_partitions"
         ).fetchone() == (2,)
+    if shape == "s3_requests":
+        assert con.execute(
+            "SELECT count(*) FROM aws.s3_object_permission_requests"
+        ).fetchone() == (2_500_000,)
+    if shape == "s3_objects":
+        assert con.execute(
+            "SELECT sum(len(object_arns)) FROM aws.conversion_s3_partitions"
+        ).fetchone() == (1_000_000,)
     # Reaching the final index proves service input and finalization stages ran.
     assert con.execute(
         "SELECT count(*) FROM duckdb_indexes() WHERE index_name = 'role_trusted_services_account_id_idx'"
@@ -388,6 +482,231 @@ def test_populated_route_programs_complete(
     result = json.loads(run.stdout.splitlines()[-1])
     print(shape, result)
     assert result["peak_kib"] < 1200 * 1024
+
+
+@pytest.mark.parametrize("shape,size", [("s3_requests", 1000), ("s3_objects", 4)])
+def test_s3_packaging_completes(tmp_path: Path, shape: str, size: int) -> None:
+    run = subprocess.run(
+        [sys.executable, __file__, str(tmp_path / shape), str(size), "512MB", shape],
+        check=False,
+        capture_output=True,
+        text=True,
+        timeout=240,
+    )
+    assert run.returncode == 0, run.stdout + run.stderr
+    result = json.loads(run.stdout.splitlines()[-1])
+    print(shape, result)
+    assert result["peak_kib"] < 2000 * 1024
+
+
+def test_selector_catalog_completes_before_action_batching(tmp_path: Path) -> None:
+    run = subprocess.run(
+        [
+            sys.executable,
+            __file__,
+            str(tmp_path / "catalog"),
+            "50000",
+            "512MB",
+            "selector_catalog",
+        ],
+        check=False,
+        capture_output=True,
+        text=True,
+        timeout=180,
+    )
+    assert run.returncode == 0, run.stdout + run.stderr
+    result = json.loads(run.stdout.splitlines()[-1])
+    print("selector_catalog", result)
+    assert result["peak_kib"] < 2000 * 1024
+
+
+def test_organization_lists_are_batched_across_accounts(tmp_path: Path) -> None:
+    import duckdb
+
+    from openhound_aws import transforms
+
+    with duckdb.connect(
+        str(tmp_path / "organizations.db"),
+        config={"memory_limit": "128MB", "threads": 1},
+    ) as con:
+        con.execute("CREATE SCHEMA aws")
+        con.execute("""CREATE TABLE aws.organization_entity_accounts AS
+            SELECT 'a' || i::VARCHAR AS target_account_id, 'o' AS organization_id,
+                   'ou' || j::VARCHAR AS entity_id, 'ORGANIZATIONAL_UNIT' AS entity_type,
+                   j AS distance_to_account
+            FROM range(10000) accounts(i) CROSS JOIN range(6) levels(j)""")
+        con.execute(
+            """CREATE TABLE aws.organizations AS SELECT '{"ManagementAccountId":"owner"}'::JSON AS organization"""
+        )
+        transforms.materialize_account_organization_context(con, "aws")
+        assert con.execute(
+            "SELECT count(*) FROM aws.account_organization_context"
+        ).fetchone() == (10000,)
+        assert con.execute(
+            "SELECT org_path FROM aws.account_organization_context WHERE account_id = 'a9999'"
+        ).fetchone() == ("o/ou5/ou4/ou3/ou2/ou1/ou0/",)
+        con.execute("""CREATE TABLE aws.effective_organization_policy_accounts AS
+            SELECT target_account_id, entity_id AS attachment_target_id,
+                   'scp' AS policy_eval_type, '{}'::JSON AS policy_document
+            FROM aws.organization_entity_accounts""")
+        con.execute("""CREATE TABLE aws.organization_policy_statements AS
+            SELECT target_account_id, attachment_target_id, policy_eval_type,
+                   attachment_target_id AS statement_id, 'p' AS policy_id,
+                   '2012-10-17' AS policy_version,
+                   '{"Effect":"Allow","Action":"*","Resource":"*"}'::JSON AS statement_json
+            FROM aws.effective_organization_policy_accounts""")
+        # The program setup's other input is empty for this organization-only probe.
+        con.execute("""CREATE TEMP TABLE native_independent_permission_requests (
+            evaluation_arn VARCHAR, resource_type VARCHAR, source_evaluation_type VARCHAR,
+            policy_resource_arn VARCHAR, source_statement_id VARCHAR, source_condition VARCHAR);
+            CREATE TEMP TABLE permission_target_dimensions (target_id UINTEGER, arn VARCHAR, resource_type VARCHAR)""")
+        transforms._execute_sql(con, "aws", "61_native_program_setup.sql")
+        for start in range(0, 10000, 64):
+            transforms._execute_sql(
+                con,
+                "aws",
+                "61_native_organization_program_batch.sql",
+                [start, start + 64],
+            )
+        assert (
+            con.execute("""SELECT count(*), min(json_array_length(program, '$.scopes')),
+            max(json_array_length(program, '$.statements')) FROM aws.native_organization_programs""").fetchone()
+            == (10000, 6, 6)
+        )
+
+
+def test_s3_scalar_handoff_replays_large_bucket_inputs(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import duckdb
+    from openhound.core.progress import Progress
+
+    from openhound_aws import transforms
+    from openhound_aws.lookup import AWSLookup
+    from openhound_aws.main import app
+
+    _write_collection(tmp_path / "input", 4, "s3")
+    monkeypatch.setenv("DLT_DATA_DIR", str(tmp_path / "dlt"))
+    app.preprocessor(
+        input_path=tmp_path / "input",
+        output_file=tmp_path / "lookup.duckdb",
+        progress=Progress.log,
+    )
+    with duckdb.connect(
+        str(tmp_path / "lookup.duckdb"), config={"memory_limit": "512MB", "threads": 1}
+    ) as con:
+        con.execute("""INSERT INTO aws.s3_object_permission_requests
+            SELECT 'arn:aws:s3:::synthetic-0', 'arn:aws:iam::123456789012:user/p' || i::VARCHAR,
+                   '123456789012', 's3:GetObject' FROM range(500000) t(i)""")
+        con.execute("""INSERT INTO aws.s3_permission_candidates
+            (principal_arn, principal_account_id, action, resource_arn, resource_account_id,
+             resource_type, authorization_source, boundary_mode, evaluation_arn,
+             policy_resource_arn, resource_has_policy, evaluation_complete,
+             contains_policy_variables, requires_resource_context, requires_condition_evaluation)
+            SELECT 'arn:aws:iam::123456789012:user/p' || i::VARCHAR, '123456789012',
+                   's3:GetObject', 'arn:aws:s3:::synthetic-0', '123456789012',
+                   's3:bucket', 'acl', 'deny_only', 'arn:aws:s3:::synthetic-0',
+                   'arn:aws:s3:::synthetic-0', false, true, false, false, false
+            FROM range(500000) t(i)""")
+        # Populated policies across many buckets exercise the sibling statement
+        # aggregate as well as the two scalar handoffs. No principal product needed.
+        con.execute("""CREATE OR REPLACE TABLE aws.s3_bucket_authorization_context AS
+            SELECT '123456789012' AS account_id, 'arn:aws:s3:::b' || i::VARCHAR AS bucket_arn,
+                   NULL::VARCHAR AS object_ownership, false AS ignore_public_acls,
+                   false AS restrict_public_buckets, '[]'::JSON AS resource_tags,
+                   false AS resource_tags_known FROM range(2000) t(i)
+            UNION ALL SELECT '123456789012', 'arn:aws:s3:::synthetic-0', NULL, false, false, '[]'::JSON, false""")
+        con.execute("""INSERT INTO aws.resource_policy_statements
+            (policy_resource_arn, resource_type, resource_account_id, statement_id,
+             policy_eval_type, statement_json, effect, has_action, has_not_action,
+             has_resource, has_not_resource, policy_version)
+            SELECT bucket_arn, 's3:bucket', account_id, bucket_arn || ':' || j::VARCHAR,
+                   'resource', '{"Effect":"Deny","Action":"s3:DeleteObject","Resource":"*"}'::JSON,
+                   'Deny', true, false, true, false, '2012-10-17'
+            FROM aws.s3_bucket_authorization_context CROSS JOIN range(32) t(j)""")
+        transforms.materialize_s3_partitions(con, "aws")
+        assert con.execute(
+            "SELECT sum(len(statements)) FROM aws.conversion_s3_partitions"
+        ).fetchone() == (2001 * 32,)
+        lookup = AWSLookup(con)
+        partition = next(
+            p
+            for p in lookup.iter_s3_conversion_partitions_for_account("123456789012")
+            if p.bucket_arn == "arn:aws:s3:::synthetic-0"
+        )
+        for _ in range(2):
+            assert sum(1 for _ in partition.object_requests) == 500000
+            assert sum(1 for _ in partition.candidates) == 500000
+
+
+def test_s3_not_action_expansion_is_bounded(tmp_path: Path) -> None:
+    import duckdb
+
+    from openhound_aws import transforms
+
+    with duckdb.connect(
+        str(tmp_path / "actions.db"), config={"memory_limit": "128MB", "threads": 1}
+    ) as con:
+        con.execute("CREATE SCHEMA aws")
+        transforms.create_permission_catalogs(con, "aws")
+        transforms._execute_sql(con, "aws", "10_policy_macros.sql")
+        con.execute("""CREATE TABLE aws.policy_statements AS
+            SELECT 's' || i::VARCHAR AS statement_id, 'p' || (i // 32)::VARCHAR AS principal_arn,
+                   false AS has_not_resource, true AS has_resource, false AS has_action,
+                   true AS has_not_action, 'Allow' AS effect, 'identity' AS policy_eval_type
+            FROM range(64000) t(i)""")
+        con.execute("""CREATE TEMP TABLE resource_patterns AS
+            SELECT statement_id, policy_eval_type, effect, '*' AS resource_pattern
+            FROM aws.policy_statements;
+            CREATE TEMP TABLE action_patterns (statement_id VARCHAR, action_pattern VARCHAR);
+            CREATE TEMP TABLE not_action_patterns AS
+            SELECT statement_id, 's3:DeleteObject' AS not_action_pattern FROM aws.policy_statements""")
+        transforms.materialize_s3_identity_actions(con, "aws")
+        assert con.execute(
+            "SELECT count(DISTINCT principal_arn) FROM s3_object_identity_actions WHERE action = 's3:GetObject'"
+        ).fetchone() == (2000,)
+        assert con.execute(
+            "SELECT count(*) FROM s3_object_identity_actions WHERE action = 's3:DeleteObject'"
+        ).fetchone() == (0,)
+
+
+def test_native_handoff_loads_only_referenced_organization_programs(
+    tmp_path: Path,
+) -> None:
+    import duckdb
+
+    from openhound_aws.lookup import AWSLookup
+
+    with duckdb.connect(
+        str(tmp_path / "handoff.db"), config={"memory_limit": "128MB", "threads": 1}
+    ) as con:
+        con.execute("""CREATE SCHEMA aws;
+            CREATE TABLE aws.native_conversion_account_headers AS
+            SELECT 'a' AS account_id, 0 AS principal_partition_id,
+                   ['principal'] AS principal_programs, []::VARCHAR[] AS organization_programs;
+            CREATE TABLE aws.native_conversion_resource_batches AS
+            SELECT 0 AS partition_id, ['resource'] AS resource_programs;
+            CREATE TABLE aws.native_conversion_organization_programs AS
+            SELECT 'a' AS account_id, i::UINTEGER AS program_id, 'program' || i::VARCHAR AS program
+            FROM range(10000) t(i);
+            CREATE TABLE aws.native_conversion_requests AS
+            SELECT 'a' AS account_id, 0 AS principal_partition_id, 0 AS partition_id,
+                   0::UINTEGER AS principal_id, 'lambda:InvokeFunction' AS action,
+                   0 AS resource_id, 9999::UINTEGER AS scp_program_id,
+                   4999::UINTEGER AS rcp_program_id, 4294967295::UINTEGER AS authorization_source_id,
+                   'arn' AS output_arn, 'a' AS output_account_id, 'lambda:function' AS output_resource_type,
+                   false AS resource_has_policy, true AS same_account, 'lambda' AS consumer,
+                   true AS require_identity_allow, false AS evaluate_resource_policy,
+                   false AS require_resource_policy_allow, false AS require_boundary_allow
+            FROM range(2)""")
+        batches = list(
+            AWSLookup(con).iter_native_conversion_batches_for_account("a", batch_size=1)
+        )
+        assert len(batches) == 2
+        for batch in batches:
+            assert batch[3] == ["program4999", "program9999"]
+            assert batch[5][0]["scp_program_id"] == 1
+            assert batch[5][0]["rcp_program_id"] == 0
 
 
 @pytest.mark.parametrize("rerun", [False, True])
