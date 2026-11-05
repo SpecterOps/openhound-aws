@@ -698,3 +698,76 @@ def test_account_s3_read_status_survives_collection_preprocessing_and_conversion
                 == expected_errors
             )
             assert json.loads(restored.collection_errors) == own_errors
+
+
+class KmsClient:
+    """One key denies DescribeKey; the other is readable."""
+
+    DENIED = "arn:aws:kms:us-east-1:123456789012:key/denied"
+    READABLE = "arn:aws:kms:us-east-1:123456789012:key/readable"
+
+    def get_paginator(self, operation):
+        if operation == "list_keys":
+            pages = [
+                {
+                    "Keys": [
+                        {"KeyId": "denied", "KeyArn": self.DENIED},
+                        {"KeyId": "readable", "KeyArn": self.READABLE},
+                    ]
+                }
+            ]
+        else:
+            pages = [{"Aliases": [], "Grants": []}]
+        return SimpleNamespace(paginate=lambda **kwargs: pages)
+
+    def describe_key(self, KeyId):
+        if KeyId == "denied":
+            raise ClientError(
+                {
+                    "Error": {"Code": "AccessDeniedException"},
+                    "ResponseMetadata": {"HTTPStatusCode": 400},
+                },
+                "DescribeKey",
+            )
+        return {"KeyMetadata": {"KeyId": KeyId, "Arn": self.READABLE}}
+
+    def list_resource_tags(self, **kwargs):
+        return {"Tags": []}
+
+    def get_key_policy(self, **kwargs):
+        return {"Policy": json.dumps({"Version": "2012-10-17", "Statement": []})}
+
+    def get_key_rotation_status(self, **kwargs):
+        return {"KeyRotationEnabled": False}
+
+
+def test_kms_key_denied_describe_keeps_the_region_and_marks_that_key_unknown():
+    """An undescribable key must not abort the region's whole key enumeration.
+
+    Keys owned by another team, or orphans pending deletion after a stack was replaced,
+    routinely deny DescribeKey to a least-privilege collector identity.
+    """
+    from openhound_aws.resources.kms import kms_keys
+
+    client = KmsClient()
+    context = type(
+        "Context",
+        (),
+        {
+            "account_id": ACCOUNT,
+            "endpoint_url": None,
+            "session": SimpleNamespace(client=lambda service_name, **kwargs: client),
+        },
+    )()
+    regions = dlt.resource(
+        [AWSRegion.model_validate({"AccountId": ACCOUNT, "RegionName": "us-east-1"})],
+        name="regions",
+    )
+    records = list(regions | kms_keys({ACCOUNT: context}))
+    by_arn = {record.arn: record for record in records}
+    assert set(by_arn) == {KmsClient.DENIED, KmsClient.READABLE}
+    denied = by_arn[KmsClient.DENIED].as_node.properties
+    assert denied.collection_partial is True
+    assert denied.unknown_attributes == ["key_metadata"]
+    assert json.loads(denied.collection_errors)[0]["operation"] == "kms:DescribeKey"
+    assert by_arn[KmsClient.READABLE].as_node.properties.collection_partial is not True
