@@ -843,8 +843,8 @@ def test_selector_catalog_completes_before_action_batching(tmp_path: Path) -> No
     _pressure_pair(tmp_path, "selector_catalog", (2500, 5000))
 
 
-@pytest.mark.memory_pressure
-def test_organization_lists_are_batched_across_accounts(tmp_path: Path) -> None:
+def _organization_stage(tmp_path: Path, size: int) -> None:
+    tmp_path.mkdir(parents=True, exist_ok=True)
     import duckdb
 
     from openhound_aws import transforms
@@ -854,20 +854,24 @@ def test_organization_lists_are_batched_across_accounts(tmp_path: Path) -> None:
         config={"memory_limit": "128MB", "threads": 1},
     ) as con:
         con.execute("CREATE SCHEMA aws")
-        con.execute("""CREATE TABLE aws.organization_entity_accounts AS
+        con.execute(
+            """CREATE TABLE aws.organization_entity_accounts AS
             SELECT 'a' || i::VARCHAR AS target_account_id, 'o' AS organization_id,
                    'ou' || j::VARCHAR AS entity_id, 'ORGANIZATIONAL_UNIT' AS entity_type,
                    j AS distance_to_account
-            FROM range(1000) accounts(i) CROSS JOIN range(6) levels(j)""")
+            FROM range(?) accounts(i) CROSS JOIN range(6) levels(j)""",
+            [size],
+        )
         con.execute(
             """CREATE TABLE aws.organizations AS SELECT '{"ManagementAccountId":"owner"}'::JSON AS organization"""
         )
         transforms.materialize_account_organization_context(con, "aws")
         assert con.execute(
             "SELECT count(*) FROM aws.account_organization_context"
-        ).fetchone() == (1000,)
+        ).fetchone() == (size,)
         assert con.execute(
-            "SELECT org_path FROM aws.account_organization_context WHERE account_id = 'a999'"
+            "SELECT org_path FROM aws.account_organization_context WHERE account_id = ?",
+            [f"a{size - 1}"],
         ).fetchone() == ("o/ou5/ou4/ou3/ou2/ou1/ou0/",)
         con.execute("""CREATE TABLE aws.effective_organization_policy_accounts AS
             SELECT target_account_id, entity_id AS attachment_target_id,
@@ -885,7 +889,7 @@ def test_organization_lists_are_batched_across_accounts(tmp_path: Path) -> None:
             policy_resource_arn VARCHAR, source_statement_id VARCHAR, source_condition VARCHAR);
             CREATE TEMP TABLE permission_target_dimensions (target_id UINTEGER, arn VARCHAR, resource_type VARCHAR)""")
         transforms._execute_sql(con, "aws", "61_native_program_setup.sql")
-        for start in range(0, 1000, 64):
+        for start in range(0, size, 64):
             transforms._execute_sql(
                 con,
                 "aws",
@@ -895,14 +899,22 @@ def test_organization_lists_are_batched_across_accounts(tmp_path: Path) -> None:
         assert (
             con.execute("""SELECT count(*), min(json_array_length(program, '$.scopes')),
             max(json_array_length(program, '$.statements')) FROM aws.native_organization_programs""").fetchone()
-            == (1000, 6, 6)
+            == (size, 6, 6)
         )
+
+    print(
+        json.dumps({"peak_kib": resource.getrusage(resource.RUSAGE_SELF).ru_maxrss}),
+        flush=True,
+    )
 
 
 @pytest.mark.memory_pressure
-def test_s3_scalar_handoff_replays_large_bucket_inputs(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
+def test_organization_lists_are_batched_across_accounts(tmp_path: Path) -> None:
+    _pressure_pair(tmp_path, "stage:_organization_stage", (500, 1000))
+
+
+def _s3_scalar_stage(tmp_path: Path, size: int) -> None:
+    tmp_path.mkdir(parents=True, exist_ok=True)
     import duckdb
     from openhound.core.progress import Progress
 
@@ -911,7 +923,7 @@ def test_s3_scalar_handoff_replays_large_bucket_inputs(
     from openhound_aws.main import app
 
     _write_collection(tmp_path / "input", 4, "s3")
-    monkeypatch.setenv("DLT_DATA_DIR", str(tmp_path / "dlt"))
+    os.environ["DLT_DATA_DIR"] = str(tmp_path / "dlt")
     app.preprocessor(
         input_path=tmp_path / "input",
         output_file=tmp_path / "lookup.duckdb",
@@ -920,10 +932,14 @@ def test_s3_scalar_handoff_replays_large_bucket_inputs(
     with duckdb.connect(
         str(tmp_path / "lookup.duckdb"), config={"memory_limit": "128MB", "threads": 1}
     ) as con:
-        con.execute("""INSERT INTO aws.s3_object_permission_requests
+        con.execute(
+            """INSERT INTO aws.s3_object_permission_requests
             SELECT 'arn:aws:s3:::synthetic-0', 'arn:aws:iam::123456789012:user/p' || i::VARCHAR,
-                   '123456789012', 's3:GetObject' FROM range(50000) t(i)""")
-        con.execute("""INSERT INTO aws.s3_permission_candidates
+                   '123456789012', 's3:GetObject' FROM range(?) t(i)""",
+            [size],
+        )
+        con.execute(
+            """INSERT INTO aws.s3_permission_candidates
             (principal_arn, principal_account_id, action, resource_arn, resource_account_id,
              resource_type, authorization_source, boundary_mode, evaluation_arn,
              policy_resource_arn, resource_has_policy, evaluation_complete,
@@ -932,15 +948,20 @@ def test_s3_scalar_handoff_replays_large_bucket_inputs(
                    's3:GetObject', 'arn:aws:s3:::synthetic-0', '123456789012',
                    's3:bucket', 'acl', 'deny_only', 'arn:aws:s3:::synthetic-0',
                    'arn:aws:s3:::synthetic-0', false, true, false, false, false
-            FROM range(50000) t(i)""")
+            FROM range(?) t(i)""",
+            [size],
+        )
         # Populated policies across many buckets exercise the sibling statement
         # aggregate as well as the two scalar handoffs. No principal product needed.
-        con.execute("""CREATE OR REPLACE TABLE aws.s3_bucket_authorization_context AS
+        con.execute(
+            """CREATE OR REPLACE TABLE aws.s3_bucket_authorization_context AS
             SELECT '123456789012' AS account_id, 'arn:aws:s3:::b' || i::VARCHAR AS bucket_arn,
                    NULL::VARCHAR AS object_ownership, false AS ignore_public_acls,
                    false AS restrict_public_buckets, '[]'::JSON AS resource_tags,
-                   false AS resource_tags_known FROM range(200) t(i)
-            UNION ALL SELECT '123456789012', 'arn:aws:s3:::synthetic-0', NULL, false, false, '[]'::JSON, false""")
+                   false AS resource_tags_known FROM range(?) t(i)
+            UNION ALL SELECT '123456789012', 'arn:aws:s3:::synthetic-0', NULL, false, false, '[]'::JSON, false""",
+            [size // 250],
+        )
         con.execute("""INSERT INTO aws.resource_policy_statements
             (policy_resource_arn, resource_type, resource_account_id, statement_id,
              policy_eval_type, statement_json, effect, has_action, has_not_action,
@@ -952,7 +973,7 @@ def test_s3_scalar_handoff_replays_large_bucket_inputs(
         transforms.materialize_s3_partitions(con, "aws")
         assert con.execute(
             "SELECT sum(len(statements)) FROM aws.conversion_s3_partitions"
-        ).fetchone() == (201 * 32,)
+        ).fetchone() == ((size // 250 + 1) * 32,)
         lookup = AWSLookup(con)
         partition = next(
             p
@@ -960,12 +981,22 @@ def test_s3_scalar_handoff_replays_large_bucket_inputs(
             if p.bucket_arn == "arn:aws:s3:::synthetic-0"
         )
         for _ in range(2):
-            assert sum(1 for _ in partition.object_requests) == 50000
-            assert sum(1 for _ in partition.candidates) == 50000
+            assert sum(1 for _ in partition.object_requests) == size
+            assert sum(1 for _ in partition.candidates) == size
+
+    print(
+        json.dumps({"peak_kib": resource.getrusage(resource.RUSAGE_SELF).ru_maxrss}),
+        flush=True,
+    )
 
 
 @pytest.mark.memory_pressure
-def test_s3_not_action_expansion_is_bounded(tmp_path: Path) -> None:
+def test_s3_scalar_handoff_replays_large_bucket_inputs(tmp_path: Path) -> None:
+    _pressure_pair(tmp_path, "stage:_s3_scalar_stage", (25000, 50000))
+
+
+def _not_action_stage(tmp_path: Path, size: int) -> None:
+    tmp_path.mkdir(parents=True, exist_ok=True)
     import duckdb
 
     from openhound_aws import transforms
@@ -976,11 +1007,14 @@ def test_s3_not_action_expansion_is_bounded(tmp_path: Path) -> None:
         con.execute("CREATE SCHEMA aws")
         transforms.create_permission_catalogs(con, "aws")
         transforms._execute_sql(con, "aws", "10_policy_macros.sql")
-        con.execute("""CREATE TABLE aws.policy_statements AS
+        con.execute(
+            """CREATE TABLE aws.policy_statements AS
             SELECT 's' || i::VARCHAR AS statement_id, 'p' || (i // 32)::VARCHAR AS principal_arn,
                    false AS has_not_resource, true AS has_resource, false AS has_action,
                    true AS has_not_action, 'Allow' AS effect, 'identity' AS policy_eval_type
-            FROM range(6400) t(i)""")
+            FROM range(?) t(i)""",
+            [size],
+        )
         con.execute("""CREATE TEMP TABLE resource_patterns AS
             SELECT statement_id, policy_eval_type, effect, '*' AS resource_pattern
             FROM aws.policy_statements;
@@ -990,10 +1024,20 @@ def test_s3_not_action_expansion_is_bounded(tmp_path: Path) -> None:
         transforms.materialize_s3_identity_actions(con, "aws")
         assert con.execute(
             "SELECT count(DISTINCT principal_arn) FROM s3_object_identity_actions WHERE action = 's3:GetObject'"
-        ).fetchone() == (200,)
+        ).fetchone() == (size // 32,)
         assert con.execute(
             "SELECT count(*) FROM s3_object_identity_actions WHERE action = 's3:DeleteObject'"
         ).fetchone() == (0,)
+
+    print(
+        json.dumps({"peak_kib": resource.getrusage(resource.RUSAGE_SELF).ru_maxrss}),
+        flush=True,
+    )
+
+
+@pytest.mark.memory_pressure
+def test_s3_not_action_expansion_is_bounded(tmp_path: Path) -> None:
+    _pressure_pair(tmp_path, "stage:_not_action_stage", (3200, 6400))
 
 
 def test_native_handoff_loads_only_referenced_organization_programs(
@@ -1298,7 +1342,9 @@ def test_native_account_results_are_bounded(tmp_path: Path) -> None:
 
 if __name__ == "__main__":
     try:
-        if len(sys.argv) > 4 and sys.argv[4] == "native_s3":
+        if len(sys.argv) > 4 and sys.argv[4].startswith("stage:"):
+            globals()[sys.argv[4].split(":", 1)[1]](Path(sys.argv[1]), int(sys.argv[2]))
+        elif len(sys.argv) > 4 and sys.argv[4] == "native_s3":
             _run_native_account_child(
                 Path(sys.argv[1]), int(sys.argv[2]), sys.argv[3], s3=True
             )
