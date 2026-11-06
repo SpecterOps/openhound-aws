@@ -1021,13 +1021,13 @@ def _secure_evidence_child(root, grants: int = 5000, statements: int = 80) -> No
             if edge["end"]["value"] != parameter:
                 continue
             value = json.loads(edge["properties"]["conditions"])
-            statements = {
+            statement_ids = {
                 alt["statement_id"]
                 for path in value["any_of"]
                 for scope in path["all_of"]
                 for alt in scope["alternatives"]
             }
-            assert statements == {f"G{i}" for i in range(grants)} | {
+            assert statement_ids == {f"G{i}" for i in range(grants)} | {
                 f"I{i}" for i in range(statements)
             }
             # Both layers are still required; they must not become OR alternatives.

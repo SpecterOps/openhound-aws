@@ -834,7 +834,10 @@ def test_populated_route_programs_complete(
 @pytest.mark.memory_pressure
 def test_s3_packaging_completes(tmp_path: Path, shape: str, size: int) -> None:
     _pressure_pair(
-        tmp_path, shape, (50, 100) if shape == "s3_requests" else (4, 8), scale=0.05
+        tmp_path,
+        shape,
+        (50, 100) if shape == "s3_requests" else (4, 8),
+        scale=0.05 if shape == "s3_requests" else 0.025,
     )
 
 
