@@ -192,7 +192,7 @@ def test_policy_throttling_is_retried_by_botocore_then_reported(
 
 
 def test_failed_policy_metadata_survives_collection_output_and_node_conversion(
-    tmp_path, caplog
+    tmp_path, caplog, monkeypatch
 ):
     import gzip
     from dataclasses import asdict
@@ -215,6 +215,8 @@ def test_failed_policy_metadata_survives_collection_output_and_node_conversion(
     source = dlt.source(
         lambda: regions | lambda_functions({ACCOUNT: ctx}), name="aws"
     )()
+    # Preprocessing/conversion can disable compression in DLT global config.
+    monkeypatch.setenv("DATA_WRITER__DISABLE_COMPRESSION", "false")
     output = tmp_path / "raw"
     result = Collector("read_failure", output, progress=Progress.log).run(source)
     assert not result.has_failed_jobs
@@ -642,6 +644,8 @@ def test_account_s3_read_status_survives_collection_preprocessing_and_conversion
         name="aws",
         max_table_nesting=0,
     )()
+    # Preprocessing/conversion can disable compression in DLT global config.
+    monkeypatch.setenv("DATA_WRITER__DISABLE_COMPRESSION", "false")
     output = tmp_path / "raw"
     result = Collector("account_read_failure", output, progress=Progress.log).run(
         source

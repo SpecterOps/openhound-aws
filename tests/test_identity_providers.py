@@ -240,7 +240,9 @@ def test_saml_provider_collection_preserves_unavailable_metadata(details) -> Non
     assert provider.assertion_encryption_mode == details.get("AssertionEncryptionMode")
 
 
-def test_saml_provider_metadata_survives_collection_to_jsonl(tmp_path) -> None:
+def test_saml_provider_metadata_survives_collection_to_jsonl(
+    tmp_path, monkeypatch
+) -> None:
     iam = FakeIAM()
     iam.saml_list_response = {"SAMLProviderList": [{"Arn": SAML_ARN}]}
     iam.saml_details = {
@@ -253,6 +255,8 @@ def test_saml_provider_metadata_survives_collection_to_jsonl(tmp_path) -> None:
     source = dlt.source(
         lambda: account_resource | saml_providers(_auth(iam)), name="aws"
     )()
+    # Preprocessing/conversion can disable compression in DLT global config.
+    monkeypatch.setenv("DATA_WRITER__DISABLE_COMPRESSION", "false")
     output = tmp_path / "raw"
     result = Collector("bed_10240", output, progress=Progress.log).run(source)
 
