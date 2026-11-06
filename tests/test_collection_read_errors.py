@@ -191,8 +191,9 @@ def test_policy_throttling_is_retried_by_botocore_then_reported(
     assert code in caplog.text
 
 
+@pytest.mark.parametrize("after_conversion", [False, True])
 def test_failed_policy_metadata_survives_collection_output_and_node_conversion(
-    tmp_path, caplog, monkeypatch
+    tmp_path, caplog, monkeypatch, after_conversion
 ):
     import gzip
     from dataclasses import asdict
@@ -202,6 +203,17 @@ def test_failed_policy_metadata_survives_collection_output_and_node_conversion(
 
     from openhound_aws.models import LambdaFunction
 
+    monkeypatch.setenv("DLT_DATA_DIR", str(tmp_path / "dlt"))
+    if after_conversion:
+        from openhound.core.convert import Converter
+
+        previous = Converter(
+            "previous_graph", tmp_path / "input", None, tmp_path / "graph"
+        ).pipeline
+        assert previous.is_active
+
+    # Source schemas otherwise inherit the active graph destination's direct naming.
+    monkeypatch.setenv("SCHEMA__NAMING", "snake_case")
     client = LambdaClient("InvalidSignatureException")
     ctx = SimpleNamespace(
         account_id=ACCOUNT,
