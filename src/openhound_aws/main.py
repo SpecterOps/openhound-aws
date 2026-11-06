@@ -13,7 +13,7 @@ from openhound.core.preproc import PreProcContext
 
 from openhound_aws.lookup import AWSLookup
 from openhound_aws.preproc_compat import materialize_empty_resource_schemas
-from openhound_aws.runtime import log_startup
+from openhound_aws.runtime import configure_conversion_memory, log_startup
 from openhound_aws.transforms import transforms
 
 app = OpenHound("aws", source_kind="AWS", help="OpenGraph collector for AWS")
@@ -125,6 +125,7 @@ def convert(ctx: ConvertContext):
         ctx (ConvertContext): Returns DLT pipeline context.
     """
     log_startup("convert")
+    configure_conversion_memory()
 
     from openhound_aws.source import source as aws_source
 

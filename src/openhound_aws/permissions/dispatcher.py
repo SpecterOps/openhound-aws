@@ -1,10 +1,14 @@
 from __future__ import annotations
 
+import sqlite3
 from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
 from dataclasses import dataclass, fields, replace
+from functools import lru_cache
 from heapq import merge
 from itertools import groupby
+from tempfile import TemporaryDirectory
 from typing import TYPE_CHECKING, Any
+from weakref import finalize
 
 from dlt.common import json
 
@@ -262,6 +266,47 @@ def account_kms_permission_edges(
             yield permission_edge(candidate)
 
 
+def _close_metadata(con: sqlite3.Connection, directory: TemporaryDirectory) -> None:
+    con.close()
+    directory.cleanup()
+
+
+class _DiskMetadata(Mapping):
+    """Scalar KMS inventory with a fixed SQLite page cache, independent of size."""
+
+    def __init__(self) -> None:
+        self.directory = TemporaryDirectory(prefix="openhound-kms-")
+        self.con = sqlite3.connect(self.directory.name + "/metadata.sqlite")
+        self.con.execute("PRAGMA cache_size = -2048")
+        self.con.execute("PRAGMA journal_mode = OFF")
+        self.con.execute("CREATE TABLE metadata (key TEXT PRIMARY KEY, value TEXT)")
+        self.cleanup = finalize(self, _close_metadata, self.con, self.directory)
+
+    def __setitem__(self, key, value) -> None:
+        self.con.execute(
+            "INSERT OR REPLACE INTO metadata VALUES (?, ?)", (key, json.dumps(value))
+        )
+
+    def __getitem__(self, key):
+        result = self.con.execute(
+            "SELECT value FROM metadata WHERE key = ?", (key,)
+        ).fetchone()
+        if result is None:
+            raise KeyError(key)
+        return json.loads(result[0])
+
+    def __iter__(self) -> Iterator[str]:
+        cursor = self.con.execute("SELECT key FROM metadata ORDER BY key")
+        try:
+            for (key,) in cursor:
+                yield key
+        finally:
+            cursor.close()
+
+    def __len__(self) -> int:
+        return self.con.execute("SELECT count(*) FROM metadata").fetchone()[0]
+
+
 def build_account_kms_context(
     resource_account_id: str,
     lookup: AWSLookup,
@@ -271,8 +316,8 @@ def build_account_kms_context(
 ) -> AccountKMSContext:
     """Index key metadata and replay permissions for one key at a time."""
     permissions_by_key = resource_permission_groups(permission_rows)
-    contexts: dict[str, tuple[str | None, str | None]] = {}
-    aliases: dict[str, str] = {}
+    contexts = _DiskMetadata()
+    aliases = _DiskMetadata()
     for (
         key_arn,
         _,
@@ -294,8 +339,11 @@ def build_account_kms_context(
             elif alias_arn and alias_arn.startswith(key_prefix + "alias/"):
                 aliases[alias_arn] = key_arn
     for key in permissions_by_key:
-        contexts.setdefault(key, (None, None))
+        if key not in contexts:
+            contexts[key] = (None, None)
         aliases[key] = key
+    contexts.con.commit()
+    aliases.con.commit()
     evaluators = _KMSProjectors(
         contexts, permissions_by_key, ssm_forwarded=ssm_forwarded
     )
@@ -310,7 +358,7 @@ class _KMSProjectors(Mapping[str, KMSPermissionProjector]):
 
     def __init__(
         self,
-        contexts: dict[str, tuple[str | None, str | None]],
+        contexts: Mapping[str, tuple[str | None, str | None]],
         rows: Mapping[str, Sequence],
         *,
         ssm_forwarded: bool,
@@ -328,8 +376,8 @@ class _KMSProjectors(Mapping[str, KMSPermissionProjector]):
         return len(self.contexts)
 
     def __getitem__(self, key: str) -> KMSPermissionProjector:
-        manager, state = self.contexts[key]
         if key != self.cached_key or self.cached is None:
+            manager, state = self.contexts[key]
             self.cached = None
             self.cached = KMSPermissionProjector(
                 manager,
@@ -343,9 +391,10 @@ class _KMSProjectors(Mapping[str, KMSPermissionProjector]):
 
 
 class _KMSAliases(Mapping[str, KMSPermissionProjector]):
-    def __init__(self, aliases: dict[str, str], evaluators: _KMSProjectors) -> None:
+    def __init__(self, aliases: Mapping[str, str], evaluators: _KMSProjectors) -> None:
         self.aliases = aliases
         self.evaluators = evaluators
+        self._resolve = lru_cache(maxsize=256)(aliases.__getitem__)
 
     def __iter__(self) -> Iterator[str]:
         return iter(self.aliases)
@@ -354,7 +403,7 @@ class _KMSAliases(Mapping[str, KMSPermissionProjector]):
         return len(self.aliases)
 
     def __getitem__(self, key: str) -> KMSPermissionProjector:
-        return self.evaluators[self.aliases[key]]
+        return self.evaluators[self._resolve(key)]
 
 
 @projection_handler(PermissionProjection.LAMBDA, row_field="lambda_")

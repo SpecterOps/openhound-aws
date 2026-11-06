@@ -95,8 +95,8 @@ class AWSLookup(LookupManager):
         )
 
     # Wildcard resource policies revisit every principal for multiple actions.
-    # Cache this small, finite principal inventory to avoid LRU thrashing.
-    @lru_cache(maxsize=None)
+    # Fit a quota-sized account inventory, evicting entries across accounts.
+    @lru_cache(maxsize=16384)
     def principal_condition_values(
         self, principal_arn: str
     ) -> (
@@ -140,7 +140,7 @@ class AWSLookup(LookupManager):
             [principal_arn],
         )
 
-    @lru_cache(maxsize=None)
+    @lru_cache(maxsize=16384)
     def principal_resource_tags(self, principal_arn: str) -> str | None:
         """Return collected IAM tags when the principal is the target resource."""
         return self._find_single_object(
@@ -155,7 +155,7 @@ class AWSLookup(LookupManager):
             [principal_arn],
         )
 
-    @lru_cache(maxsize=None)
+    @lru_cache(maxsize=256)
     def resource_condition_tags(self, resource_arn: str) -> str | None:
         """Return known tags for a collected condition-evaluation resource."""
         return self._find_single_object(
@@ -228,7 +228,7 @@ class AWSLookup(LookupManager):
                 statements=statements,
             )
 
-    @lru_cache(maxsize=None)
+    @lru_cache(maxsize=16384)
     def iam_principal_exists(self, principal_arn: str) -> tuple[bool] | None:
         """Return whether an explicit IAM principal endpoint was collected."""
         return self._find_single_row(
@@ -422,7 +422,7 @@ class AWSLookup(LookupManager):
             [account_id],
         )
 
-    @lru_cache(maxsize=None)
+    @lru_cache(maxsize=16384)
     def permission_boundary(self, principal_arn: str) -> str | None:
         """Return the managed-policy ARN attached as a principal boundary."""
         return self._find_single_object(
@@ -674,7 +674,7 @@ class AWSLookup(LookupManager):
         account_id: str,
         *,
         resource_types: Collection[str],
-        batch_size: int = 2048,
+        batch_size: int = 64,
     ) -> Iterator[tuple]:
         """Stream preprocessed model state for account-owned permission edges."""
         if batch_size < 1:
@@ -711,8 +711,10 @@ class AWSLookup(LookupManager):
         account_id: str,
     ) -> Iterator[tuple[str, str | None, str | None, str, str | None]]:
         """Return every key field shared by edge and prerequisite evaluation."""
-        yield from self._find_all_objects(
-            f"""SELECT
+        cursor = self.client.cursor()
+        try:
+            cursor.execute(
+                f"""SELECT
                 json_extract_string(key_metadata, '$.Arn') AS resource_arn,
                 json_extract_string(key_metadata, '$.KeyId') AS key_id,
                 json_extract_string(key_metadata, '$.KeyManager') AS key_manager,
@@ -722,8 +724,12 @@ class AWSLookup(LookupManager):
             WHERE account_id = ?
               AND json_extract_string(key_metadata, '$.Arn') IS NOT NULL
             ORDER BY resource_arn""",
-            [account_id],
-        )
+                [account_id],
+            )
+            while rows := cursor.fetchmany(64):
+                yield from rows
+        finally:
+            cursor.close()
 
     @lru_cache(maxsize=256)
     def principal_constraint_statements(

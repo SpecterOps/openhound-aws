@@ -36,6 +36,25 @@ KMS_GRANTABLE_OPERATIONS = (
 )
 
 
+class _EvaluatedRows(Sequence[EvaluatedPermission]):
+    def __init__(self, rows: Sequence) -> None:
+        self.rows = rows
+
+    def __len__(self) -> int:
+        return len(self.rows)
+
+    def __getitem__(self, index):
+        if isinstance(index, slice):
+            return tuple(
+                EvaluatedPermission.from_finalized_lookup_row(row)
+                for row in self.rows[index]
+            )
+        return EvaluatedPermission.from_finalized_lookup_row(self.rows[index])
+
+    def __iter__(self) -> Iterator[EvaluatedPermission]:
+        return (EvaluatedPermission.from_finalized_lookup_row(row) for row in self.rows)
+
+
 class KMSPermissionProjector(PermissionProjector):
     def __init__(
         self,
@@ -88,11 +107,9 @@ class KMSPermissionProjector(PermissionProjector):
         return permission
 
     @property
-    def permissions(self) -> Iterator[EvaluatedPermission]:
+    def permissions(self) -> Sequence[EvaluatedPermission]:
         """Decode replayable facts only as the current endpoint needs them."""
-        return (
-            EvaluatedPermission.from_finalized_lookup_row(row) for row in self._rows
-        )
+        return _EvaluatedRows(self._rows)
 
     def _principal_actions(
         self, principal: str
@@ -102,7 +119,7 @@ class KMSPermissionProjector(PermissionProjector):
         if self._groups is None or (
             self._principal is not None and principal < self._principal
         ):
-            permissions = self.permissions
+            permissions = iter(self.permissions)
             if not self._ordered:
                 permissions = iter(sorted(permissions, key=lambda p: p.principal_arn))
             self._groups = iter(groupby(permissions, key=lambda p: p.principal_arn))
