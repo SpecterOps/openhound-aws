@@ -7066,13 +7066,13 @@ def test_kms_source_evidence_survives_request_chunk_remapping() -> None:
     con.close()
 
 
-@pytest.mark.parametrize("inventory", ["organization_targets", "instance_profiles"])
-@pytest.mark.memory_pressure
-def test_large_inventory_arrays_complete_under_memory_budget(
-    tmp_path: Path, inventory: str
-) -> None:
+def _inventory_array_probe(tmp_path: Path, inventory: str, size: int) -> None:
+    import json
+    import resource
+
+    tmp_path.mkdir(parents=True, exist_ok=True)
     con = _setup_connection(str(tmp_path / "inventory.db"))
-    con.execute("SET memory_limit = '512MB'; SET threads = 1")
+    con.execute("SET memory_limit = '128MB'; SET threads = 1")
     if inventory == "organization_targets":
         con.execute(
             "INSERT INTO aws.organizations VALUES (?, json(?))",
@@ -7083,7 +7083,7 @@ def test_large_inventory_arrays_complete_under_memory_budget(
             [
                 ACCOUNT_ID,
                 _json(
-                    [{"TargetId": f"{i:012d}", "Type": "ACCOUNT"} for i in range(5000)]
+                    [{"TargetId": f"{i:012d}", "Type": "ACCOUNT"} for i in range(size)]
                 ),
             ],
         )
@@ -7096,7 +7096,7 @@ def test_large_inventory_arrays_complete_under_memory_budget(
                 _json(
                     [
                         {"Arn": f"arn:aws:iam::{ACCOUNT_ID}:instance-profile/p{i}"}
-                        for i in range(5000)
+                        for i in range(size)
                     ]
                 ),
             ],
@@ -7107,5 +7107,43 @@ def test_large_inventory_arrays_complete_under_memory_budget(
         if inventory == "organization_targets"
         else "instance_profile_roles"
     )
-    assert con.execute(f"SELECT count(*) FROM aws.{table}").fetchone() == (5000,)
+    assert con.execute(f"SELECT count(*) FROM aws.{table}").fetchone() == (size,)
     con.close()
+    print(
+        json.dumps({"peak_kib": resource.getrusage(resource.RUSAGE_SELF).ru_maxrss}),
+        flush=True,
+    )
+
+
+@pytest.mark.parametrize("inventory", ["organization_targets", "instance_profiles"])
+@pytest.mark.memory_pressure
+def test_large_inventory_arrays_complete_under_memory_budget(
+    tmp_path: Path, inventory: str
+) -> None:
+    import json
+    import os
+    import subprocess
+    import sys
+
+    peaks = []
+    for size in (250, 500):
+        run = subprocess.run(
+            [
+                sys.executable,
+                "-c",
+                "import sys; from pathlib import Path; from test_policy_eval_transforms import _inventory_array_probe; _inventory_array_probe(Path(sys.argv[1]), sys.argv[2], int(sys.argv[3]))",
+                str(tmp_path / str(size)),
+                inventory,
+                str(size),
+            ],
+            env=dict(os.environ, PYTHONPATH=str(Path(__file__).parent)),
+            capture_output=True,
+            text=True,
+            check=False,
+            timeout=20,
+        )
+        assert run.returncode == 0, run.stdout[-5000:] + run.stderr[-5000:]
+        result = json.loads(run.stdout.splitlines()[-1])
+        print(inventory, size, result, flush=True)
+        peaks.append(result["peak_kib"])
+    assert peaks[1] < peaks[0] * 1.6
