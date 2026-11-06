@@ -1,4 +1,6 @@
 from collections.abc import Iterable
+from itertools import chain
+from math import prod
 from typing import Any, Literal, Self
 
 from dlt.common import json
@@ -270,6 +272,79 @@ class ConditionEvidence(BaseModel):
             )
         )
 
+    @staticmethod
+    def _factor_paths(paths: list[ConditionPath]) -> tuple[ConditionPath, ...]:
+        """Factor only a proven complete product; leave correlations intact."""
+        if len(paths) < 2 or not paths[0].all_of:
+            return tuple(paths)
+        variants: list[dict[str, tuple[int, ConditionScope]]] = [
+            {} for _ in paths[0].all_of
+        ]
+        combinations: set[tuple[int, ...]] = set()
+        for path in paths:
+            keys = []
+            for column, scope in zip(variants, path.all_of, strict=True):
+                key = scope.model_dump_json()
+                entry = column.get(key)
+                if entry is None:
+                    entry = (len(column), scope)
+                    column[key] = entry
+                keys.append(entry[0])
+            combinations.add(tuple(keys))
+        # Every observed path lies in this product. Equal cardinality proves
+        # all combinations exist, so factoring cannot invent a permission.
+        if prod(len(column) for column in variants) != len(combinations):
+            return tuple(paths)
+        scopes = []
+        for column in variants:
+            choices = tuple(scope for _, scope in column.values())
+            first = choices[0]
+            scope_name = first.evaluation_scope
+            if any(scope.evaluation_scope != scope_name for scope in choices):
+                # Identity Allow is a union across policies. Source policy IDs
+                # remain on every alternative when combining that union.
+                if first.evaluation_type != "identity" or any(
+                    not scope.alternatives
+                    or any(
+                        alternative.policy_identifier != scope.evaluation_scope
+                        for alternative in scope.alternatives
+                    )
+                    for scope in choices
+                ):
+                    return tuple(paths)
+                scope_name = None
+            alternatives = (
+                tuple(chain.from_iterable(scope.alternatives for scope in choices))
+                if all(scope.alternatives for scope in choices)
+                else ()
+            )
+            scopes.append(
+                ConditionScope(
+                    evaluation_type=first.evaluation_type,
+                    evaluation_scope=scope_name,
+                    alternatives=alternatives,
+                )
+            )
+        return (ConditionPath(all_of=tuple(scopes)),)
+
+    def _compact_disjunction(self) -> Self:
+        """Keep independent choices in scopes instead of multiplying paths.
+
+        Distinct authorization mechanisms may require different policy layers;
+        factor each layer pattern separately and preserve its original order.
+        """
+        groups: dict[tuple[str, ...], list[ConditionPath]] = {}
+        for path in self.any_of:
+            signature = tuple(scope.evaluation_type for scope in path.all_of)
+            groups.setdefault(signature, []).append(path)
+        return type(self)(
+            any_of=tuple(
+                chain.from_iterable(
+                    self._factor_paths(paths) for paths in groups.values()
+                )
+            )
+        )
+
     def require(self, *others: "ConditionEvidence") -> Self:
         """Combine evidence sets whose complete authorization paths are all required."""
         result = self
@@ -279,6 +354,14 @@ class ConditionEvidence(BaseModel):
                 continue
             if not other:
                 continue
+            if len(result.any_of) * len(other.any_of) > 1024 or any(
+                len(scope.alternatives) > 1024
+                for evidence in (result, other)
+                for path in evidence.any_of
+                for scope in path.all_of
+            ):
+                result = result._compact_disjunction()
+                other = other._compact_disjunction()
             result = type(self)(
                 any_of=tuple(
                     ConditionPath(all_of=left.all_of + right.all_of)
@@ -295,6 +378,8 @@ class ConditionEvidence(BaseModel):
             if not result or not other:
                 return type(self).empty()
             result = type(self)(any_of=result.any_of + other.any_of)
+            if len(result.any_of) > 1024:
+                result = result._compact_disjunction()
         return result
 
     def partition_evaluation_type(self, evaluation_type: str) -> tuple[Self, Self]:

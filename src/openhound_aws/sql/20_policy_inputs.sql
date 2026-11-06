@@ -114,14 +114,21 @@ OR REPLACE TABLE __SCHEMA__.organization_policy_attachments AS
             UNION ALL
             SELECT 'rcp', account_id, id, name, content, targets
             FROM __SCHEMA__.resource_control_policies
+        ), expanded_targets AS (
+            SELECT policy_eval_type, management_account_id, policy_id, policy_name,
+                   policy_document,
+                   unnest(json_extract(coalesce(targets, '[]'::JSON), '$[*]')) AS target
+            FROM policies
         )
 SELECT policies.policy_eval_type,
        policies.management_account_id,
-       organizations.organization ->> '$.Id' AS organization_id, policies.policy_id, policies.policy_name, policies.policy_document, target.value ->> '$.TargetId' AS attachment_target_id, target.value ->> '$.Type' AS attachment_target_type
-FROM policies
-    JOIN __SCHEMA__.organizations organizations
-ON organizations.account_id = policies.management_account_id,
-    json_each(coalesce (policies.targets, '[]'::JSON)) target;
+       organizations.organization ->> '$.Id' AS organization_id,
+       policies.policy_id, policies.policy_name, policies.policy_document,
+       policies.target ->> '$.TargetId' AS attachment_target_id,
+       policies.target ->> '$.Type' AS attachment_target_type
+FROM expanded_targets policies
+JOIN __SCHEMA__.organizations organizations
+  ON organizations.account_id = policies.management_account_id;
 
 -- This query expands direct organization-policy attachments to descendant accounts.
 -- It uses normalized attachments and entity/account hierarchy mappings.

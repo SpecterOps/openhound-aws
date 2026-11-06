@@ -415,9 +415,18 @@ WITH grant_actions(operation, action) AS (
             keys.arn
         ) AS key_arn,
         keys.account_id,
-        grants.value AS grant
-    FROM __SCHEMA__.kms_keys keys,
-    json_each(coalesce(keys.grants, '[]'::JSON)) grants
+        unnest(json_extract(coalesce(keys.grants, '[]'::JSON), '$[*]')) AS grant
+    FROM __SCHEMA__.kms_keys keys
+), grant_operations AS MATERIALIZED (
+    SELECT
+        key_arn,
+        account_id,
+        json_extract_string(grant, '$.GrantId') AS statement_id,
+        json_extract_string(grant, '$.GranteePrincipal') AS grantee,
+        CASE WHEN coalesce(json_type(grant, '$.Constraints'), 'NULL') != 'NULL'
+             THEN json_extract(grant, '$.Constraints') END AS condition,
+        unnest(json_extract_string(grant, '$.Operations[*]')) AS operation
+    FROM key_grants
 )
 SELECT DISTINCT
     principals.principal_arn,
@@ -434,23 +443,13 @@ SELECT DISTINCT
         FROM __SCHEMA__.resource_policy_statements statements
         WHERE statements.policy_resource_arn = grants.key_arn
     ) AS resource_has_policy,
-    json_extract_string(grants.grant, '$.GrantId') AS source_statement_id,
-    CASE
-        WHEN coalesce(
-            json_type(grants.grant, '$.Constraints'),
-            'NULL'
-        ) != 'NULL'
-            THEN json_extract(grants.grant, '$.Constraints')
-    END AS source_condition
-FROM key_grants grants
+    grants.statement_id AS source_statement_id,
+    grants.condition AS source_condition
+FROM grant_operations grants
 JOIN __SCHEMA__.principal_condition_context principals
-  ON principals.principal_arn
-      = json_extract_string(grants.grant, '$.GranteePrincipal')
-CROSS JOIN json_each(
-    coalesce(json_extract(grants.grant, '$.Operations'), '[]'::JSON)
-) operations
+  ON principals.principal_arn = grants.grantee
 JOIN grant_actions actions
-  ON actions.operation = json_extract_string(operations.value, '$');
+  ON actions.operation = grants.operation;
 
 -- This query combines the non-identity sources evaluated by Rust: non-S3
 -- resource-policy Allows and KMS grants. S3 policy and ACL candidates remain in

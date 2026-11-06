@@ -1,7 +1,11 @@
-from collections.abc import Collection, Iterator
-from functools import lru_cache
+from collections.abc import Callable, Collection, Iterable, Iterator
+from dataclasses import replace
+from functools import lru_cache, partial
+from itertools import groupby, islice, zip_longest
+from typing import Any
 
 import duckdb
+from dlt.common import json
 from duckdb import DuckDBPyConnection
 from openhound.core.lookup import LookupManager, logger
 
@@ -13,7 +17,37 @@ from openhound_aws.permissions.types import (
     ConstraintPolicyStatementRow,
     PrincipalConstraintInput,
     S3ConversionPartition,
+    S3ObjectPermissionRequestRow,
+    S3PermissionCandidateRow,
 )
+
+
+class _ReplayableRows[T](Iterable[T]):
+    """Reopen a bounded cursor for each pass over a bucket's scalar rows."""
+
+    def __init__(self, rows: Callable[[], Iterator[T]]) -> None:
+        self._rows = rows
+
+    def __iter__(self) -> Iterator[T]:
+        return self._rows()
+
+    def __eq__(self, other: object) -> bool:
+        if not isinstance(other, (list, tuple, _ReplayableRows)):
+            return NotImplemented
+        missing = object()
+        return all(
+            left == right for left, right in zip_longest(self, other, fillvalue=missing)
+        )
+
+    def __getitem__(self, index: int) -> T:
+        if index < 0:
+            index += sum(1 for _ in self)
+        if index < 0:
+            raise IndexError(index)
+        try:
+            return next(islice(self, index, index + 1))
+        except StopIteration:
+            raise IndexError(index) from None
 
 
 class AWSLookup(LookupManager):
@@ -22,6 +56,31 @@ class AWSLookup(LookupManager):
         self.schema = schema
         self.client = client
         self._principal_constraint_inputs: dict[str, PrincipalConstraintInput] = {}
+
+    def _iter_objects(self, query: str, parameters: list[str]) -> Iterator[tuple]:
+        cursor = self.client.cursor()
+        try:
+            cursor.execute(query, parameters)
+            while rows := cursor.fetchmany(64):
+                yield from rows
+        finally:
+            cursor.close()
+
+    def _find_all_objects(self, *args: Any) -> list[tuple]:
+        try:
+            self.client.execute(*args)
+            return self.client.fetchall()
+        except duckdb.OutOfMemoryException:
+            raise
+        except duckdb.CatalogException as err:
+            logger.error("DuckDB lookup failed, missing table: %s", err)
+        except duckdb.Error as err:
+            logger.error("DuckDB lookup query failed: %s", err)
+        return []
+
+    def _find_single_object(self, *args: Any) -> str | None:
+        row = self._find_single_row(*args)
+        return str(row[0]) if row else None
 
     def _find_single_row(self, *args) -> tuple | None:
         """Execute a lookup and return one row while logging DuckDB failures."""
@@ -34,6 +93,8 @@ class AWSLookup(LookupManager):
             logger.error("DuckDB lookup failed, missing table: %s", err)
             return None
 
+        except duckdb.OutOfMemoryException:
+            raise
         except duckdb.Error as err:
             logger.error("DuckDB lookup query failed: %s", err)
             return None
@@ -80,22 +141,22 @@ class AWSLookup(LookupManager):
         )
 
     # Wildcard resource policies revisit every principal for multiple actions.
-    # Cache this small, finite principal inventory to avoid LRU thrashing.
-    @lru_cache(maxsize=None)
+    # Fit a quota-sized account inventory, evicting entries across accounts.
+    @lru_cache(maxsize=16384)
     def principal_condition_values(
-            self, principal_arn: str
+        self, principal_arn: str
     ) -> (
-            tuple[
-                str | None,
-                str | None,
-                str | None,
-                str | None,
-                str,
-                bool,
-                str | None,
-                str | None,
-            ]
-            | None
+        tuple[
+            str | None,
+            str | None,
+            str | None,
+            str | None,
+            str,
+            bool,
+            str | None,
+            str | None,
+        ]
+        | None
     ):
         """Return the statically known policy-condition values for a principal."""
         return self._find_single_row(
@@ -125,7 +186,7 @@ class AWSLookup(LookupManager):
             [principal_arn],
         )
 
-    @lru_cache(maxsize=None)
+    @lru_cache(maxsize=16384)
     def principal_resource_tags(self, principal_arn: str) -> str | None:
         """Return collected IAM tags when the principal is the target resource."""
         return self._find_single_object(
@@ -140,7 +201,7 @@ class AWSLookup(LookupManager):
             [principal_arn],
         )
 
-    @lru_cache(maxsize=None)
+    @lru_cache(maxsize=256)
     def resource_condition_tags(self, resource_arn: str) -> str | None:
         """Return known tags for a collected condition-evaluation resource."""
         return self._find_single_object(
@@ -152,8 +213,8 @@ class AWSLookup(LookupManager):
         )
 
     def iam_principals_for_account(
-            self,
-            account_id: str,
+        self,
+        account_id: str,
     ) -> tuple[tuple[str, str, str], ...]:
         """Return only the IAM inventory reachable by one account's policies."""
         return tuple(
@@ -170,8 +231,8 @@ class AWSLookup(LookupManager):
         )
 
     def preload_s3_principal_constraint_inputs(
-            self,
-            target_account_id: str,
+        self,
+        target_account_id: str,
     ) -> None:
         """Cache all principal programs used by one account's S3 partitions."""
         rows = self._find_all_objects(
@@ -193,9 +254,7 @@ class AWSLookup(LookupManager):
             [target_account_id],
         )
         for row in rows:
-            condition_values = (
-                tuple(row[2:10]) if row[1] else None
-            )
+            condition_values = tuple(row[2:10]) if row[1] else None
             statements = tuple(
                 ConstraintPolicyStatementRow(
                     statement_id=statement["statement_id"],
@@ -215,7 +274,7 @@ class AWSLookup(LookupManager):
                 statements=statements,
             )
 
-    @lru_cache(maxsize=None)
+    @lru_cache(maxsize=16384)
     def iam_principal_exists(self, principal_arn: str) -> tuple[bool] | None:
         """Return whether an explicit IAM principal endpoint was collected."""
         return self._find_single_row(
@@ -227,11 +286,51 @@ class AWSLookup(LookupManager):
             [principal_arn],
         )
 
+    def _iter_s3_object_requests(
+        self, bucket_arn: str
+    ) -> Iterator[S3ObjectPermissionRequestRow]:
+        cursor = self.client.cursor()
+        try:
+            cursor.execute(
+                f"""SELECT principal_arn, principal_account_id, action
+                FROM {self.schema}.s3_object_permission_requests
+                WHERE bucket_arn = ? ORDER BY principal_arn, action""",
+                [bucket_arn],
+            )
+            while rows := cursor.fetchmany(64):
+                yield from (S3ObjectPermissionRequestRow(*row) for row in rows)
+        finally:
+            cursor.close()
+
+    def _iter_s3_candidates(
+        self, bucket_arn: str
+    ) -> Iterator[S3PermissionCandidateRow]:
+        cursor = self.client.cursor()
+        try:
+            cursor.execute(
+                f"""SELECT principal_arn, principal_account_id, action,
+                    resource_arn, resource_account_id, resource_type,
+                    authorization_source, statement_id, condition::VARCHAR,
+                    boundary_mode, conditions, evaluation_arn, policy_resource_arn,
+                    resource_has_policy, evaluation_complete, contains_policy_variables,
+                    requires_resource_context, requires_condition_evaluation
+                FROM {self.schema}.s3_permission_candidates
+                WHERE resource_arn = ? AND authorization_source != 'identity'
+                ORDER BY principal_arn, action, authorization_source""",
+                [bucket_arn],
+            )
+            while rows := cursor.fetchmany(64):
+                yield from (
+                    S3PermissionCandidateRow.from_lookup_row(row) for row in rows
+                )
+        finally:
+            cursor.close()
+
     def iter_s3_conversion_partitions_for_account(
-            self,
-            account_id: str,
-            *,
-            batch_size: int = 64,
+        self,
+        account_id: str,
+        *,
+        batch_size: int = 64,
     ) -> Iterator[S3ConversionPartition]:
         """Stream pre-grouped S3 inputs through one simple account scan."""
         if batch_size < 1:
@@ -250,9 +349,9 @@ class AWSLookup(LookupManager):
                     resource_tags,
                     resource_tags_known,
                     policy_is_public,
-                    candidates,
+                    NULL AS candidates,
                     statements,
-                    object_requests,
+                    NULL AS object_requests,
                     object_arns
                 FROM {self.schema}.conversion_s3_partitions
                 WHERE account_id = ?
@@ -260,65 +359,87 @@ class AWSLookup(LookupManager):
                 [account_id],
             )
             while rows := cursor.fetchmany(batch_size):
-                yield from (
-                    S3ConversionPartition.from_lookup_row(row) for row in rows
-                )
+                for row in rows:
+                    partition = S3ConversionPartition.from_lookup_row(row)
+                    if partition.partition_id == 0:
+                        bucket_arn = partition.bucket_arn
+                        partition = replace(
+                            partition,
+                            candidates=_ReplayableRows(
+                                partial(self._iter_s3_candidates, bucket_arn)
+                            ),
+                            object_requests=_ReplayableRows(
+                                partial(self._iter_s3_object_requests, bucket_arn)
+                            ),
+                        )
+                    yield partition
         except duckdb.CatalogException as err:
             logger.error("DuckDB lookup failed, missing table: %s", err)
+        except duckdb.OutOfMemoryException:
+            raise
         except duckdb.Error as err:
             logger.error("DuckDB lookup query failed: %s", err)
         finally:
             cursor.close()
 
-    @lru_cache
-    def external_role_trust_accounts(self, account_id: str) -> list[tuple[str]]:
+    def external_role_trust_accounts(
+        self, account_id: str
+    ) -> _ReplayableRows[tuple[str]]:
         """Return collected external accounts structurally trusted by this account."""
-        return self._find_all_objects(
-            f"""SELECT
+        return _ReplayableRows(
+            partial(
+                self._iter_objects,
+                f"""SELECT
                 trusted_account_id
             FROM {self.schema}.external_role_trust_accounts
             WHERE source_account_id = ?
             ORDER BY trusted_account_id;
             """,
-            [account_id],
+                [account_id],
+            )
         )
 
     @lru_cache(maxsize=2)
     def role_trusted_services(
-            self,
-            account_id: str,
-    ) -> list[tuple[str, str]]:
+        self,
+        account_id: str,
+    ) -> _ReplayableRows[tuple[str, str]]:
         """Return raw role/service trust pairs for one collected account."""
-        return self._find_all_objects(
-            f"""SELECT
+        return _ReplayableRows(
+            partial(
+                self._iter_objects,
+                f"""SELECT
                 role_arn,
                 trusted_service
             FROM {self.schema}.role_trusted_services
             WHERE account_id = ?
             ORDER BY role_arn, trusted_service;
             """,
-            [account_id],
+                [account_id],
+            )
         )
 
-    @lru_cache
     def organization_policy_accounts(
-            self, policy_eval_type: str, policy_id: str
-    ) -> list[tuple[str]]:
+        self, policy_eval_type: str, policy_id: str
+    ) -> _ReplayableRows[tuple[str]]:
         """Return accounts structurally covered by one SCP or RCP."""
-        return self._find_all_objects(
-            f"""SELECT
+        return _ReplayableRows(
+            partial(
+                self._iter_objects,
+                f"""SELECT
                 target_account_id
             FROM {self.schema}.organization_policy_account_edges
             WHERE policy_eval_type = ?
               AND policy_id = ?
             ORDER BY target_account_id;
             """,
-            [policy_eval_type, policy_id],
+                [policy_eval_type, policy_id],
+            )
         )
 
     @lru_cache
     def instance_profile_role(
-            self, account_id: str, instance_profile_arn: str
+        self, account_id: str, instance_profile_arn: str
     ) -> str | None:
         """Resolve an instance profile to its attached role within one account."""
         return self._find_single_object(
@@ -331,11 +452,12 @@ class AWSLookup(LookupManager):
             [account_id, instance_profile_arn],
         )
 
-    @lru_cache
-    def eks_irsa_roles(self, cluster_arn: str) -> list[tuple[str, str, str]]:
+    def eks_irsa_roles(self, cluster_arn: str) -> _ReplayableRows[tuple[str, str, str]]:
         """Return structurally matched IRSA roles, issuers, and trust conditions."""
-        return self._find_all_objects(
-            f"""SELECT
+        return _ReplayableRows(
+            partial(
+                self._iter_objects,
+                f"""SELECT
                 role_arn,
                 oidc_issuer,
                 conditions
@@ -343,7 +465,8 @@ class AWSLookup(LookupManager):
             WHERE cluster_arn = ?
             ORDER BY role_arn;
             """,
-            [cluster_arn],
+                [cluster_arn],
+            )
         )
 
     @lru_cache
@@ -358,7 +481,7 @@ class AWSLookup(LookupManager):
             [account_id],
         )
 
-    @lru_cache(maxsize=None)
+    @lru_cache(maxsize=16384)
     def permission_boundary(self, principal_arn: str) -> str | None:
         """Return the managed-policy ARN attached as a principal boundary."""
         return self._find_single_object(
@@ -382,8 +505,8 @@ class AWSLookup(LookupManager):
 
     @lru_cache(maxsize=2)
     def principal_policy_relationships(
-            self,
-            account_id: str,
+        self,
+        account_id: str,
     ) -> list[tuple[str, str, str]]:
         """Return raw policy attachments and boundaries for one account."""
         return self._find_all_objects(
@@ -418,159 +541,201 @@ class AWSLookup(LookupManager):
         )
 
     def iter_native_conversion_batches_for_account(
-            self,
-            account_id: str,
-            *,
-            batch_size: int = 8192,
+        self,
+        account_id: str,
+        *,
+        batch_size: int = 8192,
     ) -> Iterator[tuple]:
-        """Form bounded native batches from account-clustered scalar rows."""
+        """Form native batches with at most 1,024 request/source payloads.
+
+        Sources are resource-local in storage and remapped to chunk-local indexes
+        before Rust sees them, so grant counts never enlarge resource programs.
+        """
         if batch_size < 1:
             raise ValueError("batch_size must be greater than zero")
         header_cursor = self.client.cursor()
         resource_cursor = self.client.cursor()
         request_cursor = self.client.cursor()
+        organization_cursor = self.client.cursor()
+        source_cursor = self.client.cursor()
+        fields = (
+            "principal_id",
+            "action",
+            "resource_id",
+            "scp_program_id",
+            "rcp_program_id",
+            "authorization_source_id",
+            "output_arn",
+            "output_account_id",
+            "output_resource_type",
+            "resource_has_policy",
+            "same_account",
+            "consumer",
+            "require_identity_allow",
+            "evaluate_resource_policy",
+            "require_resource_policy_allow",
+            "require_boundary_allow",
+        )
         try:
-            header = header_cursor.execute(
-                f"""SELECT
-                    principal_programs,
-                    organization_programs
+            header_cursor.execute(
+                f"""SELECT principal_partition_id, principal_programs, organization_programs
                 FROM {self.schema}.native_conversion_account_headers
-                WHERE account_id = ?""",
-                [account_id],
-            ).fetchone()
-            if header is None:
-                return
-
-            resource_cursor.execute(
-                f"""SELECT partition_id, resource_programs
-                FROM {self.schema}.native_conversion_resource_batches
-                ORDER BY partition_id"""
-            )
-            resource_row = resource_cursor.fetchone()
-            request_cursor.execute(
-                f"""SELECT
-                    partition_id,
-                    principal_id,
-                    action,
-                    resource_id,
-                    scp_program_id,
-                    rcp_program_id,
-                    authorization_source_id,
-                    output_arn,
-                    output_account_id,
-                    output_resource_type,
-                    resource_has_policy,
-                    same_account,
-                    consumer,
-                    require_identity_allow,
-                    evaluate_resource_policy,
-                    require_resource_policy_allow,
-                    require_boundary_allow
-                FROM {self.schema}.native_conversion_requests
-                WHERE account_id = ?
-                ORDER BY partition_id""",
+                WHERE account_id = ? ORDER BY principal_partition_id""",
                 [account_id],
             )
-
-            current_partition: int | None = None
-            requests: list[dict[str, object]] = []
-            first_batch = True
-            for rows in iter(lambda: request_cursor.fetchmany(batch_size), []):
-                for row in rows:
-                    partition_id = row[0]
-                    if current_partition is None:
-                        current_partition = partition_id
-                    elif partition_id != current_partition:
-                        while resource_row is not None and resource_row[0] < current_partition:
-                            resource_row = resource_cursor.fetchone()
-                        if resource_row is None or resource_row[0] != current_partition:
-                            raise RuntimeError(
-                                f"native resource batch {current_partition} is missing"
-                            )
+            while header := header_cursor.fetchone():
+                request_cursor.execute(
+                    f"""SELECT partition_id, {", ".join(fields)}
+                    FROM {self.schema}.native_conversion_requests
+                    WHERE account_id = ? AND principal_partition_id = ?
+                    ORDER BY partition_id""",
+                    [account_id, header[0]],
+                )
+                rows = (
+                    row
+                    for chunk in iter(lambda: request_cursor.fetchmany(batch_size), [])
+                    for row in chunk
+                )
+                for partition_id, partition_rows in groupby(
+                    rows, key=lambda row: row[0]
+                ):
+                    resource_row = resource_cursor.execute(
+                        f"""SELECT resource_programs
+                        FROM {self.schema}.native_conversion_resource_batches
+                        WHERE partition_id = ?""",
+                        [partition_id],
+                    ).fetchone()
+                    if resource_row is None:
+                        raise RuntimeError(
+                            f"native resource batch {partition_id} is missing"
+                        )
+                    while chunk := list(islice(partition_rows, min(batch_size, 1024))):
+                        requests = [
+                            dict(zip(fields, row[1:], strict=True)) for row in chunk
+                        ]
+                        sentinel = 2**32 - 1
+                        program_ids = sorted(
+                            {
+                                request[key]
+                                for request in requests
+                                for key in ("scp_program_id", "rcp_program_id")
+                                if request[key] != sentinel
+                            }
+                        )
+                        programs = organization_cursor.execute(
+                            f"""SELECT program_id, program
+                            FROM {self.schema}.native_conversion_organization_programs
+                            WHERE account_id = ? AND program_id IN ? ORDER BY program_id""",
+                            [account_id, program_ids],
+                        ).fetchall()
+                        if len(programs) != len(program_ids):
+                            raise RuntimeError("native organization program is missing")
+                        local_ids = {
+                            row[0]: index for index, row in enumerate(programs)
+                        }
+                        for request in requests:
+                            for key in ("scp_program_id", "rcp_program_id"):
+                                request[key] = local_ids.get(request[key], sentinel)
+                        resource_programs = resource_row[0]
+                        source_keys = sorted(
+                            {
+                                (
+                                    request["resource_id"],
+                                    request["authorization_source_id"],
+                                )
+                                for request in requests
+                                if request["authorization_source_id"] != sentinel
+                            }
+                        )
+                        if source_keys:
+                            # Fetch at most one source per request. Resource-wide
+                            # grant arrays never cross the Python/Rust boundary.
+                            sources = source_cursor.execute(
+                                f"""SELECT resource_id, source_id, program
+                                FROM {self.schema}.native_conversion_authorization_sources
+                                WHERE partition_id = ? AND (resource_id, source_id) IN (
+                                    SELECT unnest(?), unnest(?)
+                                ) ORDER BY resource_id, source_id""",
+                                [
+                                    partition_id,
+                                    [key[0] for key in source_keys],
+                                    [key[1] for key in source_keys],
+                                ],
+                            ).fetchall()
+                            if len(sources) != len(source_keys):
+                                raise RuntimeError(
+                                    "native authorization source is missing"
+                                )
+                            payloads = [
+                                json.loads(program) for program in resource_programs
+                            ]
+                            source_ids = {}
+                            for resource_id, source_id, program in sources:
+                                selected = payloads[resource_id][
+                                    "authorization_sources"
+                                ]
+                                source_ids[(resource_id, source_id)] = len(selected)
+                                selected.append(json.loads(program))
+                            for request in requests:
+                                if request["authorization_source_id"] != sentinel:
+                                    request["authorization_source_id"] = source_ids[
+                                        (
+                                            request["resource_id"],
+                                            request["authorization_source_id"],
+                                        )
+                                    ]
+                            resource_programs = [
+                                json.dumps(payload) for payload in payloads
+                            ]
                         yield (
                             account_id,
-                            current_partition,
-                            header[0] if first_batch else None,
-                            header[1] if first_batch else None,
-                            resource_row[1],
+                            partition_id,
+                            header[1],
+                            [row[1] for row in programs],
+                            resource_programs,
                             requests,
                         )
-                        first_batch = False
-                        current_partition = partition_id
-                        requests = []
-                    requests.append(
-                        {
-                            "principal_id": row[1],
-                            "action": row[2],
-                            "resource_id": row[3],
-                            "scp_program_id": row[4],
-                            "rcp_program_id": row[5],
-                            "authorization_source_id": row[6],
-                            "output_arn": row[7],
-                            "output_account_id": row[8],
-                            "output_resource_type": row[9],
-                            "resource_has_policy": row[10],
-                            "same_account": row[11],
-                            "consumer": row[12],
-                            "require_identity_allow": row[13],
-                            "evaluate_resource_policy": row[14],
-                            "require_resource_policy_allow": row[15],
-                            "require_boundary_allow": row[16],
-                        }
-                    )
-
-            if current_partition is not None:
-                while resource_row is not None and resource_row[0] < current_partition:
-                    resource_row = resource_cursor.fetchone()
-                if resource_row is None or resource_row[0] != current_partition:
-                    raise RuntimeError(
-                        f"native resource batch {current_partition} is missing"
-                    )
-                yield (
-                    account_id,
-                    current_partition,
-                    header[0] if first_batch else None,
-                    header[1] if first_batch else None,
-                    resource_row[1],
-                    requests,
-                )
-        except duckdb.CatalogException as err:
-            raise RuntimeError(
-                "lookup is missing required native conversion inputs; "
-                "run preprocessing with the current OpenHound AWS version"
-            ) from err
+        except duckdb.OutOfMemoryException:
+            raise
         except duckdb.Error as err:
-            logger.error("DuckDB lookup query failed: %s", err)
+            raise RuntimeError(
+                "native conversion lookup failed; run preprocessing with the current "
+                "OpenHound AWS version"
+            ) from err
         finally:
+            source_cursor.close()
+            organization_cursor.close()
             request_cursor.close()
             resource_cursor.close()
             header_cursor.close()
 
     @lru_cache(maxsize=2)
     def account_permission_rows(
-            self,
-            account_id: str,
+        self,
+        account_id: str,
     ) -> AccountPermissionRows:
         """Return one shared native evaluation for all projection handlers."""
         return evaluate_native_account_batches(
             account_id,
             self.iter_native_conversion_batches_for_account(account_id),
+            connection=self.client,
         )
 
-    def ssm_kms_permission_rows(self, account_id: str) -> tuple[tuple, ...]:
+    def ssm_kms_permission_rows(self, account_id: str) -> Iterable[tuple]:
         """Authorize KMS prerequisites in SSM forwarding context, separately from direct calls."""
         return evaluate_native_account_batches(
             account_id,
             self.iter_native_conversion_batches_for_account(account_id),
             kms_via_ssm=True,
+            connection=self.client,
         ).kms
 
     def iter_resource_permission_contexts_for_account(
-            self,
-            account_id: str,
-            *,
-            resource_types: Collection[str],
-            batch_size: int = 2048,
+        self,
+        account_id: str,
+        *,
+        resource_types: Collection[str],
+        batch_size: int = 64,
     ) -> Iterator[tuple]:
         """Stream preprocessed model state for account-owned permission edges."""
         if batch_size < 1:
@@ -597,18 +762,22 @@ class AWSLookup(LookupManager):
                 yield from rows
         except duckdb.CatalogException as err:
             logger.error("DuckDB lookup failed, missing table: %s", err)
+        except duckdb.OutOfMemoryException:
+            raise
         except duckdb.Error as err:
             logger.error("DuckDB lookup query failed: %s", err)
         finally:
             cursor.close()
 
     def iter_kms_evaluation_contexts_for_account(
-            self,
-            account_id: str,
+        self,
+        account_id: str,
     ) -> Iterator[tuple[str, str | None, str | None, str, str | None]]:
         """Return every key field shared by edge and prerequisite evaluation."""
-        yield from self._find_all_objects(
-            f"""SELECT
+        cursor = self.client.cursor()
+        try:
+            cursor.execute(
+                f"""SELECT
                 json_extract_string(key_metadata, '$.Arn') AS resource_arn,
                 json_extract_string(key_metadata, '$.KeyId') AS key_id,
                 json_extract_string(key_metadata, '$.KeyManager') AS key_manager,
@@ -618,22 +787,28 @@ class AWSLookup(LookupManager):
             WHERE account_id = ?
               AND json_extract_string(key_metadata, '$.Arn') IS NOT NULL
             ORDER BY resource_arn""",
-            [account_id],
-        )
+                [account_id],
+            )
+            while rows := cursor.fetchmany(64):
+                yield from rows
+        finally:
+            cursor.close()
 
     @lru_cache(maxsize=256)
     def principal_constraint_statements(
-            self, principal_arn: str
+        self, principal_arn: str
     ) -> tuple[ConstraintPolicyStatementRow, ...]:
         """Return identity and boundary statements for concrete reevaluation."""
         return self.principal_constraint_inputs((principal_arn,))[0].statements
 
     def principal_constraint_inputs(
-            self,
-            principal_arns: Collection[str],
+        self,
+        principal_arns: Collection[str],
     ) -> tuple[PrincipalConstraintInput, ...]:
         """Load unseen principal contexts and constraints in one bounded query."""
         requested = tuple(dict.fromkeys(principal_arns))
+        if len(self._principal_constraint_inputs) + len(requested) > 128:
+            self._principal_constraint_inputs.clear()
         missing = tuple(
             principal_arn
             for principal_arn in requested
@@ -721,9 +896,9 @@ class AWSLookup(LookupManager):
 
     @lru_cache
     def organization_constraint_statements(
-            self,
-            policy_eval_type: str,
-            account_id: str,
+        self,
+        policy_eval_type: str,
+        account_id: str,
     ) -> tuple[ConstraintPolicyStatementRow, ...]:
         """Return effective SCP or RCP statements for concrete reevaluation."""
         return tuple(
@@ -749,9 +924,9 @@ class AWSLookup(LookupManager):
 
     @lru_cache
     def organization_policy_scopes(
-            self,
-            policy_eval_type: str,
-            account_id: str,
+        self,
+        policy_eval_type: str,
+        account_id: str,
     ) -> tuple[str, ...]:
         """Return every required organization attachment scope for an account."""
         return tuple(

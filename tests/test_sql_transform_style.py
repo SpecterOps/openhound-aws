@@ -17,10 +17,7 @@ SYNTHETIC_DESCRIPTION_LABEL = re.compile(
 )
 
 NATIVE_REQUEST_TEMP_TABLES = {
-    "61_native_policy_evaluation.sql": {
-        "native_authorization_sources",
-        "native_authorization_source_programs",
-    },
+    "61_native_program_setup.sql": {"native_authorization_sources"},
     "55_s3_direct_grant_candidates.sql": {
         "s3_direct_policy_candidates",
         "s3_acl_candidates",

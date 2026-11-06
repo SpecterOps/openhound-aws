@@ -1,0 +1,2 @@
+DROP TABLE native_evaluation_principal_batch;
+DROP TABLE native_numbered_principals;

@@ -166,3 +166,20 @@ ORDER BY
     routed.action_id,
     routed.evaluation_target_id,
     output_resources.resource_id;
+
+-- Broad routes bypass statement/target expansion. Number only principals needing
+-- static selection or the separately gated cross-account S3 branch.
+CREATE OR REPLACE TEMP TABLE identity_candidate_principals AS
+SELECT
+    row_number() OVER (ORDER BY principals.principal_id) - 1 AS batch_row,
+    principals.principal_arn,
+    principals.principal_account_id
+FROM __SCHEMA__.identity_route_principals principals
+WHERE EXISTS (
+    SELECT 1 FROM __SCHEMA__.identity_statement_action_routes routes
+    WHERE routes.principal_arn = principals.principal_arn
+      AND routes.selector_mode NOT IN ('all', 'dynamic')
+) OR EXISTS (
+    SELECT 1 FROM __SCHEMA__.identity_cross_account_s3_routes routes
+    WHERE routes.principal_arn = principals.principal_arn
+);

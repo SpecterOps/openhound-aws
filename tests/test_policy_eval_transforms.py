@@ -7004,3 +7004,146 @@ def test_secure_parameter_regional_key_identity(manager, identifier, authorizati
                 ("ssm:GetParameter", PARAMETER_ARN),
                 ("kms:Decrypt", east),
             }
+
+
+def test_s3_object_batches_preserve_interleaved_policy_grants() -> None:
+    con = _setup_connection()
+    _insert_s3_bucket(con, acl={})
+    con.execute("""INSERT INTO aws.users (arn, account_id, user_name, user_id, group_list)
+        SELECT 'arn:aws:iam::123456789012:user/p' || lpad(i::VARCHAR, 3, '0'),
+               '123456789012', 'p' || i::VARCHAR, 'AIDA' || i::VARCHAR, '[]'::JSON
+        FROM range(70) t(i)""")
+    con.execute("""INSERT INTO aws.inline_policies
+        SELECT 'User', user_name, user_id, arn, 'objects',
+               '{"Statement":{"Effect":"Allow","Action":"s3:GetObject","Resource":"arn:aws:s3:::example-bucket/*"}}'::JSON,
+               account_id FROM aws.users WHERE user_name LIKE 'p%'""")
+    con.execute("""INSERT INTO aws.resource_policies VALUES
+        ('arn:aws:s3:::example-bucket', 's3:bucket',
+         '{"Statement":{"Effect":"Allow","Principal":"*","Action":["s3:GetObject","s3:DeleteObject"],"Resource":"arn:aws:s3:::example-bucket/*"}}'::JSON)""")
+    transforms(con)
+    permissions = _s3_object_permissions(con, OBJECT_ARN)
+    principals = {p.principal_arn for p in permissions}
+    assert all(
+        f"arn:aws:iam::{ACCOUNT_ID}:user/p{i:03d}" in principals for i in range(70)
+    )
+    assert {p.action for p in permissions} == {"s3:GetObject", "s3:DeleteObject"}
+
+def test_kms_source_evidence_survives_request_chunk_remapping() -> None:
+    from openhound_aws.permissions.native_evaluation import (
+        evaluate_native_account_batches,
+    )
+
+    con = _setup_connection()
+    _insert_kms_key(
+        con,
+        GRANTED_KEY_ARN,
+        grants=[
+            {
+                "GrantId": f"g{i}",
+                "GranteePrincipal": USER_ARN,
+                "Operations": ["Decrypt"],
+                "Constraints": {"EncryptionContextEquals": {"tenant": f"tenant-{i}"}},
+            }
+            for i in range(3)
+        ],
+    )
+    transforms(con)
+    batches = AWSLookup(con).iter_native_conversion_batches_for_account(
+        ACCOUNT_ID, batch_size=1
+    )
+    rows = evaluate_native_account_batches(ACCOUNT_ID, batches).kms
+    assert len(rows) == 1
+    evidence = ConditionEvidence.from_json(rows[0][7])
+    assert len(evidence.any_of) == 3
+    assert {
+        alternative.statement_id
+        for path in evidence.any_of
+        for scope in path.all_of
+        for alternative in scope.alternatives
+    } == {"g0", "g1", "g2"}
+    for i in range(3):
+        assert f"tenant-{i}" in evidence.to_json()
+    con.close()
+
+
+def _inventory_array_probe(tmp_path: Path, inventory: str, size: int) -> None:
+    import json
+    import resource
+
+    tmp_path.mkdir(parents=True, exist_ok=True)
+    con = _setup_connection(str(tmp_path / "inventory.db"))
+    con.execute("SET memory_limit = '128MB'; SET threads = 1")
+    if inventory == "organization_targets":
+        con.execute(
+            "INSERT INTO aws.organizations VALUES (?, json(?))",
+            [ACCOUNT_ID, _json({"Id": "o-example"})],
+        )
+        con.execute(
+            "INSERT INTO aws.service_control_policies VALUES (?, 'p-example', 'example', json('{}'), json(?))",
+            [
+                ACCOUNT_ID,
+                _json(
+                    [{"TargetId": f"{i:012d}", "Type": "ACCOUNT"} for i in range(size)]
+                ),
+            ],
+        )
+    else:
+        con.execute(
+            "INSERT INTO aws.roles VALUES (?, ?, now(), 'application', 'AROAAPPLICATION', json('{\"Statement\": []}'), 'r1', 'l1', json(?))",
+            [
+                f"arn:aws:iam::{ACCOUNT_ID}:role/application",
+                ACCOUNT_ID,
+                _json(
+                    [
+                        {"Arn": f"arn:aws:iam::{ACCOUNT_ID}:instance-profile/p{i}"}
+                        for i in range(size)
+                    ]
+                ),
+            ],
+        )
+    transforms(con)
+    table = (
+        "organization_policy_attachments"
+        if inventory == "organization_targets"
+        else "instance_profile_roles"
+    )
+    assert con.execute(f"SELECT count(*) FROM aws.{table}").fetchone() == (size,)
+    con.close()
+    print(
+        json.dumps({"peak_kib": resource.getrusage(resource.RUSAGE_SELF).ru_maxrss}),
+        flush=True,
+    )
+
+
+@pytest.mark.parametrize("inventory", ["organization_targets", "instance_profiles"])
+@pytest.mark.memory_pressure
+def test_large_inventory_arrays_complete_under_memory_budget(
+    tmp_path: Path, inventory: str
+) -> None:
+    import json
+    import os
+    import subprocess
+    import sys
+
+    peaks = []
+    for size in (250, 500):
+        run = subprocess.run(
+            [
+                sys.executable,
+                "-c",
+                "import sys; from pathlib import Path; from test_policy_eval_transforms import _inventory_array_probe; _inventory_array_probe(Path(sys.argv[1]), sys.argv[2], int(sys.argv[3]))",
+                str(tmp_path / str(size)),
+                inventory,
+                str(size),
+            ],
+            env=dict(os.environ, PYTHONPATH=str(Path(__file__).parent)),
+            capture_output=True,
+            text=True,
+            check=False,
+            timeout=20,
+        )
+        assert run.returncode == 0, run.stdout[-5000:] + run.stderr[-5000:]
+        result = json.loads(run.stdout.splitlines()[-1])
+        print(inventory, size, result, flush=True)
+        peaks.append(result["peak_kib"])
+    assert peaks[1] < peaks[0] * 1.6

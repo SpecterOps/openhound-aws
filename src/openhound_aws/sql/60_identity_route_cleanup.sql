@@ -8,3 +8,6 @@ DROP TABLE __SCHEMA__.identity_statement_action_routes;
 DROP TABLE __SCHEMA__.identity_selector_target_maps;
 DROP TABLE __SCHEMA__.identity_statement_selectors;
 DROP TABLE __SCHEMA__.identity_resource_selector_programs;
+DROP TABLE identity_candidate_principals;
+DROP TABLE IF EXISTS identity_statement_action_route_batch;
+DROP TABLE IF EXISTS identity_resource_selector_program_batch;

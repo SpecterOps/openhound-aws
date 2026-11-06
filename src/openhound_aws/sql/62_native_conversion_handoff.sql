@@ -2,39 +2,9 @@
 -- Conversion streams these account-clustered scalar rows and forms one bounded
 -- resource-partition batch in Python immediately before Rust evaluates it.
 
--- Package principal and organization programs once per dispatch account. Requests use
--- account-local array indexes, so conversion does not repeat program JSON per row.
-CREATE OR REPLACE TABLE __SCHEMA__.native_conversion_account_headers AS
-WITH principal_headers AS (
-    SELECT
-        dispatch_account_id,
-        list(program ORDER BY dispatch_principal_id) AS principal_programs
-    FROM native_dispatch_principal_programs
-    GROUP BY dispatch_account_id
-), organization_headers AS (
-    SELECT
-        dispatch_account_id,
-        list(program ORDER BY account_program_id) AS organization_programs
-    FROM native_account_organization_programs
-    GROUP BY dispatch_account_id
-)
-SELECT
-    principals.dispatch_account_id AS account_id,
-    principals.principal_programs,
-    organizations.organization_programs
-FROM principal_headers principals
-LEFT JOIN organization_headers organizations USING (dispatch_account_id)
-ORDER BY account_id;
-
--- Package each bounded resource partition once. Multiple accounts and requests can
--- reference the same serialized resource-program batch without duplicating it.
-CREATE OR REPLACE TABLE __SCHEMA__.native_conversion_resource_batches AS
-SELECT
-    partition_id,
-    list(program ORDER BY resource_id) AS resource_programs
-FROM __SCHEMA__.native_resource_programs
-GROUP BY partition_id
-ORDER BY partition_id;
+-- Package principal programs in partitions within each dispatch account. Requests
+-- use partition-local array indexes instead of repeating program JSON per row.
+-- Headers and resource batches are serialized in bounded batches by transforms.py.
 
 -- Compact program IDs are resolved once. Clustering by account makes each
 -- conversion lookup selective; partition clustering bounds each Rust call to
@@ -43,7 +13,8 @@ CREATE OR REPLACE TABLE __SCHEMA__.native_conversion_requests AS
 SELECT
     requests.dispatch_account_id AS account_id,
     requests.partition_id,
-    principals.dispatch_principal_id AS principal_id,
+    principals.dispatch_principal_id // 64 AS principal_partition_id,
+    (principals.dispatch_principal_id % 64)::UINTEGER AS principal_id,
     requests.action,
     requests.partition_resource_id AS resource_id,
     coalesce(scp.account_program_id, native_no_program_id())::UINTEGER
@@ -73,22 +44,43 @@ LEFT JOIN native_account_organization_programs rcp
  AND rcp.program_id = requests.rcp_program_id
 ORDER BY
     account_id,
+    principal_partition_id,
     requests.partition_id,
     requests.partition_resource_id,
     principals.dispatch_principal_id,
     requests.action,
     requests.output_arn;
 
--- The three native_conversion_* tables are now the durable Python/Rust handoff.
+-- Persist each independent source as one small payload, never as a key-wide
+-- list. Lookup selects only source IDs referenced by a bounded request chunk.
+CREATE OR REPLACE TABLE __SCHEMA__.native_conversion_authorization_sources AS
+SELECT
+    (resource_id // native_resource_partition_size())::UINTEGER AS partition_id,
+    (resource_id % native_resource_partition_size())::UINTEGER AS resource_id,
+    source_id,
+    to_json(struct_pack(
+        statement_id := statement_id,
+        evaluation_type := evaluation_type,
+        evaluation_scope := evaluation_scope,
+        policy_identifier := NULL::VARCHAR,
+        policy_version := NULL::VARCHAR,
+        has_condition := condition IS NOT NULL,
+        statement := json_object('Effect', 'Allow', 'Condition', condition)
+    ))::VARCHAR AS program
+FROM native_authorization_sources
+ORDER BY partition_id, resource_id, source_id;
+
+-- The native_conversion_* tables are now the durable Python/Rust handoff.
 -- Remove all global IDs, expansion tables, and temporary program relations so the
 -- lookup database retains only conversion inputs and later service lookups.
 DROP TABLE native_account_organization_programs;
 DROP TABLE native_dispatch_principal_programs;
 DROP TABLE native_dispatch_permission_requests;
-DROP TABLE native_authorization_source_programs;
+DROP TABLE IF EXISTS native_resource_target_batch;
 DROP TABLE native_authorization_sources;
 DROP TABLE __SCHEMA__.native_principal_programs;
 DROP TABLE __SCHEMA__.native_organization_programs;
+DROP TABLE native_organization_program_keys;
 DROP TABLE __SCHEMA__.native_resource_programs;
 DROP TABLE __SCHEMA__.native_permission_requests;
 DROP TABLE native_evaluation_principals;

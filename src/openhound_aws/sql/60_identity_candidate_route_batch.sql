@@ -1,4 +1,4 @@
--- Expand identity routes for one bounded target shard.
+-- Expand identity routes for one bounded principal and target shard.
 INSERT INTO __SCHEMA__.identity_candidate_routes
 -- Build the principal/action/resource combinations that may require native IAM
 -- evaluation for one bounded shard of collected targets. This query only selects
@@ -49,7 +49,7 @@ WITH selector_target_ids AS (
         END AS output_account_id,
         targets.output_resource_type,
         targets.resource_has_policy
-    FROM __SCHEMA__.identity_statement_action_routes statement_routes
+    FROM identity_statement_action_route_batch statement_routes
     JOIN __SCHEMA__.identity_route_principals principals
       ON principals.principal_arn = statement_routes.principal_arn
      AND principals.principal_account_id
@@ -140,7 +140,7 @@ WITH selector_target_ids AS (
         targets.output_resource_type,
         targets.resource_has_policy
     FROM __SCHEMA__.identity_cross_account_s3_routes cross_account
-    JOIN __SCHEMA__.identity_statement_action_routes statement_routes
+    JOIN identity_statement_action_route_batch statement_routes
       ON statement_routes.principal_arn
          = cross_account.principal_arn
      AND statement_routes.principal_account_id

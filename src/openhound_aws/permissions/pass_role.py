@@ -197,9 +197,11 @@ class PassRoleCompositions:
         if account_id is None:
             return {}
 
+        relevant_services = {path.service_principal for path in PASS_ROLE_PATHS} | {"*"}
         services_by_role: dict[str, set[str]] = defaultdict(set)
         for role_arn, trusted_service in self.lookup.role_trusted_services(account_id):
-            services_by_role[role_arn].add(trusted_service)
+            if trusted_service in relevant_services:
+                services_by_role[role_arn].add(trusted_service)
         return {
             role_arn: frozenset(services)
             for role_arn, services in services_by_role.items()
