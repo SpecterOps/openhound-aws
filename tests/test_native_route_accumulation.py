@@ -7,7 +7,7 @@ from openhound_aws.permissions.evidence import (
 )
 from openhound_aws.permissions.native_evaluation import (
     _account_rows,
-    _AccountRouteAccumulator,
+    _AccountResultStore,
 )
 from openhound_aws.permissions.principal_evaluation import (
     PRINCIPAL_EVALUATION_ACTIONS,
@@ -30,8 +30,7 @@ def _route(
         principal_account_id=ACCOUNT_ID,
         action=action,
         evaluation_arn=(
-            f"arn:aws:test::{ACCOUNT_ID}:evaluation/"
-            f"{evaluation_suffix or suffix}"
+            f"arn:aws:test::{ACCOUNT_ID}:evaluation/{evaluation_suffix or suffix}"
         ),
         evaluation_account_id=ACCOUNT_ID,
         evaluation_resource_type=resource_type,
@@ -90,9 +89,9 @@ def test_streamed_account_accumulation_consolidates_native_routes() -> None:
             evaluation_suffix="object-b",
         ),
     ]
-    accumulator = _AccountRouteAccumulator(ACCOUNT_ID)
+    accumulator = _AccountResultStore(None)
     for route in routes:
-        accumulator.add(route)
+        accumulator.add(route, consumer="primary")
         if route.action in PRINCIPAL_EVALUATION_ACTIONS:
             accumulator.add(route, consumer="principal")
 
@@ -130,7 +129,7 @@ def test_streamed_account_accumulation_consolidates_native_routes() -> None:
 
 
 def test_lambda_rows_are_owned_by_their_primary_projection() -> None:
-    accumulator = _AccountRouteAccumulator(ACCOUNT_ID)
+    accumulator = _AccountResultStore(None)
     for route in (
         _route(
             "lambda:CreateFunction",
@@ -143,7 +142,7 @@ def test_lambda_rows_are_owned_by_their_primary_projection() -> None:
             suffix="invoke",
         ),
     ):
-        accumulator.add(route)
+        accumulator.add(route, consumer="primary")
 
     rows = _account_rows(ACCOUNT_ID, accumulator)
 

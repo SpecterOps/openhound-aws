@@ -439,28 +439,43 @@ class _StoredPermissionRows(Sequence):
 class _ResourcePermissionGroups(Mapping[str, Sequence]):
     def __init__(self, rows: _StoredPermissionRows) -> None:
         self.rows = rows
-        con = rows.store.con.cursor()
-        try:
-            self.resource_arns = tuple(
-                row[0]
-                for row in con.execute(
-                    f"SELECT DISTINCT output_arn FROM {rows.store.table} WHERE {rows.where} ORDER BY output_arn",
-                    rows.parameters,
-                ).fetchall()
-            )
-        finally:
-            con.close()
-        self.key_set = frozenset(self.resource_arns)
 
     def __iter__(self) -> Iterator[str]:
-        return iter(self.resource_arns)
+        con = self.rows.store.con.cursor()
+        try:
+            con.execute(
+                f"SELECT DISTINCT output_arn FROM {self.rows.store.table} "
+                f"WHERE {self.rows.where} ORDER BY output_arn",
+                self.rows.parameters,
+            )
+            while keys := con.fetchmany(64):
+                yield from (key[0] for key in keys)
+        finally:
+            con.close()
 
     def __len__(self) -> int:
-        return len(self.resource_arns)
+        con = self.rows.store.con.cursor()
+        try:
+            return con.execute(
+                f"SELECT count(DISTINCT output_arn) FROM {self.rows.store.table} "
+                f"WHERE {self.rows.where}",
+                self.rows.parameters,
+            ).fetchone()[0]
+        finally:
+            con.close()
 
     def __getitem__(self, resource_arn: str) -> Sequence:
-        if resource_arn not in self.key_set:
-            raise KeyError(resource_arn)
+        con = self.rows.store.con.cursor()
+        try:
+            found = con.execute(
+                f"SELECT 1 FROM {self.rows.store.table} WHERE ({self.rows.where}) "
+                "AND output_arn = ? LIMIT 1",
+                [*self.rows.parameters, resource_arn],
+            ).fetchone()
+            if found is None:
+                raise KeyError(resource_arn)
+        finally:
+            con.close()
         order = self.rows.order
         if self.rows.s3:
             order = "principal_arn, action, output_arn, output_resource_type, principal_account_id, output_account_id, evaluation_arn"
@@ -532,7 +547,7 @@ def resource_permission_groups(rows: Iterable) -> Mapping[str, Sequence]:
             store,
             "consumer = 'primary'",
             [],
-            "output_arn, action, principal_arn, output_resource_type, principal_account_id, output_account_id"
+            "output_arn, principal_arn, action, output_resource_type, principal_account_id, output_account_id"
             + (", evaluation_arn" if is_s3 else ""),
             s3=is_s3,
         )
@@ -565,7 +580,7 @@ def _s3_candidate(row: tuple, evaluation_arn: str) -> S3PermissionCandidateRow:
 def _account_rows(account_id: str, store: _AccountResultStore) -> AccountPermissionRows:
     store.flush()
     by_principal = "principal_arn, output_resource_type, output_arn, action, principal_account_id, output_account_id"
-    by_resource = "output_arn, action, principal_arn, output_resource_type, principal_account_id, output_account_id"
+    by_resource = "output_arn, principal_arn, action, output_resource_type, principal_account_id, output_account_id"
 
     def selected(
         where: str,

@@ -239,7 +239,8 @@ def account_role_permission_edges(
 ) -> Iterator[Edge]:
     """Project native-evaluated role permissions by target role."""
     finalized_rows = (row for row in rows if row[2] == "sts:AssumeRole")
-    yield from finalized_permission_edges(finalized_rows, "iam:role")
+    for _, endpoint_rows in groupby(finalized_rows, key=_permission_endpoint):
+        yield from finalized_permission_edges(endpoint_rows, "iam:role")
 
 
 @projection_handler(PermissionProjection.KMS, row_field="kms")
@@ -254,7 +255,7 @@ def account_kms_permission_edges(
         rows,
     )
     context.kms_context = kms_context
-    for resource_arn in sorted(kms_context.evaluators_by_arn):
+    for resource_arn in kms_context.evaluators_by_arn:
         for candidate in kms_context.evaluators_by_arn[
             resource_arn
         ].permission_candidates:
@@ -335,6 +336,7 @@ class _KMSProjectors(Mapping[str, KMSPermissionProjector]):
                 permission_rows=self.rows.get(key, ()),
                 key_state=state,
                 ssm_forwarded=self.ssm_forwarded,
+                permissions_ordered_by_principal=True,
             )
             self.cached_key = key
         return self.cached
@@ -361,7 +363,7 @@ def account_lambda_permission_edges(
     rows: Iterable[tuple],
 ) -> Iterator[Edge]:
     """Project native-finalized Lambda permissions from account streams."""
-    for _, function_rows in groupby(rows, key=_resource_arn):
+    for _, function_rows in groupby(rows, key=_permission_endpoint):
         permissions = LambdaPermissionProjector(function_rows)
         for candidate in permissions.permission_candidates:
             yield permission_edge(candidate)
@@ -373,20 +375,19 @@ def account_ec2_permission_edges(
     rows: Iterable[tuple],
 ) -> Iterator[Edge]:
     """Project finalized EC2 permissions using collected instance state."""
-    contexts = {
-        resource_arn: (json.loads(resource_context), is_ssm_managed)
-        for resource_arn, _, _, resource_context, is_ssm_managed in (
-            context.lookup.iter_resource_permission_contexts_for_account(
-                context.account_id,
-                resource_types=("ec2:instance",),
-            )
+    contexts = iter(
+        context.lookup.iter_resource_permission_contexts_for_account(
+            context.account_id,
+            resource_types=("ec2:instance",),
         )
-    }
-    for resource_arn, permission_rows in groupby(rows, key=_resource_arn):
-        resource_context = contexts.get(resource_arn)
-        if resource_context is None:
+    )
+    current = next(contexts, None)
+    for resource_arn, resource_rows in groupby(rows, key=_resource_arn):
+        while current is not None and current[0] < resource_arn:
+            current = next(contexts, None)
+        if current is None or current[0] != resource_arn:
             continue
-        instance, is_ssm_managed = resource_context
+        instance, is_ssm_managed = json.loads(current[3]), current[4]
         root_device_name = instance.get("RootDeviceName")
         has_ebs_root_volume = any(
             mapping.get("DeviceName") == root_device_name
@@ -394,13 +395,14 @@ def account_ec2_permission_edges(
             and bool(mapping["Ebs"].get("VolumeId"))
             for mapping in instance.get("BlockDeviceMappings") or ()
         )
-        permissions = EC2InstancePermissionProjector(
-            has_ebs_root_volume,
-            permission_rows=tuple(permission_rows),
-            is_ssm_managed=is_ssm_managed,
-        )
-        for candidate in permissions.permission_candidates:
-            yield permission_edge(candidate)
+        for _, endpoint_rows in groupby(resource_rows, key=_permission_endpoint):
+            permissions = EC2InstancePermissionProjector(
+                has_ebs_root_volume,
+                permission_rows=endpoint_rows,
+                is_ssm_managed=is_ssm_managed,
+            )
+            for candidate in permissions.permission_candidates:
+                yield permission_edge(candidate)
 
 
 @projection_handler(PermissionProjection.SSM, row_field="ssm")
@@ -412,20 +414,19 @@ def account_ssm_permission_edges(
     if context.kms_context is None:
         raise RuntimeError("KMS projection must run before SSM projection")
 
-    contexts = {
-        resource_arn: (region, json.loads(resource_context))
-        for resource_arn, _, region, resource_context, _ in (
-            context.lookup.iter_resource_permission_contexts_for_account(
-                context.account_id,
-                resource_types=("ssm:parameter",),
-            )
+    contexts = iter(
+        context.lookup.iter_resource_permission_contexts_for_account(
+            context.account_id,
+            resource_types=("ssm:parameter",),
         )
-    }
-    for resource_arn, permission_rows in groupby(rows, key=_resource_arn):
-        resource_context = contexts.get(resource_arn)
-        if resource_context is None:
+    )
+    current = next(contexts, None)
+    for resource_arn, resource_rows in groupby(rows, key=_resource_arn):
+        while current is not None and current[0] < resource_arn:
+            current = next(contexts, None)
+        if current is None or current[0] != resource_arn:
             continue
-        region, parameter = resource_context
+        region, parameter = current[2], json.loads(current[3])
         if parameter.get("Type") == "SecureString" and parameter.get("KeyId"):
             if context.ssm_kms_context is None:
                 context.ssm_kms_context = build_account_kms_context(
@@ -437,17 +438,18 @@ def account_ssm_permission_edges(
             kms_context = context.ssm_kms_context
         else:
             kms_context = context.kms_context
-        permissions = SSMParameterPermissionProjector(
-            context.account_id,
-            region,
-            parameter.get("Type"),
-            parameter.get("KeyId"),
-            context.lookup,
-            permission_rows=tuple(permission_rows),
-            kms_permissions=kms_context.evaluators_by_identifier,
-        )
-        for candidate in permissions.permission_candidates:
-            yield permission_edge(candidate)
+        for _, endpoint_rows in groupby(resource_rows, key=_permission_endpoint):
+            permissions = SSMParameterPermissionProjector(
+                context.account_id,
+                region,
+                parameter.get("Type"),
+                parameter.get("KeyId"),
+                context.lookup,
+                permission_rows=endpoint_rows,
+                kms_permissions=kms_context.evaluators_by_identifier,
+            )
+            for candidate in permissions.permission_candidates:
+                yield permission_edge(candidate)
 
 
 @projection_handler(PermissionProjection.S3, row_field="s3")
@@ -528,7 +530,7 @@ def account_permission_edges(
     # both routes reuse one compiled KMS context.
     for projection in PermissionProjection:
         route = PROJECTION_ROUTES[projection]
-        rows = iter(getattr(shared, route.row_field))
+        rows = getattr(shared, route.row_field)
 
         # Rust has already authorized these rows. This call only converts them into
         # graph edges; a specialized handler may additionally apply collected state
