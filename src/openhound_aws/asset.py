@@ -1,5 +1,6 @@
 """AWS asset registration and graph output invariants."""
 
+import logging
 from collections.abc import Iterator
 from functools import wraps
 
@@ -7,6 +8,8 @@ from openhound.core.app import OpenHound
 from openhound.core.asset import BaseAsset, EdgeDef, NodeDef
 
 from openhound_aws.graph import Edge
+
+logger = logging.getLogger(__name__)
 
 
 class AWSOpenHound(OpenHound):
@@ -31,6 +34,11 @@ class AWSOpenHound(OpenHound):
                         edge.start.match_by == edge.end.match_by == "id"
                         and edge.start.value == edge.end.value
                     ):
+                        logger.warning(
+                            "Suppressed self-referencing edge from emitter %s.edges (kind=%s)",
+                            type(asset).__name__,
+                            edge.kind,
+                        )
                         continue
                     yield edge
 

@@ -414,7 +414,7 @@ def test_asset_inventory_is_complete():
 
 
 @pytest.mark.parametrize("name", ASSET_ROWS)
-def test_registered_asset_conversion_has_no_self_edges(name):
+def test_registered_asset_conversion_has_no_self_edges(name, caplog):
     import openhound_aws.models  # noqa: F401
 
     model = next(model for model in app.assets if model.__name__ == name)
@@ -423,7 +423,12 @@ def test_registered_asset_conversion_has_no_self_edges(name):
     def context(asset):
         asset._lookup = InventoryLookup()
 
+    asset = model.model_validate(row)
+    context(asset)
+    raw = list(model.edges.fget.__wrapped__(asset) or ())
+    assert_no_self_edges([asdict(edge) for edge in raw])
     emitted = edges(_generate_graph_content([row], model, 2, context))
+    assert not caplog.records
     assert_no_self_edges(emitted)
     assert [edge["kind"] for edge in emitted] == expected_kinds
 
@@ -668,7 +673,7 @@ def test_account_dispatcher_filters_permissions_after_projection():
     ]
 
 
-def test_principal_composites_and_sts_self_permissions_are_filtered_only_at_output():
+def test_principal_composites_preserve_evidence_without_creating_self_edges():
     from openhound_aws.models.account import Account
     from openhound_aws.permissions.dispatcher import (
         AccountProjectionContext,
@@ -710,15 +715,7 @@ def test_principal_composites_and_sts_self_permissions_are_filtered_only_at_outp
             lookup.account_permission_rows(ACCOUNT).principal,
         )
     )
-    assert any(
-        edge.kind == ek.CAN_GET_SESSION_TOKEN and edge.start.value == edge.end.value
-        for edge in candidates
-    )
-    assert any(
-        edge.kind == ek.CAN_UPDATE_ASSUME_ROLE_POLICY_AND_ASSUME
-        and edge.start.value == edge.end.value
-        for edge in candidates
-    )
+    assert_no_self_edges([asdict(edge) for edge in candidates])
 
     def context(asset):
         asset._lookup = lookup
@@ -731,3 +728,93 @@ def test_principal_composites_and_sts_self_permissions_are_filtered_only_at_outp
         (ek.HAS_EXTERNAL_ROLE_TRUST, account_node_id("210987654321")),
         (ek.CAN_UPDATE_ASSUME_ROLE_POLICY_AND_ASSUME, OTHER),
     ]
+
+
+def test_raw_role_trust_excludes_self_in_both_directions():
+    row = dict(
+        ASSET_ROWS["Role"][0],
+        Arn=ROLE,
+        AssumeRolePolicyDocument={
+            "Statement": {
+                "Effect": "Allow",
+                "Action": "sts:AssumeRole",
+                "Principal": {"AWS": [ROLE, OTHER]},
+            }
+        },
+    )
+    role = Role.model_validate(row)
+    role._lookup = Lookup()
+    raw = list(role._aws_principal_trust_edges)
+    assert [(edge.kind, edge.start.value, edge.end.value) for edge in raw] == [
+        (ek.TRUSTS, ROLE, OTHER),
+        (ek.TRUSTED_BY, OTHER, ROLE),
+    ]
+
+
+def test_raw_finalized_permissions_exclude_self():
+    rows = [
+        (ROLE, ACCOUNT, "iam:AttachRolePolicy", target, ACCOUNT, "iam:role", True, "")
+        for target in (ROLE, OTHER)
+    ]
+    raw = list(finalized_permission_edges(rows, "iam:role"))
+    assert raw
+    assert_no_self_edges([asdict(edge) for edge in raw])
+
+
+def test_safety_net_warns_with_emitter_and_kind(caplog):
+    from openhound_aws.graph import Edge, EdgePath
+
+    model = synthetic_asset(
+        iter([Edge(ek.TRUSTS, EdgePath("id", ROLE), EdgePath("id", ROLE))])
+    )
+    assert list(model().edges) == []
+    assert len(caplog.records) == 1
+    assert caplog.records[0].levelname == "WARNING"
+    assert "SyntheticGraph" in caplog.text
+    assert ek.TRUSTS in caplog.text
+
+
+@pytest.mark.parametrize("kind", ["trust", "oidc", "saml"])
+def test_raw_principal_compositions_require_a_distinct_role_target(kind):
+    from openhound_aws.permissions.principal_compositions import PrincipalCompositions
+    from openhound_aws.permissions.types import ProvisionalPermission
+
+    class CompositionLookup(InventoryLookup):
+        def principal_policy_relationships(self, account):
+            return ()
+
+    actions = [
+        ("iam:UpdateAssumeRolePolicy", ROLE, "iam:role"),
+        ("iam:UpdateAssumeRolePolicy", OTHER, "iam:role"),
+    ]
+    if kind == "trust":
+        actions.extend(
+            ("sts:AssumeRole", target, "iam:role") for target in (ROLE, OTHER)
+        )
+    else:
+        action = {
+            "oidc": "iam:CreateOpenIDConnectProvider",
+            "saml": "iam:CreateSAMLProvider",
+        }[kind]
+        actions.append((action, ROOT, "aws:account"))
+    permissions = tuple(
+        ProvisionalPermission(
+            principal_arn=ROLE,
+            principal_account_id=ACCOUNT,
+            action=action,
+            resource_arn=target,
+            resource_account_id=ACCOUNT,
+            resource_type=resource_type,
+            resource_has_policy=False,
+        )
+        for action, target, resource_type in actions
+    )
+    compositions = PrincipalCompositions(CompositionLookup(), ROLE, permissions)
+    candidates = list(
+        compositions.trust_update_candidates
+        if kind == "trust"
+        else compositions.provider_escalation_candidates
+    )
+    assert candidates
+    assert all(candidate.resource_arn == OTHER for candidate in candidates)
+    assert compositions.index.by_resource[ROLE]

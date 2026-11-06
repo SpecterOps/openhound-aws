@@ -189,6 +189,8 @@ class Account(ReadStatus, BaseAsset):
             trusted_account_id = (
                 account_row[0] if isinstance(account_row, tuple) else account_row
             )
+            if account_node_id(trusted_account_id) == start.value:
+                continue
             yield Edge(
                 kind=ek.HAS_EXTERNAL_ROLE_TRUST,
                 start=start,

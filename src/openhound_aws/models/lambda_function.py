@@ -191,11 +191,11 @@ class LambdaFunction(ReadStatus, BaseAsset):
 
     @property
     def _containment_edges(self) -> Iterator[Edge]:
-        yield account_contains(self.as_node)
+        yield from account_contains(self.as_node)
 
     @property
     def _runs_as_edges(self) -> Iterator[Edge]:
-        if self.function.role_arn:
+        if self.function.role_arn and self.function.role_arn != self.as_node.id:
             yield Edge(
                 kind=ek.RUNS_AS,
                 start=EdgePath(value=self.as_node.id, match_by="id"),
@@ -204,7 +204,7 @@ class LambdaFunction(ReadStatus, BaseAsset):
 
     @property
     def _kms_edges(self) -> Iterator[Edge]:
-        if self.function.kms_key_arn:
+        if self.function.kms_key_arn and self.function.kms_key_arn != self.as_node.id:
             yield Edge(
                 kind=ek.USES_KEY,
                 start=EdgePath(value=self.as_node.id, match_by="id"),

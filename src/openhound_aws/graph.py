@@ -1,4 +1,5 @@
 import json
+from collections.abc import Iterator
 from dataclasses import dataclass, field
 from importlib.resources import files
 
@@ -69,8 +70,11 @@ def account_node_id(account_id: str | None) -> str:
     return account_arn(account_id)
 
 
-def account_contains(node: "AWSNode") -> Edge:
-    return Edge(
+def account_contains(node: "AWSNode") -> Iterator[Edge]:
+    """Emit containment only for a resource distinct from its account."""
+    if node.id == account_node_id(node.properties.account_id):
+        return
+    yield Edge(
         kind=ek.CONTAINS,
         start=EdgePath(
             value=account_node_id(node.properties.account_id), match_by="id"

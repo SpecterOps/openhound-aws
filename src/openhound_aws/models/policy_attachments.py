@@ -14,6 +14,7 @@ from openhound_aws.kinds import edges as ek
 from openhound_aws.kinds import nodes as nk
 from openhound_aws.main import app
 
+
 @dataclass
 class ExtendedAttachmentProperties(EdgeProperties):
     entity_type: str
@@ -94,7 +95,7 @@ class PolicyAttachment(BaseAsset):
 
     @property
     def _has_policy_edge(self):
-        if principal_arn := self._principal_arn:
+        if (principal_arn := self._principal_arn) and principal_arn != self.policy_arn:
             yield Edge(
                 kind=ek.HAS_POLICY,
                 start=EdgePath(value=principal_arn, match_by="id"),
@@ -104,7 +105,7 @@ class PolicyAttachment(BaseAsset):
 
     @property
     def _attached_to_edge(self):
-        if principal_arn := self._principal_arn:
+        if (principal_arn := self._principal_arn) and principal_arn != self.policy_arn:
             yield Edge(
                 kind=ek.ATTACHED_TO,
                 start=EdgePath(value=self.policy_arn, match_by="id"),

@@ -214,7 +214,7 @@ class EKSCluster(ReadStatus, BaseAsset):
     @property
     def _containment_edges(self) -> Iterator[Edge]:
         if node := self.as_node:
-            yield account_contains(node)
+            yield from account_contains(node)
 
     @property
     def _managed_by_edges(self) -> Iterator[Edge]:
@@ -233,6 +233,8 @@ class EKSCluster(ReadStatus, BaseAsset):
             return
         start = EdgePath(value=node.id, match_by="id")
         for role_arn, oidc_issuer, conditions in self._lookup.eks_irsa_roles(self.arn):
+            if role_arn == node.id:
+                continue
             subject, subject_operator, audience, is_scoped = (
                 _extract_irsa_trust_details(oidc_issuer, conditions)
             )
@@ -389,11 +391,11 @@ class EKSNodeGroup(ReadStatus, BaseAsset):
     @property
     def _containment_edges(self) -> Iterator[Edge]:
         if node := self.as_node:
-            yield account_contains(node)
+            yield from account_contains(node)
 
     @property
     def _cluster_edges(self) -> Iterator[Edge]:
-        if self.cluster_arn and (node := self.as_node):
+        if self.cluster_arn and (node := self.as_node) and self.cluster_arn != node.id:
             yield Edge(
                 kind=ek.CLUSTER_HAS_NODE_GROUP,
                 start=EdgePath(value=self.cluster_arn, match_by="id"),
@@ -402,7 +404,7 @@ class EKSNodeGroup(ReadStatus, BaseAsset):
 
     @property
     def _role_edges(self) -> Iterator[Edge]:
-        if self.node_role and (node := self.as_node):
+        if self.node_role and (node := self.as_node) and self.node_role != node.id:
             yield Edge(
                 kind=ek.NODE_GROUP_HAS_ROLE,
                 start=EdgePath(value=node.id, match_by="id"),

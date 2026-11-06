@@ -171,11 +171,11 @@ class CloudFormationStack(BaseAsset):
 
     @property
     def _containment_edges(self) -> Iterator[Edge]:
-        yield account_contains(self.as_node)
+        yield from account_contains(self.as_node)
 
     @property
     def _runs_as_edges(self) -> Iterator[Edge]:
-        if self.stack.role_arn:
+        if self.stack.role_arn and self.stack.role_arn != self.as_node.id:
             yield Edge(
                 kind=ek.RUNS_AS,
                 start=EdgePath(value=self.as_node.id, match_by="id"),
@@ -239,7 +239,7 @@ class CloudFormationStackSet(ReadStatus, BaseAsset):
 
     @property
     def _containment_edges(self) -> Iterator[Edge]:
-        yield account_contains(self.as_node)
+        yield from account_contains(self.as_node)
 
     @property
     def edges(self) -> Iterator[Edge]:

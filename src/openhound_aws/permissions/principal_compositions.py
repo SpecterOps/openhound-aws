@@ -468,6 +468,7 @@ class PrincipalCompositions:
                 UPDATE_ASSUME_ROLE_POLICY_ACTION, ()
             )
             if permission.resource_type == "iam:role"
+            and permission.resource_arn != self.principal_arn
             and not permission.resource_arn.endswith("/*")
             and permission.resource_account_id == account_id
         )
@@ -496,7 +497,10 @@ class PrincipalCompositions:
         for update_permission in self.index.by_action.get(
             UPDATE_ASSUME_ROLE_POLICY_ACTION, ()
         ):
-            if update_permission.resource_arn.endswith("/*"):
+            if (
+                update_permission.resource_arn == self.principal_arn
+                or update_permission.resource_arn.endswith("/*")
+            ):
                 continue
             assume_permission = self.index.preferred(
                 permission
