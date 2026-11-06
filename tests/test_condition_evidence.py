@@ -223,3 +223,86 @@ def test_evidence_combiners_remove_exact_duplicate_inputs() -> None:
     assert len(required.any_of) == 1
     assert len(required.any_of[0].all_of) == 1
     assert len(alternatives.any_of) == 1
+
+
+def test_large_required_alternatives_preserve_both_policy_layers_compactly() -> None:
+    from openhound_aws.permissions.evidence import ConditionEvidence
+    from openhound_aws.statements import EvaluationContext
+
+    def layer(name):
+        return ConditionEvidence(
+            any_of=tuple(
+                ConditionEvidence.from_scope(
+                    evaluation_type=name,
+                    evaluation_scope=name,
+                    statement_id=f"{name}{i}",
+                    condition={"StringEquals": {f"aws:PrincipalTag/{name}": str(i)}},
+                ).any_of[0]
+                for i in range(80)
+            )
+        )
+
+    combined = layer("left").require(layer("right"))
+    assert len(combined.any_of) == 1
+    assert len(combined.any_of[0].all_of) == 2
+    for left, right, expected in [
+        ("0", "79", True),
+        ("absent", "0", False),
+        ("0", "absent", False),
+    ]:
+        assert (
+            combined.allows(
+                EvaluationContext(principal_tags={"left": [left], "right": [right]})
+            )
+            is expected
+        )
+
+
+def test_large_required_evidence_factors_intermediate_products_without_inventing_correlations() -> (
+    None
+):
+    from openhound_aws.permissions.evidence import ConditionEvidence, ConditionPath
+    from openhound_aws.statements import EvaluationContext
+
+    def option(name, value):
+        return ConditionEvidence.from_scope(
+            evaluation_type=name,
+            evaluation_scope=name,
+            statement_id=f"{name}{value}",
+            condition={"StringEquals": {f"aws:PrincipalTag/{name}": str(value)}},
+        )
+
+    left = ConditionEvidence(
+        any_of=tuple(option("left", i).any_of[0] for i in range(20))
+    )
+    right = ConditionEvidence(
+        any_of=tuple(option("right", i).any_of[0] for i in range(20))
+    )
+    third = ConditionEvidence(
+        any_of=tuple(option("third", i).any_of[0] for i in range(80))
+    )
+    complete = left.require(right).require(third)
+    assert len(complete.any_of) == 1
+    assert len(complete.any_of[0].all_of) == 3
+    correlated = ConditionEvidence(
+        any_of=tuple(
+            ConditionPath(
+                all_of=option("left", i).any_of[0].all_of
+                + option("right", i).any_of[0].all_of
+            )
+            for i in range(20)
+        )
+    )
+    combined = correlated.require(third)
+    for left_value, right_value, expected in [("0", "0", True), ("0", "1", False)]:
+        context = EvaluationContext(
+            principal_tags={
+                "left": [left_value],
+                "right": [right_value],
+                "third": ["0"],
+            }
+        )
+        assert combined.allows(context) is expected
+    # Different mechanisms keep their different required layers.
+    alternative = complete.alternative(option("grant", 0))
+    assert len(alternative.any_of) == 2
