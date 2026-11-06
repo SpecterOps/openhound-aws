@@ -29,7 +29,10 @@ from openhound_aws.permissions.eks_compositions import (
 )
 from openhound_aws.permissions.kms_permissions import KMSPermissionProjector
 from openhound_aws.permissions.lambda_permissions import LambdaPermissionProjector
-from openhound_aws.permissions.native_evaluation import resource_permission_groups
+from openhound_aws.permissions.native_evaluation import (
+    account_local_permission_rows,
+    resource_permission_groups,
+)
 from openhound_aws.permissions.principal_compositions import PrincipalCompositions
 from openhound_aws.permissions.principal_evaluation import (
     ROLE_SELF_PERMISSION_ACTIONS,
@@ -157,7 +160,9 @@ def account_principal_permission_edges(
     rows: Iterable[tuple],
 ) -> Iterator[Edge]:
     """Generate STS-self and composite edges from one account-scoped stream."""
-    for principal_arn, principal_rows in groupby(rows, key=_principal_arn):
+    for principal_arn, principal_rows in groupby(
+        account_local_permission_rows(rows, context.account_id), key=_principal_arn
+    ):
         permissions = tuple(
             ProvisionalPermission.from_lookup_row(row) for row in principal_rows
         )
@@ -205,7 +210,11 @@ def account_eks_permission_edges(
     merge them by principal so Pod Identity authorization can pair them with EKS rows.
     """
     trusted_roles: tuple[str, ...] | None = None
-    account_rows = merge(rows, pass_role_rows, key=_principal_arn)
+    account_rows = merge(
+        account_local_permission_rows(rows, principal_account_id),
+        account_local_permission_rows(pass_role_rows, principal_account_id),
+        key=_principal_arn,
+    )
     for principal_arn, principal_rows in groupby(account_rows, key=_principal_arn):
         permissions = tuple(
             ProvisionalPermission.from_lookup_row(row) for row in principal_rows

@@ -296,21 +296,50 @@ def _conversion_child(root, family: str, users: int, targets: int) -> None:
     action, kind, prefix = actions[family]
     from openhound_aws.permissions.catalog import ACTION_TO_PROJECTION
 
+    regions = [
+        "us-east-1",
+        "us-east-2",
+        "us-west-1",
+        "us-west-2",
+        "ca-central-1",
+        "ca-west-1",
+        "eu-west-1",
+        "eu-west-2",
+        "eu-west-3",
+        "eu-central-1",
+        "eu-central-2",
+        "eu-north-1",
+        "eu-south-1",
+        "eu-south-2",
+        "ap-south-1",
+        "ap-south-2",
+        "ap-northeast-1",
+        "ap-northeast-2",
+        "ap-southeast-1",
+        "ap-southeast-2",
+    ]
+    resource_sql = "? || lpad(r::VARCHAR,5,'0')"
+    resource_args = [prefix]
+    if family == "eks":
+        # Generate regional ARNs before insertion: a whole-table UPDATE itself
+        # creates an unrelated ten-million-row transaction in the fixture.
+        resource_sql = "replace(? || lpad(r::VARCHAR,5,'0'), ':us-east-1:', ':' || list_extract(?, r // 100 + 1) || ':')"
+        resource_args = [prefix, regions]
     store = _AccountResultStore(con)
     store.con.execute(
         f"""INSERT INTO {store.table}
         SELECT 'arn:aws:iam::' || ? || ':user/u' || lpad(u::VARCHAR,5,'0'), ?, ?,
-               ? || lpad(r::VARCHAR,5,'0'), ?, ?, false, '[]',
-               ? || lpad(r::VARCHAR,5,'0'), 'primary', ?, u * ? + r
+               {resource_sql}, ?, ?, false, '[]',
+               {resource_sql}, 'primary', ?, u * ? + r
         FROM range(?) users(u) CROSS JOIN range(?) resources(r)""",
         [
             ACCOUNT,
             ACCOUNT,
             action,
-            prefix,
+            *resource_args,
             ACCOUNT,
             kind,
-            prefix,
+            *resource_args,
             ACTION_TO_PROJECTION[action].value,
             targets,
             users,
@@ -322,11 +351,11 @@ def _conversion_child(root, family: str, users: int, targets: int) -> None:
     lookup.account_permission_rows = lambda account: shared
     con.execute("DELETE FROM aws.conversion_resource_contexts")
     con.execute(
-        """INSERT INTO aws.conversion_resource_contexts
+        f"""INSERT INTO aws.conversion_resource_contexts
         (resource_arn, resource_type, account_id, region, resource_context, state_flag)
-        SELECT ? || lpad(r::VARCHAR,5,'0'), ?, ?, 'us-east-1',
-               '{"Type":"String"}', true FROM range(?) t(r)""",
-        [prefix, kind, ACCOUNT, targets],
+        SELECT {resource_sql}, ?, ?, 'us-east-1',
+               '{{"Type":"String"}}', true FROM range(?) t(r)""",
+        [*resource_args, kind, ACCOUNT, targets],
     )
     if family == "kms":
         con.execute("DROP TABLE aws.kms_keys")
@@ -1038,8 +1067,7 @@ def _secure_evidence_child(root) -> None:
     )
 
 
-@pytest.mark.memory_pressure
-def test_secure_parameter_quota_evidence_reaches_graph_output(tmp_path) -> None:
+def _bounded_child(tmp_path, entrypoint: str) -> None:
     import os
     import subprocess
     import sys
@@ -1051,7 +1079,7 @@ def test_secure_parameter_quota_evidence_reaches_graph_output(tmp_path) -> None:
     command = [
         sys.executable,
         "-c",
-        "from pathlib import Path; import sys; from test_conversion_memory import _secure_evidence_child; _secure_evidence_child(Path(sys.argv[1]))",
+        f"from pathlib import Path; import sys; from test_conversion_memory import {entrypoint}; {entrypoint}(Path(sys.argv[1]))",
         str(tmp_path),
     ]
     with (tmp_path / "secure.log").open("w+") as log:
@@ -1062,13 +1090,19 @@ def test_secure_parameter_quota_evidence_reaches_graph_output(tmp_path) -> None:
             stderr=log,
         )
         peak = 0
+        deadline = time.monotonic() + 3600
         try:
             while child.poll() is None:
                 try:
-                    peak = max(peak, psutil.Process(child.pid).memory_info().rss)
-                    assert peak < 4 * 1024**3, f"quota evidence exceeds 4 GiB: {peak}"
+                    process = psutil.Process(child.pid)
+                    rss = process.memory_info().rss + sum(
+                        p.memory_info().rss for p in process.children(recursive=True)
+                    )
+                    peak = max(peak, rss)
+                    assert peak < 4 * 1024**3, f"{entrypoint} exceeds 4 GiB: {peak}"
                 except psutil.NoSuchProcess:
                     pass
+                assert time.monotonic() < deadline
                 time.sleep(0.1)
         finally:
             if child.poll() is None:
@@ -1078,3 +1112,422 @@ def test_secure_parameter_quota_evidence_reaches_graph_output(tmp_path) -> None:
         output = log.read()
     assert child.returncode == 0, output[-5000:]
     print(output.splitlines()[-1], "sampled_peak_bytes", peak, flush=True)
+
+
+@pytest.mark.memory_pressure
+def test_secure_parameter_quota_evidence_reaches_graph_output(tmp_path) -> None:
+    _bounded_child(tmp_path, "_secure_evidence_child")
+
+
+def _native_evidence_cache_child(root) -> None:
+    import json
+    import resource
+
+    import duckdb
+    from test_preprocessing_memory import _run_child
+
+    from openhound_aws import preproc_compat
+    from openhound_aws.lookup import AWSLookup
+    from openhound_aws.permissions.native_evaluation import (
+        evaluate_native_account_batches,
+    )
+
+    preproc_compat._available_resources = lambda: (4_000_000_000, 2)
+    _run_child(root, 4, "2GB")
+    con = duckdb.connect(str(root / "lookup.duckdb"))
+    seed = next(AWSLookup(con).iter_native_conversion_batches_for_account(ACCOUNT))
+    principals = [json.loads(value) for value in seed[2]][:2]
+    assert len(principals) == 2
+    statement = principals[0]["identity"][0]
+    # Sixteen shared managed policies. Each policy
+    # has 32 compact statements and fits the managed-policy document budget.
+    statements = [
+        dict(
+            statement,
+            statement_id=f"P{i // 32}:S{i % 32}",
+            evaluation_scope=f"policy-{i // 32}",
+            policy_identifier=f"policy-{i // 32}",
+            statement={
+                "Sid": f"S{i % 32}",
+                "Effect": "Allow",
+                "Action": "lambda:InvokeFunction",
+                "Resource": "*",
+                "Condition": {
+                    "StringEquals": {"aws:SourceVpce": "vpce-0123456789abcdef0"}
+                },
+            },
+        )
+        for i in range(512)
+    ]
+    for principal in principals:
+        principal["identity"] = statements
+    resource_template = json.loads(seed[4][0])
+    resources = [
+        dict(
+            resource_template,
+            arn=f"arn:aws:lambda:us-east-1:{ACCOUNT}:function:f{i:05d}",
+            resource_policies=[],
+        )
+        for i in range(32)
+    ]
+    template = next(request for request in seed[5] if request["consumer"] == "primary")
+    requests = [
+        dict(
+            template,
+            principal_id=principal,
+            resource_id=target,
+            output_arn=resources[target]["arn"],
+            output_account_id=ACCOUNT,
+        )
+        for principal in range(2)
+        for target in range(32)
+    ]
+    import weakref
+
+    from openhound_aws.permissions import native_evaluation
+
+    construct = native_evaluation._native_condition_evidence
+    live = []
+
+    def measured(*args, **kwargs):
+        value = construct(*args, **kwargs)
+        live.append(weakref.ref(value))
+        retained = sum(reference() is not None for reference in live)
+        if retained > 32:
+            print(
+                json.dumps(
+                    {
+                        "retained_evidence": retained,
+                        "peak_kib": resource.getrusage(resource.RUSAGE_SELF).ru_maxrss,
+                    }
+                ),
+                flush=True,
+            )
+        assert retained <= 32, (
+            "quota-sized evidence retained for every distinct resource"
+        )
+        return value
+
+    native_evaluation._native_condition_evidence = measured
+    rows = evaluate_native_account_batches(
+        ACCOUNT,
+        [
+            (
+                ACCOUNT,
+                0,
+                [json.dumps(p) for p in principals],
+                [],
+                [json.dumps(r) for r in resources],
+                requests,
+            )
+        ],
+        connection=con,
+    )
+    assert len(rows.all) == 64
+    for value in (rows.all[0], rows.all[-1]):
+        evidence = json.loads(value[7])
+        ids = {
+            alt["statement_id"]
+            for path in evidence["any_of"]
+            for scope in path["all_of"]
+            for alt in scope["alternatives"]
+        }
+        assert ids == {f"P{i // 32}:S{i % 32}" for i in range(512)}
+    print(
+        json.dumps(
+            {
+                "native_cache_routes": 64,
+                "peak_kib": resource.getrusage(resource.RUSAGE_SELF).ru_maxrss,
+            }
+        ),
+        flush=True,
+    )
+
+
+@pytest.mark.memory_pressure
+def test_native_condition_cache_is_bounded_for_quota_programs(tmp_path) -> None:
+    _bounded_child(tmp_path, "_native_evidence_cache_child")
+
+
+def test_graph_file_reader_has_backpressure_for_nested_inventory(
+    tmp_path, monkeypatch
+) -> None:
+    import gzip
+    import json
+
+    from dlt.common import json as dlt_json
+    from openhound.core.asset import BaseAsset
+    from openhound.sources.opengraph.source import GraphResource, opengraph
+
+    from openhound_aws import preproc_compat, runtime
+    from openhound_aws.graph import Edge, EdgePath
+
+    class Asset(BaseAsset):
+        arn: str
+        grants: list[dict[str, str]]
+
+        @property
+        def as_node(self):
+            return None
+
+        @property
+        def edges(self):
+            yield Edge(
+                "AWS_Test",
+                EdgePath(value=self.arn, match_by="id"),
+                EdgePath(value="target", match_by="id"),
+            )
+
+    folder = tmp_path / "assets"
+    folder.mkdir()
+    with gzip.open(folder / "input.jsonl.gz", "wt") as stream:
+        for index in range(1001):
+            stream.write(
+                json.dumps(
+                    {
+                        "arn": f"key-{index}",
+                        "grants": [{"GrantId": str(i)} for i in range(10)],
+                    }
+                )
+                + "\n"
+            )
+    decoded = 0
+    load = dlt_json.loadb
+
+    def measured(data, *args, **kwargs):
+        nonlocal decoded
+        value = load(data, *args, **kwargs)
+        if isinstance(value, dict) and str(value.get("arn", "")).startswith("key-"):
+            decoded += 1
+        return value
+
+    monkeypatch.setattr(dlt_json, "loadb", measured)
+    monkeypatch.setattr(
+        preproc_compat, "_available_resources", lambda: (4_000_000_000, 2)
+    )
+    runtime.configure_conversion_memory()
+    source = opengraph([GraphResource("assets", Asset)], str(tmp_path), lookup=None)
+    rows = iter(source.resources["asset_fs"])
+    assert next(rows)["graph"]["content"][0]["start"]["value"] == "key-0"
+    # The framework keeps one reader page ahead of the page being projected.
+    assert decoded <= 2
+    assert 1 + sum(1 for _ in rows) == 1001
+
+
+def _kms_inventory_graph_child(root) -> None:
+    import gzip
+    import json
+    import os
+    import resource
+
+    import duckdb
+    from openhound.core.convert import Converter
+    from openhound.core.progress import Progress
+    from openhound.sources.opengraph.source import GraphResource, opengraph
+
+    from openhound_aws import preproc_compat
+    from openhound_aws.lookup import AWSLookup
+    from openhound_aws.models.kms import KMSKey
+    from openhound_aws.runtime import configure_conversion_memory
+
+    os.environ["DLT_DATA_DIR"] = str(root / "dlt")
+    preproc_compat._available_resources = lambda: (4_000_000_000, 2)
+    root.mkdir(parents=True, exist_ok=True)
+    folder = root / "input" / "kms_keys"
+    folder.mkdir(parents=True)
+    # Construct the serialized fixture once; the measured product reader must
+    # independently decode each row, just as it does with collected files.
+    grants = json.dumps(
+        [
+            {
+                "GrantId": f"{index:064d}",
+                "GranteePrincipal": f"arn:aws:iam::{ACCOUNT}:user/u",
+                "Operations": ["Decrypt", "Encrypt"],
+                "Constraints": {"EncryptionContextEquals": {"tenant": str(index)}},
+            }
+            for index in range(50000)
+        ]
+    )
+    with gzip.open(folder / "keys.jsonl.gz", "wt") as stream:
+        for key in range(100):
+            key_id = f"{key:08x}-0000-4000-8000-000000000000"
+            value = {
+                "account_id": ACCOUNT,
+                "region": "us-east-1",
+                "key_metadata": {
+                    "KeyId": key_id,
+                    "Arn": f"arn:aws:kms:us-east-1:{ACCOUNT}:key/{key_id}",
+                    "KeyManager": "CUSTOMER",
+                    "KeyState": "Enabled",
+                },
+                "aliases": [{"AliasName": f"alias/k{key}-{i}"} for i in range(50)],
+                "tags": [{"TagKey": str(i), "TagValue": "v" * 256} for i in range(50)],
+            }
+            prefix = json.dumps(value)
+            stream.write(prefix[:-1] + ',"grants":' + grants + "}\n")
+    del grants
+    configure_conversion_memory()
+    con = duckdb.connect(
+        str(root / "lookup.duckdb"), config={"memory_limit": "2GB", "threads": 2}
+    )
+    converter = Converter(
+        "kms_inventory",
+        root / "input",
+        AWSLookup(con),
+        root / "output",
+        progress=Progress.log,
+    )
+    converter.output_path.mkdir()
+    result = converter.pipeline.run(
+        opengraph(
+            [GraphResource("kms_keys", KMSKey)],
+            str(root / "input"),
+            lookup=converter.lookup,
+        )
+    )
+    assert not result.has_failed_jobs
+    nodes = set()
+    edges = set()
+    for path in converter.output_path.glob("*.json"):
+        graph = json.loads(path.read_text())["graph"]
+        for node in graph["nodes"]:
+            assert node["id"] not in nodes
+            nodes.add(node["id"])
+            values = json.loads(node["properties"]["grants"])
+            assert len(values) == 50000
+            assert {grant["GrantId"] for grant in values} == {
+                f"{i:064d}" for i in range(50000)
+            }
+            assert len(json.loads(node["properties"]["aliases"])) == 50
+            assert len(node["properties"]["tags"]) == 50
+        for edge in graph["edges"]:
+            assert edge["kind"] == "AWS_Contains"
+            assert edge["end"]["value"] not in edges
+            edges.add(edge["end"]["value"])
+        path.unlink()
+    assert len(nodes) == 100 and edges == nodes
+    print(
+        json.dumps(
+            {
+                "kms_inventory_nodes": 100,
+                "grants_per_key": 50000,
+                "peak_kib": resource.getrusage(resource.RUSAGE_SELF).ru_maxrss,
+            }
+        ),
+        flush=True,
+    )
+
+
+@pytest.mark.memory_pressure
+def test_quota_kms_inventory_reaches_graph_output(tmp_path) -> None:
+    _bounded_child(tmp_path, "_kms_inventory_graph_child")
+
+
+def test_principal_compositions_stream_foreign_role_targets_without_retaining_them() -> (
+    None
+):
+    import tracemalloc
+
+    principal = f"arn:aws:iam::{ACCOUNT}:user/local"
+    foreign = "000000000001"
+    foreign_role = f"arn:aws:iam::{foreign}:role/r00000"
+
+    def rows():
+        for index in range(100000):
+            account = f"{index // 10000 + 1:012d}"
+            yield (
+                principal,
+                ACCOUNT,
+                "sts:AssumeRole",
+                f"arn:aws:iam::{account}:role/r{index % 10000:05d}",
+                account,
+                "iam:role",
+                True,
+                "[]",
+            )
+        yield (
+            principal,
+            ACCOUNT,
+            "sts:GetSessionToken",
+            principal,
+            ACCOUNT,
+            "iam:user",
+            False,
+            "[]",
+        )
+
+    class Lookup:
+        def principal_policy_relationships(self, account):
+            return ()
+
+    tracemalloc.start()
+    try:
+        edges = list(
+            dispatcher.account_principal_permission_edges(
+                dispatcher.AccountProjectionContext(ACCOUNT, Lookup()), rows()
+            )
+        )
+        _, peak = tracemalloc.get_traced_memory()
+        assert [edge.kind for edge in edges] == ["AWS_CanGetSessionToken"]
+        assert peak < 16 * 1024**2, (
+            "foreign IAM targets accumulated in a principal composition index"
+        )
+    finally:
+        tracemalloc.stop()
+    # The authorized primary route still projects in the target account. Only
+    # the identity-only composition copy is irrelevant to these local IAM APIs.
+    primary = (
+        principal,
+        ACCOUNT,
+        "sts:AssumeRole",
+        foreign_role,
+        foreign,
+        "iam:role",
+        True,
+        "[]",
+    )
+    edges = list(
+        dispatcher.account_role_permission_edges(
+            dispatcher.AccountProjectionContext(foreign, object()), (primary,)
+        )
+    )
+    assert len(edges) == 1 and edges[0].end.value == foreign_role
+
+
+@pytest.mark.parametrize(
+    "method,args,kwargs",
+    [
+        ("account_organization", (ACCOUNT,), {}),
+        ("policy_document", ("arn:aws:iam::123456789012:policy/p",), {}),
+        ("principal_policy_relationships", (ACCOUNT,), {}),
+        (
+            "iter_resource_permission_contexts_for_account",
+            (ACCOUNT,),
+            {"resource_types": ("ec2:instance",)},
+        ),
+        ("iter_native_conversion_batches_for_account", (ACCOUNT,), {}),
+        ("iter_s3_conversion_partitions_for_account", (ACCOUNT,), {}),
+    ],
+)
+def test_lookup_out_of_memory_never_becomes_missing_permission_data(
+    method, args, kwargs
+) -> None:
+    import duckdb
+
+    from openhound_aws.lookup import AWSLookup
+
+    class Client:
+        def cursor(self):
+            return self
+
+        def execute(self, *args, **kwargs):
+            raise duckdb.OutOfMemoryException("forced lookup OOM")
+
+        def close(self):
+            pass
+
+    lookup = AWSLookup(Client())
+    with pytest.raises(duckdb.OutOfMemoryException, match="forced lookup OOM"):
+        value = getattr(lookup, method)(*args, **kwargs)
+        if method.startswith("iter_"):
+            list(value)

@@ -12,7 +12,10 @@ from openhound.core.convert import ConvertContext
 from openhound.core.preproc import PreProcContext
 
 from openhound_aws.lookup import AWSLookup
-from openhound_aws.preproc_compat import materialize_empty_resource_schemas
+from openhound_aws.preproc_compat import (
+    configure_preprocessing_memory,
+    materialize_empty_resource_schemas,
+)
 from openhound_aws.runtime import configure_conversion_memory, log_startup
 from openhound_aws.transforms import transforms
 
@@ -126,6 +129,8 @@ def convert(ctx: ConvertContext):
     """
     log_startup("convert")
     configure_conversion_memory()
+    if isinstance(ctx.lookup, AWSLookup):
+        configure_preprocessing_memory(ctx.lookup.client)
 
     from openhound_aws.source import source as aws_source
 

@@ -510,6 +510,28 @@ class _ResourcePermissionGroups(Mapping[str, Sequence]):
         )
 
 
+def account_local_permission_rows(rows: Iterable, account_id: str) -> Iterable:
+    """Select local composition inputs without decoding foreign shadow facts.
+
+    Primary role/resource projections still consume their complete stored views.
+    IAM and EKS compositions operate within the actor's account.
+    """
+    if isinstance(rows, _StoredPermissionRows):
+        return _StoredPermissionRows(
+            rows.store,
+            f"({rows.where}) AND (output_account_id IS NULL OR output_account_id = ?)",
+            [*rows.parameters, account_id],
+            rows.order,
+            s3=rows.s3,
+        )
+    return (
+        row
+        for row in rows
+        if (row[4] if isinstance(row, tuple) else row.resource_account_id)
+        in (None, account_id)
+    )
+
+
 def resource_permission_groups(rows: Iterable) -> Mapping[str, Sequence]:
     """Keep resource projections replayable; small compatibility inputs stay bounded."""
     if isinstance(rows, _StoredPermissionRows):
@@ -777,6 +799,10 @@ def evaluate_native_account_batches(
                 )
                 cached_evidence = evidence_cache.get(evidence_key)
                 if cached_evidence is None:
+                    # Each entry owns a complete conditional policy program. A
+                    # request-count bound alone can retain hundreds of large copies.
+                    if len(evidence_cache) >= 16:
+                        evidence_cache.clear()
                     cached_evidence = _native_condition_evidence(
                         principal,
                         organization_programs,

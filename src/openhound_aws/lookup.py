@@ -2,6 +2,7 @@ from collections.abc import Callable, Collection, Iterable, Iterator
 from dataclasses import replace
 from functools import lru_cache, partial
 from itertools import groupby, islice, zip_longest
+from typing import Any
 
 import duckdb
 from dlt.common import json
@@ -65,6 +66,22 @@ class AWSLookup(LookupManager):
         finally:
             cursor.close()
 
+    def _find_all_objects(self, *args: Any) -> list[tuple]:
+        try:
+            self.client.execute(*args)
+            return self.client.fetchall()
+        except duckdb.OutOfMemoryException:
+            raise
+        except duckdb.CatalogException as err:
+            logger.error("DuckDB lookup failed, missing table: %s", err)
+        except duckdb.Error as err:
+            logger.error("DuckDB lookup query failed: %s", err)
+        return []
+
+    def _find_single_object(self, *args: Any) -> str | None:
+        row = self._find_single_row(*args)
+        return str(row[0]) if row else None
+
     def _find_single_row(self, *args) -> tuple | None:
         """Execute a lookup and return one row while logging DuckDB failures."""
         try:
@@ -76,6 +93,8 @@ class AWSLookup(LookupManager):
             logger.error("DuckDB lookup failed, missing table: %s", err)
             return None
 
+        except duckdb.OutOfMemoryException:
+            raise
         except duckdb.Error as err:
             logger.error("DuckDB lookup query failed: %s", err)
             return None
@@ -356,6 +375,8 @@ class AWSLookup(LookupManager):
                     yield partition
         except duckdb.CatalogException as err:
             logger.error("DuckDB lookup failed, missing table: %s", err)
+        except duckdb.OutOfMemoryException:
+            raise
         except duckdb.Error as err:
             logger.error("DuckDB lookup query failed: %s", err)
         finally:
@@ -674,6 +695,8 @@ class AWSLookup(LookupManager):
                             resource_programs,
                             requests,
                         )
+        except duckdb.OutOfMemoryException:
+            raise
         except duckdb.Error as err:
             raise RuntimeError(
                 "native conversion lookup failed; run preprocessing with the current "
@@ -739,6 +762,8 @@ class AWSLookup(LookupManager):
                 yield from rows
         except duckdb.CatalogException as err:
             logger.error("DuckDB lookup failed, missing table: %s", err)
+        except duckdb.OutOfMemoryException:
+            raise
         except duckdb.Error as err:
             logger.error("DuckDB lookup query failed: %s", err)
         finally:

@@ -138,3 +138,43 @@ def test_nested_file_jobs_share_the_process_memory_budget(
         LoaderConfiguration(workers=20), sections=("load",), accept_partial=True
     )
     assert resolved.workers == expected
+
+
+def test_convert_configures_the_shared_pool_before_graph_queries(tmp_path, monkeypatch):
+    from openhound.core.convert import Converter
+
+    from openhound_aws import main, preproc_compat, source
+
+    lookup_file = tmp_path / "lookup.duckdb"
+    with duckdb.connect(str(lookup_file)) as con:
+        con.execute("CREATE TABLE seed (value INTEGER)")
+    connect = duckdb.connect
+
+    def controlled_connect(*args, **kwargs):
+        kwargs["config"] = {"memory_limit": "10GB", "threads": 8}
+        return connect(*args, **kwargs)
+
+    monkeypatch.setattr(duckdb, "connect", controlled_connect)
+    monkeypatch.setattr(
+        preproc_compat, "_available_resources", lambda: (4_000_000_000, 2)
+    )
+    monkeypatch.setattr(source, "source", lambda: object())
+    sentinel = object()
+
+    def run(converter, *args, **kwargs):
+        settings = converter.lookup.client.execute(
+            "SELECT current_setting('memory_limit'), current_setting('threads')"
+        ).fetchone()
+        converter.lookup.client.close()
+        assert settings == ("1.8 GiB", 2)
+        return sentinel
+
+    monkeypatch.setattr(Converter, "run", run)
+    assert (
+        main.app.converter(
+            input_path=tmp_path,
+            output_path=tmp_path / "output",
+            lookup_file=lookup_file,
+        )
+        is sentinel
+    )
