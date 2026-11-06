@@ -109,6 +109,15 @@ SEMI JOIN __SCHEMA__.principal_evaluation_actions actions
   ON actions.action = requests.action
 WHERE requests.consumer = 'primary';
 
+-- The composition consumer needs legitimate self-management evidence. Only after
+-- making that copy, remove same-node graph routes from both regular and broad
+-- identity expansion; matching the evaluation target would lose account redirects.
+DELETE FROM __SCHEMA__.native_permission_requests requests
+USING __SCHEMA__.native_principal_programs principals
+WHERE requests.principal_id = principals.principal_id
+  AND requests.consumer = 'primary'
+  AND requests.output_arn = principals.principal_arn;
+
 -- Add requests authorized by an independent resource-policy or direct-grant source.
 -- Every account-root role trust requires the caller's sts:AssumeRole identity
 -- Allow. Existing exact and broad direct-grant behavior remains
@@ -168,7 +177,10 @@ LEFT JOIN native_authorization_sources sources
  AND sources.statement_id
      IS NOT DISTINCT FROM requests.source_statement_id
  AND sources.condition
-     IS NOT DISTINCT FROM requests.source_condition;
+     IS NOT DISTINCT FROM requests.source_condition
+-- A direct resource-policy grant to the owning role itself is authorization
+-- evidence, not a relationship to another graph node.
+WHERE requests.principal_arn != requests.resource_arn;
 
 -- All independent candidates have now been converted into the common request table.
 DROP TABLE native_independent_permission_requests;

@@ -104,6 +104,8 @@ class Organization(ReadStatus, BaseAsset):
 
     @property
     def edges(self) -> Iterator[Edge]:
+        if self.as_node.id == account_node_id(self.account_id):
+            return
 
         yield Edge(
             kind=ek.CONTAINS,

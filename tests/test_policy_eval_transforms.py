@@ -1933,7 +1933,7 @@ def test_native_role_trust_and_kms_grants_use_their_owned_paths() -> None:
     ] == [ek.CAN_DECRYPT_KMS_KEY]
 
 
-def test_direct_role_self_trust_is_not_removed_as_an_identity_self_route() -> None:
+def test_direct_role_self_trust_does_not_become_a_graph_route() -> None:
     con = _setup_connection()
     role_arn = f"arn:aws:iam::{ACCOUNT_ID}:role/self-trust"
     con.execute(
@@ -1967,9 +1967,8 @@ def test_direct_role_self_trust_is_not_removed_as_an_identity_self_route() -> No
     transforms(con)
 
     assert {
-        (row[0], row[2], row[3])
-        for row in _native_rows(con, principal_arn=role_arn)
-    } == {(role_arn, "sts:AssumeRole", role_arn)}
+        (row[0], row[2], row[3]) for row in _native_rows(con, principal_arn=role_arn)
+    } == set()
 
 
 def test_native_direct_role_grant_requires_a_boundary_allow() -> None:
@@ -3483,8 +3482,19 @@ def test_iam_permissions_only_match_resources_in_the_principal_account() -> None
     permissions = _native_rows(con, principal_arn=USER_ARN)
     assert sorted(row[3] for row in permissions if row[2] == "iam:CreateAccessKey") == [
         f"arn:aws:iam::{ACCOUNT_ID}:user/*",
-        USER_ARN,
     ]
+    assert all(row[0] != row[3] for row in permissions)
+    # Self-management remains a same-account composition input even though it
+    # cannot be a primary graph relationship. Foreign IAM inputs stay excluded.
+    principal_permissions = list(
+        AWSLookup(con).account_permission_rows(ACCOUNT_ID).principal
+    )
+    assert {
+        row[3]
+        for row in principal_permissions
+        if row[0] == USER_ARN and row[2] == "iam:CreateAccessKey"
+    } == {USER_ARN, f"arn:aws:iam::{ACCOUNT_ID}:user/*"}
+    assert all(row[4] == ACCOUNT_ID for row in principal_permissions)
     assert {row[6] for row in permissions if row[2] == "iam:CreateAccessKey"} == {
         False
     }
@@ -7147,3 +7157,83 @@ def test_large_inventory_arrays_complete_under_memory_budget(
         print(inventory, size, result, flush=True)
         peaks.append(result["peak_kib"])
     assert peaks[1] < peaks[0] * 1.6
+
+
+@pytest.mark.parametrize("route", ["regular", "broad", "direct"])
+def test_self_permission_routes_keep_evidence_but_never_graph_requests(route) -> None:
+    con = _setup_connection()
+    principal = TRUSTED_ROLE_ARN
+    trust = {
+        "Statement": {
+            "Effect": "Allow",
+            "Action": "sts:AssumeRole",
+            "Principal": {
+                "AWS": [principal, USER_ARN] if route == "direct" else USER_ARN
+            },
+        }
+    }
+    con.execute(
+        "INSERT INTO aws.roles VALUES (?, ?, now(), 'trusted', 'AROATRUSTED', json(?), 'r1', 'l1', json('[]'))",
+        [principal, ACCOUNT_ID, _json(trust)],
+    )
+    con.execute(
+        "INSERT INTO aws.resources_with_identities VALUES (?, ?, 'global', 'iam:role', 'iam')",
+        [principal, ACCOUNT_ID],
+    )
+    con.execute(
+        "INSERT INTO aws.resource_policies VALUES (?, 'iam:role', json(?))",
+        [principal, _json(trust)],
+    )
+    if route != "direct":
+        policy = {
+            "Statement": {
+                "Effect": "Allow",
+                "Action": "iam:PutRolePolicy",
+                "Resource": "*" if route == "broad" else principal,
+            }
+        }
+        con.execute(
+            "INSERT INTO aws.inline_policies VALUES ('Role', 'trusted', 'AROATRUSTED', ?, 'SelfPolicy', json(?), ?)",
+            [principal, _json(policy), ACCOUNT_ID],
+        )
+    transforms(con)
+    rows = AWSLookup(con).account_permission_rows(ACCOUNT_ID)
+    primary = list(rows.all)
+    assert any(row[0] == USER_ARN and row[3] == principal for row in primary)
+    assert not any(row[0] == row[3] for row in primary)
+    if route != "direct":
+        assert any(
+            row[0] == row[3] == principal and row[2] == "iam:PutRolePolicy"
+            for row in rows.principal
+        )
+        projected = list(
+            account_principal_permission_edges(
+                AccountProjectionContext(ACCOUNT_ID, AWSLookup(con)), rows.principal
+            )
+        )
+        assert any(
+            edge.kind == ek.CAN_UPDATE_SELF_POLICY
+            and edge.start.value == principal
+            and edge.end.value == f"arn:aws:iam::{ACCOUNT_ID}:root"
+            for edge in projected
+        )
+    # Check the SQL handoff before native evaluation or any output guard runs.
+    assert (
+        con.execute(
+            "SELECT count(*) FROM aws.native_conversion_requests WHERE consumer = 'primary' AND output_arn = ?",
+            [principal],
+        ).fetchone()[0]
+        > 0
+    )
+    for account, partition, programs in con.execute(
+        "SELECT account_id, principal_partition_id, principal_programs FROM aws.native_conversion_account_headers"
+    ).fetchall():
+        for principal_id, program in enumerate(programs):
+            arn = json.loads(program)["principal_arn"]
+            assert (
+                con.execute(
+                    "SELECT count(*) FROM aws.native_conversion_requests WHERE account_id = ? AND principal_partition_id = ? AND principal_id = ? AND consumer = 'primary' AND output_arn = ?",
+                    [account, partition, principal_id, arn],
+                ).fetchone()[0]
+                == 0
+            )

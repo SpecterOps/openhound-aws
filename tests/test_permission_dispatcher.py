@@ -204,7 +204,7 @@ def test_account_dispatch_combines_native_paths_for_meta_edges() -> None:
     ] == [principal_arn]
 
 
-def test_account_principal_dispatch_groups_rows_for_self_and_composite_edges() -> None:
+def test_account_principal_dispatch_keeps_composites_without_sts_self_edges() -> None:
     principal_arn = f"arn:aws:iam::{ACCOUNT_ID}:user/alice"
     role_wildcard = f"arn:aws:iam::{ACCOUNT_ID}:role/*"
 
@@ -241,9 +241,9 @@ def test_account_principal_dispatch_groups_rows_for_self_and_composite_edges() -
     assert {edge.kind for edge in edges} == {
         ek.CAN_ATTACH_ROLE_POLICY_WILDCARD,
         ek.CAN_CREATE_AND_ASSUME_ADMIN_ROLE,
-        ek.CAN_GET_SESSION_TOKEN,
     }
     assert all(edge.start.value == principal_arn for edge in edges)
+    assert all(edge.start.value != edge.end.value for edge in edges)
 
 
 def test_account_role_dispatch_projects_native_paths() -> None:

@@ -142,7 +142,7 @@ class S3Bucket(ReadStatus, BaseAsset):
 
     @property
     def _containment_edges(self) -> Iterator[Edge]:
-        yield account_contains(self.as_node)
+        yield from account_contains(self.as_node)
 
     @property
     def edges(self) -> Iterator[Edge]:

@@ -6,11 +6,11 @@ from typing import Any
 import typer
 from dlt.common.pipeline import LoadInfo
 from dlt.extract.source import DltSource
-from openhound.core.app import OpenHound
 from openhound.core.collect import CollectContext
 from openhound.core.convert import ConvertContext
 from openhound.core.preproc import PreProcContext
 
+from openhound_aws.asset import AWSOpenHound
 from openhound_aws.lookup import AWSLookup
 from openhound_aws.preproc_compat import (
     configure_preprocessing_memory,
@@ -19,7 +19,7 @@ from openhound_aws.preproc_compat import (
 from openhound_aws.runtime import configure_conversion_memory, log_startup
 from openhound_aws.transforms import transforms
 
-app = OpenHound("aws", source_kind="AWS", help="OpenGraph collector for AWS")
+app = AWSOpenHound("aws", source_kind="AWS", help="OpenGraph collector for AWS")
 
 PREPROC_RESOURCES = {
     "accounts": "accounts",

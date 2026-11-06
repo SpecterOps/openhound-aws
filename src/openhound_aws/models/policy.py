@@ -86,7 +86,7 @@ class Policy(BaseAsset):
     @property
     def _containment_edges(self) -> Iterator[Edge]:
         if not self.is_aws_managed:
-            yield account_contains(self.as_node)
+            yield from account_contains(self.as_node)
 
     @property
     def edges(self) -> Iterator[Edge]:

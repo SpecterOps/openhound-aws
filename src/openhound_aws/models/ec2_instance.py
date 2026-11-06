@@ -198,7 +198,7 @@ class EC2Instance(BaseAsset):
 
     @property
     def _containment_edges(self) -> Iterator[Edge]:
-        yield account_contains(self.as_node)
+        yield from account_contains(self.as_node)
 
     @property
     def _runs_as_edges(self) -> Iterator[Edge]:
@@ -206,7 +206,7 @@ class EC2Instance(BaseAsset):
             role_arn = self._lookup.instance_profile_role(
                 self.account_id, self.iam_instance_profile_arn
             )
-            if role_arn:
+            if role_arn and role_arn != self.as_node.id:
                 yield Edge(
                     kind=ek.RUNS_AS,
                     start=EdgePath(value=self.as_node.id, match_by="id"),

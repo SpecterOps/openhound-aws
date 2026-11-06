@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import sqlite3
 from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
-from dataclasses import dataclass, fields, replace
+from dataclasses import dataclass, fields
 from functools import lru_cache
 from heapq import merge
 from itertools import chain, groupby
@@ -14,7 +14,6 @@ from weakref import finalize
 from dlt.common import json
 
 from openhound_aws.graph import Edge
-from openhound_aws.permissions.base import Permissions
 from openhound_aws.permissions.definitions import PermissionProjection
 from openhound_aws.permissions.ec2_permissions import EC2InstancePermissionProjector
 from openhound_aws.permissions.edges import (
@@ -34,10 +33,6 @@ from openhound_aws.permissions.native_evaluation import (
     resource_permission_groups,
 )
 from openhound_aws.permissions.principal_compositions import PrincipalCompositions
-from openhound_aws.permissions.principal_evaluation import (
-    ROLE_SELF_PERMISSION_ACTIONS,
-    USER_SELF_PERMISSION_ACTIONS,
-)
 from openhound_aws.permissions.s3_permissions import (
     S3AuthorizationContext,
     S3Permissions,
@@ -159,36 +154,19 @@ def account_principal_permission_edges(
     context: AccountProjectionContext,
     rows: Iterable[tuple],
 ) -> Iterator[Edge]:
-    """Generate STS-self and composite edges from one account-scoped stream."""
+    """Generate cross-resource composites from one account-scoped stream."""
     for principal_arn, principal_rows in groupby(
         account_local_permission_rows(rows, context.account_id), key=_principal_arn
     ):
         permissions = tuple(
             ProvisionalPermission.from_lookup_row(row) for row in principal_rows
         )
-        if ":user/" in principal_arn:
-            resource_type = "iam:user"
-            self_actions = USER_SELF_PERMISSION_ACTIONS
-        elif ":role/" in principal_arn:
-            resource_type = "iam:role"
-            self_actions = ROLE_SELF_PERMISSION_ACTIONS
-        else:
+        if ":user/" not in principal_arn and ":role/" not in principal_arn:
             continue
 
-        scope = Permissions(principal_arn, context.lookup, self_actions)
-        evaluated = scope.identity_permissions(
-            self_actions,
-            permissions=permissions,
-        )
-        for candidate in scope.project(evaluated):
-            yield permission_edge(
-                replace(
-                    candidate,
-                    resource_arn=principal_arn,
-                    resource_type=resource_type,
-                )
-            )
-
+        # STS self actions describe the current principal, so rewriting their
+        # synthetic targets back to that principal cannot create a graph hop.
+        # Keep their permission rows available to cross-resource compositions.
         compositions = PrincipalCompositions(
             context.lookup,
             principal_arn,

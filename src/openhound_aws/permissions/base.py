@@ -54,6 +54,9 @@ class PermissionProjector:
     ) -> PermissionEdgeCandidate | None:
         """Map one effective AWS action to its BloodHound edge definition."""
 
+        # Self-management remains authorization evidence, never a graph hop.
+        if permission.principal_arn == permission.resource_arn:
+            return None
         kind = ACTION_TO_EDGE_KIND.get(permission.action)
         if kind is None:
             return None

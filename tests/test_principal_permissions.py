@@ -940,7 +940,7 @@ def test_update_trust_and_wildcard_assume_combine_for_each_role() -> None:
     assert edges[0].end.value == ROLE_ARN
 
 
-def test_update_trust_and_assume_supports_self_role_target() -> None:
+def test_update_trust_and_assume_excludes_self_role_target() -> None:
     role_principal = f"arn:aws:iam::{ACCOUNT_ID}:role/operator"
     permissions = tuple(
         ProvisionalPermission(
@@ -964,11 +964,8 @@ def test_update_trust_and_assume_supports_self_role_target() -> None:
         permission_edge(candidate) for candidate in compositions.permission_candidates
     ]
 
-    assert [edge.kind for edge in edges] == [
-        ek.CAN_UPDATE_ASSUME_ROLE_POLICY_AND_ASSUME
-    ]
-    assert edges[0].start.value == role_principal
-    assert edges[0].end.value == role_principal
+    assert edges == []
+    assert compositions.index.by_resource[role_principal] == permissions
 
 
 def test_update_trust_and_assume_indexes_exact_role_targets(monkeypatch) -> None:

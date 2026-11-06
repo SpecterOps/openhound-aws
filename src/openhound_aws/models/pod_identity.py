@@ -82,7 +82,11 @@ class EKSPodIdentity(ReadStatus, BaseAsset):
 
     @property
     def _kube_to_aws(self):
-        if self.cluster_arn is None or self.role_arn is None:
+        if (
+            self.cluster_arn is None
+            or self.role_arn is None
+            or self.cluster_arn == self.role_arn
+        ):
             return None
 
         return Edge(

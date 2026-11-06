@@ -42,6 +42,8 @@ class UserGroupMembership(BaseAsset):
 
     @property
     def _member_of_edge(self):
+        if self.user_arn == self.group_arn:
+            return
         yield Edge(
             kind=ek.MEMBER_OF,
             start=EdgePath(value=self.user_arn, match_by="id"),
@@ -50,6 +52,8 @@ class UserGroupMembership(BaseAsset):
 
     @property
     def _has_member_edge(self):
+        if self.user_arn == self.group_arn:
+            return
         yield Edge(
             kind=ek.HAS_MEMBER,
             start=EdgePath(value=self.group_arn, match_by="id"),

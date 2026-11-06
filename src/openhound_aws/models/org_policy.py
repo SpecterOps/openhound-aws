@@ -80,6 +80,8 @@ def _account_policy_edges(
 
     for account_row in account_rows:
         account_id = account_row[0] if isinstance(account_row, tuple) else account_row
+        if account_node_id(account_id) == policy_node.id:
+            continue
         yield Edge(
             kind=edge_kind,
             start=EdgePath(value=account_node_id(account_id), match_by="id"),
@@ -134,11 +136,7 @@ class ServiceControlPolicy(ReadStatus, BaseAsset):
             policy_id=self.id,
             policy_name=self.name,
             policy_description=self.description,
-            content=(
-                json.dumps(self.content)
-                if self.content is not None
-                else None
-            ),
+            content=(json.dumps(self.content) if self.content is not None else None),
             aws_managed=self.aws_managed,
             policy_type=self.type,
         )

@@ -1470,7 +1470,9 @@ def test_principal_compositions_stream_foreign_role_targets_without_retaining_th
             )
         )
         _, peak = tracemalloc.get_traced_memory()
-        assert [edge.kind for edge in edges] == ["AWS_CanGetSessionToken"]
+        # The local token permission is evidence about this principal, not a
+        # relationship to another node. Foreign rows must still stream away.
+        assert edges == []
         assert peak < 16 * 1024**2, (
             "foreign IAM targets accumulated in a principal composition index"
         )
