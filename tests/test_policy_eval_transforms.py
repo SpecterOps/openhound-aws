@@ -3482,8 +3482,19 @@ def test_iam_permissions_only_match_resources_in_the_principal_account() -> None
     permissions = _native_rows(con, principal_arn=USER_ARN)
     assert sorted(row[3] for row in permissions if row[2] == "iam:CreateAccessKey") == [
         f"arn:aws:iam::{ACCOUNT_ID}:user/*",
-        USER_ARN,
     ]
+    assert all(row[0] != row[3] for row in permissions)
+    # Self-management remains a same-account composition input even though it
+    # cannot be a primary graph relationship. Foreign IAM inputs stay excluded.
+    principal_permissions = list(
+        AWSLookup(con).account_permission_rows(ACCOUNT_ID).principal
+    )
+    assert {
+        row[3]
+        for row in principal_permissions
+        if row[0] == USER_ARN and row[2] == "iam:CreateAccessKey"
+    } == {USER_ARN, f"arn:aws:iam::{ACCOUNT_ID}:user/*"}
+    assert all(row[4] == ACCOUNT_ID for row in principal_permissions)
     assert {row[6] for row in permissions if row[2] == "iam:CreateAccessKey"} == {
         False
     }
