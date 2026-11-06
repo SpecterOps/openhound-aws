@@ -152,6 +152,10 @@ def _available_resources() -> tuple[int, int]:
 
 def configure_file_buffers() -> None:
     """Flush nested records promptly and rotate jobs by uncompressed size."""
+    available, cores = _available_resources()
+    # Destinations decode complete load jobs. Their default 20 concurrent jobs
+    # can multiply a single quota-sized condition document beyond the reserve.
+    dlt.config["load.workers"] = min(20, cores, max(1, available // 8_000_000_000))
     dlt.config["data_writer.buffer_max_items"] = 1
     dlt.config["data_writer.file_max_items"] = 10000
     dlt.config["data_writer.file_max_bytes"] = 32 * 1024**2

@@ -119,3 +119,22 @@ def test_clean_container_cache_is_available_for_preprocessing(monkeypatch, legac
         assert con.execute("SELECT current_setting('memory_limit')").fetchone() == (
             "488.2 MiB",
         )
+
+
+@pytest.mark.parametrize(
+    "available,expected", [(4_000_000_000, 1), (64_000_000_000, 8)]
+)
+def test_nested_file_jobs_share_the_process_memory_budget(
+    monkeypatch, available, expected
+):
+    from dlt.common.configuration import resolve_configuration
+    from dlt.load.configuration import LoaderConfiguration
+
+    from openhound_aws import preproc_compat
+
+    monkeypatch.setattr(preproc_compat, "_available_resources", lambda: (available, 16))
+    preproc_compat.configure_file_buffers()
+    resolved = resolve_configuration(
+        LoaderConfiguration(workers=20), sections=("load",), accept_partial=True
+    )
+    assert resolved.workers == expected
