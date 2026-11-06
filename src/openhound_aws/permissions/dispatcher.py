@@ -6,6 +6,7 @@ from dataclasses import dataclass, fields, replace
 from functools import lru_cache
 from heapq import merge
 from itertools import chain, groupby
+from pathlib import Path
 from tempfile import TemporaryDirectory
 from typing import TYPE_CHECKING, Any
 from weakref import finalize
@@ -287,8 +288,19 @@ def _close_metadata(
 class _DiskMetadata(Mapping[str, Any]):
     """Scalar KMS inventory with a fixed SQLite page cache, independent of size."""
 
-    def __init__(self) -> None:
-        self.directory = TemporaryDirectory(prefix="openhound-kms-")
+    def __init__(self, client=None) -> None:
+        parent = None
+        if client is not None:
+            cursor = client.cursor()
+            try:
+                path = cursor.execute(
+                    "SELECT path FROM duckdb_databases() WHERE database_name = current_database() AND path IS NOT NULL"
+                ).fetchone()
+                if path:
+                    parent = Path(path[0]).parent
+            finally:
+                cursor.close()
+        self.directory = TemporaryDirectory(prefix="openhound-kms-", dir=parent)
         self.con = sqlite3.connect(self.directory.name + "/metadata.sqlite")
         self.con.execute("PRAGMA cache_size = -2048")
         self.con.execute("PRAGMA journal_mode = OFF")
@@ -333,8 +345,8 @@ def build_account_kms_context(
         if isinstance(permission_rows, Mapping)
         else resource_permission_groups(permission_rows)
     )
-    contexts = _DiskMetadata()
-    aliases = _DiskMetadata()
+    contexts = _DiskMetadata(getattr(lookup, "client", None))
+    aliases = _DiskMetadata(getattr(lookup, "client", None))
     for (
         key_arn,
         _,

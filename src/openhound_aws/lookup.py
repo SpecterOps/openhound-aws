@@ -1,7 +1,7 @@
 from collections.abc import Callable, Collection, Iterable, Iterator
 from dataclasses import replace
 from functools import lru_cache, partial
-from itertools import groupby, islice
+from itertools import groupby, islice, zip_longest
 
 import duckdb
 from dlt.common import json
@@ -30,6 +30,24 @@ class _ReplayableRows[T](Iterable[T]):
     def __iter__(self) -> Iterator[T]:
         return self._rows()
 
+    def __eq__(self, other: object) -> bool:
+        if not isinstance(other, (list, tuple, _ReplayableRows)):
+            return NotImplemented
+        missing = object()
+        return all(
+            left == right for left, right in zip_longest(self, other, fillvalue=missing)
+        )
+
+    def __getitem__(self, index: int) -> T:
+        if index < 0:
+            index += sum(1 for _ in self)
+        if index < 0:
+            raise IndexError(index)
+        try:
+            return next(islice(self, index, index + 1))
+        except StopIteration:
+            raise IndexError(index) from None
+
 
 class AWSLookup(LookupManager):
     def __init__(self, client: DuckDBPyConnection, schema: str = "aws"):
@@ -37,6 +55,15 @@ class AWSLookup(LookupManager):
         self.schema = schema
         self.client = client
         self._principal_constraint_inputs: dict[str, PrincipalConstraintInput] = {}
+
+    def _iter_objects(self, query: str, parameters: list[str]) -> Iterator[tuple]:
+        cursor = self.client.cursor()
+        try:
+            cursor.execute(query, parameters)
+            while rows := cursor.fetchmany(64):
+                yield from rows
+        finally:
+            cursor.close()
 
     def _find_single_row(self, *args) -> tuple | None:
         """Execute a lookup and return one row while logging DuckDB failures."""
@@ -334,50 +361,59 @@ class AWSLookup(LookupManager):
         finally:
             cursor.close()
 
-    @lru_cache
-    def external_role_trust_accounts(self, account_id: str) -> list[tuple[str]]:
+    def external_role_trust_accounts(
+        self, account_id: str
+    ) -> _ReplayableRows[tuple[str]]:
         """Return collected external accounts structurally trusted by this account."""
-        return self._find_all_objects(
-            f"""SELECT
+        return _ReplayableRows(
+            partial(
+                self._iter_objects,
+                f"""SELECT
                 trusted_account_id
             FROM {self.schema}.external_role_trust_accounts
             WHERE source_account_id = ?
             ORDER BY trusted_account_id;
             """,
-            [account_id],
+                [account_id],
+            )
         )
 
     @lru_cache(maxsize=2)
     def role_trusted_services(
         self,
         account_id: str,
-    ) -> list[tuple[str, str]]:
+    ) -> _ReplayableRows[tuple[str, str]]:
         """Return raw role/service trust pairs for one collected account."""
-        return self._find_all_objects(
-            f"""SELECT
+        return _ReplayableRows(
+            partial(
+                self._iter_objects,
+                f"""SELECT
                 role_arn,
                 trusted_service
             FROM {self.schema}.role_trusted_services
             WHERE account_id = ?
             ORDER BY role_arn, trusted_service;
             """,
-            [account_id],
+                [account_id],
+            )
         )
 
-    @lru_cache
     def organization_policy_accounts(
         self, policy_eval_type: str, policy_id: str
-    ) -> list[tuple[str]]:
+    ) -> _ReplayableRows[tuple[str]]:
         """Return accounts structurally covered by one SCP or RCP."""
-        return self._find_all_objects(
-            f"""SELECT
+        return _ReplayableRows(
+            partial(
+                self._iter_objects,
+                f"""SELECT
                 target_account_id
             FROM {self.schema}.organization_policy_account_edges
             WHERE policy_eval_type = ?
               AND policy_id = ?
             ORDER BY target_account_id;
             """,
-            [policy_eval_type, policy_id],
+                [policy_eval_type, policy_id],
+            )
         )
 
     @lru_cache
@@ -395,11 +431,12 @@ class AWSLookup(LookupManager):
             [account_id, instance_profile_arn],
         )
 
-    @lru_cache
-    def eks_irsa_roles(self, cluster_arn: str) -> list[tuple[str, str, str]]:
+    def eks_irsa_roles(self, cluster_arn: str) -> _ReplayableRows[tuple[str, str, str]]:
         """Return structurally matched IRSA roles, issuers, and trust conditions."""
-        return self._find_all_objects(
-            f"""SELECT
+        return _ReplayableRows(
+            partial(
+                self._iter_objects,
+                f"""SELECT
                 role_arn,
                 oidc_issuer,
                 conditions
@@ -407,7 +444,8 @@ class AWSLookup(LookupManager):
             WHERE cluster_arn = ?
             ORDER BY role_arn;
             """,
-            [cluster_arn],
+                [cluster_arn],
+            )
         )
 
     @lru_cache

@@ -609,7 +609,9 @@ def _run_child(root: Path, size: int, limit: str, shape: str = "balanced") -> No
     )
 
 
-def _run_s3_direct_child(root: Path, size: int, limit: str) -> None:
+def _run_s3_direct_child(
+    root: Path, size: int, limit: str, objects: int = 1, statements: int = 800
+) -> None:
     # Reuse the populated SQL fixture, then scale normalized inputs to isolate
     # conversion from preprocessing. Twenty shared policies, forty statements
     # each, fit the IAM managed-policy attachment and document-size quotas.
@@ -638,7 +640,7 @@ def _run_s3_direct_child(root: Path, size: int, limit: str) -> None:
             "Effect": "Allow",
             "Principal": "*",
             "Action": "s3:GetObject",
-            "Resource": OBJECT_ARN,
+            "Resource": OBJECT_ARN + ("*" if objects > 1 else ""),
         }
     }
     con.execute(
@@ -655,7 +657,8 @@ def _run_s3_direct_child(root: Path, size: int, limit: str) -> None:
         WHERE principal_type = 'IAMUser'""",
         [size],
     )
-    con.execute("""CREATE OR REPLACE TABLE aws.principal_constraint_inputs AS
+    con.execute(
+        """CREATE OR REPLACE TABLE aws.principal_constraint_inputs AS
         SELECT c.principal_arn, true AS has_context, c.account_id,
                c.principal_type, c.username, c.userid, c.tags::VARCHAR AS tags,
                c.principal_tags_known, c.org_id, c.org_path, false AS has_boundary,
@@ -667,7 +670,16 @@ def _run_s3_direct_child(root: Path, size: int, limit: str) -> None:
                    'Action', 's3:GetObject', 'Resource',
                    'arn:aws:s3:::other-bucket/object-' || (j % 40)::VARCHAR)::VARCHAR AS statement_json,
                NULL::VARCHAR AS condition, '2012-10-17' AS policy_version
-        FROM aws.principal_condition_context c CROSS JOIN range(800) t(j)""")
+        FROM aws.principal_condition_context c CROSS JOIN range(?) t(j)""",
+        [statements],
+    )
+    if objects > 1:
+        con.execute(
+            """UPDATE aws.conversion_s3_partitions SET object_arns =
+            (SELECT list(? || '-' || i::VARCHAR ORDER BY i) FROM range(?) t(i))
+            WHERE partition_id > 0""",
+            [OBJECT_ARN, objects],
+        )
     con.execute("CHECKPOINT")
     print(
         json.dumps(
@@ -680,20 +692,30 @@ def _run_s3_direct_child(root: Path, size: int, limit: str) -> None:
     )
     lookup = AWSLookup(con)
     started = time.monotonic()
-    seen = set()
+    seen = bytearray((size * objects + 7) // 8)
+    count = 0
     for edge in account_s3_permission_edges(
         AccountProjectionContext(ACCOUNT_ID, lookup), ()
     ):
-        assert edge.end.value == OBJECT_ARN
-        assert edge.start.value not in seen
-        seen.add(edge.start.value)
-    assert len(seen) == size
+        if objects == 1:
+            assert edge.end.value == OBJECT_ARN
+            target = 0
+        else:
+            assert edge.end.value.startswith(OBJECT_ARN + "-")
+            target = int(edge.end.value.rsplit("-", 1)[1])
+        principal = int(edge.start.value.rsplit("/p", 1)[1])
+        assert 0 <= principal < size and 0 <= target < objects
+        byte, bit = divmod(principal * objects + target, 8)
+        assert not seen[byte] & (1 << bit)
+        seen[byte] |= 1 << bit
+        count += 1
+    assert count == size * objects
     print(
         json.dumps(
             {
                 "peak_kib": resource.getrusage(resource.RUSAGE_SELF).ru_maxrss,
                 "seconds": time.monotonic() - started,
-                "edges": len(seen),
+                "edges": count,
             }
         ),
         flush=True,
