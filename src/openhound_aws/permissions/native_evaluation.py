@@ -6,6 +6,7 @@ from collections.abc import Iterable, Iterator, Mapping, Sequence
 from dataclasses import dataclass
 from itertools import chain, groupby, islice, zip_longest
 from pathlib import Path
+from sys import getsizeof
 from tempfile import TemporaryDirectory
 from typing import Any, Literal, overload
 from uuid import uuid4
@@ -276,6 +277,7 @@ class _AccountResultStore:
             resource_has_policy BOOLEAN, conditions VARCHAR, evaluation_arn VARCHAR,
             consumer VARCHAR, projection VARCHAR, ordinal BIGINT)""")
         self.pending: list[tuple] = []
+        self.pending_bytes = 0
         self.ordinal = 0
 
     def add(self, route: EvaluatedIdentityRoute, *, consumer: str) -> None:
@@ -296,8 +298,13 @@ class _AccountResultStore:
                 self.ordinal,
             )
         )
+        self.pending_bytes += getsizeof(self.pending[-1]) + sum(
+            getsizeof(value) for value in self.pending[-1]
+        )
         self.ordinal += 1
-        if len(self.pending) >= 16384:
+        # Native request counts do not bound serialized condition evidence. Keep
+        # Arrow conversion plus pending Python payloads within a byte budget too.
+        if len(self.pending) >= 16384 or self.pending_bytes >= 8 * 1024**2:
             self.flush()
 
     def flush(self) -> None:
@@ -320,6 +327,7 @@ class _AccountResultStore:
         finally:
             self.con.unregister("permission_batch")
         self.pending.clear()
+        self.pending_bytes = 0
 
 
 class _StoredPermissionRows(Sequence):

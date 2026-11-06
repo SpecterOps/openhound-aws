@@ -148,3 +148,56 @@ def test_lambda_rows_are_owned_by_their_primary_projection() -> None:
 
     assert {row[2] for row in rows.standard} == {"lambda:CreateFunction"}
     assert {row[2] for row in rows.lambda_} == {"lambda:InvokeFunction"}
+
+
+def test_large_condition_payloads_do_not_accumulate_a_row_count_sized_buffer() -> None:
+    import tracemalloc
+
+    from openhound_aws.permissions.evidence import ConditionPath, ConditionScope
+
+    alternatives = tuple(
+        ConditionEvidence.from_scope(
+            evaluation_type="identity",
+            evaluation_scope="policy",
+            statement_id=f"S{i}",
+            condition={"StringEquals": {"aws:SourceVpce": str(i)}},
+        )
+        .any_of[0]
+        .all_of[0]
+        .alternatives[0]
+        for i in range(800)
+    )
+    evidence = ConditionEvidence(
+        any_of=(
+            ConditionPath(
+                all_of=(
+                    ConditionScope(
+                        evaluation_type="identity",
+                        evaluation_scope="policy",
+                        alternatives=alternatives,
+                    ),
+                )
+            ),
+        )
+    )
+    store = _AccountResultStore(None)
+    tracemalloc.start()
+    try:
+        for index in range(1000):
+            store.add(
+                _route(
+                    "lambda:InvokeFunction",
+                    "lambda:function",
+                    suffix=str(index),
+                    evidence=evidence,
+                ),
+                consumer="primary",
+            )
+        _, peak = tracemalloc.get_traced_memory()
+        assert peak < 64 * 1024**2, (
+            "serialized condition payloads accumulated outside DuckDB"
+        )
+        rows = _account_rows(ACCOUNT_ID, store)
+        assert len(rows.lambda_) == 1000
+    finally:
+        tracemalloc.stop()
