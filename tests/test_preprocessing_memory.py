@@ -194,7 +194,7 @@ def _write_collection(root: Path, size: int, shape: str = "balanced") -> None:
             ),
         )
 
-    if shape in {"kms", "kms_payload"}:
+    if shape in {"kms", "kms_payload", "kms_quota"}:
         key = "arn:aws:kms:us-east-1:123456789012:key/granted"
         keys = [key + str(i) for i in range(64)] if shape == "kms_payload" else [key]
         write(
@@ -218,7 +218,13 @@ def _write_collection(root: Path, size: int, shape: str = "balanced") -> None:
                                 "EncryptionContextEquals": {"tenant": str(i)}
                             },
                         }
-                        for i in range(1 if shape == "kms_payload" else 1500)
+                        for i in range(
+                            1
+                            if shape == "kms_payload"
+                            else 50000
+                            if shape == "kms_quota"
+                            else 1500
+                        )
                     ],
                 }
                 for key in keys
@@ -392,8 +398,15 @@ def _run_child(root: Path, size: int, limit: str, shape: str = "balanced") -> No
     assert count == (
         8
         if shape == "s3_consumer"
-        else size * size + (320000 if shape == "kms_payload" else 3000)
-        if shape in {"kms", "kms_payload"}
+        else size * size
+        + (
+            320000
+            if shape == "kms_payload"
+            else 100000
+            if shape == "kms_quota"
+            else 3000
+        )
+        if shape in {"kms", "kms_payload", "kms_quota"}
         else size * (104 if shape == "not_action" else 106)
         if shape in {"not_action", "broad_action"}
         else size * 2
@@ -481,7 +494,7 @@ def _run_child(root: Path, size: int, limit: str, shape: str = "balanced") -> No
                 [bucket, partition_id],
             ).fetchone()[0]
         assert object_count == 1_000_000
-    if shape in {"kms", "kms_payload"}:
+    if shape in {"kms", "kms_payload", "kms_quota"}:
         from openhound_aws.lookup import AWSLookup
 
         seen = 0
@@ -506,7 +519,13 @@ def _run_child(root: Path, size: int, limit: str, shape: str = "balanced") -> No
                     "tenant"
                 ].isdigit()
                 seen += 1
-        assert seen == (320000 if shape == "kms_payload" else 3000)
+        assert seen == (
+            320000
+            if shape == "kms_payload"
+            else 100000
+            if shape == "kms_quota"
+            else 3000
+        )
 
     if shape == "s3_consumer":
         from openhound_aws.lookup import AWSLookup

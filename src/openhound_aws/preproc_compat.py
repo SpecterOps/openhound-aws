@@ -8,6 +8,7 @@ import dlt
 import duckdb
 import openhound.core.preproc as core_preproc
 from dlt.extract import DltResource
+from dlt.sources.filesystem import filesystem, read_jsonl
 from openhound.core.preproc import PreProcessor
 from openhound.sources.resource_files.source import FileType
 from openhound.sources.resource_files.source import (
@@ -40,8 +41,18 @@ def _resource_files_with_schemas(
 
     # Define the original filesystem reader as the source
     source = core_resource_files(root, resources, glob, file_type)
+    available, _ = _available_resources()
+    rows_per_page = max(1, min(64, available // 4_000_000_000))
     for resource, path in resources.items():
-        reader = source.resources[resource]
+        if file_type == FileType.JSONL:
+            # One AWS row may itself contain 50,000 KMS grants. The framework's
+            # default 1,000-row page is not a safe bound for nested inventories.
+            reader = (
+                filesystem(bucket_url=str(root / path), file_glob=glob)
+                | read_jsonl(chunksize=rows_per_page)
+            ).with_name(resource)
+        else:
+            reader = source.resources[resource]
         if "CollectionPartial" in table_schemas[path]:
             reader.add_map(_with_read_status_defaults)
         # Now yield a new DLT resource, which combines the original
@@ -139,6 +150,14 @@ def _available_resources() -> tuple[int, int]:
     return max(1, available), max(1, cores)
 
 
+def configure_file_buffers() -> None:
+    """Flush nested records promptly and rotate jobs by uncompressed size."""
+    dlt.config["data_writer.buffer_max_items"] = 1
+    dlt.config["data_writer.file_max_items"] = 10000
+    dlt.config["data_writer.file_max_bytes"] = 32 * 1024**2
+    dlt.config["data_writer.disable_compression"] = True
+
+
 def configure_preprocessing_memory(con: duckdb.DuckDBPyConnection) -> None:
     """Spend half of effective available RAM; reserve the rest for Python/DLT."""
     available, cores = _available_resources()
@@ -198,6 +217,7 @@ def materialize_empty_resource_schemas(
             # Run the preprocessor with using our modified _resource_files_with_schemas source
             # Keep one connection alive across ingestion and transformation so
             # DLT and the framework inherit the same bounded database settings.
+            configure_file_buffers()
             preprocessor.output_file.parent.mkdir(parents=True, exist_ok=True)
             with duckdb.connect(str(preprocessor.output_file)) as con:
                 configure_preprocessing_memory(con)

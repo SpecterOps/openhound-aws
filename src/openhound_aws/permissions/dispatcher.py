@@ -5,7 +5,7 @@ from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
 from dataclasses import dataclass, fields, replace
 from functools import lru_cache
 from heapq import merge
-from itertools import groupby
+from itertools import chain, groupby
 from tempfile import TemporaryDirectory
 from typing import TYPE_CHECKING, Any
 from weakref import finalize
@@ -253,25 +253,38 @@ def account_kms_permission_edges(
     rows: Iterable[tuple],
 ) -> Iterator[Edge]:
     """Prepare reusable KMS state and project the account's KMS permissions."""
+    grouped = resource_permission_groups(rows)
+    replay = (
+        rows if isinstance(rows, Sequence) else chain.from_iterable(grouped.values())
+    )
     kms_context = build_account_kms_context(
         context.account_id,
         context.lookup,
-        rows,
+        grouped,
     )
     context.kms_context = kms_context
-    for resource_arn in kms_context.evaluators_by_arn:
-        for candidate in kms_context.evaluators_by_arn[
-            resource_arn
-        ].permission_candidates:
-            yield permission_edge(candidate)
+    # Emit from the caller's existing resource-ordered stream. Keep the shared
+    # replay map for SSM prerequisites without rescanning it once per key.
+    for resource_arn, key_rows in groupby(replay, key=_resource_arn):
+        key = kms_context.evaluators_by_arn[resource_arn]
+        for _, endpoint_rows in groupby(key_rows, key=_permission_endpoint):
+            projector = KMSPermissionProjector(
+                key.key_manager,
+                permission_rows=endpoint_rows,
+                key_state=key.key_state,
+            )
+            for candidate in projector.permission_candidates:
+                yield permission_edge(candidate)
 
 
-def _close_metadata(con: sqlite3.Connection, directory: TemporaryDirectory) -> None:
+def _close_metadata(
+    con: sqlite3.Connection, directory: TemporaryDirectory[str]
+) -> None:
     con.close()
     directory.cleanup()
 
 
-class _DiskMetadata(Mapping):
+class _DiskMetadata(Mapping[str, Any]):
     """Scalar KMS inventory with a fixed SQLite page cache, independent of size."""
 
     def __init__(self) -> None:
@@ -282,12 +295,12 @@ class _DiskMetadata(Mapping):
         self.con.execute("CREATE TABLE metadata (key TEXT PRIMARY KEY, value TEXT)")
         self.cleanup = finalize(self, _close_metadata, self.con, self.directory)
 
-    def __setitem__(self, key, value) -> None:
+    def __setitem__(self, key: str, value: Any) -> None:
         self.con.execute(
             "INSERT OR REPLACE INTO metadata VALUES (?, ?)", (key, json.dumps(value))
         )
 
-    def __getitem__(self, key):
+    def __getitem__(self, key: str) -> Any:
         result = self.con.execute(
             "SELECT value FROM metadata WHERE key = ?", (key,)
         ).fetchone()
@@ -310,12 +323,16 @@ class _DiskMetadata(Mapping):
 def build_account_kms_context(
     resource_account_id: str,
     lookup: AWSLookup,
-    permission_rows: Iterable[tuple],
+    permission_rows: Iterable[tuple] | Mapping[str, Sequence],
     *,
     ssm_forwarded: bool = False,
 ) -> AccountKMSContext:
     """Index key metadata and replay permissions for one key at a time."""
-    permissions_by_key = resource_permission_groups(permission_rows)
+    permissions_by_key = (
+        permission_rows
+        if isinstance(permission_rows, Mapping)
+        else resource_permission_groups(permission_rows)
+    )
     contexts = _DiskMetadata()
     aliases = _DiskMetadata()
     for (

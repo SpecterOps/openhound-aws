@@ -27,7 +27,4 @@ def configure_conversion_memory() -> None:
     dlt.config["sources.opengraph.batch_size"] = max(
         1, min(150, available // 4_000_000_000)
     )
-    dlt.config["data_writer.buffer_max_items"] = 1
-    dlt.config["data_writer.file_max_items"] = 10000
-    dlt.config["data_writer.file_max_bytes"] = 32 * 1024**2
-    dlt.config["data_writer.disable_compression"] = True
+    preproc_compat.configure_file_buffers()

@@ -349,12 +349,18 @@ class _StoredPermissionRows(Sequence):
                 groups = self.store.con.cursor()
                 first_column = self.order.split(",", 1)[0]
                 try:
-                    groups.execute(
-                        f"SELECT DISTINCT {first_column} FROM {self.store.table} "
-                        f"WHERE {self.where} ORDER BY {first_column}",
-                        self.parameters,
-                    )
-                    while keys := groups.fetchmany(64):
+                    after = None
+                    while True:
+                        groups.execute(
+                            f"SELECT DISTINCT {first_column} FROM {self.store.table} "
+                            f"WHERE ({self.where}) AND (? IS NULL OR {first_column} > ?) "
+                            f"ORDER BY {first_column} LIMIT 64",
+                            [*self.parameters, after, after],
+                        )
+                        keys = groups.fetchall()
+                        if not keys:
+                            break
+                        after = keys[-1][0]
                         con.execute(
                             f"""SELECT principal_arn, principal_account_id, action,
                             output_arn, output_account_id, output_resource_type,
@@ -443,12 +449,18 @@ class _ResourcePermissionGroups(Mapping[str, Sequence]):
     def __iter__(self) -> Iterator[str]:
         con = self.rows.store.con.cursor()
         try:
-            con.execute(
-                f"SELECT DISTINCT output_arn FROM {self.rows.store.table} "
-                f"WHERE {self.rows.where} ORDER BY output_arn",
-                self.rows.parameters,
-            )
-            while keys := con.fetchmany(64):
+            after = None
+            while True:
+                con.execute(
+                    f"SELECT DISTINCT output_arn FROM {self.rows.store.table} "
+                    f"WHERE ({self.rows.where}) AND (? IS NULL OR output_arn > ?) "
+                    "ORDER BY output_arn LIMIT 64",
+                    [*self.rows.parameters, after, after],
+                )
+                keys = con.fetchall()
+                if not keys:
+                    break
+                after = keys[-1][0]
                 yield from (key[0] for key in keys)
         finally:
             con.close()
@@ -456,11 +468,13 @@ class _ResourcePermissionGroups(Mapping[str, Sequence]):
     def __len__(self) -> int:
         con = self.rows.store.con.cursor()
         try:
-            return con.execute(
+            result = con.execute(
                 f"SELECT count(DISTINCT output_arn) FROM {self.rows.store.table} "
                 f"WHERE {self.rows.where}",
                 self.rows.parameters,
-            ).fetchone()[0]
+            ).fetchone()
+            assert result is not None
+            return result[0]
         finally:
             con.close()
 
@@ -478,7 +492,7 @@ class _ResourcePermissionGroups(Mapping[str, Sequence]):
             con.close()
         order = self.rows.order
         if self.rows.s3:
-            order = "principal_arn, action, output_arn, output_resource_type, principal_account_id, output_account_id, evaluation_arn"
+            order = "output_arn, principal_arn, action, output_resource_type, principal_account_id, output_account_id, evaluation_arn"
         return _StoredPermissionRows(
             self.rows.store,
             f"({self.rows.where}) AND output_arn = ?",
@@ -503,9 +517,14 @@ def resource_permission_groups(rows: Iterable) -> Mapping[str, Sequence]:
                 else row[3]
             )
             grouped.setdefault(arn, []).append(row)
-        if buffered and isinstance(buffered[0], S3PermissionCandidateRow):
-            for candidates in grouped.values():
-                candidates.sort(key=lambda candidate: candidate.principal_arn)
+        for candidates in grouped.values():
+            candidates.sort(
+                key=lambda candidate: (
+                    candidate.principal_arn
+                    if isinstance(candidate, S3PermissionCandidateRow)
+                    else candidate[0]
+                )
+            )
         return grouped
     store = _AccountResultStore(None)
     is_s3 = isinstance(buffered[0], S3PermissionCandidateRow)
