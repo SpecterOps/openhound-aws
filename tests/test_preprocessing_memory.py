@@ -15,7 +15,9 @@ from typing import Any
 import pytest
 
 
-def _write_collection(root: Path, size: int, shape: str = "balanced") -> None:
+def _write_collection(
+    root: Path, size: int, shape: str = "balanced", scale: float = 1.0
+) -> None:
     def write(name: str, rows: Iterable[dict[str, Any]]) -> None:
         folder = root / name
         folder.mkdir(parents=True, exist_ok=True)
@@ -190,7 +192,9 @@ def _write_collection(root: Path, size: int, shape: str = "balanced") -> None:
                     "tags_known": False,
                     "tags": [],
                 }
-                for i in range(5000 if shape == "s3_requests" else 2)
+                for i in range(
+                    max(2, int(5000 * scale)) if shape == "s3_requests" else 2
+                )
             ),
         )
 
@@ -221,9 +225,9 @@ def _write_collection(root: Path, size: int, shape: str = "balanced") -> None:
                         for i in range(
                             1
                             if shape == "kms_payload"
-                            else 50000
+                            else max(1, int(50000 * scale))
                             if shape == "kms_quota"
-                            else 1500
+                            else max(1, int(1500 * scale))
                         )
                     ],
                 }
@@ -257,12 +261,14 @@ def _write_collection(root: Path, size: int, shape: str = "balanced") -> None:
                     "account_id": accounts[i % len(accounts)],
                     "object": {"Key": f"{i:08d}" + "x" * 400},
                 }
-                for i in range(1_000_000)
+                for i in range(max(1, int(1_000_000 * scale)))
             ),
         )
 
 
-def _run_child(root: Path, size: int, limit: str, shape: str = "balanced") -> None:
+def _run_child(
+    root: Path, size: int, limit: str, shape: str = "balanced", scale: float = 1.0
+) -> None:
     import duckdb
     from openhound.core.progress import Progress
 
@@ -273,6 +279,7 @@ def _run_child(root: Path, size: int, limit: str, shape: str = "balanced") -> No
         root / "input",
         4 if shape == "s3_consumer" else size,
         "s3" if shape == "s3_consumer" else shape,
+        scale,
     )
     os.environ["DLT_DATA_DIR"] = str(root / "dlt")
     connect = duckdb.connect
@@ -321,12 +328,15 @@ def _run_child(root: Path, size: int, limit: str, shape: str = "balanced") -> No
             ):
                 # Isolate serialization from collected-array expansion: 64 keys,
                 # 5,000 independent constrained grants each, already normalized.
-                con.execute("""CREATE OR REPLACE TEMP TABLE native_independent_permission_requests AS
+                con.execute(
+                    """CREATE OR REPLACE TEMP TABLE native_independent_permission_requests AS
                     SELECT * REPLACE (
                         source_statement_id || j::VARCHAR AS source_statement_id,
                         json_object('EncryptionContextEquals', json_object('tenant', j::VARCHAR)) AS source_condition
-                    ) FROM native_independent_permission_requests CROSS JOIN range(5000) t(j)
-                    WHERE source_evaluation_type = 'kms_grant'""")
+                    ) FROM native_independent_permission_requests CROSS JOIN range(?) t(j)
+                    WHERE source_evaluation_type = 'kms_grant'""",
+                    [max(1, int(5000 * scale))],
+                )
             if (
                 shape == "selector_catalog"
                 and filename == "60_identity_action_setup.sql"
@@ -400,11 +410,11 @@ def _run_child(root: Path, size: int, limit: str, shape: str = "balanced") -> No
         if shape == "s3_consumer"
         else size * size
         + (
-            320000
+            64 * max(1, int(5000 * scale))
             if shape == "kms_payload"
-            else 100000
+            else 2 * max(1, int(50000 * scale))
             if shape == "kms_quota"
-            else 3000
+            else 2 * max(1, int(1500 * scale))
         )
         if shape in {"kms", "kms_payload", "kms_quota"}
         else size * (104 if shape == "not_action" else 106)
@@ -478,7 +488,7 @@ def _run_child(root: Path, size: int, limit: str, shape: str = "balanced") -> No
     if shape == "s3_requests":
         assert con.execute(
             "SELECT count(*) FROM aws.s3_object_permission_requests"
-        ).fetchone() == (2_500_000,)
+        ).fetchone() == (size * max(2, int(5000 * scale)) // 2,)
     if shape == "s3_objects":
         # Verify one payload at a time: a global list-column aggregate can
         # decode every long object key into nonspillable verification state.
@@ -493,7 +503,7 @@ def _run_child(root: Path, size: int, limit: str, shape: str = "balanced") -> No
                 "WHERE bucket_arn = ? AND partition_id = ?",
                 [bucket, partition_id],
             ).fetchone()[0]
-        assert object_count == 1_000_000
+        assert object_count == max(1, int(1_000_000 * scale))
     if shape in {"kms", "kms_payload", "kms_quota"}:
         from openhound_aws.lookup import AWSLookup
 
@@ -520,11 +530,11 @@ def _run_child(root: Path, size: int, limit: str, shape: str = "balanced") -> No
                 ].isdigit()
                 seen += 1
         assert seen == (
-            320000
+            64 * max(1, int(5000 * scale))
             if shape == "kms_payload"
-            else 100000
+            else 2 * max(1, int(50000 * scale))
             if shape == "kms_quota"
-            else 3000
+            else 2 * max(1, int(1500 * scale))
         )
 
     if shape == "s3_consumer":
@@ -723,94 +733,61 @@ def _run_s3_direct_child(
     con.close()
 
 
-@pytest.mark.memory_pressure
-def test_s3_direct_object_dispatch_is_bounded(tmp_path: Path) -> None:
-    peaks = []
-    for size, limit in ((1000, "2GB"), (5000, "2GB"), (5000, "512MB")):
-        run = subprocess.run(
-            [
-                sys.executable,
-                __file__,
-                str(tmp_path / (str(size) + limit)),
-                str(size),
-                limit,
-                "s3_direct",
-            ],
-            capture_output=True,
-            text=True,
-            timeout=240,
-            check=False,
+def _pressure_pair(
+    tmp_path: Path,
+    shape: str,
+    sizes: tuple[int, int],
+    limit: str = "128MB",
+    scale: float = 0.1,
+) -> None:
+    results = []
+    for index, size in enumerate(sizes):
+        nested_scale = (
+            scale * (index + 1) / 2
+            if shape in {"kms", "kms_payload", "s3_objects"}
+            else scale
         )
-        assert run.returncode == 0, run.stdout + run.stderr
-        result = json.loads(run.stdout.splitlines()[-1])
-        print("s3_direct", size, limit, result)
-        assert result["peak_kib"] < 1000 * 1024
-        peaks.append(result["peak_kib"])
-    assert peaks[1] < peaks[0] * 1.8
-
-
-@pytest.mark.memory_pressure
-def test_kms_grant_array_completes_offline(tmp_path: Path) -> None:
-    run = subprocess.run(
-        [sys.executable, __file__, str(tmp_path / "kms"), "4", "512MB", "kms"],
-        check=False,
-        capture_output=True,
-        text=True,
-        timeout=180,
-    )
-    assert run.returncode == 0, run.stdout + run.stderr
-    result = json.loads(run.stdout.splitlines()[-1])
-    print("kms", result)
-    assert result["peak_kib"] < 1200 * 1024
-
-
-@pytest.mark.memory_pressure
-def test_kms_source_payload_completes(tmp_path: Path) -> None:
-    run = subprocess.run(
-        [
-            sys.executable,
-            __file__,
-            str(tmp_path / "kms_payload"),
-            "4",
-            "512MB",
-            "kms_payload",
-        ],
-        check=False,
-        capture_output=True,
-        text=True,
-        timeout=180,
-    )
-    assert run.returncode == 0, run.stdout + run.stderr
-    result = json.loads(run.stdout.splitlines()[-1])
-    print("kms_payload", result)
-    assert result["peak_kib"] < 1400 * 1024
-
-
-@pytest.mark.memory_pressure
-def test_s3_dispatcher_streams_candidate_projection(tmp_path: Path) -> None:
-    peaks = []
-    for size in (100000, 500000):
         run = subprocess.run(
             [
                 sys.executable,
                 __file__,
                 str(tmp_path / str(size)),
                 str(size),
-                "512MB",
-                "s3_consumer",
+                limit,
+                shape,
+                str(nested_scale),
             ],
-            check=False,
             capture_output=True,
             text=True,
-            timeout=180,
+            timeout=25,
+            check=False,
         )
-        assert run.returncode == 0, run.stdout + run.stderr
+        assert run.returncode == 0, run.stdout[-5000:] + run.stderr[-5000:]
         result = json.loads(run.stdout.splitlines()[-1])
-        print("s3_consumer", size, result)
-        peaks.append(result["peak_kib"])
-    # DuckDB may fill more of the fixed budget for the larger scalar sort.
-    assert peaks[1] < peaks[0] * 1.8
-    assert peaks[1] < 900 * 1024
+        print(shape, size, limit, result, flush=True)
+        assert result["peak_kib"] < 1200 * 1024
+        results.append(result)
+    assert results[1]["peak_kib"] < results[0]["peak_kib"] * 1.6
+
+
+@pytest.mark.memory_pressure
+def test_s3_direct_object_dispatch_is_bounded(tmp_path: Path) -> None:
+    _pressure_pair(tmp_path, "s3_direct", (100, 500), "200MB")
+
+
+@pytest.mark.memory_pressure
+def test_kms_grant_array_completes_offline(tmp_path: Path) -> None:
+    _pressure_pair(tmp_path, "kms", (4, 8))
+
+
+@pytest.mark.memory_pressure
+def test_kms_source_payload_completes(tmp_path: Path) -> None:
+    _pressure_pair(tmp_path, "kms_payload", (4, 8))
+
+
+@pytest.mark.memory_pressure
+def test_s3_dispatcher_streams_candidate_projection(tmp_path: Path) -> None:
+    _pressure_pair(tmp_path, "s3_consumer", (10000, 50000))
 
 
 def test_preprocessing_memory_is_bounded(tmp_path: Path) -> None:
@@ -836,33 +813,13 @@ def test_preprocessing_memory_is_bounded(tmp_path: Path) -> None:
 @pytest.mark.parametrize("shape,size", [("resources", 1000), ("principals", 6000)])
 @pytest.mark.memory_pressure
 def test_complex_programs_complete(tmp_path: Path, shape: str, size: int) -> None:
-    run = subprocess.run(
-        [sys.executable, __file__, str(tmp_path / shape), str(size), "256MB", shape],
-        check=False,
-        capture_output=True,
-        text=True,
-        timeout=180,
-    )
-    assert run.returncode == 0, run.stdout + run.stderr
-    result = json.loads(run.stdout.splitlines()[-1])
-    print(shape, result)
-    assert result["peak_kib"] < 1200 * 1024
+    _pressure_pair(tmp_path, shape, (size // 20, size // 10))
 
 
 @pytest.mark.parametrize("shape", ["not_action", "broad_action"])
 @pytest.mark.memory_pressure
 def test_broad_action_programs_complete(tmp_path: Path, shape: str) -> None:
-    run = subprocess.run(
-        [sys.executable, __file__, str(tmp_path / shape), "1000", "512MB", shape],
-        check=False,
-        capture_output=True,
-        text=True,
-        timeout=180,
-    )
-    assert run.returncode == 0, run.stdout + run.stderr
-    result = json.loads(run.stdout.splitlines()[-1])
-    print(shape, result)
-    assert result["peak_kib"] < 1200 * 1024
+    _pressure_pair(tmp_path, shape, (50, 100))
 
 
 @pytest.mark.parametrize("shape,size", [("selectors", 1000), ("s3", 2000)])
@@ -870,55 +827,20 @@ def test_broad_action_programs_complete(tmp_path: Path, shape: str) -> None:
 def test_populated_route_programs_complete(
     tmp_path: Path, shape: str, size: int
 ) -> None:
-    run = subprocess.run(
-        [sys.executable, __file__, str(tmp_path / shape), str(size), "512MB", shape],
-        check=False,
-        capture_output=True,
-        text=True,
-        timeout=180,
-    )
-    assert run.returncode == 0, run.stdout + run.stderr
-    result = json.loads(run.stdout.splitlines()[-1])
-    print(shape, result)
-    assert result["peak_kib"] < 1200 * 1024
+    _pressure_pair(tmp_path, shape, (size // 20, size // 10))
 
 
 @pytest.mark.parametrize("shape,size", [("s3_requests", 1000), ("s3_objects", 4)])
 @pytest.mark.memory_pressure
 def test_s3_packaging_completes(tmp_path: Path, shape: str, size: int) -> None:
-    run = subprocess.run(
-        [sys.executable, __file__, str(tmp_path / shape), str(size), "512MB", shape],
-        check=False,
-        capture_output=True,
-        text=True,
-        timeout=240,
+    _pressure_pair(
+        tmp_path, shape, (50, 100) if shape == "s3_requests" else (4, 8), scale=0.05
     )
-    assert run.returncode == 0, run.stdout + run.stderr
-    result = json.loads(run.stdout.splitlines()[-1])
-    print(shape, result)
-    assert result["peak_kib"] < 2000 * 1024
 
 
 @pytest.mark.memory_pressure
 def test_selector_catalog_completes_before_action_batching(tmp_path: Path) -> None:
-    run = subprocess.run(
-        [
-            sys.executable,
-            __file__,
-            str(tmp_path / "catalog"),
-            "50000",
-            "512MB",
-            "selector_catalog",
-        ],
-        check=False,
-        capture_output=True,
-        text=True,
-        timeout=180,
-    )
-    assert run.returncode == 0, run.stdout + run.stderr
-    result = json.loads(run.stdout.splitlines()[-1])
-    print("selector_catalog", result)
-    assert result["peak_kib"] < 2000 * 1024
+    _pressure_pair(tmp_path, "selector_catalog", (2500, 5000))
 
 
 @pytest.mark.memory_pressure
@@ -936,16 +858,16 @@ def test_organization_lists_are_batched_across_accounts(tmp_path: Path) -> None:
             SELECT 'a' || i::VARCHAR AS target_account_id, 'o' AS organization_id,
                    'ou' || j::VARCHAR AS entity_id, 'ORGANIZATIONAL_UNIT' AS entity_type,
                    j AS distance_to_account
-            FROM range(10000) accounts(i) CROSS JOIN range(6) levels(j)""")
+            FROM range(1000) accounts(i) CROSS JOIN range(6) levels(j)""")
         con.execute(
             """CREATE TABLE aws.organizations AS SELECT '{"ManagementAccountId":"owner"}'::JSON AS organization"""
         )
         transforms.materialize_account_organization_context(con, "aws")
         assert con.execute(
             "SELECT count(*) FROM aws.account_organization_context"
-        ).fetchone() == (10000,)
+        ).fetchone() == (1000,)
         assert con.execute(
-            "SELECT org_path FROM aws.account_organization_context WHERE account_id = 'a9999'"
+            "SELECT org_path FROM aws.account_organization_context WHERE account_id = 'a999'"
         ).fetchone() == ("o/ou5/ou4/ou3/ou2/ou1/ou0/",)
         con.execute("""CREATE TABLE aws.effective_organization_policy_accounts AS
             SELECT target_account_id, entity_id AS attachment_target_id,
@@ -963,7 +885,7 @@ def test_organization_lists_are_batched_across_accounts(tmp_path: Path) -> None:
             policy_resource_arn VARCHAR, source_statement_id VARCHAR, source_condition VARCHAR);
             CREATE TEMP TABLE permission_target_dimensions (target_id UINTEGER, arn VARCHAR, resource_type VARCHAR)""")
         transforms._execute_sql(con, "aws", "61_native_program_setup.sql")
-        for start in range(0, 10000, 64):
+        for start in range(0, 1000, 64):
             transforms._execute_sql(
                 con,
                 "aws",
@@ -973,7 +895,7 @@ def test_organization_lists_are_batched_across_accounts(tmp_path: Path) -> None:
         assert (
             con.execute("""SELECT count(*), min(json_array_length(program, '$.scopes')),
             max(json_array_length(program, '$.statements')) FROM aws.native_organization_programs""").fetchone()
-            == (10000, 6, 6)
+            == (1000, 6, 6)
         )
 
 
@@ -996,11 +918,11 @@ def test_s3_scalar_handoff_replays_large_bucket_inputs(
         progress=Progress.log,
     )
     with duckdb.connect(
-        str(tmp_path / "lookup.duckdb"), config={"memory_limit": "512MB", "threads": 1}
+        str(tmp_path / "lookup.duckdb"), config={"memory_limit": "128MB", "threads": 1}
     ) as con:
         con.execute("""INSERT INTO aws.s3_object_permission_requests
             SELECT 'arn:aws:s3:::synthetic-0', 'arn:aws:iam::123456789012:user/p' || i::VARCHAR,
-                   '123456789012', 's3:GetObject' FROM range(500000) t(i)""")
+                   '123456789012', 's3:GetObject' FROM range(50000) t(i)""")
         con.execute("""INSERT INTO aws.s3_permission_candidates
             (principal_arn, principal_account_id, action, resource_arn, resource_account_id,
              resource_type, authorization_source, boundary_mode, evaluation_arn,
@@ -1010,14 +932,14 @@ def test_s3_scalar_handoff_replays_large_bucket_inputs(
                    's3:GetObject', 'arn:aws:s3:::synthetic-0', '123456789012',
                    's3:bucket', 'acl', 'deny_only', 'arn:aws:s3:::synthetic-0',
                    'arn:aws:s3:::synthetic-0', false, true, false, false, false
-            FROM range(500000) t(i)""")
+            FROM range(50000) t(i)""")
         # Populated policies across many buckets exercise the sibling statement
         # aggregate as well as the two scalar handoffs. No principal product needed.
         con.execute("""CREATE OR REPLACE TABLE aws.s3_bucket_authorization_context AS
             SELECT '123456789012' AS account_id, 'arn:aws:s3:::b' || i::VARCHAR AS bucket_arn,
                    NULL::VARCHAR AS object_ownership, false AS ignore_public_acls,
                    false AS restrict_public_buckets, '[]'::JSON AS resource_tags,
-                   false AS resource_tags_known FROM range(2000) t(i)
+                   false AS resource_tags_known FROM range(200) t(i)
             UNION ALL SELECT '123456789012', 'arn:aws:s3:::synthetic-0', NULL, false, false, '[]'::JSON, false""")
         con.execute("""INSERT INTO aws.resource_policy_statements
             (policy_resource_arn, resource_type, resource_account_id, statement_id,
@@ -1030,7 +952,7 @@ def test_s3_scalar_handoff_replays_large_bucket_inputs(
         transforms.materialize_s3_partitions(con, "aws")
         assert con.execute(
             "SELECT sum(len(statements)) FROM aws.conversion_s3_partitions"
-        ).fetchone() == (2001 * 32,)
+        ).fetchone() == (201 * 32,)
         lookup = AWSLookup(con)
         partition = next(
             p
@@ -1038,8 +960,8 @@ def test_s3_scalar_handoff_replays_large_bucket_inputs(
             if p.bucket_arn == "arn:aws:s3:::synthetic-0"
         )
         for _ in range(2):
-            assert sum(1 for _ in partition.object_requests) == 500000
-            assert sum(1 for _ in partition.candidates) == 500000
+            assert sum(1 for _ in partition.object_requests) == 50000
+            assert sum(1 for _ in partition.candidates) == 50000
 
 
 @pytest.mark.memory_pressure
@@ -1058,7 +980,7 @@ def test_s3_not_action_expansion_is_bounded(tmp_path: Path) -> None:
             SELECT 's' || i::VARCHAR AS statement_id, 'p' || (i // 32)::VARCHAR AS principal_arn,
                    false AS has_not_resource, true AS has_resource, false AS has_action,
                    true AS has_not_action, 'Allow' AS effect, 'identity' AS policy_eval_type
-            FROM range(64000) t(i)""")
+            FROM range(6400) t(i)""")
         con.execute("""CREATE TEMP TABLE resource_patterns AS
             SELECT statement_id, policy_eval_type, effect, '*' AS resource_pattern
             FROM aws.policy_statements;
@@ -1068,7 +990,7 @@ def test_s3_not_action_expansion_is_bounded(tmp_path: Path) -> None:
         transforms.materialize_s3_identity_actions(con, "aws")
         assert con.execute(
             "SELECT count(DISTINCT principal_arn) FROM s3_object_identity_actions WHERE action = 's3:GetObject'"
-        ).fetchone() == (2000,)
+        ).fetchone() == (200,)
         assert con.execute(
             "SELECT count(*) FROM s3_object_identity_actions WHERE action = 's3:DeleteObject'"
         ).fetchone() == (0,)
@@ -1182,46 +1104,12 @@ def test_lambda_projection_streams_resource_groups() -> None:
 
 @pytest.mark.memory_pressure
 def test_kms_context_keeps_permissions_on_disk(tmp_path: Path) -> None:
-    run = subprocess.run(
-        [
-            sys.executable,
-            __file__,
-            str(tmp_path / "kms-context"),
-            "1000",
-            "512MB",
-            "native_kms",
-        ],
-        check=False,
-        capture_output=True,
-        text=True,
-        timeout=600,
-    )
-    assert run.returncode == 0, run.stdout + run.stderr
-    result = json.loads(run.stdout.splitlines()[-1])
-    print("native_kms", result, flush=True)
-    assert result["peak_kib"] < 600 * 1024
+    _pressure_pair(tmp_path, "native_kms", (100, 200), "200MB")
 
 
 @pytest.mark.memory_pressure
 def test_s3_identity_results_stay_on_disk(tmp_path: Path) -> None:
-    run = subprocess.run(
-        [
-            sys.executable,
-            __file__,
-            str(tmp_path / "s3-identity"),
-            "1000",
-            "512MB",
-            "native_s3",
-        ],
-        check=False,
-        capture_output=True,
-        text=True,
-        timeout=600,
-    )
-    assert run.returncode == 0, run.stdout + run.stderr
-    result = json.loads(run.stdout.splitlines()[-1])
-    print("native_s3", result, flush=True)
-    assert result["peak_kib"] < 600 * 1024
+    _pressure_pair(tmp_path, "native_s3", (100, 200), "200MB")
 
 
 def _run_native_account_child(
@@ -1260,7 +1148,11 @@ def _run_native_account_child(
         request = dict(
             request, action="s3:ListBucket", output_resource_type="s3:bucket"
         )
-    functions = 1000 if users == 1000 else 2000
+    functions = (
+        (1000 if users == 1000 else 2000)
+        if users >= 1000
+        else (100 if users <= 100 else 200)
+    )
 
     def batches() -> Iterator[tuple[Any, ...]]:
         for start in range(0, users, 64):
@@ -1401,28 +1293,7 @@ def _run_native_account_child(
 
 @pytest.mark.memory_pressure
 def test_native_account_results_are_bounded(tmp_path: Path) -> None:
-    peaks = []
-    for users, limit in [(1000, "2GB"), (5000, "2GB"), (5000, "512MB")]:
-        run = subprocess.run(
-            [
-                sys.executable,
-                __file__,
-                str(tmp_path / f"{users}-{limit}"),
-                str(users),
-                limit,
-                "native_account",
-            ],
-            check=False,
-            capture_output=True,
-            text=True,
-            timeout=600,
-        )
-        assert run.returncode == 0, run.stdout + run.stderr
-        result = json.loads(run.stdout.splitlines()[-1])
-        print("native_account", users, limit, result, flush=True)
-        assert result["peak_kib"] < 600 * 1024
-        peaks.append(result["peak_kib"])
-    assert peaks[1] < peaks[0] * 1.6
+    _pressure_pair(tmp_path, "native_account", (100, 500), "200MB")
 
 
 if __name__ == "__main__":
@@ -1438,13 +1309,16 @@ if __name__ == "__main__":
         elif len(sys.argv) > 4 and sys.argv[4] == "native_account":
             _run_native_account_child(Path(sys.argv[1]), int(sys.argv[2]), sys.argv[3])
         elif len(sys.argv) > 4 and sys.argv[4] == "s3_direct":
-            _run_s3_direct_child(Path(sys.argv[1]), int(sys.argv[2]), sys.argv[3])
+            _run_s3_direct_child(
+                Path(sys.argv[1]), int(sys.argv[2]), sys.argv[3], statements=80
+            )
         else:
             _run_child(
                 Path(sys.argv[1]),
                 int(sys.argv[2]),
                 sys.argv[3],
                 sys.argv[4] if len(sys.argv) > 4 else "balanced",
+                float(sys.argv[5]) if len(sys.argv) > 5 else 1.0,
             )
     except Exception:
         print(

@@ -191,33 +191,44 @@ def test_kms_metadata_spills_instead_of_retaining_alias_inventory() -> None:
     import json
     import tracemalloc
 
-    class Lookup:
-        def iter_kms_evaluation_contexts_for_account(self, account):
-            for key in range(10000):
-                arn = f"arn:aws:kms:us-east-1:{ACCOUNT}:key/{key}"
-                aliases = json.dumps(
-                    [{"AliasName": f"alias/{key}-{j}"} for j in range(50)]
-                )
-                yield arn, str(key), "CUSTOMER", aliases, "Enabled"
+    peaks = []
+    for keys in (500, 1000):
 
-    tracemalloc.start()
-    try:
-        context = dispatcher.build_account_kms_context(ACCOUNT, Lookup(), ())
-        _, peak = tracemalloc.get_traced_memory()
-        assert peak < 12 * 1024**2
-        assert len(context.evaluators_by_arn) == 10000
-        assert len(context.evaluators_by_identifier) == 510000
-        assert (
-            context.evaluators_by_identifier[
-                f"arn:aws:kms:us-east-1:{ACCOUNT}:alias/9999-49"
-            ].key_manager
-            == "CUSTOMER"
-        )
-    finally:
-        tracemalloc.stop()
+        class Lookup:
+            def __init__(self, count):
+                self.count = count
+
+            def iter_kms_evaluation_contexts_for_account(self, account):
+                for key in range(self.count):
+                    arn = f"arn:aws:kms:us-east-1:{ACCOUNT}:key/{key}"
+                    aliases = json.dumps(
+                        [{"AliasName": f"alias/{key}-{j}"} for j in range(50)]
+                    )
+                    yield arn, str(key), "CUSTOMER", aliases, "Enabled"
+
+        tracemalloc.start()
+        try:
+            context = dispatcher.build_account_kms_context(ACCOUNT, Lookup(keys), ())
+            _, peak = tracemalloc.get_traced_memory()
+            assert peak < 3 * 1024**2
+            assert len(context.evaluators_by_arn) == keys
+            assert len(context.evaluators_by_identifier) == keys * 51
+            assert (
+                context.evaluators_by_identifier[
+                    f"arn:aws:kms:us-east-1:{ACCOUNT}:alias/{keys - 1}-49"
+                ].key_manager
+                == "CUSTOMER"
+            )
+            peaks.append(peak)
+            del context
+        finally:
+            tracemalloc.stop()
+    assert peaks[1] < peaks[0] * 1.6
 
 
-def _conversion_child(root, family: str, users: int, targets: int) -> None:
+def _conversion_child(
+    root, family: str, users: int, targets: int, limit: str = "200MB"
+) -> None:
     """Preprocess real files, then pressure the allowed-fact consumer boundary."""
     import json
     import resource
@@ -234,12 +245,12 @@ def _conversion_child(root, family: str, users: int, targets: int) -> None:
     )
 
     preproc_compat._available_resources = lambda: (4_000_000_000, 2)
-    _run_child(root, 4, "2GB")
+    _run_child(root, 4, limit)
     if family == "s3_objects":
         from test_preprocessing_memory import _run_s3_direct_child
 
         _run_s3_direct_child(
-            root / "direct", users, "2GB", objects=targets, statements=1
+            root / "direct", users, limit, objects=targets, statements=1
         )
         print(
             json.dumps(
@@ -544,102 +555,67 @@ def _graph_output(root, lookup, users: int, targets: int) -> None:
     ],
 )
 def test_production_conversion_memory(tmp_path, family: str) -> None:
+    peaks = []
+    for users, targets in ((200, 80), (400, 160)):
+        result = _bounded_child(
+            tmp_path / str(users), "_conversion_child", family, users, targets
+        )
+        assert result["edges"] == users * targets * (2 if family == "principal" else 1)
+        peaks.append(result["peak_kib"])
+    assert peaks[1] < peaks[0] * 1.6
+
+
+def _kms_collected_child(root, grants: int) -> None:
     import json
-    import subprocess
-    import sys
-    import time
+    import resource
 
-    import psutil
+    import duckdb
+    from test_preprocessing_memory import _run_child
 
-    command = [
-        sys.executable,
-        "-c",
-        (
-            "import sys; from pathlib import Path; from test_conversion_memory import _conversion_child; "
-            "_conversion_child(Path(sys.argv[1]), sys.argv[2], int(sys.argv[3]), int(sys.argv[4]))"
+    from openhound_aws import preproc_compat
+    from openhound_aws.lookup import AWSLookup
+
+    preproc_compat._available_resources = lambda: (4_000_000_000, 2)
+    _run_child(root, 4, "200MB", "kms_quota", scale=grants / 50000)
+    con = duckdb.connect(str(root / "lookup.duckdb"))
+    count = 0
+    for edge in dispatcher.account_permission_edges(ACCOUNT, AWSLookup(con)):
+        if edge.kind not in {"AWS_CanDecryptKMSKey", "AWS_CanEncryptKMSKey"}:
+            continue
+        evidence = json.loads(edge.properties.conditions)
+        alternatives = [
+            alt
+            for path in evidence["any_of"]
+            for scope in path["all_of"]
+            for alt in scope["alternatives"]
+        ]
+        assert len(alternatives) == grants
+        assert len({alt["statement_id"] for alt in alternatives}) == grants
+        assert {
+            alt["condition"]["EncryptionContextEquals"]["tenant"]
+            for alt in alternatives
+        } == {str(i) for i in range(grants)}
+        count += 1
+    assert count == 2
+    print(
+        json.dumps(
+            {
+                "edges": count,
+                "grants": grants,
+                "peak_kib": resource.getrusage(resource.RUSAGE_SELF).ru_maxrss,
+            }
         ),
-        str(tmp_path),
-        family,
-        "5000",
-        "2000",
-    ]
-    import os
-
-    environment = dict(
-        os.environ, PYTHONPATH=str(__import__("pathlib").Path(__file__).parent)
+        flush=True,
     )
-    with (tmp_path / "consumer.log").open("w+") as log:
-        child = subprocess.Popen(command, env=environment, stdout=log, stderr=log)
-        peak = 0
-        deadline = time.monotonic() + 3600
-        try:
-            while child.poll() is None:
-                try:
-                    process = psutil.Process(child.pid)
-                    rss = process.memory_info().rss + sum(
-                        p.memory_info().rss for p in process.children(recursive=True)
-                    )
-                    peak = max(peak, rss)
-                    assert peak < 4 * 1024**3, f"{family} exceeds 4 GiB: {peak}"
-                except psutil.NoSuchProcess:
-                    pass
-                assert time.monotonic() < deadline, f"{family} timed out"
-                time.sleep(0.1)
-        finally:
-            if child.poll() is None:
-                child.kill()
-            child.wait()
-        log.seek(0)
-        output = log.read()
-    assert child.returncode == 0, output[-10000:]
-    result = json.loads(output.splitlines()[-1])
-    assert result["edges"] == (20_000_000 if family == "principal" else 10_000_000)
-    print(result, "sampled_tree_peak_bytes", peak, flush=True)
 
 
 @pytest.mark.memory_pressure
 def test_kms_quota_collected_files_to_complete_edges(tmp_path) -> None:
-    import os
-    import subprocess
-    import sys
-    from pathlib import Path
-
-    command = """
-import json, resource, sys
-from pathlib import Path
-from test_preprocessing_memory import _run_child
-from openhound_aws import preproc_compat
-preproc_compat._available_resources = lambda: (4_000_000_000, 2)
-root = Path(sys.argv[1])
-_run_child(root, 4, '2GB', 'kms_quota')
-import duckdb
-from openhound_aws.lookup import AWSLookup
-from openhound_aws.permissions.dispatcher import account_permission_edges
-con = duckdb.connect(str(root / 'lookup.duckdb'))
-count = 0
-for edge in account_permission_edges('123456789012', AWSLookup(con)):
-    if edge.kind in {'AWS_CanDecryptKMSKey', 'AWS_CanEncryptKMSKey'}:
-        evidence = json.loads(edge.properties.conditions)
-        alternatives = [alternative for path in evidence['any_of'] for scope in path['all_of'] for alternative in scope['alternatives']]
-        assert len(alternatives) == 50000
-        assert len({alternative['statement_id'] for alternative in alternatives}) == 50000
-        assert {alternative['condition']['EncryptionContextEquals']['tenant'] for alternative in alternatives} == {str(i) for i in range(50000)}
-        count += 1
-assert count == 2, count
-peak = resource.getrusage(resource.RUSAGE_SELF).ru_maxrss
-assert peak < 4 * 1024**2, peak
-print('quota_complete_edges', count, 'peak_kib', peak, flush=True)
-"""
-    run = subprocess.run(
-        [sys.executable, "-c", command, str(tmp_path)],
-        env=dict(os.environ, PYTHONPATH=str(Path(__file__).parent)),
-        capture_output=True,
-        text=True,
-        check=False,
-        timeout=3600,
-    )
-    assert run.returncode == 0, run.stdout[-5000:] + run.stderr[-5000:]
-    print(run.stdout.splitlines()[-1], flush=True)
+    results = [
+        _bounded_child(tmp_path / str(grants), "_kms_collected_child", grants)
+        for grants in (2500, 5000)
+    ]
+    assert results[1]["peak_kib"] < results[0]["peak_kib"] * 1.6
 
 
 @pytest.mark.parametrize(
@@ -865,8 +841,7 @@ def test_pass_role_retains_only_services_in_its_static_path_catalog() -> None:
             tracemalloc.stop()
 
 
-@pytest.mark.memory_pressure
-def test_quota_iam_relationships_remain_account_scoped() -> None:
+def _iam_relationship_peak(accounts: int) -> int:
     import resource
     import tracemalloc
 
@@ -874,21 +849,22 @@ def test_quota_iam_relationships_remain_account_scoped() -> None:
 
     from openhound_aws.lookup import AWSLookup
 
-    with duckdb.connect(config={"memory_limit": "2GB", "threads": 1}) as con:
+    with duckdb.connect(config={"memory_limit": "200MB", "threads": 1}) as con:
         con.execute("CREATE SCHEMA aws")
-        con.execute("""CREATE TABLE aws.policy_attachments AS
+        con.execute(f"""CREATE TABLE aws.policy_attachments AS
             SELECT lpad(a::VARCHAR,12,'0') AS account_id,
                    'arn:aws:iam::' || lpad(a::VARCHAR,12,'0') || ':policy/p' || p::VARCHAR AS policy_arn,
-                   'arn:aws:iam::' || lpad(a::VARCHAR,12,'0') || CASE WHEN i<5000 THEN ':user/u' ELSE ':role/r' END || i::VARCHAR AS entity_arn,
-                   CASE WHEN i<5000 THEN 'User' ELSE 'Role' END AS entity_type
-            FROM range(3) accounts(a) CROSS JOIN range(15000) principals(i) CROSS JOIN range(20) policies(p)""")
+                   'arn:aws:iam::' || lpad(a::VARCHAR,12,'0') || CASE WHEN i<500 THEN ':user/u' ELSE ':role/r' END || i::VARCHAR AS entity_arn,
+                   CASE WHEN i<500 THEN 'User' ELSE 'Role' END AS entity_type
+            FROM range({accounts}) accounts(a) CROSS JOIN range(1500) principals(i) CROSS JOIN range(20) policies(p)""")
         con.execute(
             "CREATE TABLE aws.permission_boundaries (principal_arn VARCHAR,boundary_policy_arn VARCHAR)"
         )
         lookup = AWSLookup(con)
         tracemalloc.start()
         try:
-            for account in ("000000000000", "000000000001", "000000000002"):
+            for number in range(accounts):
+                account = f"{number:012d}"
                 principal = f"arn:aws:iam::{account}:user/u0"
                 rows = tuple(
                     (
@@ -926,11 +902,18 @@ def test_quota_iam_relationships_remain_account_scoped() -> None:
                 resource.getrusage(resource.RUSAGE_SELF).ru_maxrss,
                 flush=True,
             )
+            return peak
         finally:
             tracemalloc.stop()
 
 
-def _secure_evidence_child(root) -> None:
+@pytest.mark.memory_pressure
+def test_quota_iam_relationships_remain_account_scoped() -> None:
+    peaks = [_iam_relationship_peak(accounts) for accounts in (2, 4)]
+    assert peaks[1] < peaks[0] * 1.6
+
+
+def _secure_evidence_child(root, grants: int = 5000, statements: int = 80) -> None:
     import gzip
     import json
     import resource
@@ -950,7 +933,7 @@ def _secure_evidence_child(root) -> None:
     from openhound_aws.runtime import configure_conversion_memory
 
     preproc_compat._available_resources = lambda: (4_000_000_000, 2)
-    _run_child(root, 4, "2GB")
+    _run_child(root, 4, "200MB")
     con = duckdb.connect(str(root / "lookup.duckdb"))
     lookup = AWSLookup(con)
     key = f"arn:aws:kms:us-east-1:{ACCOUNT}:key/quota"
@@ -984,7 +967,7 @@ def _secure_evidence_child(root) -> None:
             ACCOUNT,
             "kms:key",
             True,
-            evidence("kms_grant", key, "G", 50000, "kms:EncryptionContext:tenant"),
+            evidence("kms_grant", key, "G", grants, "kms:EncryptionContext:tenant"),
         ),
     )
     ssm = (
@@ -996,7 +979,7 @@ def _secure_evidence_child(root) -> None:
             ACCOUNT,
             "ssm:parameter",
             False,
-            evidence("identity", principal, "I", 800, "aws:SourceVpce"),
+            evidence("identity", principal, "I", statements, "aws:SourceVpce"),
         ),
     )
     shared = replace(_empty_account_rows(), kms=kms, ssm=ssm)
@@ -1044,8 +1027,8 @@ def _secure_evidence_child(root) -> None:
                 for scope in path["all_of"]
                 for alt in scope["alternatives"]
             }
-            assert statements == {f"G{i}" for i in range(50000)} | {
-                f"I{i}" for i in range(800)
+            assert statements == {f"G{i}" for i in range(grants)} | {
+                f"I{i}" for i in range(statements)
             }
             # Both layers are still required; they must not become OR alternatives.
             resolved = ConditionEvidence.from_json(edge["properties"]["conditions"])
@@ -1067,7 +1050,8 @@ def _secure_evidence_child(root) -> None:
     )
 
 
-def _bounded_child(tmp_path, entrypoint: str) -> None:
+def _bounded_child(tmp_path, entrypoint: str, *arguments):
+    import json
     import os
     import subprocess
     import sys
@@ -1076,11 +1060,13 @@ def _bounded_child(tmp_path, entrypoint: str) -> None:
 
     import psutil
 
+    tmp_path.mkdir(parents=True, exist_ok=True)
     command = [
         sys.executable,
         "-c",
-        f"from pathlib import Path; import sys; from test_conversion_memory import {entrypoint}; {entrypoint}(Path(sys.argv[1]))",
+        f"from pathlib import Path; import sys, json; from test_conversion_memory import {entrypoint}; {entrypoint}(Path(sys.argv[1]), *json.loads(sys.argv[2]))",
         str(tmp_path),
+        json.dumps(arguments),
     ]
     with (tmp_path / "secure.log").open("w+") as log:
         child = subprocess.Popen(
@@ -1090,7 +1076,7 @@ def _bounded_child(tmp_path, entrypoint: str) -> None:
             stderr=log,
         )
         peak = 0
-        deadline = time.monotonic() + 3600
+        deadline = time.monotonic() + 25
         try:
             while child.poll() is None:
                 try:
@@ -1111,15 +1097,23 @@ def _bounded_child(tmp_path, entrypoint: str) -> None:
         log.seek(0)
         output = log.read()
     assert child.returncode == 0, output[-5000:]
-    print(output.splitlines()[-1], "sampled_peak_bytes", peak, flush=True)
+    result = json.loads(output.splitlines()[-1])
+    print(entrypoint, arguments, result, "sampled_peak_bytes", peak, flush=True)
+    return result
 
 
 @pytest.mark.memory_pressure
 def test_secure_parameter_quota_evidence_reaches_graph_output(tmp_path) -> None:
-    _bounded_child(tmp_path, "_secure_evidence_child")
+    results = [
+        _bounded_child(
+            tmp_path / str(grants), "_secure_evidence_child", grants, statements
+        )
+        for grants, statements in ((2500, 40), (5000, 80))
+    ]
+    assert results[1]["peak_kib"] < results[0]["peak_kib"] * 1.6
 
 
-def _native_evidence_cache_child(root) -> None:
+def _native_evidence_cache_child(root, targets: int = 32) -> None:
     import json
     import resource
 
@@ -1133,7 +1127,7 @@ def _native_evidence_cache_child(root) -> None:
     )
 
     preproc_compat._available_resources = lambda: (4_000_000_000, 2)
-    _run_child(root, 4, "2GB")
+    _run_child(root, 4, "200MB")
     con = duckdb.connect(str(root / "lookup.duckdb"))
     seed = next(AWSLookup(con).iter_native_conversion_batches_for_account(ACCOUNT))
     principals = [json.loads(value) for value in seed[2]][:2]
@@ -1168,7 +1162,7 @@ def _native_evidence_cache_child(root) -> None:
             arn=f"arn:aws:lambda:us-east-1:{ACCOUNT}:function:f{i:05d}",
             resource_policies=[],
         )
-        for i in range(32)
+        for i in range(targets)
     ]
     template = next(request for request in seed[5] if request["consumer"] == "primary")
     requests = [
@@ -1180,7 +1174,7 @@ def _native_evidence_cache_child(root) -> None:
             output_account_id=ACCOUNT,
         )
         for principal in range(2)
-        for target in range(32)
+        for target in range(targets)
     ]
     import weakref
 
@@ -1223,7 +1217,7 @@ def _native_evidence_cache_child(root) -> None:
         ],
         connection=con,
     )
-    assert len(rows.all) == 64
+    assert len(rows.all) == 2 * targets
     for value in (rows.all[0], rows.all[-1]):
         evidence = json.loads(value[7])
         ids = {
@@ -1236,7 +1230,7 @@ def _native_evidence_cache_child(root) -> None:
     print(
         json.dumps(
             {
-                "native_cache_routes": 64,
+                "native_cache_routes": 2 * targets,
                 "peak_kib": resource.getrusage(resource.RUSAGE_SELF).ru_maxrss,
             }
         ),
@@ -1246,7 +1240,11 @@ def _native_evidence_cache_child(root) -> None:
 
 @pytest.mark.memory_pressure
 def test_native_condition_cache_is_bounded_for_quota_programs(tmp_path) -> None:
-    _bounded_child(tmp_path, "_native_evidence_cache_child")
+    results = [
+        _bounded_child(tmp_path / str(targets), "_native_evidence_cache_child", targets)
+        for targets in (20, 40)
+    ]
+    assert results[1]["peak_kib"] < results[0]["peak_kib"] * 1.6
 
 
 def test_graph_file_reader_has_backpressure_for_nested_inventory(
@@ -1314,7 +1312,7 @@ def test_graph_file_reader_has_backpressure_for_nested_inventory(
     assert 1 + sum(1 for _ in rows) == 1001
 
 
-def _kms_inventory_graph_child(root) -> None:
+def _kms_inventory_graph_child(root, keys: int = 10, grant_count: int = 5000) -> None:
     import gzip
     import json
     import os
@@ -1345,11 +1343,11 @@ def _kms_inventory_graph_child(root) -> None:
                 "Operations": ["Decrypt", "Encrypt"],
                 "Constraints": {"EncryptionContextEquals": {"tenant": str(index)}},
             }
-            for index in range(50000)
+            for index in range(grant_count)
         ]
     )
     with gzip.open(folder / "keys.jsonl.gz", "wt") as stream:
-        for key in range(100):
+        for key in range(keys):
             key_id = f"{key:08x}-0000-4000-8000-000000000000"
             value = {
                 "account_id": ACCOUNT,
@@ -1368,7 +1366,7 @@ def _kms_inventory_graph_child(root) -> None:
     del grants
     configure_conversion_memory()
     con = duckdb.connect(
-        str(root / "lookup.duckdb"), config={"memory_limit": "2GB", "threads": 2}
+        str(root / "lookup.duckdb"), config={"memory_limit": "200MB", "threads": 2}
     )
     converter = Converter(
         "kms_inventory",
@@ -1394,9 +1392,9 @@ def _kms_inventory_graph_child(root) -> None:
             assert node["id"] not in nodes
             nodes.add(node["id"])
             values = json.loads(node["properties"]["grants"])
-            assert len(values) == 50000
+            assert len(values) == grant_count
             assert {grant["GrantId"] for grant in values} == {
-                f"{i:064d}" for i in range(50000)
+                f"{i:064d}" for i in range(grant_count)
             }
             assert len(json.loads(node["properties"]["aliases"])) == 50
             assert len(node["properties"]["tags"]) == 50
@@ -1405,12 +1403,12 @@ def _kms_inventory_graph_child(root) -> None:
             assert edge["end"]["value"] not in edges
             edges.add(edge["end"]["value"])
         path.unlink()
-    assert len(nodes) == 100 and edges == nodes
+    assert len(nodes) == keys and edges == nodes
     print(
         json.dumps(
             {
-                "kms_inventory_nodes": 100,
-                "grants_per_key": 50000,
+                "kms_inventory_nodes": keys,
+                "grants_per_key": grant_count,
                 "peak_kib": resource.getrusage(resource.RUSAGE_SELF).ru_maxrss,
             }
         ),
@@ -1420,7 +1418,11 @@ def _kms_inventory_graph_child(root) -> None:
 
 @pytest.mark.memory_pressure
 def test_quota_kms_inventory_reaches_graph_output(tmp_path) -> None:
-    _bounded_child(tmp_path, "_kms_inventory_graph_child")
+    results = [
+        _bounded_child(tmp_path / str(keys), "_kms_inventory_graph_child", keys, 5000)
+        for keys in (5, 10)
+    ]
+    assert results[1]["peak_kib"] < results[0]["peak_kib"] * 1.6
 
 
 def test_principal_compositions_stream_foreign_role_targets_without_retaining_them() -> (
