@@ -21,6 +21,7 @@ from openhound_aws.graph import (
 from openhound_aws.kinds import edges as ek
 from openhound_aws.kinds import nodes as nk
 from openhound_aws.main import app
+from openhound_aws.models.collection import ReadStatus
 
 AWS_EKS_ACCESS_POLICY_GROUPS = {
     "AmazonEKSClusterAdminPolicy": ["system:masters", "system:authenticated"],
@@ -93,8 +94,8 @@ class IRSAEdgeProperties(PermissionEdgeProperties):
 
 
 def _extract_irsa_trust_details(
-        oidc_issuer: str,
-        conditions: str,
+    oidc_issuer: str,
+    conditions: str,
 ) -> tuple[str, str, str, bool]:
     """Extract IRSA subject and audience details from role trust conditions."""
     try:
@@ -157,14 +158,14 @@ def _extract_irsa_trust_details(
         ),
     ],
 )
-class EKSCluster(BaseAsset):
+class EKSCluster(ReadStatus, BaseAsset):
     model_config = ConfigDict(extra="allow", populate_by_name=True)
     dlt_config: ClassVar[DltConfig] = {"return_validated_models": True}
     service: ClassVar[str] = "eks"
     resource_type: ClassVar[str] = "eks:cluster"
 
     name: str = Field(alias="name")
-    arn: str = Field(alias="arn")
+    arn: str | None = Field(alias="arn", default=None)
     status: str | None = Field(alias="status", default=None)
     version: str | None = Field(alias="version", default=None)
     created_at: datetime | None = Field(alias="createdAt", default=None)
@@ -183,8 +184,13 @@ class EKSCluster(BaseAsset):
         return [f"{key}={value}" for key, value in self.tags.root.items()]
 
     @property
-    def as_node(self) -> AWSNode:
+    def as_node(self) -> AWSNode | None:
+        # ListClusters supplies names only. Retain the partial row without
+        # inventing a provider ARN when DescribeCluster cannot supply it.
+        if self.arn is None:
+            return None
         properties = EKSClusterProperties(
+            **self.read_status_properties,
             name=f"{self.account_id}:{self.name}",
             displayname=self.name,
             account_id=self.account_id,
@@ -207,7 +213,8 @@ class EKSCluster(BaseAsset):
 
     @property
     def _containment_edges(self) -> Iterator[Edge]:
-        yield account_contains(self.as_node)
+        if node := self.as_node:
+            yield from account_contains(node)
 
     @property
     def _managed_by_edges(self) -> Iterator[Edge]:
@@ -215,13 +222,19 @@ class EKSCluster(BaseAsset):
             kind=nk.K8S_CLUSTER,
             property_matchers=[PropertyMatch(key="name", value=self.name.upper())],
         )
-        end = EdgePath(value=self.as_node.id, match_by="id")
+        if (node := self.as_node) is None:
+            return
+        end = EdgePath(value=node.id, match_by="id")
         yield Edge(start=start, end=end, kind=ek.K8S_MANAGED_BY)
 
     @property
     def _irsa_role_edges(self) -> Iterator[Edge]:
-        start = EdgePath(value=self.as_node.id, match_by="id")
+        if (node := self.as_node) is None or self.arn is None:
+            return
+        start = EdgePath(value=node.id, match_by="id")
         for role_arn, oidc_issuer, conditions in self._lookup.eks_irsa_roles(self.arn):
+            if role_arn == node.id:
+                continue
             subject, subject_operator, audience, is_scoped = (
                 _extract_irsa_trust_details(oidc_issuer, conditions)
             )
@@ -243,6 +256,8 @@ class EKSCluster(BaseAsset):
 
     @property
     def edges(self) -> Iterator[Edge]:
+        if self.arn is None:
+            return
         yield from self._containment_edges
         # yield from self._managed_by_edges
         yield from self._irsa_role_edges
@@ -317,11 +332,12 @@ class EKSNodeGroupProperties(NodeProperties):
         ),
     ],
 )
-class EKSNodeGroup(BaseAsset):
+class EKSNodeGroup(ReadStatus, BaseAsset):
     model_config = ConfigDict(extra="allow", populate_by_name=True)
+    dlt_config: ClassVar[DltConfig] = {"return_validated_models": True}
 
     nodegroup_name: str = Field(alias="nodegroupName")
-    nodegroup_arn: str = Field(alias="nodegroupArn")
+    nodegroup_arn: str | None = Field(alias="nodegroupArn", default=None)
     cluster_name: str | None = Field(alias="clusterName", default=None)
     cluster_arn: str | None = Field(alias="clusterArn", default=None)
     node_role: str | None = Field(alias="nodeRole", default=None)
@@ -343,8 +359,13 @@ class EKSNodeGroup(BaseAsset):
         return [f"{key}={value}" for key, value in self.tags.root.items()]
 
     @property
-    def as_node(self) -> AWSNode:
+    def as_node(self) -> AWSNode | None:
+        # The native ARN contains an opaque ID absent from ListNodegroups.
+        # Keep the partial collection row; graph output needs the provider ARN.
+        if self.nodegroup_arn is None:
+            return None
         properties = EKSNodeGroupProperties(
+            **self.read_status_properties,
             name=f"{self.account_id}:{self.nodegroup_name}",
             displayname=self.nodegroup_name,
             account_id=self.account_id,
@@ -369,23 +390,24 @@ class EKSNodeGroup(BaseAsset):
 
     @property
     def _containment_edges(self) -> Iterator[Edge]:
-        yield account_contains(self.as_node)
+        if node := self.as_node:
+            yield from account_contains(node)
 
     @property
     def _cluster_edges(self) -> Iterator[Edge]:
-        if self.cluster_arn:
+        if self.cluster_arn and (node := self.as_node) and self.cluster_arn != node.id:
             yield Edge(
                 kind=ek.CLUSTER_HAS_NODE_GROUP,
                 start=EdgePath(value=self.cluster_arn, match_by="id"),
-                end=EdgePath(value=self.as_node.id, match_by="id"),
+                end=EdgePath(value=node.id, match_by="id"),
             )
 
     @property
     def _role_edges(self) -> Iterator[Edge]:
-        if self.node_role:
+        if self.node_role and (node := self.as_node) and self.node_role != node.id:
             yield Edge(
                 kind=ek.NODE_GROUP_HAS_ROLE,
-                start=EdgePath(value=self.as_node.id, match_by="id"),
+                start=EdgePath(value=node.id, match_by="id"),
                 end=EdgePath(value=self.node_role, match_by="id"),
             )
 
@@ -402,6 +424,8 @@ class AccessScope(BaseModel):
 
 
 class AccessPolicy(BaseModel):
+    model_config = ConfigDict(populate_by_name=True)
+
     policy_arn: str = Field(alias="policyArn")
     access_scope: AccessScope = Field(alias="accessScope")
 
@@ -429,17 +453,18 @@ class AccessPolicy(BaseModel):
         ),
     ],
 )
-class EKSAccessEntry(BaseAsset):
+class EKSAccessEntry(ReadStatus, BaseAsset):
     model_config = ConfigDict(populate_by_name=True)
+    dlt_config: ClassVar[DltConfig] = {"return_validated_models": True}
 
     cluster_name: str = Field(alias="clusterName")
     principal_arn: str = Field(alias="principalArn")
-    access_entry_arn: str = Field(alias="accessEntryArn")
-    kubernetes_groups: list[str] = Field(alias="kubernetesGroups")
+    access_entry_arn: str | None = Field(alias="accessEntryArn", default=None)
+    kubernetes_groups: list[str] = Field(alias="kubernetesGroups", default_factory=list)
     account_id: str = Field(alias="accountId")
-    policies: list[AccessPolicy]
+    policies: list[AccessPolicy] = Field(default_factory=list)
     region: str
-    username: str
+    username: str | None = None
 
     @property
     def principal_path(self) -> EdgePath:

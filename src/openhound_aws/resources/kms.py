@@ -91,6 +91,7 @@ def kms_keys(region: AWSRegion, auth: AWSAuth):
         alias_errors.handle(error, "aliases", (), operation="ListAliases")
         aliases_by_key_id = {}
 
+    # ListKeys is identity discovery; propagate failures rather than claim no keys exist.
     paginator = kms_client.get_paginator("list_keys")
     for page in paginator.paginate():
         for key_entry in page.get("Keys", []):
@@ -98,7 +99,30 @@ def kms_keys(region: AWSRegion, auth: AWSAuth):
             if not key_id:
                 continue
 
-            metadata = kms_client.describe_key(KeyId=key_id)["KeyMetadata"]
+            key_arn = (
+                key_entry.get("KeyArn")
+                or f"arn:aws:kms:{region_name}:{ctx.account_id}:key/{key_id}"
+            )
+            metadata_errors = ReadErrors(key_arn, "kms")
+            try:
+                metadata = kms_client.describe_key(KeyId=key_id)["KeyMetadata"]
+            except (ClientError, ConnectionError, HTTPClientError) as error:
+                # A key whose policy denies DescribeKey to this identity is ordinary in a
+                # real account: keys owned by another team, or orphans pending deletion
+                # after a stack was replaced. Record the failure against that one key and
+                # keep enumerating; aborting here lost every key in the region.
+                metadata_errors.handle(
+                    error, "key_metadata", (), operation="DescribeKey"
+                )
+                yield {
+                    "AccountId": ctx.account_id,
+                    "Region": region_name,
+                    "Arn": key_arn,
+                    "KeyMetadata": {"KeyId": key_id, "Arn": key_arn},
+                    "Aliases": aliases_by_key_id.get(key_id, []),
+                    **metadata_errors.fields,
+                }
+                continue
             yield _get_details(
                 {
                     "AccountId": ctx.account_id,
@@ -116,6 +140,7 @@ def kms_keys(region: AWSRegion, auth: AWSAuth):
     columns=ResourcePolicyAsset,
 )
 def kms_resource_policies(resource: KMSKey):
+    """Project collected data locally without AWS reads."""
     if resource.policy:
         yield {
             "resource_arn": resource.arn,

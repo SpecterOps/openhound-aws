@@ -1,5 +1,5 @@
-from collections.abc import Iterable, Iterator
-from functools import cached_property
+from collections.abc import Iterable, Iterator, Sequence
+from itertools import groupby
 
 from dlt.common import json
 
@@ -36,6 +36,25 @@ KMS_GRANTABLE_OPERATIONS = (
 )
 
 
+class _EvaluatedRows(Sequence[EvaluatedPermission]):
+    def __init__(self, rows: Sequence) -> None:
+        self.rows = rows
+
+    def __len__(self) -> int:
+        return len(self.rows)
+
+    def __getitem__(self, index):
+        if isinstance(index, slice):
+            return tuple(
+                EvaluatedPermission.from_finalized_lookup_row(row)
+                for row in self.rows[index]
+            )
+        return EvaluatedPermission.from_finalized_lookup_row(self.rows[index])
+
+    def __iter__(self) -> Iterator[EvaluatedPermission]:
+        return (EvaluatedPermission.from_finalized_lookup_row(row) for row in self.rows)
+
+
 class KMSPermissionProjector(PermissionProjector):
     def __init__(
         self,
@@ -43,12 +62,19 @@ class KMSPermissionProjector(PermissionProjector):
         permission_rows: Iterable[tuple | EvaluatedPermission] = (),
         key_state: str | None = None,
         ssm_forwarded: bool = False,
+        permissions_ordered_by_principal: bool = False,
     ) -> None:
         """Bind native-finalized KMS permissions to one key's runtime state."""
-        self.permissions = tuple(
-            EvaluatedPermission.from_finalized_lookup_row(row)
-            for row in permission_rows
+        self._rows = (
+            permission_rows
+            if isinstance(permission_rows, Sequence)
+            else tuple(permission_rows)
         )
+        self._ordered = permissions_ordered_by_principal
+        self._principal: str | None = None
+        self._actions: dict[str, list[EvaluatedPermission]] = {}
+        self._groups: Iterator | None = None
+        self._next_group: tuple | None = None
         self.key_manager = key_manager
         self.key_state = key_state
         self.ssm_forwarded = ssm_forwarded
@@ -80,18 +106,33 @@ class KMSPermissionProjector(PermissionProjector):
             return None
         return permission
 
-    @cached_property
-    def _permissions_by_principal_action(
-        self,
-    ) -> dict[tuple[str, str], tuple[EvaluatedPermission, ...]]:
-        """Index finalized key actions for service prerequisite checks."""
-        grouped: dict[tuple[str, str], list[EvaluatedPermission]] = {}
-        for permission in self.permissions:
-            grouped.setdefault(
-                (permission.principal_arn, permission.action),
-                [],
-            ).append(permission)
-        return {key: tuple(values) for key, values in grouped.items()}
+    @property
+    def permissions(self) -> Sequence[EvaluatedPermission]:
+        """Decode replayable facts only as the current endpoint needs them."""
+        return _EvaluatedRows(self._rows)
+
+    def _principal_actions(
+        self, principal: str
+    ) -> dict[str, list[EvaluatedPermission]]:
+        if principal == self._principal:
+            return self._actions
+        if self._groups is None or (
+            self._principal is not None and principal < self._principal
+        ):
+            permissions = iter(self.permissions)
+            if not self._ordered:
+                permissions = iter(sorted(permissions, key=lambda p: p.principal_arn))
+            self._groups = iter(groupby(permissions, key=lambda p: p.principal_arn))
+            self._next_group = next(self._groups, None)
+        while self._next_group is not None and self._next_group[0] < principal:
+            self._next_group = next(self._groups, None)
+        self._actions = {}
+        if self._next_group is not None and self._next_group[0] == principal:
+            for permission in self._next_group[1]:
+                self._actions.setdefault(permission.action, []).append(permission)
+            self._next_group = next(self._groups, None)
+        self._principal = principal
+        return self._actions
 
     def effective_permission(
         self,
@@ -102,8 +143,8 @@ class KMSPermissionProjector(PermissionProjector):
         """Return the best effective key permission for a principal and action."""
         accepted = tuple(
             evaluated
-            for permission in self._permissions_by_principal_action.get(
-                (principal_arn, action),
+            for permission in self._principal_actions(principal_arn).get(
+                action,
                 (),
             )
             if (evaluated := self._permission_for_context(permission, context))
@@ -126,7 +167,11 @@ class KMSPermissionProjector(PermissionProjector):
     @property
     def permission_candidates(self) -> Iterator[PermissionEdgeCandidate]:
         """Project key-state-filtered native decisions into graph candidates."""
-        yield from self.project(self._supported_permissions())
+        permissions = self._supported_permissions()
+        if not self._ordered:
+            permissions = iter(sorted(permissions, key=lambda p: p.principal_arn))
+        for _, endpoint in groupby(permissions, key=lambda p: p.principal_arn):
+            yield from self.project(endpoint)
 
     def _edge_candidates(
         self,

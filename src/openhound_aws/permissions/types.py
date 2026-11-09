@@ -1,3 +1,4 @@
+from collections.abc import Iterable, Sequence
 from dataclasses import dataclass, field
 from enum import StrEnum
 from typing import Any, Self
@@ -83,8 +84,8 @@ class EvaluatedPermission:
 
     @classmethod
     def from_provisional(
-            cls,
-            permission: ProvisionalPermission,
+        cls,
+        permission: ProvisionalPermission,
     ) -> "EvaluatedPermission":
         return cls(
             principal_arn=permission.principal_arn,
@@ -99,8 +100,8 @@ class EvaluatedPermission:
 
     @classmethod
     def from_finalized_lookup_row(
-            cls,
-            row: Self | tuple[Any, ...],
+        cls,
+        row: Self | tuple[Any, ...],
     ) -> Self:
         """Deserialize a DuckDB permission fact that needs no further evaluation."""
         if isinstance(row, tuple):
@@ -191,16 +192,16 @@ class EvaluatedIdentityRoute:
 class AccountPermissionRows:
     """Consolidated native rows shared by one account's projection handlers."""
 
-    standard: tuple[tuple, ...]
-    principal: tuple[tuple, ...]
-    eks: tuple[tuple, ...]
-    role: tuple[tuple, ...]
-    kms: tuple[tuple, ...]
-    lambda_: tuple[tuple, ...]
-    ec2: tuple[tuple, ...]
-    ssm: tuple[tuple, ...]
-    s3: tuple[S3PermissionCandidateRow, ...]
-    all: tuple[tuple, ...] = ()
+    standard: Sequence[tuple]
+    principal: Sequence[tuple]
+    eks: Sequence[tuple]
+    role: Sequence[tuple]
+    kms: Sequence[tuple]
+    lambda_: Sequence[tuple]
+    ec2: Sequence[tuple]
+    ssm: Sequence[tuple]
+    s3: Sequence[S3PermissionCandidateRow]
+    all: Sequence[tuple] = ()
 
 
 PermissionLookupRow = tuple[
@@ -242,9 +243,9 @@ class S3ConversionPartition:
     resource_tags: str
     resource_tags_known: bool
     policy_is_public: bool | None
-    candidates: tuple[S3PermissionCandidateRow, ...]
+    candidates: Iterable[S3PermissionCandidateRow]
     statements: tuple[ResourcePolicyStatementRow, ...]
-    object_requests: tuple[S3ObjectPermissionRequestRow, ...]
+    object_requests: Iterable[S3ObjectPermissionRequestRow]
     object_arns: tuple[str, ...]
 
     @classmethod
@@ -261,16 +262,13 @@ class S3ConversionPartition:
             resource_tags_known=row[7],
             policy_is_public=row[8],
             candidates=tuple(
-                S3PermissionCandidateRow(**candidate)
-                for candidate in row[9] or ()
+                S3PermissionCandidateRow(**candidate) for candidate in row[9] or ()
             ),
             statements=tuple(
-                ResourcePolicyStatementRow(**statement)
-                for statement in row[10] or ()
+                ResourcePolicyStatementRow(**statement) for statement in row[10] or ()
             ),
             object_requests=tuple(
-                S3ObjectPermissionRequestRow(**request)
-                for request in row[11] or ()
+                S3ObjectPermissionRequestRow(**request) for request in row[11] or ()
             ),
             object_arns=tuple(row[12] or ()),
         )
@@ -295,17 +293,17 @@ class PrincipalConstraintInput:
 
     principal_arn: str
     condition_values: (
-            tuple[
-                str | None,
-                str | None,
-                str | None,
-                str | None,
-                str,
-                bool,
-                str | None,
-                str | None,
-            ]
-            | None
+        tuple[
+            str | None,
+            str | None,
+            str | None,
+            str | None,
+            str,
+            bool,
+            str | None,
+            str | None,
+        ]
+        | None
     )
     has_boundary: bool
     statements: tuple[ConstraintPolicyStatementRow, ...]

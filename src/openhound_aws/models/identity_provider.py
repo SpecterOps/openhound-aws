@@ -78,7 +78,7 @@ class IdentityProvider(BaseAsset):
 
     @property
     def edges(self) -> Iterator[Edge]:
-        yield account_contains(self.as_node)
+        yield from account_contains(self.as_node)
 
     # @classmethod
     # def from_input(cls, **kwargs) -> AWSNode:

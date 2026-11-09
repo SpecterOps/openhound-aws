@@ -240,7 +240,21 @@ def test_saml_provider_collection_preserves_unavailable_metadata(details) -> Non
     assert provider.assertion_encryption_mode == details.get("AssertionEncryptionMode")
 
 
-def test_saml_provider_metadata_survives_collection_to_jsonl(tmp_path) -> None:
+@pytest.mark.parametrize("after_conversion", [False, True])
+def test_saml_provider_metadata_survives_collection_to_jsonl(
+    tmp_path, monkeypatch, after_conversion
+) -> None:
+    monkeypatch.setenv("DLT_DATA_DIR", str(tmp_path / "dlt"))
+    if after_conversion:
+        from openhound.core.convert import Converter
+
+        previous = Converter(
+            "previous_graph", tmp_path / "input", None, tmp_path / "graph"
+        ).pipeline
+        assert previous.is_active
+
+    # Source schemas otherwise inherit the active graph destination's direct naming.
+    monkeypatch.setenv("SCHEMA__NAMING", "snake_case")
     iam = FakeIAM()
     iam.saml_list_response = {"SAMLProviderList": [{"Arn": SAML_ARN}]}
     iam.saml_details = {
@@ -253,6 +267,8 @@ def test_saml_provider_metadata_survives_collection_to_jsonl(tmp_path) -> None:
     source = dlt.source(
         lambda: account_resource | saml_providers(_auth(iam)), name="aws"
     )()
+    # Preprocessing/conversion can disable compression in DLT global config.
+    monkeypatch.setenv("DATA_WRITER__DISABLE_COMPRESSION", "false")
     output = tmp_path / "raw"
     result = Collector("bed_10240", output, progress=Progress.log).run(source)
 

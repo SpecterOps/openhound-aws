@@ -215,7 +215,7 @@ class Role(BaseAsset):
 
     @property
     def _containment_edges(self) -> Iterator[Edge]:
-        yield account_contains(self.as_node)
+        yield from account_contains(self.as_node)
 
     @staticmethod
     def _account_id_from_principal(principal: str) -> str | None:
@@ -252,7 +252,7 @@ class Role(BaseAsset):
 
             for principal in statement.aws_principals:
                 principal_path = self._principal_path(principal)
-                if principal_path is None:
+                if principal_path is None or principal_path.value == role_path.value:
                     continue
 
                 principal_account_id = self._account_id_from_principal(principal)

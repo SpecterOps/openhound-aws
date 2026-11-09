@@ -1,9 +1,10 @@
+from botocore.exceptions import ClientError, ConnectionError, HTTPClientError
 from dlt.extract import DltResource
 
 from ..auth import AWSAuth
 from ..main import app
 from ..models import Account, EKSAccessEntry, EKSCluster, EKSNodeGroup, EKSPodIdentity
-from .common import resource_identity, safe_defer
+from .common import ReadErrors, resource_identity, safe_defer
 
 
 @app.transformer(name="eks", columns=EKSCluster, parallelized=True)
@@ -20,12 +21,23 @@ def eks(account: Account, auth: AWSAuth):
     @safe_defer
     def _get_cluster(cluster_name):
         eks_client = ctx.session.client("eks")
-        cluster = eks_client.describe_cluster(name=cluster_name)["cluster"]
+        errors = ReadErrors(cluster_name, "eks")
+        try:
+            cluster = eks_client.describe_cluster(name=cluster_name)["cluster"]
+        except (ClientError, ConnectionError, HTTPClientError) as error:
+            errors.handle(error, "cluster_details", (), operation="DescribeCluster")
+            return {
+                "name": cluster_name,
+                "accountId": ctx.account_id,
+                "region": ctx.session.region_name,
+                **errors.fields,
+            }
         cluster["accountId"] = cluster["arn"].split(":")[4]
         cluster["region"] = cluster["arn"].split(":")[3]
         return cluster
 
     eks_client = ctx.session.client("eks")
+    # ListClusters discovers identities; failures cannot identify unseen clusters.
     paginator = eks_client.get_paginator("list_clusters")
     for page in paginator.paginate():
         for cluster_name in page.get("clusters", []):
@@ -46,29 +58,47 @@ def eks_cluster_access_entries(cluster: EKSCluster, auth: AWSAuth):
     cluster_data = cluster.model_dump(by_alias=True)
 
     # CONFIG_MAP based authentication is not supported yet.
-    if cluster_data["accessConfig"]["authenticationMode"] == "CONFIG_MAP":
+    if (cluster_data.get("accessConfig") or {}).get(
+        "authenticationMode"
+    ) == "CONFIG_MAP":
         return
     ctx = auth[cluster.account_id]
 
     @safe_defer
     def _describe_access_entry(cluster_data, principal):
         eks_client = ctx.session.client("eks", region_name=cluster_data["region"])
-        detail = eks_client.describe_access_entry(
-            clusterName=cluster_data["name"],
-            principalArn=principal,
-        )
-        associated = eks_client.list_associated_access_policies(
-            clusterName=cluster_data["name"],
-            principalArn=principal,
-        )
+        errors = ReadErrors(principal, "eks")
+        detail = {}
+        policies = []
+        try:
+            detail = eks_client.describe_access_entry(
+                clusterName=cluster_data["name"], principalArn=principal
+            )["accessEntry"]
+        except (ClientError, ConnectionError, HTTPClientError) as error:
+            errors.handle(
+                error, "access_entry_details", (), operation="DescribeAccessEntry"
+            )
+        try:
+            policies = eks_client.list_associated_access_policies(
+                clusterName=cluster_data["name"], principalArn=principal
+            )["associatedAccessPolicies"]
+        except (ClientError, ConnectionError, HTTPClientError) as error:
+            errors.handle(
+                error, "policies", (), operation="ListAssociatedAccessPolicies"
+            )
         return {
-            **detail["accessEntry"],
+            "principalArn": principal,
+            "clusterName": cluster_data["name"],
+            **detail,
             "accountId": cluster_data["accountId"],
             "region": cluster_data["region"],
-            "policies": associated["associatedAccessPolicies"],
+            "policies": policies,
+            **errors.fields,
         }
 
     eks_client = ctx.session.client("eks", region_name=cluster.region)
+    # Inventory failure is scoped to this cluster; its row remains collected.
+    # Unseen principals cannot be emitted, so let inventory errors propagate.
     access_entries = eks_client.list_access_entries(clusterName=cluster.name)
     for principal in access_entries["accessEntries"]:
         yield _describe_access_entry(cluster_data, principal)
@@ -89,17 +119,28 @@ def eks_node_groups(cluster: EKSCluster, auth: AWSAuth):
     @safe_defer
     def _describe_node_group(cluster_data, node_group_name):
         eks_client = ctx.session.client("eks", region_name=cluster_data["region"])
-        detail = eks_client.describe_nodegroup(
-            clusterName=cluster_data["name"],
-            nodegroupName=node_group_name,
-        )
-        node_group = detail["nodegroup"]
-        node_group["accountId"] = cluster_data["accountId"]
-        node_group["region"] = cluster_data["region"]
-        node_group["clusterArn"] = cluster_data.get("arn")
-        return node_group
+        # ListNodegroups has no ARN suffix; use the parent/name for diagnostics.
+        errors = ReadErrors(f"{cluster_data['name']}/{node_group_name}", "eks")
+        node_group = {}
+        try:
+            node_group = eks_client.describe_nodegroup(
+                clusterName=cluster_data["name"], nodegroupName=node_group_name
+            )["nodegroup"]
+        except (ClientError, ConnectionError, HTTPClientError) as error:
+            errors.handle(error, "nodegroup_details", (), operation="DescribeNodegroup")
+        return {
+            "nodegroupName": node_group_name,
+            "clusterName": cluster_data["name"],
+            **node_group,
+            "accountId": cluster_data["accountId"],
+            "region": cluster_data["region"],
+            "clusterArn": cluster_data.get("arn"),
+            **errors.fields,
+        }
 
     eks_client = ctx.session.client("eks", region_name=cluster.region)
+    # Inventory failure is scoped to this cluster, whose row remains collected.
+    # Failed pages supply no unseen node-group identities; propagate the error.
     paginator = eks_client.get_paginator("list_nodegroups")
     for page in paginator.paginate(clusterName=cluster.name):
         for node_group_name in page.get("nodegroups", []):
@@ -123,16 +164,36 @@ def eks_pod_identity_associations(cluster: EKSCluster, auth: AWSAuth):
     @safe_defer
     def _describe_pod_assoc(cluster_data, assoc):
         eks_client = ctx.session.client("eks", region_name=cluster_data["region"])
-        detail = eks_client.describe_pod_identity_association(
-            clusterName=cluster_data["name"],
-            associationId=assoc["associationId"],
+        errors = ReadErrors(
+            assoc.get("associationArn") or assoc["associationId"], "eks"
         )
-        association = detail["association"]
-        association["clusterName"] = cluster_data["name"]
-        association["clusterArn"] = cluster_data["arn"]
-        return association
+        association = dict(assoc)
+        try:
+            association.update(
+                eks_client.describe_pod_identity_association(
+                    clusterName=cluster_data["name"],
+                    associationId=assoc["associationId"],
+                )["association"]
+            )
+        except (ClientError, ConnectionError, HTTPClientError) as error:
+            errors.handle(
+                error,
+                "association_details",
+                (),
+                operation="DescribePodIdentityAssociation",
+            )
+        return {
+            **association,
+            "clusterName": cluster_data["name"],
+            "clusterArn": cluster_data.get("arn"),
+            "accountId": cluster_data["accountId"],
+            "region": cluster_data["region"],
+            **errors.fields,
+        }
 
     eks_client = ctx.session.client("eks", region_name=cluster.region)
+    # Inventory failure is scoped to this cluster, whose row remains collected.
+    # No unseen association IDs can be emitted; propagate inventory errors.
     pod_associations = eks_client.list_pod_identity_associations(
         clusterName=cluster.name
     )

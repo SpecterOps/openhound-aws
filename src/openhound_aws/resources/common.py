@@ -124,6 +124,9 @@ def resource_identity(
     resource,
     resource_type: str,
 ):
+    """Project collected identities locally; no AWS reads are made."""
+    if not resource.arn:
+        return
     yield {
         "arn": resource.arn,
         "owning_account_id": resource.account_id,

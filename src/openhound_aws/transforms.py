@@ -79,6 +79,18 @@ def _execute_sql(
     """Execute one static SQL file with optional bound values."""
     query = _read_sql(filename, schema)
     if parameters is None:
+        if filename == "110_lookup_indexes.sql":
+            # ART construction cannot always fit even when the underlying scalar
+            # tables spilled successfully. Indexes only accelerate lookups: an
+            # unaffordable index may be omitted without losing a single row.
+            for statement in con.extract_statements(query):
+                try:
+                    con.execute(statement)
+                except duckdb.OutOfMemoryException:
+                    logger.warning(
+                        "Skipping optional lookup index: insufficient DuckDB memory"
+                    )
+            return con
         return con.execute(query)
     return con.execute(query, parameters)
 
@@ -150,59 +162,178 @@ def _identity_target_count(
     return int(row[0]) if row else 0
 
 
-def populate_identity_selector_target_maps(
-    con: duckdb.DuckDBPyConnection,
-    schema: str,
-    *,
-    batch_targets: int = 500,
-) -> int:
-    """Resolve each shared static resource selector once per target shard."""
-    if batch_targets < 1:
-        raise ValueError("batch_targets must be greater than zero")
-
-    target_count = _identity_target_count(con, schema)
-    for target_start in range(0, target_count, batch_targets):
-        target_end = min(target_count, target_start + batch_targets)
-        _execute_sql(
-            con,
-            schema,
-            "60_identity_selector_target_map_batch.sql",
-            [target_start, batch_targets, target_start, target_end],
-        )
-
-    return target_count
-
-
 def materialize_identity_candidate_routes(
     con: duckdb.DuckDBPyConnection,
     schema: str,
     *,
     batch_targets: int = 500,
 ) -> None:
-    """Persist resolved identity routes in bounded target batches."""
-    target_count = populate_identity_selector_target_maps(
-        con,
-        schema,
-        batch_targets=batch_targets,
-    )
-    _execute_sql(con, schema, "60_identity_route_setup.sql")
+    """Bound both principal/statement and target expansion before wide joins."""
+    if batch_targets < 1:
+        raise ValueError("batch_targets must be greater than zero")
 
-    for target_start in range(0, target_count, batch_targets):
-        target_end = min(target_count, target_start + batch_targets)
+    target_count = _identity_target_count(con, schema)
+    _execute_sql(con, schema, "60_identity_route_setup.sql")
+    row = _execute_sql(con, schema, "60_identity_principal_batch_count.sql").fetchone()
+    for start in range(0, int(row[0]) if row else 0, 32):
         _execute_sql(
-            con,
-            schema,
-            "60_identity_candidate_route_batch.sql",
-            [
-                target_start // batch_targets,
-                target_start,
-                target_end,
-                target_start,
-                target_end,
-            ],
+            con, schema, "60_identity_principal_batch_select.sql", [start, start + 32]
         )
+        _execute_sql(con, schema, "60_identity_selector_batch_select.sql")
+        for target_start in range(0, target_count, batch_targets):
+            target_end = min(target_count, target_start + batch_targets)
+            _execute_sql(
+                con,
+                schema,
+                "60_identity_selector_target_map_batch.sql",
+                [target_start, batch_targets, target_start, target_end],
+            )
+            _execute_sql(
+                con,
+                schema,
+                "60_identity_candidate_route_batch.sql",
+                [
+                    target_start // batch_targets,
+                    target_start,
+                    target_end,
+                    target_start,
+                    target_end,
+                ],
+            )
 
     _execute_sql(con, schema, "60_identity_route_cleanup.sql")
+
+
+def materialize_identity_action_routes(
+    con: duckdb.DuckDBPyConnection,
+    schema: str,
+) -> None:
+    """Bound wildcard and NotAction expansion before target routing."""
+    _execute_sql(con, schema, "60_identity_action_setup.sql")
+    row = _execute_sql(con, schema, "60_identity_action_batch_count.sql").fetchone()
+    for start in range(0, int(row[0]) if row else 0, 256):
+        _execute_sql(
+            con, schema, "60_identity_action_batch_select.sql", [start, start + 256]
+        )
+        _execute_sql(con, schema, "60_identity_action_batch.sql")
+
+
+def materialize_principal_programs(
+    con: duckdb.DuckDBPyConnection,
+    schema: str,
+) -> None:
+    """Bound the number of nonspillable ordered statement aggregates in flight."""
+    _execute_sql(con, schema, "61_native_principal_program_setup.sql")
+    row = _execute_sql(con, schema, "61_native_principal_batch_count.sql").fetchone()
+    for start in range(0, int(row[0]) if row else 0, 64):
+        _execute_sql(
+            con, schema, "61_native_principal_batch_select.sql", [start, start + 64]
+        )
+        _execute_sql(con, schema, "61_native_principal_program_batch.sql")
+    # The empty collection still needs the temporary table for uniform cleanup.
+    _execute_sql(con, schema, "61_native_principal_batch_select.sql", [0, 0])
+    _execute_sql(con, schema, "61_native_principal_batch_cleanup.sql")
+
+
+def materialize_resource_programs(con: duckdb.DuckDBPyConnection, schema: str) -> None:
+    """Serialize organization and resource policy lists in fixed-size groups."""
+    _execute_sql(con, schema, "61_native_program_setup.sql")
+    row = _execute_sql(con, schema, "61_native_organization_batch_count.sql").fetchone()
+    for start in range(0, int(row[0]) if row else 0, 64):
+        _execute_sql(
+            con, schema, "61_native_organization_program_batch.sql", [start, start + 64]
+        )
+    _execute_sql(con, schema, "61_native_resource_program_setup.sql")
+    row = _execute_sql(con, schema, "61_native_resource_batch_count.sql").fetchone()
+    for start in range(0, int(row[0]) if row else 0, 64):
+        _execute_sql(
+            con, schema, "61_native_resource_batch_select.sql", [start, start + 64]
+        )
+        _execute_sql(con, schema, "61_native_resource_program_batch.sql")
+
+
+def materialize_conversion_headers(con: duckdb.DuckDBPyConnection, schema: str) -> None:
+    """Bound list aggregation during handoff as well as program compilation."""
+    _execute_sql(con, schema, "62_native_handoff_setup.sql")
+    offset = 0
+    while rows := _execute_sql(
+        con, schema, "62_native_account_header_keys.sql", [offset]
+    ).fetchall():
+        for account_id, partition_id in rows:
+            _execute_sql(
+                con,
+                schema,
+                "62_native_account_header_batch.sql",
+                [account_id, partition_id],
+            )
+        offset += len(rows)
+    row = _execute_sql(con, schema, "62_native_resource_handoff_count.sql").fetchone()
+    for partition_id in range(int(row[0]) if row else 0):
+        _execute_sql(
+            con, schema, "62_native_resource_handoff_batch.sql", [partition_id]
+        )
+
+
+def materialize_s3_principal_inputs(
+    con: duckdb.DuckDBPyConnection, schema: str
+) -> None:
+    """Serialize S3 principal context with bounded ordered aggregate state."""
+    _execute_sql(con, schema, "106_s3_principal_setup.sql")
+    row = _execute_sql(con, schema, "106_s3_principal_batch_count.sql").fetchone()
+    # Execute an empty batch too, so sparse collections get the same typed table.
+    for start in range(0, max(1, int(row[0]) if row else 0), 64):
+        _execute_sql(
+            con, schema, "106_s3_principal_batch_select.sql", [start, start + 64]
+        )
+        _execute_sql(con, schema, "106_s3_principal_program_batch.sql")
+    _execute_sql(con, schema, "106_s3_principal_cleanup.sql")
+
+
+def materialize_s3_partitions(con: duckdb.DuckDBPyConnection, schema: str) -> None:
+    """Bound total policy/object list state; leave requests and candidates scalar."""
+    _execute_sql(con, schema, "106_conversion_s3_partitions.sql")
+    row = _execute_sql(con, schema, "106_s3_partition_counts.sql").fetchone()
+    assert row is not None
+    buckets, objects = row
+    for start in range(0, max(1, buckets), 64):
+        _execute_sql(con, schema, "106_s3_bucket_batch_select.sql", [start, start + 64])
+        _execute_sql(con, schema, "106_s3_bucket_partition_batch.sql")
+    for start in range(0, objects, 65536):
+        _execute_sql(
+            con, schema, "106_s3_object_batch_select.sql", [start, start + 65536]
+        )
+        _execute_sql(con, schema, "106_s3_object_partition_batch.sql")
+    _execute_sql(con, schema, "106_s3_partition_cleanup.sql")
+
+
+def materialize_account_organization_context(
+    con: duckdb.DuckDBPyConnection, schema: str
+) -> None:
+    """Bound the total ordered hierarchy string state before principal context."""
+    _execute_sql(con, schema, "40_account_context_setup.sql")
+    row = _execute_sql(con, schema, "40_account_context_count.sql").fetchone()
+    assert row is not None
+    count = row[0]
+    for start in range(0, max(1, count), 64):
+        _execute_sql(con, schema, "40_account_context_select.sql", [start, start + 64])
+        _execute_sql(con, schema, "40_account_context_batch.sql")
+    _execute_sql(con, schema, "40_account_context_cleanup.sql")
+
+
+def materialize_s3_identity_actions(
+    con: duckdb.DuckDBPyConnection, schema: str
+) -> None:
+    """Bound correlated action/pattern expansion before scalar bucket routing."""
+    _execute_sql(con, schema, "106_s3_identity_action_setup.sql")
+    row = _execute_sql(con, schema, "106_s3_identity_action_count.sql").fetchone()
+    assert row is not None
+    count = row[0]
+    for start in range(0, max(1, count), 256):
+        _execute_sql(
+            con, schema, "106_s3_identity_action_select.sql", [start, start + 256]
+        )
+        _execute_sql(con, schema, "106_s3_identity_action_batch.sql")
+    _execute_sql(con, schema, "106_s3_identity_action_cleanup.sql")
 
 
 def _run_sql_transforms(
@@ -214,7 +345,22 @@ def _run_sql_transforms(
     for filename in filenames:
         logger.info("Transforming %s", filename)
         started_at = perf_counter()
-        _execute_sql(con, schema, filename)
+        if filename == "40_condition_evaluation.sql":
+            materialize_account_organization_context(con, schema)
+        if filename == "60_conversion_policy_routes.sql":
+            materialize_identity_action_routes(con, schema)
+        if filename == "61_native_policy_evaluation.sql":
+            materialize_principal_programs(con, schema)
+            materialize_resource_programs(con, schema)
+        if filename == "62_native_conversion_handoff.sql":
+            materialize_conversion_headers(con, schema)
+        if filename == "106_s3_object_permission_requests.sql":
+            materialize_s3_identity_actions(con, schema)
+        if filename == "106_conversion_s3_partitions.sql":
+            materialize_s3_principal_inputs(con, schema)
+            materialize_s3_partitions(con, schema)
+        else:
+            _execute_sql(con, schema, filename)
         if filename == "60_conversion_policy_routes.sql":
             materialize_identity_candidate_routes(con, schema)
         logger.info(
@@ -263,16 +409,21 @@ def transforms(
     batch_targets: int = 500,
 ) -> None:
     """Build conversion lookup data through four explicit preprocessing stages."""
-    create_permission_catalogs(con, schema)
+    try:
+        create_permission_catalogs(con, schema)
 
-    logger.info("Transform stage: policy normalization")
-    normalize_policies(con, schema)
+        logger.info("Transform stage: policy normalization")
+        normalize_policies(con, schema)
 
-    logger.info("Transform stage: permission requests")
-    build_permission_requests(con, schema)
+        logger.info("Transform stage: permission requests")
+        build_permission_requests(con, schema)
 
-    logger.info("Transform stage: service conversion inputs")
-    build_service_inputs(con, schema)
+        logger.info("Transform stage: service conversion inputs")
+        build_service_inputs(con, schema)
 
-    logger.info("Transform stage: lookup finalization")
-    finalize_conversion_lookups(con, schema)
+        logger.info("Transform stage: lookup finalization")
+        finalize_conversion_lookups(con, schema)
+    except duckdb.Error as error:
+        # OpenHound 0.4 catches DuckDB errors and otherwise reports partial output
+        # as success. Cross that boundary with an exception it does not swallow.
+        raise RuntimeError(f"AWS preprocessing failed: {error}") from error

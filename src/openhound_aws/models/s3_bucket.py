@@ -90,7 +90,7 @@ class S3Bucket(ReadStatus, BaseAsset):
 
     account_id: str = Field(alias="AccountId")
     arn: str = Field(alias="Arn")
-    region: str = Field(alias="Region")
+    region: str | None = Field(alias="Region", default=None)
     bucket: S3BucketData = Field(alias="Bucket")
     policy: ResourcePolicy | None = Field(alias="Policy", default=None)
     has_bucket_policy: bool | None = Field(alias="HasBucketPolicy", default=None)
@@ -142,7 +142,7 @@ class S3Bucket(ReadStatus, BaseAsset):
 
     @property
     def _containment_edges(self) -> Iterator[Edge]:
-        yield account_contains(self.as_node)
+        yield from account_contains(self.as_node)
 
     @property
     def edges(self) -> Iterator[Edge]:

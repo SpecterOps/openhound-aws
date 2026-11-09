@@ -1933,7 +1933,7 @@ def test_native_role_trust_and_kms_grants_use_their_owned_paths() -> None:
     ] == [ek.CAN_DECRYPT_KMS_KEY]
 
 
-def test_direct_role_self_trust_is_not_removed_as_an_identity_self_route() -> None:
+def test_direct_role_self_trust_does_not_become_a_graph_route() -> None:
     con = _setup_connection()
     role_arn = f"arn:aws:iam::{ACCOUNT_ID}:role/self-trust"
     con.execute(
@@ -1967,9 +1967,8 @@ def test_direct_role_self_trust_is_not_removed_as_an_identity_self_route() -> No
     transforms(con)
 
     assert {
-        (row[0], row[2], row[3])
-        for row in _native_rows(con, principal_arn=role_arn)
-    } == {(role_arn, "sts:AssumeRole", role_arn)}
+        (row[0], row[2], row[3]) for row in _native_rows(con, principal_arn=role_arn)
+    } == set()
 
 
 def test_native_direct_role_grant_requires_a_boundary_allow() -> None:
@@ -3483,8 +3482,19 @@ def test_iam_permissions_only_match_resources_in_the_principal_account() -> None
     permissions = _native_rows(con, principal_arn=USER_ARN)
     assert sorted(row[3] for row in permissions if row[2] == "iam:CreateAccessKey") == [
         f"arn:aws:iam::{ACCOUNT_ID}:user/*",
-        USER_ARN,
     ]
+    assert all(row[0] != row[3] for row in permissions)
+    # Self-management remains a same-account composition input even though it
+    # cannot be a primary graph relationship. Foreign IAM inputs stay excluded.
+    principal_permissions = list(
+        AWSLookup(con).account_permission_rows(ACCOUNT_ID).principal
+    )
+    assert {
+        row[3]
+        for row in principal_permissions
+        if row[0] == USER_ARN and row[2] == "iam:CreateAccessKey"
+    } == {USER_ARN, f"arn:aws:iam::{ACCOUNT_ID}:user/*"}
+    assert all(row[4] == ACCOUNT_ID for row in principal_permissions)
     assert {row[6] for row in permissions if row[2] == "iam:CreateAccessKey"} == {
         False
     }
@@ -7004,3 +7014,226 @@ def test_secure_parameter_regional_key_identity(manager, identifier, authorizati
                 ("ssm:GetParameter", PARAMETER_ARN),
                 ("kms:Decrypt", east),
             }
+
+
+def test_s3_object_batches_preserve_interleaved_policy_grants() -> None:
+    con = _setup_connection()
+    _insert_s3_bucket(con, acl={})
+    con.execute("""INSERT INTO aws.users (arn, account_id, user_name, user_id, group_list)
+        SELECT 'arn:aws:iam::123456789012:user/p' || lpad(i::VARCHAR, 3, '0'),
+               '123456789012', 'p' || i::VARCHAR, 'AIDA' || i::VARCHAR, '[]'::JSON
+        FROM range(70) t(i)""")
+    con.execute("""INSERT INTO aws.inline_policies
+        SELECT 'User', user_name, user_id, arn, 'objects',
+               '{"Statement":{"Effect":"Allow","Action":"s3:GetObject","Resource":"arn:aws:s3:::example-bucket/*"}}'::JSON,
+               account_id FROM aws.users WHERE user_name LIKE 'p%'""")
+    con.execute("""INSERT INTO aws.resource_policies VALUES
+        ('arn:aws:s3:::example-bucket', 's3:bucket',
+         '{"Statement":{"Effect":"Allow","Principal":"*","Action":["s3:GetObject","s3:DeleteObject"],"Resource":"arn:aws:s3:::example-bucket/*"}}'::JSON)""")
+    transforms(con)
+    permissions = _s3_object_permissions(con, OBJECT_ARN)
+    principals = {p.principal_arn for p in permissions}
+    assert all(
+        f"arn:aws:iam::{ACCOUNT_ID}:user/p{i:03d}" in principals for i in range(70)
+    )
+    assert {p.action for p in permissions} == {"s3:GetObject", "s3:DeleteObject"}
+
+def test_kms_source_evidence_survives_request_chunk_remapping() -> None:
+    from openhound_aws.permissions.native_evaluation import (
+        evaluate_native_account_batches,
+    )
+
+    con = _setup_connection()
+    _insert_kms_key(
+        con,
+        GRANTED_KEY_ARN,
+        grants=[
+            {
+                "GrantId": f"g{i}",
+                "GranteePrincipal": USER_ARN,
+                "Operations": ["Decrypt"],
+                "Constraints": {"EncryptionContextEquals": {"tenant": f"tenant-{i}"}},
+            }
+            for i in range(3)
+        ],
+    )
+    transforms(con)
+    batches = AWSLookup(con).iter_native_conversion_batches_for_account(
+        ACCOUNT_ID, batch_size=1
+    )
+    rows = evaluate_native_account_batches(ACCOUNT_ID, batches).kms
+    assert len(rows) == 1
+    evidence = ConditionEvidence.from_json(rows[0][7])
+    assert len(evidence.any_of) == 3
+    assert {
+        alternative.statement_id
+        for path in evidence.any_of
+        for scope in path.all_of
+        for alternative in scope.alternatives
+    } == {"g0", "g1", "g2"}
+    for i in range(3):
+        assert f"tenant-{i}" in evidence.to_json()
+    con.close()
+
+
+def _inventory_array_probe(tmp_path: Path, inventory: str, size: int) -> None:
+    import json
+    import resource
+
+    tmp_path.mkdir(parents=True, exist_ok=True)
+    con = _setup_connection(str(tmp_path / "inventory.db"))
+    con.execute("SET memory_limit = '128MB'; SET threads = 1")
+    if inventory == "organization_targets":
+        con.execute(
+            "INSERT INTO aws.organizations VALUES (?, json(?))",
+            [ACCOUNT_ID, _json({"Id": "o-example"})],
+        )
+        con.execute(
+            "INSERT INTO aws.service_control_policies VALUES (?, 'p-example', 'example', json('{}'), json(?))",
+            [
+                ACCOUNT_ID,
+                _json(
+                    [{"TargetId": f"{i:012d}", "Type": "ACCOUNT"} for i in range(size)]
+                ),
+            ],
+        )
+    else:
+        con.execute(
+            "INSERT INTO aws.roles VALUES (?, ?, now(), 'application', 'AROAAPPLICATION', json('{\"Statement\": []}'), 'r1', 'l1', json(?))",
+            [
+                f"arn:aws:iam::{ACCOUNT_ID}:role/application",
+                ACCOUNT_ID,
+                _json(
+                    [
+                        {"Arn": f"arn:aws:iam::{ACCOUNT_ID}:instance-profile/p{i}"}
+                        for i in range(size)
+                    ]
+                ),
+            ],
+        )
+    transforms(con)
+    table = (
+        "organization_policy_attachments"
+        if inventory == "organization_targets"
+        else "instance_profile_roles"
+    )
+    assert con.execute(f"SELECT count(*) FROM aws.{table}").fetchone() == (size,)
+    con.close()
+    print(
+        json.dumps({"peak_kib": resource.getrusage(resource.RUSAGE_SELF).ru_maxrss}),
+        flush=True,
+    )
+
+
+@pytest.mark.parametrize("inventory", ["organization_targets", "instance_profiles"])
+@pytest.mark.memory_pressure
+def test_large_inventory_arrays_complete_under_memory_budget(
+    tmp_path: Path, inventory: str
+) -> None:
+    import json
+    import os
+    import subprocess
+    import sys
+
+    peaks = []
+    for size in (250, 500):
+        run = subprocess.run(
+            [
+                sys.executable,
+                "-c",
+                "import sys; from pathlib import Path; from test_policy_eval_transforms import _inventory_array_probe; _inventory_array_probe(Path(sys.argv[1]), sys.argv[2], int(sys.argv[3]))",
+                str(tmp_path / str(size)),
+                inventory,
+                str(size),
+            ],
+            env=dict(os.environ, PYTHONPATH=str(Path(__file__).parent)),
+            capture_output=True,
+            text=True,
+            check=False,
+            timeout=20,
+        )
+        assert run.returncode == 0, run.stdout[-5000:] + run.stderr[-5000:]
+        result = json.loads(run.stdout.splitlines()[-1])
+        print(inventory, size, result, flush=True)
+        peaks.append(result["peak_kib"])
+    assert peaks[1] < peaks[0] * 1.6
+
+
+@pytest.mark.parametrize("route", ["regular", "broad", "direct"])
+def test_self_permission_routes_keep_evidence_but_never_graph_requests(route) -> None:
+    con = _setup_connection()
+    principal = TRUSTED_ROLE_ARN
+    trust = {
+        "Statement": {
+            "Effect": "Allow",
+            "Action": "sts:AssumeRole",
+            "Principal": {
+                "AWS": [principal, USER_ARN] if route == "direct" else USER_ARN
+            },
+        }
+    }
+    con.execute(
+        "INSERT INTO aws.roles VALUES (?, ?, now(), 'trusted', 'AROATRUSTED', json(?), 'r1', 'l1', json('[]'))",
+        [principal, ACCOUNT_ID, _json(trust)],
+    )
+    con.execute(
+        "INSERT INTO aws.resources_with_identities VALUES (?, ?, 'global', 'iam:role', 'iam')",
+        [principal, ACCOUNT_ID],
+    )
+    con.execute(
+        "INSERT INTO aws.resource_policies VALUES (?, 'iam:role', json(?))",
+        [principal, _json(trust)],
+    )
+    if route != "direct":
+        policy = {
+            "Statement": {
+                "Effect": "Allow",
+                "Action": "iam:PutRolePolicy",
+                "Resource": "*" if route == "broad" else principal,
+            }
+        }
+        con.execute(
+            "INSERT INTO aws.inline_policies VALUES ('Role', 'trusted', 'AROATRUSTED', ?, 'SelfPolicy', json(?), ?)",
+            [principal, _json(policy), ACCOUNT_ID],
+        )
+    transforms(con)
+    rows = AWSLookup(con).account_permission_rows(ACCOUNT_ID)
+    primary = list(rows.all)
+    assert any(row[0] == USER_ARN and row[3] == principal for row in primary)
+    assert not any(row[0] == row[3] for row in primary)
+    if route != "direct":
+        assert any(
+            row[0] == row[3] == principal and row[2] == "iam:PutRolePolicy"
+            for row in rows.principal
+        )
+        projected = list(
+            account_principal_permission_edges(
+                AccountProjectionContext(ACCOUNT_ID, AWSLookup(con)), rows.principal
+            )
+        )
+        assert any(
+            edge.kind == ek.CAN_UPDATE_SELF_POLICY
+            and edge.start.value == principal
+            and edge.end.value == f"arn:aws:iam::{ACCOUNT_ID}:root"
+            for edge in projected
+        )
+    # Check the SQL handoff before native evaluation or any output guard runs.
+    assert (
+        con.execute(
+            "SELECT count(*) FROM aws.native_conversion_requests WHERE consumer = 'primary' AND output_arn = ?",
+            [principal],
+        ).fetchone()[0]
+        > 0
+    )
+    for account, partition, programs in con.execute(
+        "SELECT account_id, principal_partition_id, principal_programs FROM aws.native_conversion_account_headers"
+    ).fetchall():
+        for principal_id, program in enumerate(programs):
+            arn = json.loads(program)["principal_arn"]
+            assert (
+                con.execute(
+                    "SELECT count(*) FROM aws.native_conversion_requests WHERE account_id = ? AND principal_partition_id = ? AND principal_id = ? AND consumer = 'primary' AND output_arn = ?",
+                    [account, partition, principal_id, arn],
+                ).fetchone()[0]
+                == 0
+            )

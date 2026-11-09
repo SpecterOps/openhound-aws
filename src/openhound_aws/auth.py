@@ -6,6 +6,7 @@ assume-role chain exactly as written. This module knows nothing about how the
 config was produced; see ``openhound_aws.survey`` for organization surveys.
 """
 
+import json
 import logging
 from collections.abc import Iterator
 from concurrent.futures import ThreadPoolExecutor
@@ -16,6 +17,7 @@ from threading import RLock
 import botocore.session
 from boto3.session import Session
 from botocore.config import Config
+from botocore.credentials import CanonicalNameCredentialSourcer, Credentials
 from botocore.exceptions import BotoCoreError, ClientError
 from dlt.common.configuration import configspec
 from dlt.common.configuration.specs import BaseConfiguration, CredentialsConfiguration
@@ -203,12 +205,85 @@ def profile_session(
     client_config: Config | None = None,
 ) -> Session:
     """Open a session for one profile of ``config_file``; boto3 resolves its chain."""
-    return sdk_session(
+    session = sdk_session(
         profile_name,
         config_file=config_file,
         credentials_file=credentials_file,
         client_config=client_config,
     )
+    if logger.isEnabledFor(logging.INFO):
+        try:
+            _log_profile_source(session, config_file, profile_name, credentials_file)
+        except (BotoCoreError, ClientError) as error:
+            # Diagnostics must not turn a working collection into an auth failure.
+            logger.warning(
+                "Cannot resolve root provider for AWS profile %s (%s)",
+                profile_name,
+                error_reason(error),
+            )
+    return session
+
+
+def _log_profile_source(
+    session: Session,
+    config_file: Path,
+    profile_name: str,
+    credentials_file: str | None,
+) -> None:
+    """Resolve the starting provider separately from the final assumed role."""
+    profiles = session._session.full_config.get("profiles", {})
+    root_name = profile_name
+    visited: set[str] = set()
+    while root_name not in visited:
+        visited.add(root_name)
+        root = profiles.get(root_name, {})
+        parent = root.get("source_profile")
+        if not parent:
+            break
+        root_name = parent
+    else:
+        # Let normal SDK authentication report an invalid profile chain.
+        return
+
+    credentials: Credentials | None
+    credential_source = root.get("credential_source")
+    if credential_source:
+        runtime_session = sdk_session(
+            None, config_file=config_file, credentials_file=credentials_file
+        )
+        resolver = runtime_session._session.get_component("credential_provider")
+        credentials = CanonicalNameCredentialSourcer(
+            resolver.providers
+        ).source_credentials(credential_source)
+        directive = f"credential_source = {credential_source}"
+    else:
+        root_session = (
+            session
+            if root_name == profile_name
+            else sdk_session(
+                root_name, config_file=config_file, credentials_file=credentials_file
+            )
+        )
+        credentials = root_session.get_credentials()
+        runtime_sources = {
+            "iam-role": "Ec2InstanceMetadata",
+            "container-role": "EcsContainer",
+        }
+        runtime_source = (
+            runtime_sources.get(credentials.method) if credentials else None
+        )
+        directive = (
+            f"credential_source = {runtime_source}"
+            if runtime_source
+            else f"source_profile = {root_name}"
+        )
+    if credentials is not None:
+        logger.info(
+            "AWS profile %s: boto3 credentials method = %s; root directive: %s",
+            profile_name,
+            credentials.method,
+            directive,
+        )
 
 
 def read_profiles(
@@ -253,7 +328,7 @@ class AWSAuth:
         )
         self._lock = RLock()
         self._loaded = False
-        self._skipped: list[str] = []
+        self._skipped: dict[str, str] = {}
         self._contexts: dict[str, SourceContext] = {}
         self._management_ctx: SourceContext | None = None
 
@@ -309,8 +384,7 @@ class AWSAuth:
                     role_arn = profiles[profile_name].get("role_arn", "")
                     parts = role_arn.split(":", 5)
                     account = parts[4] if len(parts) == 6 else ""
-                    label = f"{account} via {profile_name}" if account else profile_name
-                    self._skipped.append(f"{label} ({error_reason(error)})")
+                    self._skipped[account or profile_name] = error_reason(error)
                     logger.error(
                         "Skipping AWS profile %s: failed to authenticate (%s)%s",
                         profile_name,
@@ -324,10 +398,6 @@ class AWSAuth:
                 context = future.result()
                 existing = self._contexts.get(context.account_id)
                 if existing is not None:
-                    self._skipped.append(
-                        f"{context.account_id} via {profile_name} "
-                        f"(already collected through {existing.profile_name})"
-                    )
                     logger.warning(
                         "Skipping AWS profile %s: account %s is already collected "
                         "through profile %s",
@@ -350,11 +420,22 @@ class AWSAuth:
 
     def log_summary(self, *, completed: bool = True) -> None:
         """Report the authentication inventory after the collection pipeline ends."""
+        skipped = {
+            account: reason
+            for account, reason in self._skipped.items()
+            if account not in self._contexts
+        }
+        if not completed:
+            skipped.update(dict.fromkeys(self._contexts, "collection interrupted"))
+        logger.info("AWS collection %s", "completed" if completed else "interrupted")
         logger.info(
-            "AWS collection summary (%s): collected: %s; skipped: %s",
-            "completed" if completed else "interrupted",
-            ", ".join(self._contexts) or "none",
-            "; ".join(self._skipped) or "none",
+            "AWS collection summary: %s",
+            json.dumps(
+                {
+                    "collected": list(self._contexts) if completed else [],
+                    "skipped": skipped,
+                }
+            ),
         )
 
     def _open(self, profile_name: str) -> SourceContext:

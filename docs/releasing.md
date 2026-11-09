@@ -18,6 +18,9 @@ when a GitHub Release is published.
 A push never releases. A bare pushed git tag never releases either: no
 workflow reacts to it. The release event is **publishing a GitHub Release**
 whose tag is `vX.Y.Z`; publishing creates the tag.
+For a prerelease, mark the GitHub Release as a prerelease and use
+`vX.Y.Z-rcN`, where `N` is a positive decimal integer without leading zeroes
+(`rc1`, `rc2`, …). A bare `vX.Y.Z` is reserved for the full release.
 
 ## Tags
 
@@ -25,18 +28,23 @@ whose tag is `vX.Y.Z`; publishing creates the tag.
 | --- | --- | --- |
 | push to `dev` | none | `<sha>`, `dev` |
 | push to `main` | none | `<sha>`, `main` |
-| GitHub Release published | the release's `vX.Y.Z` | `vX.Y.Z`, `X.Y`, `latest` |
-| GitHub *pre*release published | the release's `vX.Y.Z` | `vX.Y.Z` only |
+| GitHub full Release published | the release's `vX.Y.Z` | `vX.Y.Z`, `latest` |
+| GitHub *pre*release published | the release's `vX.Y.Z-rcN` | `vX.Y.Z-rcN` only; leaves `vX.Y.Z` unoccupied and does not move `latest` |
 
 `<sha>` is the full commit SHA and is the image's identity. Everything else
 is a name for one of those.
 
-- `vX.Y.Z` is immutable. The workflow refuses to publish a version ECR
-  already holds; bump `extension.yaml` instead.
-- `X.Y` and `latest` are moving pointers for consumers who want the newest
-  release in a line.
-- `main` and `dev` are moving pointers for integration deployments and smoke
-  environments. Anything that must be reproducible pins `<sha>` or `vX.Y.Z`.
+- `vX.Y.Z` and `vX.Y.Z-rcN` are immutable. The workflow refuses to overwrite
+  either tag if ECR already holds it. Choose the next rc number for another
+  prerelease; reserve a new version in both version files for another full release.
+- Only `dev`, `main` and `latest` are moving pointers and are excluded from
+  ECR tag immutability. `dev` and `main` serve integration deployments and
+  smoke environments; `latest` follows full releases.
+- Every other image tag is immutable: `<sha>` and every version-shaped tag,
+  including `vX.Y.Z`, `vX.Y.Z-rcN` and `X.Y`, identify one definitive build
+  forever. Any existing `X.Y` tag is a snapshot; this workflow no longer
+  publishes `X.Y` tags. Anything that must be reproducible pins `<sha>`,
+  `vX.Y.Z` or `vX.Y.Z-rcN`.
 
 This is the `docker/metadata-action` convention (`type=sha`,
 `type=ref,event=branch`, semver tags and `latest` only on a release) and the
@@ -45,8 +53,9 @@ push build uses that action so the shape is recognisable.
 ## Versions
 
 `extension.yaml` `version` is the single source; `Cargo.toml` must equal it.
-Every build checks both, so a mismatch fails at push time rather than at
-release time.
+Both hold plain `X.Y.Z`, including during prereleases; the `-rcN` suffix
+belongs only to the GitHub Release's git tag and its ECR tag. Every build
+checks both files, so a mismatch fails at push time rather than at release time.
 
 Because `main` is always expected to be releasable, the bump happens at the
 *front* of the work. A task that warrants a new version updates
@@ -70,6 +79,20 @@ Every push to `main` checks that `v$(version)` does not already exist as a
 git tag. That catches the one way `main` stops being releasable: the version
 on `main` has already shipped and nobody reserved the next one.
 
+The version on `main` is a reservation for the next full release. Immediately
+after a full release is published, `main` still carries the released version.
+The first subsequent merge into `main` must carry the next reservation in
+both `extension.yaml` and `Cargo.toml`, even if the change is unrelated to
+releasing. Otherwise the gate fails with `v<version> is already released at
+<sha>; bump extension.yaml so main stays releasable`. This makes a post-release fix
+declare itself as the next patch version instead of silently reshipping a
+released number.
+
+A suffixed prerelease does not require that bump: after publishing
+`v0.4.0-rc1`, `refs/tags/v0.4.0` still does not exist. The gate checks that
+exact bare tag, so pushes to `main` can continue reserving `0.4.0` until GA.
+The prerelease occupies neither the bare git tag nor the bare ECR tag.
+
 ## Cutting a release
 
 1. Release preparation lands in `dev` first: the changelog's
@@ -79,12 +102,23 @@ on `main` has already shipped and nobody reserved the next one.
 2. CI on `dev` tests the candidate and builds `:<sha>` / `:dev`.
 3. Open the `dev` → `main` PR, get it reviewed, and merge it with a merge
    commit. CI on `main` verifies the version is not already released and
-   builds `:<sha>` / `:main` for the merge commit.
+   normally builds `:<sha>` / `:main` afresh for the new merge commit. Its
+   digest need not equal the `dev` smoke image's digest. If that exact commit
+   already has a SHA image, CI reuses it instead of rebuilding.
 4. Publish a GitHub Release on `main` with tag `vX.Y.Z`, where `X.Y.Z`
-   equals `extension.yaml` at that commit. Leave the body empty.
+   equals `extension.yaml` at that commit. For a prerelease, use
+   `vX.Y.Z-rcN` and mark it as a prerelease; for example, `v0.4.0-rc1`.
+   Bare prerelease tags, `rc0`, `rc01`, `beta` suffixes and suffixed full
+   releases are rejected. Leave the body empty.
 5. CI retags the existing `main` image — no build runs — and writes the
    Release body from `CHANGELOG.md`: the `## [X.Y.Z]` section followed by the
-   `COMPATIBILITY.md` row for `X.Y.Z`.
+   `COMPATIBILITY.md` row for `X.Y.Z`. Prereleases use these same plain-version
+   records and publish only their full rc tag. Digest identity holds from
+   the existing main SHA image to the release.
+6. After full-release publication, reserve the next version in both version
+   files through `dev`, so the first subsequent merge into `main` carries
+   that reservation. A fix normally reserves the next patch version. After
+   a suffixed prerelease, keep the current reservation for GA.
 
 The job fails without touching ECR if the release tag and `extension.yaml`
 disagree, the tagged commit is not on `main`, `main` has no build for it,
@@ -123,6 +157,20 @@ pushing a tag. The common pattern with a tag ruleset restricting who creates
 `v*` tags would cover the access concern equally well; it would not cover the
 notes-and-prerelease concern, which is the one that matters here.
 
+### Prereleases require `-rcN` while the source version stays plain
+
+The common pattern puts a prerelease suffix in the package version. Here
+`extension.yaml` and `Cargo.toml` keep `X.Y.Z`; only the Release tag and
+ECR tag carry `-rcN`, with `N` matching `[1-9][0-9]*`.
+
+Reason: preview publication must not consume the immutable `vX.Y.Z` reserved
+for GA or trip the exact bare-tag gate on `main`. Keeping the single plain
+source version lets release candidates and GA describe the same collector
+contract without a version bump just to remove a suffix. The tradeoff is
+that the version reported by the image does not distinguish an rc from GA;
+use its immutable rc tag or commit SHA. Only the rc naming convention is
+accepted, and the GitHub prerelease flag must agree with it.
+
 ### Releases retag the `main` image instead of rebuilding
 
 The common pattern rebuilds the image on the tag event. This repository
@@ -138,13 +186,11 @@ verifies and renames. The cost is a constraint: a release can only point at a
 commit `main` has already built, and the job enforces that.
 
 The guarantee is precise: digest identity holds from the `main` build to the
-release. The `dev` build of the same tree is a separate build with its own
-digest, because the `dev` → `main` merge commit is a different commit. It is
-the smoke artifact for the candidate, not the artifact that ships. `main`
-accepts changes only through reviewed pull requests, a rule set above this
-repository, so a fast-forward that would make the two builds one is not
-available; the merge commit is the ordinary pattern and needs no further
-justification.
+release. The `dev` → `main` promotion uses a reviewed PR with a merge commit.
+That new commit normally gets a fresh build on `main`, so its digest need not
+equal the `dev` smoke image's digest, even for the same tree. Existing SHA
+images are reused on reruns and manual dispatches. This reuse does not change
+the chosen merge-commit promotion policy.
 
 ### The image carries the plain `X.Y.Z` on every branch
 

@@ -2,6 +2,8 @@
 -- are target-start, shard-size, target-start, and target-end respectively.
 -- One selector may be shared by many statements, so resolve it once and store a
 -- sorted target-ID list rather than repeating ARN pattern matching per statement.
+-- Only one principal/target batch is live; never accumulate selector lists globally.
+DELETE FROM __SCHEMA__.identity_selector_target_maps;
 INSERT INTO __SCHEMA__.identity_selector_target_maps
 SELECT
     programs.selector_id,
@@ -10,7 +12,7 @@ SELECT
         DISTINCT targets.target_id
         ORDER BY targets.target_id
     ) AS target_ids
-FROM __SCHEMA__.identity_resource_selector_programs programs
+FROM identity_resource_selector_program_batch programs
 CROSS JOIN unnest(programs.selector_patterns) patterns(pattern)
 JOIN permission_target_dimensions targets
   ON targets.target_id >= ?
