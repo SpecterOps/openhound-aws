@@ -28,8 +28,8 @@ For a prerelease, mark the GitHub Release as a prerelease and use
 | --- | --- | --- |
 | push to `dev` | none | `<sha>`, `dev` |
 | push to `main` | none | `<sha>`, `main` |
-| GitHub full Release published | the release's `vX.Y.Z` | `vX.Y.Z`, `X.Y`, `latest` |
-| GitHub *pre*release published | the release's `vX.Y.Z-rcN` | `vX.Y.Z-rcN` only; leaves `vX.Y.Z` unoccupied and does not move `X.Y` or `latest` |
+| GitHub full Release published | the release's `vX.Y.Z` | `vX.Y.Z`, `latest` |
+| GitHub *pre*release published | the release's `vX.Y.Z-rcN` | `vX.Y.Z-rcN` only; leaves `vX.Y.Z` unoccupied and does not move `latest` |
 
 `<sha>` is the full commit SHA and is the image's identity. Everything else
 is a name for one of those.
@@ -37,11 +37,14 @@ is a name for one of those.
 - `vX.Y.Z` and `vX.Y.Z-rcN` are immutable. The workflow refuses to overwrite
   either tag if ECR already holds it. Choose the next rc number for another
   prerelease; reserve a new version in both version files for another full release.
-- `X.Y` and `latest` are moving pointers for consumers who want the newest
-  release in a line.
-- `main` and `dev` are moving pointers for integration deployments and smoke
-  environments. Anything that must be reproducible pins `<sha>`, `vX.Y.Z`
-  or `vX.Y.Z-rcN`.
+- Only `dev`, `main` and `latest` are moving pointers and are excluded from
+  ECR tag immutability. `dev` and `main` serve integration deployments and
+  smoke environments; `latest` follows full releases.
+- Every other image tag is immutable: `<sha>` and every version-shaped tag,
+  including `vX.Y.Z`, `vX.Y.Z-rcN` and `X.Y`, identify one definitive build
+  forever. Any existing `X.Y` tag is a snapshot; this workflow no longer
+  publishes `X.Y` tags. Anything that must be reproducible pins `<sha>`,
+  `vX.Y.Z` or `vX.Y.Z-rcN`.
 
 This is the `docker/metadata-action` convention (`type=sha`,
 `type=ref,event=branch`, semver tags and `latest` only on a release) and the

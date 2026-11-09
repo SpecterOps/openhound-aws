@@ -4,7 +4,7 @@ name: Build and push image to ECR
 #
 #   push to dev / main        -> build :<sha> if this commit has no image yet,
 #                                then point :<branch> at it
-#   GitHub full Release       -> no build; point :vX.Y.Z, :X.Y and :latest at
+#   GitHub full Release       -> no build; point :vX.Y.Z and :latest at
 #                                the existing :<sha>
 #   GitHub prerelease         -> :vX.Y.Z-rcN only; N is a positive decimal
 #                                integer without leading zeroes; GA stays free
@@ -332,7 +332,7 @@ jobs:
           set -euo pipefail
           tags=(-t "${IMAGE}:${TAG}")
           if [[ "$PRERELEASE" != "true" ]]; then
-            tags+=(-t "${IMAGE}:${VERSION%.*}" -t "${IMAGE}:latest")
+            tags+=(-t "${IMAGE}:latest")
           fi
           docker buildx imagetools create "${tags[@]}" "${IMAGE}:${SHA}"
           docker buildx imagetools inspect "${IMAGE}:${TAG}"
