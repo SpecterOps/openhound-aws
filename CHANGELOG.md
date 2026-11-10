@@ -7,6 +7,16 @@ source and `COMPATIBILITY.md` records the schema each release emits.
 
 ## [Unreleased]
 
+## [0.4.1] - 2026-11-10
+
+### Fixed
+
+- BED-10507 Scheduled collections sent the graph to BloodHound Enterprise one
+  envelope per request (about seven edges on a 32 GB host), tens of thousands
+  of requests for a mid-sized organization. The conversion stage now buffers
+  its load files so each ingest request carries about 10,000 edges. Envelope
+  sizing and the collection and preprocessing writer settings are unchanged.
+
 ## [0.4.0] - 2026-10-31
 
 ### Added
