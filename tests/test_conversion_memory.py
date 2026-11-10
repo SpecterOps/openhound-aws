@@ -1535,3 +1535,82 @@ def test_lookup_out_of_memory_never_becomes_missing_permission_data(
         value = getattr(lookup, method)(*args, **kwargs)
         if method.startswith("iter_"):
             list(value)
+
+
+def test_conversion_load_files_hold_full_ingest_requests(tmp_path, monkeypatch) -> None:
+    """BED-10507: DLT hands a custom destination one line of a load file per call,
+    so a conversion load file written one envelope per line makes every BloodHound
+    ingest request carry a single envelope. The conversion writer must buffer
+    enough envelopes per line for a full ingest request."""
+    import gzip
+    import json
+
+    import dlt
+    from openhound.core.asset import BaseAsset
+    from openhound.core.convert import Converter
+    from openhound.core.progress import Progress
+    from openhound.sources.opengraph.source import GraphResource, opengraph
+
+    from openhound_aws import runtime
+    from openhound_aws.graph import Edge, EdgePath
+
+    class Asset(BaseAsset):
+        @property
+        def as_node(self):
+            return None
+
+        @property
+        def edges(self):
+            for index in range(3000):
+                yield Edge(
+                    "AWS_Test",
+                    EdgePath(value=str(index), match_by="id"),
+                    EdgePath(value="target", match_by="id"),
+                )
+
+    monkeypatch.setenv("DLT_DATA_DIR", str(tmp_path / "dlt"))
+    monkeypatch.setattr(
+        "openhound_aws.preproc_compat._available_resources", lambda: (4_000_000_000, 2)
+    )
+    # Small request target so 3,000 edges span several full lines.
+    monkeypatch.setattr(runtime, "INGEST_EDGES_PER_REQUEST", 500, raising=False)
+    runtime.configure_conversion_memory()
+    envelope_edges = dlt.config["sources.opengraph.batch_size"]
+    expected_per_line = max(1, 500 // envelope_edges)
+    assert dlt.config["data_writer.buffer_max_items"] == expected_per_line
+
+    folder = tmp_path / "input" / "assets"
+    folder.mkdir(parents=True)
+    with gzip.open(folder / "data.jsonl.gz", "wt") as stream:
+        stream.write("{}\n")
+    converter = Converter(
+        "bed_10507",
+        tmp_path / "input",
+        None,
+        tmp_path / "output",
+        progress=Progress.log,
+    )
+    converter.output_path.mkdir()
+    converter.pipeline.run(
+        opengraph(
+            [GraphResource("assets", Asset)], str(tmp_path / "input"), lookup=None
+        )
+    )
+
+    # The load files are what DLT reads line by line when ingesting to BloodHound.
+    load_files = [
+        path
+        for path in (tmp_path / "dlt" / "pipelines").rglob("*.typed-jsonl")
+        if not path.name.startswith("_dlt")
+    ]
+    assert load_files, "converter wrote no load files"
+    items_per_line = []
+    for path in load_files:
+        with path.open() as stream:
+            for line in stream:
+                decoded = json.loads(line)
+                items_per_line.append(len(decoded) if isinstance(decoded, list) else 1)
+    assert max(items_per_line) == expected_per_line, (
+        f"expected lines of {expected_per_line} envelopes; "
+        f"line sizes seen: {sorted(set(items_per_line))}"
+    )
