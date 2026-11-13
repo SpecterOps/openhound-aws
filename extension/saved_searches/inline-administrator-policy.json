@@ -1,5 +1,7 @@
 {
+  "query_key": "AWS_inline_administrator_policy",
   "name": "AWS: Inline Administrator Policy",
   "query": "MATCH p=(n:Tag_Tier_Zero)-[r]->(:AWS_Account)\nWHERE (n:AWS_Role OR n:AWS_User)\nAND size(n.inline_policies) > 0\nAND NOT (n)-[:AWS_HasPolicy]->()\nAND r.is_traversable = true\nRETURN p\nLIMIT 1000",
-  "description": "Tier Zero roles and users that have at least one inline policy, no directly attached managed policy (AWS_HasPolicy), and a traversable account-takeover edge. Inline policies are stored on the principal, not represented by AWS_HasPolicy edges. This is a screening heuristic: group policies or other permissions can also contribute to the takeover edge; the query does not prove the inline policy grants AdministratorAccess."
+  "description": "Tier Zero roles and users that have at least one inline policy, no directly attached managed policy (AWS_HasPolicy), and a traversable account-takeover edge. Inline policies are stored on the principal, not represented by AWS_HasPolicy edges. This is a screening heuristic: group policies or other permissions can also contribute to the takeover edge; the query does not prove the inline policy grants AdministratorAccess.",
+  "category": "Risky Configuration"
 }

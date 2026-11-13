@@ -1,5 +1,7 @@
 {
+  "query_key": "AWS_workload_runs_as_tier0_account_takeover",
   "name": "AWS: Workloads Running as Tier Zero Roles with Account Takeover",
   "query": "MATCH p=()-[:AWS_RunsAs]->(b:AWS_Role:Tag_Tier_Zero)-[r]->(:AWS_Account)\nWHERE r.is_traversable = true\nRETURN p\nLIMIT 1000",
-  "description": "Workloads (compute resources connected via AWS_RunsAs) that run as a Tier Zero role which in turn has a traversable edge into an AWS_Account. Compromising the workload yields the Tier Zero role's credentials and, through it, account takeover."
+  "description": "Workloads (compute resources connected via AWS_RunsAs) that run as a Tier Zero role which in turn has a traversable edge into an AWS_Account. Compromising the workload yields the Tier Zero role's credentials and, through it, account takeover.",
+  "category": "Account Takeover"
 }
