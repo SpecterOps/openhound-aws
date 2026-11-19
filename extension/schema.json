@@ -692,13 +692,6 @@
       "description": "Structural containment (organization contains accounts, account contains principals, buckets, keys, etc.)",
       "is_traversable": true,
       "info": {
-        "composite_view": {
-          "title": "Composite View",
-          "position": 1,
-          "markdown": {
-            "content": "**Original edge:** `{{ .Kind.Name }}`\n\n{{ with .Properties.composite_components }}\n**Observed constituent permissions:**\n\n```json\n{{ toPrettyJson (fromJson .) }}\n```\n{{ end }}\n\n{{ $query := printf `MATCH p = (source)-[original:AWS_Contains]->(target)\nWHERE id(original) = %v\nRETURN p LIMIT 500` .RelationshipID }}\n{{ $encodedQuery := $query | b64enc | urlquery }}\n[View Composite Graph In New Tab](/ui/explore?exploreSearchTab=cypher&searchType=cypher&cypherSearch={{ $encodedQuery }})"
-          }
-        },
         "description": {
           "title": "Description",
           "position": 2,
@@ -770,13 +763,6 @@
       "description": "Compute resource (EC2 instance, Lambda function, CloudFormation stack) executes as an IAM role",
       "is_traversable": true,
       "info": {
-        "composite_view": {
-          "title": "Composite View",
-          "position": 1,
-          "markdown": {
-            "content": "**Original edge:** `{{ .Kind.Name }}`\n\n{{ with .Properties.composite_components }}\n**Observed constituent permissions:**\n\n```json\n{{ toPrettyJson (fromJson .) }}\n```\n{{ end }}\n\n{{ $query := printf `MATCH p = (source)-[original:AWS_RunsAs]->(target)\nWHERE id(original) = %v\nRETURN p LIMIT 500` .RelationshipID }}\n{{ $encodedQuery := $query | b64enc | urlquery }}\n[View Composite Graph In New Tab](/ui/explore?exploreSearchTab=cypher&searchType=cypher&cypherSearch={{ $encodedQuery }})"
-          }
-        },
         "description": {
           "title": "Description",
           "position": 2,
@@ -1086,13 +1072,6 @@
       "description": "Principal can call iam:CreateAccessKey to create a new access key for a user",
       "is_traversable": true,
       "info": {
-        "composite_view": {
-          "title": "Composite View",
-          "position": 1,
-          "markdown": {
-            "content": "**Original edge:** `{{ .Kind.Name }}`\n\n{{ with .Properties.allow_sources }}\n**Recorded policy sources:** {{ . }}\n{{ end }}\n\n{{ with .Properties.composite_components }}\n**Observed constituent permissions:**\n\n```json\n{{ toPrettyJson (fromJson .) }}\n```\n{{ end }}\n\n{{ $query := printf `MATCH p = (source)-[original:AWS_CanCreateAccessKey]->(target)\nWHERE id(original) = %v\nRETURN p LIMIT 500` .RelationshipID }}\n{{ $encodedQuery := $query | b64enc | urlquery }}\n[View Composite Graph In New Tab](/ui/explore?exploreSearchTab=cypher&searchType=cypher&cypherSearch={{ $encodedQuery }})\n\n{{ with .Properties.allow_sources }}\n{{ $sources := . | replace \"\\\\\" \"\\\\\\\\\" | replace \"'\" \"\\\\'\" }}\n{{ $policyQuery := printf `MATCH p = (source)-[:AWS_MemberOf|AWS_HasPolicy*1..2]->(policy:AWS_Policy)\nWHERE id(source) = %v AND (', ' + '%s') CONTAINS (', ' + policy.policy_name + '/')\nRETURN p LIMIT 500` $.Source.NodeID $sources }}\n{{ $encodedPolicyQuery := $policyQuery | b64enc | urlquery }}\n[View Recorded Policy Attachments In New Tab](/ui/explore?exploreSearchTab=cypher&searchType=cypher&cypherSearch={{ $encodedPolicyQuery }})\n{{ end }}"
-          }
-        },
         "description": {
           "title": "Description",
           "position": 2,
@@ -1124,13 +1103,6 @@
       "description": "Principal can call iam:CreateLoginProfile to create a console password for a user",
       "is_traversable": true,
       "info": {
-        "composite_view": {
-          "title": "Composite View",
-          "position": 1,
-          "markdown": {
-            "content": "**Original edge:** `{{ .Kind.Name }}`\n\n{{ with .Properties.allow_sources }}\n**Recorded policy sources:** {{ . }}\n{{ end }}\n\n{{ with .Properties.composite_components }}\n**Observed constituent permissions:**\n\n```json\n{{ toPrettyJson (fromJson .) }}\n```\n{{ end }}\n\n{{ $query := printf `MATCH p = (source)-[original:AWS_CanCreateLoginProfile]->(target)\nWHERE id(original) = %v\nRETURN p LIMIT 500` .RelationshipID }}\n{{ $encodedQuery := $query | b64enc | urlquery }}\n[View Composite Graph In New Tab](/ui/explore?exploreSearchTab=cypher&searchType=cypher&cypherSearch={{ $encodedQuery }})\n\n{{ with .Properties.allow_sources }}\n{{ $sources := . | replace \"\\\\\" \"\\\\\\\\\" | replace \"'\" \"\\\\'\" }}\n{{ $policyQuery := printf `MATCH p = (source)-[:AWS_MemberOf|AWS_HasPolicy*1..2]->(policy:AWS_Policy)\nWHERE id(source) = %v AND (', ' + '%s') CONTAINS (', ' + policy.policy_name + '/')\nRETURN p LIMIT 500` $.Source.NodeID $sources }}\n{{ $encodedPolicyQuery := $policyQuery | b64enc | urlquery }}\n[View Recorded Policy Attachments In New Tab](/ui/explore?exploreSearchTab=cypher&searchType=cypher&cypherSearch={{ $encodedPolicyQuery }})\n{{ end }}"
-          }
-        },
         "description": {
           "title": "Description",
           "position": 2,
@@ -1152,13 +1124,6 @@
       "description": "Principal can call iam:UpdateLoginProfile to change a user's console password",
       "is_traversable": true,
       "info": {
-        "composite_view": {
-          "title": "Composite View",
-          "position": 1,
-          "markdown": {
-            "content": "**Original edge:** `{{ .Kind.Name }}`\n\n{{ with .Properties.allow_sources }}\n**Recorded policy sources:** {{ . }}\n{{ end }}\n\n{{ with .Properties.composite_components }}\n**Observed constituent permissions:**\n\n```json\n{{ toPrettyJson (fromJson .) }}\n```\n{{ end }}\n\n{{ $query := printf `MATCH p = (source)-[original:AWS_CanUpdateLoginProfile]->(target)\nWHERE id(original) = %v\nRETURN p LIMIT 500` .RelationshipID }}\n{{ $encodedQuery := $query | b64enc | urlquery }}\n[View Composite Graph In New Tab](/ui/explore?exploreSearchTab=cypher&searchType=cypher&cypherSearch={{ $encodedQuery }})\n\n{{ with .Properties.allow_sources }}\n{{ $sources := . | replace \"\\\\\" \"\\\\\\\\\" | replace \"'\" \"\\\\'\" }}\n{{ $policyQuery := printf `MATCH p = (source)-[:AWS_MemberOf|AWS_HasPolicy*1..2]->(policy:AWS_Policy)\nWHERE id(source) = %v AND (', ' + '%s') CONTAINS (', ' + policy.policy_name + '/')\nRETURN p LIMIT 500` $.Source.NodeID $sources }}\n{{ $encodedPolicyQuery := $policyQuery | b64enc | urlquery }}\n[View Recorded Policy Attachments In New Tab](/ui/explore?exploreSearchTab=cypher&searchType=cypher&cypherSearch={{ $encodedPolicyQuery }})\n{{ end }}"
-          }
-        },
         "description": {
           "title": "Description",
           "position": 2,
@@ -1260,13 +1225,6 @@
       "description": "Principal can call sts:AssumeRole to assume a role (dual authorization: IAM policy + trust policy)",
       "is_traversable": true,
       "info": {
-        "composite_view": {
-          "title": "Composite View",
-          "position": 1,
-          "markdown": {
-            "content": "**Original edge:** `{{ .Kind.Name }}`\n\n**Source:** `{{ .Source.Properties.name | default \"Unknown principal\" }}`\n\n**Destination:** `{{ .Target.Properties.name | default \"Unknown role\" }}`\n\n{{ with .Properties.allow_sources }}\n**Recorded identity-policy sources:** {{ . }}\n{{ else }}\nNo managed identity-policy source was recorded for this edge. This does not mean no policy contributed.\n{{ end }}\n\n{{ with .Properties.composite_components }}\n**Observed constituent permissions:**\n\n```json\n{{ . | fromJson | toPrettyJson }}\n```\n{{ end }}\n\n{{ $query := printf `MATCH p = (source)-[original:AWS_CanAssumeRole]->(target)\nWHERE id(original) = %v\nRETURN p LIMIT 500` .RelationshipID }}\n{{ $encodedQuery := $query | b64enc | urlquery }}\n[View Composite Graph In New Tab](/ui/explore?exploreSearchTab=cypher&searchType=cypher&cypherSearch={{ $encodedQuery }})"
-          }
-        },
         "description": {
           "title": "Description",
           "position": 2,
@@ -1344,13 +1302,6 @@
       "description": "Principal can call sts:AssumeRoleWithSAML to assume a role via SAML federation",
       "is_traversable": true,
       "info": {
-        "composite_view": {
-          "title": "Composite View",
-          "position": 1,
-          "markdown": {
-            "content": "**Original edge:** `{{ .Kind.Name }}`\n\nThis relationship starts at a provider or cluster, so there is no source-principal managed policy attachment to display.\n\n{{ with .Properties.composite_components }}\n**Observed constituent permissions:**\n\n```json\n{{ toPrettyJson (fromJson .) }}\n```\n{{ end }}\n\n{{ $query := printf `MATCH p = (source)-[original:AWS_CanAssumeRoleWithSAML]->(target)\nWHERE id(original) = %v\nRETURN p LIMIT 500` .RelationshipID }}\n{{ $encodedQuery := $query | b64enc | urlquery }}\n[View Composite Graph In New Tab](/ui/explore?exploreSearchTab=cypher&searchType=cypher&cypherSearch={{ $encodedQuery }})"
-          }
-        },
         "description": {
           "title": "Description",
           "position": 2,
@@ -1372,13 +1323,6 @@
       "description": "Principal can call sts:AssumeRoleWithWebIdentity to assume a role via OIDC federation",
       "is_traversable": true,
       "info": {
-        "composite_view": {
-          "title": "Composite View",
-          "position": 1,
-          "markdown": {
-            "content": "**Original edge:** `{{ .Kind.Name }}`\n\nThis relationship starts at a provider or cluster, so there is no source-principal managed policy attachment to display.\n\n{{ with .Properties.composite_components }}\n**Observed constituent permissions:**\n\n```json\n{{ toPrettyJson (fromJson .) }}\n```\n{{ end }}\n\n{{ $query := printf `MATCH p = (source)-[original:AWS_CanAssumeRoleWithWebIdentity]->(target)\nWHERE id(original) = %v\nRETURN p LIMIT 500` .RelationshipID }}\n{{ $encodedQuery := $query | b64enc | urlquery }}\n[View Composite Graph In New Tab](/ui/explore?exploreSearchTab=cypher&searchType=cypher&cypherSearch={{ $encodedQuery }})"
-          }
-        },
         "description": {
           "title": "Description",
           "position": 2,
@@ -1410,13 +1354,6 @@
       "description": "Principal can call iam:UpdateSAMLProvider to update the metadata of a SAML provider",
       "is_traversable": true,
       "info": {
-        "composite_view": {
-          "title": "Composite View",
-          "position": 1,
-          "markdown": {
-            "content": "**Original edge:** `{{ .Kind.Name }}`\n\n{{ with .Properties.allow_sources }}\n**Recorded policy sources:** {{ . }}\n{{ end }}\n\n{{ with .Properties.composite_components }}\n**Observed constituent permissions:**\n\n```json\n{{ toPrettyJson (fromJson .) }}\n```\n{{ end }}\n\n{{ $query := printf `MATCH p = (source)-[original:AWS_CanUpdateSAMLProvider]->(target)\nWHERE id(original) = %v\nRETURN p LIMIT 500` .RelationshipID }}\n{{ $encodedQuery := $query | b64enc | urlquery }}\n[View Composite Graph In New Tab](/ui/explore?exploreSearchTab=cypher&searchType=cypher&cypherSearch={{ $encodedQuery }})\n\n{{ with .Properties.allow_sources }}\n{{ $sources := . | replace \"\\\\\" \"\\\\\\\\\" | replace \"'\" \"\\\\'\" }}\n{{ $policyQuery := printf `MATCH p = (source)-[:AWS_MemberOf|AWS_HasPolicy*1..2]->(policy:AWS_Policy)\nWHERE id(source) = %v AND (', ' + '%s') CONTAINS (', ' + policy.policy_name + '/')\nRETURN p LIMIT 500` $.Source.NodeID $sources }}\n{{ $encodedPolicyQuery := $policyQuery | b64enc | urlquery }}\n[View Recorded Policy Attachments In New Tab](/ui/explore?exploreSearchTab=cypher&searchType=cypher&cypherSearch={{ $encodedPolicyQuery }})\n{{ end }}"
-          }
-        },
         "description": {
           "title": "Description",
           "position": 2,
@@ -1448,13 +1385,6 @@
       "description": "Principal can call iam:UpdateOpenIDConnectProviderThumbprint to update an OIDC provider's thumbprint",
       "is_traversable": true,
       "info": {
-        "composite_view": {
-          "title": "Composite View",
-          "position": 1,
-          "markdown": {
-            "content": "**Original edge:** `{{ .Kind.Name }}`\n\n{{ with .Properties.allow_sources }}\n**Recorded policy sources:** {{ . }}\n{{ end }}\n\n{{ with .Properties.composite_components }}\n**Observed constituent permissions:**\n\n```json\n{{ toPrettyJson (fromJson .) }}\n```\n{{ end }}\n\n{{ $query := printf `MATCH p = (source)-[original:AWS_CanUpdateOIDCProviderThumbprint]->(target)\nWHERE id(original) = %v\nRETURN p LIMIT 500` .RelationshipID }}\n{{ $encodedQuery := $query | b64enc | urlquery }}\n[View Composite Graph In New Tab](/ui/explore?exploreSearchTab=cypher&searchType=cypher&cypherSearch={{ $encodedQuery }})\n\n{{ with .Properties.allow_sources }}\n{{ $sources := . | replace \"\\\\\" \"\\\\\\\\\" | replace \"'\" \"\\\\'\" }}\n{{ $policyQuery := printf `MATCH p = (source)-[:AWS_MemberOf|AWS_HasPolicy*1..2]->(policy:AWS_Policy)\nWHERE id(source) = %v AND (', ' + '%s') CONTAINS (', ' + policy.policy_name + '/')\nRETURN p LIMIT 500` $.Source.NodeID $sources }}\n{{ $encodedPolicyQuery := $policyQuery | b64enc | urlquery }}\n[View Recorded Policy Attachments In New Tab](/ui/explore?exploreSearchTab=cypher&searchType=cypher&cypherSearch={{ $encodedPolicyQuery }})\n{{ end }}"
-          }
-        },
         "description": {
           "title": "Description",
           "position": 2,
@@ -1737,13 +1667,6 @@
       "description": "IAM user or role can read an SSM parameter value via ssm:GetParameter, subject to recorded conditions and SecureString decryption prerequisites",
       "is_traversable": true,
       "info": {
-        "composite_view": {
-          "title": "Composite View",
-          "position": 1,
-          "markdown": {
-            "content": "**Original edge:** `{{ .Kind.Name }}`\n\n**Source:** `{{ .Source.Properties.name | default \"Unknown principal\" }}`\n\n**Destination:** `{{ .Target.Properties.name | default \"Unknown parameter\" }}`\n\n{{ with .Properties.allow_sources }}\n**Recorded identity-policy sources:** {{ . }}\n{{ else }}\nNo managed identity-policy source was recorded for this edge. This does not mean no policy contributed.\n{{ end }}\n\n{{ with .Properties.composite_components }}\n**Required SSM read and key decryption permissions:**\n\n```json\n{{ . | fromJson | toPrettyJson }}\n```\n{{ end }}\n\nPlain String/StringList reads use the direct edge. SecureString reads require a resolved key, a usable key state (Enabled or Updating), and effective same-principal kms:Decrypt in the SSM forwarding context; the recorded components identify both permissions. The default AWS-managed key grants Decrypt without a separate identity Allow, but effective denies still restrict it. Missing key inventory or authorization suppresses the read. Unknown authorization conditions remain requirements. This is terminal value access; no additional credential relationship is implied.\n\n{{ $query := printf `MATCH p = (source)-[original:AWS_CanGetSSMParameter]->(target)\nWHERE id(original) = %v\nRETURN p LIMIT 500` .RelationshipID }}\n{{ $encodedQuery := $query | b64enc | urlquery }}\n[View Composite Graph In New Tab](/ui/explore?exploreSearchTab=cypher&searchType=cypher&cypherSearch={{ $encodedQuery }})"
-          }
-        },
         "description": {
           "title": "Description",
           "position": 2,
@@ -1800,13 +1723,6 @@
       "description": "Principal can call lambda:UpdateFunctionCode to replace the code of a Lambda function",
       "is_traversable": true,
       "info": {
-        "composite_view": {
-          "title": "Composite View",
-          "position": 1,
-          "markdown": {
-            "content": "**Original edge:** `{{ .Kind.Name }}`\n\n{{ with .Properties.allow_sources }}\n**Recorded policy sources:** {{ . }}\n{{ end }}\n\n{{ with .Properties.composite_components }}\n**Observed constituent permissions:**\n\n```json\n{{ toPrettyJson (fromJson .) }}\n```\n{{ end }}\n\n{{ $query := printf `MATCH p = (source)-[original:AWS_CanUpdateLambdaCode]->(target)\nWHERE id(original) = %v\nRETURN p LIMIT 500` .RelationshipID }}\n{{ $encodedQuery := $query | b64enc | urlquery }}\n[View Composite Graph In New Tab](/ui/explore?exploreSearchTab=cypher&searchType=cypher&cypherSearch={{ $encodedQuery }})\n\n{{ with .Properties.allow_sources }}\n{{ $sources := . | replace \"\\\\\" \"\\\\\\\\\" | replace \"'\" \"\\\\'\" }}\n{{ $policyQuery := printf `MATCH p = (source)-[:AWS_MemberOf|AWS_HasPolicy*1..2]->(policy:AWS_Policy)\nWHERE id(source) = %v AND (', ' + '%s') CONTAINS (', ' + policy.policy_name + '/')\nRETURN p LIMIT 500` $.Source.NodeID $sources }}\n{{ $encodedPolicyQuery := $policyQuery | b64enc | urlquery }}\n[View Recorded Policy Attachments In New Tab](/ui/explore?exploreSearchTab=cypher&searchType=cypher&cypherSearch={{ $encodedPolicyQuery }})\n{{ end }}"
-          }
-        },
         "description": {
           "title": "Description",
           "position": 2,
@@ -1828,13 +1744,6 @@
       "description": "Principal can call lambda:UpdateFunctionConfiguration to modify a Lambda function's runtime settings (environment, role, layers, etc.)",
       "is_traversable": true,
       "info": {
-        "composite_view": {
-          "title": "Composite View",
-          "position": 1,
-          "markdown": {
-            "content": "**Original edge:** `{{ .Kind.Name }}`\n\n{{ with .Properties.allow_sources }}\n**Recorded policy sources:** {{ . }}\n{{ end }}\n\n{{ with .Properties.composite_components }}\n**Observed constituent permissions:**\n\n```json\n{{ toPrettyJson (fromJson .) }}\n```\n{{ end }}\n\n{{ $query := printf `MATCH p = (source)-[original:AWS_CanUpdateLambdaConfiguration]->(target)\nWHERE id(original) = %v\nRETURN p LIMIT 500` .RelationshipID }}\n{{ $encodedQuery := $query | b64enc | urlquery }}\n[View Composite Graph In New Tab](/ui/explore?exploreSearchTab=cypher&searchType=cypher&cypherSearch={{ $encodedQuery }})\n\n{{ with .Properties.allow_sources }}\n{{ $sources := . | replace \"\\\\\" \"\\\\\\\\\" | replace \"'\" \"\\\\'\" }}\n{{ $policyQuery := printf `MATCH p = (source)-[:AWS_MemberOf|AWS_HasPolicy*1..2]->(policy:AWS_Policy)\nWHERE id(source) = %v AND (', ' + '%s') CONTAINS (', ' + policy.policy_name + '/')\nRETURN p LIMIT 500` $.Source.NodeID $sources }}\n{{ $encodedPolicyQuery := $policyQuery | b64enc | urlquery }}\n[View Recorded Policy Attachments In New Tab](/ui/explore?exploreSearchTab=cypher&searchType=cypher&cypherSearch={{ $encodedPolicyQuery }})\n{{ end }}"
-          }
-        },
         "description": {
           "title": "Description",
           "position": 2,
@@ -1922,13 +1831,6 @@
       "description": "Principal can call ec2:ModifyInstanceAttribute to modify EC2 instance attributes such as user data for code execution",
       "is_traversable": true,
       "info": {
-        "composite_view": {
-          "title": "Composite View",
-          "position": 1,
-          "markdown": {
-            "content": "**Original edge:** `{{ .Kind.Name }}`\n\n{{ with .Properties.allow_sources }}\n**Recorded policy sources:** {{ . }}\n{{ end }}\n\n{{ with .Properties.composite_components }}\n**Observed constituent permissions:**\n\n```json\n{{ toPrettyJson (fromJson .) }}\n```\n{{ end }}\n\n{{ $query := printf `MATCH p = (source)-[original:AWS_CanModifyEC2InstanceAttribute]->(target)\nWHERE id(original) = %v\nRETURN p LIMIT 500` .RelationshipID }}\n{{ $encodedQuery := $query | b64enc | urlquery }}\n[View Composite Graph In New Tab](/ui/explore?exploreSearchTab=cypher&searchType=cypher&cypherSearch={{ $encodedQuery }})\n\n{{ with .Properties.allow_sources }}\n{{ $sources := . | replace \"\\\\\" \"\\\\\\\\\" | replace \"'\" \"\\\\'\" }}\n{{ $policyQuery := printf `MATCH p = (source)-[:AWS_MemberOf|AWS_HasPolicy*1..2]->(policy:AWS_Policy)\nWHERE id(source) = %v AND (', ' + '%s') CONTAINS (', ' + policy.policy_name + '/')\nRETURN p LIMIT 500` $.Source.NodeID $sources }}\n{{ $encodedPolicyQuery := $policyQuery | b64enc | urlquery }}\n[View Recorded Policy Attachments In New Tab](/ui/explore?exploreSearchTab=cypher&searchType=cypher&cypherSearch={{ $encodedPolicyQuery }})\n{{ end }}"
-          }
-        },
         "description": {
           "title": "Description",
           "position": 2,
@@ -2023,13 +1925,6 @@
       "description": "Principal can call ssm:SendCommand to execute commands on SSM-managed EC2 instances",
       "is_traversable": true,
       "info": {
-        "composite_view": {
-          "title": "Composite View",
-          "position": 1,
-          "markdown": {
-            "content": "**Original edge:** `{{ .Kind.Name }}`\n\n{{ with .Properties.allow_sources }}\n**Recorded policy sources:** {{ . }}\n{{ end }}\n\n{{ with .Properties.composite_components }}\n**Observed constituent permissions:**\n\n```json\n{{ toPrettyJson (fromJson .) }}\n```\n{{ end }}\n\n{{ $query := printf `MATCH p = (source)-[original:AWS_SSMCanSendCommand]->(target)\nWHERE id(original) = %v\nRETURN p LIMIT 500` .RelationshipID }}\n{{ $encodedQuery := $query | b64enc | urlquery }}\n[View Composite Graph In New Tab](/ui/explore?exploreSearchTab=cypher&searchType=cypher&cypherSearch={{ $encodedQuery }})\n\n{{ with .Properties.allow_sources }}\n{{ $sources := . | replace \"\\\\\" \"\\\\\\\\\" | replace \"'\" \"\\\\'\" }}\n{{ $policyQuery := printf `MATCH p = (source)-[:AWS_MemberOf|AWS_HasPolicy*1..2]->(policy:AWS_Policy)\nWHERE id(source) = %v AND (', ' + '%s') CONTAINS (', ' + policy.policy_name + '/')\nRETURN p LIMIT 500` $.Source.NodeID $sources }}\n{{ $encodedPolicyQuery := $policyQuery | b64enc | urlquery }}\n[View Recorded Policy Attachments In New Tab](/ui/explore?exploreSearchTab=cypher&searchType=cypher&cypherSearch={{ $encodedPolicyQuery }})\n{{ end }}"
-          }
-        },
         "description": {
           "title": "Description",
           "position": 2,
@@ -2051,13 +1946,6 @@
       "description": "Principal can call ssm:StartSession to open an interactive shell on SSM-managed EC2 instances",
       "is_traversable": true,
       "info": {
-        "composite_view": {
-          "title": "Composite View",
-          "position": 1,
-          "markdown": {
-            "content": "**Original edge:** `{{ .Kind.Name }}`\n\n{{ with .Properties.allow_sources }}\n**Recorded policy sources:** {{ . }}\n{{ end }}\n\n{{ with .Properties.composite_components }}\n**Observed constituent permissions:**\n\n```json\n{{ toPrettyJson (fromJson .) }}\n```\n{{ end }}\n\n{{ $query := printf `MATCH p = (source)-[original:AWS_SSMCanStartSession]->(target)\nWHERE id(original) = %v\nRETURN p LIMIT 500` .RelationshipID }}\n{{ $encodedQuery := $query | b64enc | urlquery }}\n[View Composite Graph In New Tab](/ui/explore?exploreSearchTab=cypher&searchType=cypher&cypherSearch={{ $encodedQuery }})\n\n{{ with .Properties.allow_sources }}\n{{ $sources := . | replace \"\\\\\" \"\\\\\\\\\" | replace \"'\" \"\\\\'\" }}\n{{ $policyQuery := printf `MATCH p = (source)-[:AWS_MemberOf|AWS_HasPolicy*1..2]->(policy:AWS_Policy)\nWHERE id(source) = %v AND (', ' + '%s') CONTAINS (', ' + policy.policy_name + '/')\nRETURN p LIMIT 500` $.Source.NodeID $sources }}\n{{ $encodedPolicyQuery := $policyQuery | b64enc | urlquery }}\n[View Recorded Policy Attachments In New Tab](/ui/explore?exploreSearchTab=cypher&searchType=cypher&cypherSearch={{ $encodedPolicyQuery }})\n{{ end }}"
-          }
-        },
         "description": {
           "title": "Description",
           "position": 2,
@@ -2094,13 +1982,6 @@
       "description": "Principal can call cloudformation:UpdateStack to rewrite a stack's template and have CloudFormation execute it as the stack's execution role; the compromise continues to that role via AWS_RunsAs",
       "is_traversable": true,
       "info": {
-        "composite_view": {
-          "title": "Composite View",
-          "position": 1,
-          "markdown": {
-            "content": "**Original edge:** `{{ .Kind.Name }}`\n\n{{ with .Properties.allow_sources }}\n**Recorded policy sources:** {{ . }}\n{{ end }}\n\n{{ with .Properties.composite_components }}\n**Observed constituent permissions:**\n\n```json\n{{ toPrettyJson (fromJson .) }}\n```\n{{ end }}\n\n{{ $query := printf `MATCH p = (source)-[original:AWS_CanUpdateCloudFormationStack]->(target)\nWHERE id(original) = %v\nRETURN p LIMIT 500` .RelationshipID }}\n{{ $encodedQuery := $query | b64enc | urlquery }}\n[View Composite Graph In New Tab](/ui/explore?exploreSearchTab=cypher&searchType=cypher&cypherSearch={{ $encodedQuery }})\n\n{{ with .Properties.allow_sources }}\n{{ $sources := . | replace \"\\\\\" \"\\\\\\\\\" | replace \"'\" \"\\\\'\" }}\n{{ $policyQuery := printf `MATCH p = (source)-[:AWS_MemberOf|AWS_HasPolicy*1..2]->(policy:AWS_Policy)\nWHERE id(source) = %v AND (', ' + '%s') CONTAINS (', ' + policy.policy_name + '/')\nRETURN p LIMIT 500` $.Source.NodeID $sources }}\n{{ $encodedPolicyQuery := $policyQuery | b64enc | urlquery }}\n[View Recorded Policy Attachments In New Tab](/ui/explore?exploreSearchTab=cypher&searchType=cypher&cypherSearch={{ $encodedPolicyQuery }})\n{{ end }}"
-          }
-        },
         "description": {
           "title": "Description",
           "position": 2,
@@ -2150,13 +2031,6 @@
       "description": "Structural edge from an EKS cluster to one of its managed node groups (derived from the node group's clusterName). Traversable because a Kubernetes admin on the cluster can schedule a pod on the node group via nodeSelector and read the node role's credentials from IMDS.",
       "is_traversable": true,
       "info": {
-        "composite_view": {
-          "title": "Composite View",
-          "position": 1,
-          "markdown": {
-            "content": "**Original edge:** `{{ .Kind.Name }}`\n\n{{ with .Properties.composite_components }}\n**Observed constituent permissions:**\n\n```json\n{{ toPrettyJson (fromJson .) }}\n```\n{{ end }}\n\n{{ $query := printf `MATCH p = (source)-[original:AWS_ClusterHasNodeGroup]->(target)\nWHERE id(original) = %v\nRETURN p LIMIT 500` .RelationshipID }}\n{{ $encodedQuery := $query | b64enc | urlquery }}\n[View Composite Graph In New Tab](/ui/explore?exploreSearchTab=cypher&searchType=cypher&cypherSearch={{ $encodedQuery }})"
-          }
-        },
         "description": {
           "title": "Description",
           "position": 2,
@@ -2178,13 +2052,6 @@
       "description": "Structural edge from an EKS node group to its node IAM role (from the node group's nodeRole). Traversable because scheduling a pod on the node group exposes that role's credentials via the EC2 Instance Metadata Service at 169.254.169.254.",
       "is_traversable": true,
       "info": {
-        "composite_view": {
-          "title": "Composite View",
-          "position": 1,
-          "markdown": {
-            "content": "**Original edge:** `{{ .Kind.Name }}`\n\n{{ with .Properties.composite_components }}\n**Observed constituent permissions:**\n\n```json\n{{ toPrettyJson (fromJson .) }}\n```\n{{ end }}\n\n{{ $query := printf `MATCH p = (source)-[original:AWS_NodeGroupHasRole]->(target)\nWHERE id(original) = %v\nRETURN p LIMIT 500` .RelationshipID }}\n{{ $encodedQuery := $query | b64enc | urlquery }}\n[View Composite Graph In New Tab](/ui/explore?exploreSearchTab=cypher&searchType=cypher&cypherSearch={{ $encodedQuery }})"
-          }
-        },
         "description": {
           "title": "Description",
           "position": 2,
@@ -2206,13 +2073,6 @@
       "description": "Data-derived edge from an EKS cluster to an IAM role whose trust policy references the cluster's OIDC provider (IAM Roles for Service Accounts). Traversable because a Kubernetes admin can run a pod using the annotated service account, and the IRSA webhook injects the role's web-identity credentials into the pod.",
       "is_traversable": true,
       "info": {
-        "composite_view": {
-          "title": "Composite View",
-          "position": 1,
-          "markdown": {
-            "content": "**Original edge:** `{{ .Kind.Name }}`\n\nThis relationship starts at a provider or cluster, so there is no source-principal managed policy attachment to display.\n\n{{ with .Properties.composite_components }}\n**Observed constituent permissions:**\n\n```json\n{{ toPrettyJson (fromJson .) }}\n```\n{{ end }}\n\n{{ $query := printf `MATCH p = (source)-[original:AWS_CanAssumeRoleViaIRSA]->(target)\nWHERE id(original) = %v\nRETURN p LIMIT 500` .RelationshipID }}\n{{ $encodedQuery := $query | b64enc | urlquery }}\n[View Composite Graph In New Tab](/ui/explore?exploreSearchTab=cypher&searchType=cypher&cypherSearch={{ $encodedQuery }})"
-          }
-        },
         "description": {
           "title": "Description",
           "position": 2,
@@ -2234,13 +2094,6 @@
       "description": "Data-derived edge from an EKS cluster to an IAM role mapped via an EKS Pod Identity association. Traversable because a Kubernetes admin can run a pod using the mapped service account, and the EKS Pod Identity Agent injects the role's credentials automatically.",
       "is_traversable": true,
       "info": {
-        "composite_view": {
-          "title": "Composite View",
-          "position": 1,
-          "markdown": {
-            "content": "**Original edge:** `{{ .Kind.Name }}`\n\nThis relationship starts at a provider or cluster, so there is no source-principal managed policy attachment to display.\n\n{{ with .Properties.composite_components }}\n**Observed constituent permissions:**\n\n```json\n{{ toPrettyJson (fromJson .) }}\n```\n{{ end }}\n\n{{ $query := printf `MATCH p = (source)-[original:AWS_CanAssumeRoleViaPodIdentity]->(target)\nWHERE id(original) = %v\nRETURN p LIMIT 500` .RelationshipID }}\n{{ $encodedQuery := $query | b64enc | urlquery }}\n[View Composite Graph In New Tab](/ui/explore?exploreSearchTab=cypher&searchType=cypher&cypherSearch={{ $encodedQuery }})"
-          }
-        },
         "description": {
           "title": "Description",
           "position": 2,
@@ -2295,13 +2148,6 @@
       "description": "Can Create EKS Pod Identity Association relationship.",
       "is_traversable": true,
       "info": {
-        "composite_view": {
-          "title": "Composite View",
-          "position": 1,
-          "markdown": {
-            "content": "**Original edge:** `{{ .Kind.Name }}`\n\n{{ with .Properties.allow_sources }}\n**Recorded policy sources:** {{ . }}\n{{ end }}\n\n{{ with .Properties.composite_components }}\n**Observed constituent permissions:**\n\n```json\n{{ toPrettyJson (fromJson .) }}\n```\n{{ end }}\n\n{{ $query := printf `MATCH p = (source)-[original:AWS_CanCreateEKSPodIdentityAssociation]->(target)\nWHERE id(original) = %v\nRETURN p LIMIT 500` .RelationshipID }}\n{{ $encodedQuery := $query | b64enc | urlquery }}\n[View Composite Graph In New Tab](/ui/explore?exploreSearchTab=cypher&searchType=cypher&cypherSearch={{ $encodedQuery }})\n\n{{ with .Properties.allow_sources }}\n{{ $sources := . | replace \"\\\\\" \"\\\\\\\\\" | replace \"'\" \"\\\\'\" }}\n{{ $policyQuery := printf `MATCH p = (source)-[:AWS_MemberOf|AWS_HasPolicy*1..2]->(policy:AWS_Policy)\nWHERE id(source) = %v AND (', ' + '%s') CONTAINS (', ' + policy.policy_name + '/')\nRETURN p LIMIT 500` $.Source.NodeID $sources }}\n{{ $encodedPolicyQuery := $policyQuery | b64enc | urlquery }}\n[View Recorded Policy Attachments In New Tab](/ui/explore?exploreSearchTab=cypher&searchType=cypher&cypherSearch={{ $encodedPolicyQuery }})\n{{ end }}"
-          }
-        },
         "description": {
           "title": "Description",
           "position": 2,
