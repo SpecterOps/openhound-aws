@@ -6,9 +6,11 @@ from datetime import datetime
 import dlt
 import pytest
 from botocore.exceptions import ClientError
+from dlt.extract.exceptions import ResourceExtractionError
 from openhound.core.collect import Collector
 from openhound.core.progress import Progress
 
+from openhound_aws.errors import OperationalError
 from openhound_aws.kinds import edges as ek
 from openhound_aws.kinds import nodes as nk
 from openhound_aws.models.account import Account
@@ -221,11 +223,35 @@ def test_provider_collection_keeps_listed_arn_when_detail_fetch_fails() -> None:
     assert rows[0].assertion_encryption_mode is None
 
 
-def test_provider_collection_returns_no_rows_when_list_fails() -> None:
-    iam = FakeIAM()
-    iam.oidc_list_error = _client_error()
+@pytest.mark.parametrize("transformer", [oidc_providers, saml_providers])
+def test_provider_collection_returns_no_rows_for_successful_empty_list(transformer):
+    assert _rows(transformer, FakeIAM()) == []
 
-    assert _rows(oidc_providers, iam) == []
+
+@pytest.mark.parametrize(
+    "transformer,error_attribute",
+    [(oidc_providers, "oidc_list_error"), (saml_providers, "saml_list_error")],
+)
+def test_provider_collection_propagates_list_failure(
+    transformer, error_attribute, caplog
+) -> None:
+    iam = FakeIAM()
+    error = ClientError(
+        {"Error": {"Code": "AccessDenied", "Message": "private provider response"}},
+        "TestOperation",
+    )
+    setattr(iam, error_attribute, error)
+
+    with pytest.raises(ResourceExtractionError) as caught:
+        _rows(transformer, iam)
+
+    contextual_error = caught.value.__cause__
+    assert isinstance(contextual_error, OperationalError)
+    assert contextual_error.__cause__ is error
+    assert transformer.name in str(contextual_error)
+    assert "AccessDenied" in str(contextual_error)
+    assert "permissions" in str(contextual_error)
+    assert "private provider response" not in str(caught.value) + caplog.text
 
 
 @pytest.mark.parametrize("details", [{}, {"AssertionEncryptionMode": "Allowed"}])

@@ -1084,8 +1084,15 @@ def test_native_handoff_loads_only_referenced_organization_programs(
 
 @pytest.mark.parametrize("rerun", [False, True])
 def test_transformer_error_fails_preprocessing(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, rerun: bool
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    rerun: bool,
+    caplog: pytest.LogCaptureFixture,
+    capsys: pytest.CaptureFixture[str],
 ) -> None:
+    import logging
+
+    import click
     import duckdb
     from openhound.core.progress import Progress
 
@@ -1102,15 +1109,37 @@ def test_transformer_error_fails_preprocessing(
     if rerun:
         app.preprocessor(**kwargs)
     execute = transforms._execute_sql
+    failure = duckdb.OutOfMemoryException("forced transformer failure")
 
     def fail(con, schema, filename, parameters=None):
         if filename == "110_lookup_indexes.sql":
-            raise duckdb.OutOfMemoryException("forced transformer failure")
+            raise failure
         return execute(con, schema, filename, parameters)
 
     monkeypatch.setattr(transforms, "_execute_sql", fail)
-    with pytest.raises(RuntimeError, match="forced transformer failure"):
+    # A standalone run imports OpenHound above, whose logging setup replaces
+    # pytest's root capture handler. Capture this command logger explicitly.
+    logger = logging.getLogger("openhound_aws.errors")
+    monkeypatch.setattr(logger, "handlers", [caplog.handler])
+    monkeypatch.setattr(logger, "propagate", False)
+    with (
+        caplog.at_level(logging.DEBUG, logger="openhound_aws.errors"),
+        pytest.raises(click.exceptions.Exit) as caught,
+    ):
         app.preprocessor(**kwargs)
+
+    assert caught.value.exit_code == 1
+    assert isinstance(caught.value.__context__, RuntimeError)
+    assert caught.value.__context__.__cause__ is failure
+    assert "forced transformer failure" not in caplog.text
+    assert "forced transformer failure" not in str(caught.value.__context__)
+    reports = [r for r in caplog.records if "AWS preprocess failed" in r.message]
+    assert len(reports) == 1
+    assert "OutOfMemoryException" in reports[0].message
+    assert "AWS preprocess diagnostic" in caplog.text
+    output = capsys.readouterr()
+    assert "forced transformer failure" not in output.out + output.err
+    assert "Traceback" not in output.out + output.err
 
 
 def test_lambda_projection_streams_resource_groups() -> None:
