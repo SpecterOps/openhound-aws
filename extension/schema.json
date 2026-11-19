@@ -255,6 +255,13 @@
           "markdown": {
             "content": "{{- with .Properties.policy_document }}\n```json\n{{ toPrettyJson (fromJson .) }}\n```\n{{- else }}\nNo policy document is available.\n{{- end }}"
           }
+        },
+        "aws_attached_principals": {
+          "title": "Attached Principals",
+          "position": 4,
+          "markdown": {
+            "content": "{{- $arn := .Properties.arn | default \"\" | trim -}}\n{{- $escapedArn := $arn | replace \"\\\\\" \"\\\\\\\\\" | replace \"'\" \"\\\\'\" -}}\n{{- if ne $arn \"\" -}}\n{{- $query := printf \"MATCH p = (selected:AWS_Policy {arn: '%s'})-[:AWS_AttachedTo]->(principal)\\nWHERE principal:AWS_User OR principal:AWS_Group OR principal:AWS_Role\\nRETURN p\\nLIMIT 500\" $escapedArn -}}\n{{- $encodedQuery := $query | b64enc | urlquery -}}\n[View directly attached principals in Explore](/ui/explore?exploreSearchTab=cypher&searchType=cypher&cypherSearch={{ $encodedQuery }})\n{{- else -}}\nExplore navigation is unavailable because this policy has no ARN.\n{{- end }}\n\nShows up to 500 direct attachments to users, groups and roles across collected accounts visible to you. Group members are excluded unless directly attached themselves. Permissions-boundary-only references are excluded; attachments do not establish effective permissions."
+          }
         }
       }
     },
