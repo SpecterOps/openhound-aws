@@ -4,6 +4,7 @@ import logging
 from importlib import import_module, metadata
 
 import dlt
+from dlt.common.configuration import with_config
 
 from openhound_aws import preproc_compat
 
@@ -46,3 +47,39 @@ def configure_conversion_memory() -> None:
     dlt.config["data_writer.buffer_max_items"] = max(
         1, INGEST_EDGES_PER_REQUEST // envelope_edges
     )
+
+
+@with_config(sections=("destination", "bloodhoundenterprise"))
+def enterprise_settings(
+    url: str = dlt.config.value,
+    token_id: str = dlt.secrets.value,
+    token_key: str = dlt.secrets.value,
+) -> dict[str, str]:
+    """Resolve native required destination settings only for Enterprise ingestion."""
+    from urllib.parse import urlsplit
+
+    from openhound_aws.errors import OperationalError
+
+    settings = {"url": url, "token_id": token_id, "token_key": token_key}
+    for key, value in settings.items():
+        if not isinstance(value, str) or not value.strip():
+            raise OperationalError(
+                f"Required setting destination.bloodhoundenterprise.{key} must be a nonblank string"
+            )
+    invalid_url = "destination.bloodhoundenterprise.url must be an HTTP(S) server URL without credentials, query or fragment"
+    try:
+        parsed = urlsplit(url)
+        port = parsed.port
+    except ValueError as error:
+        raise OperationalError(invalid_url) from error
+    if (
+        parsed.scheme not in ("http", "https")
+        or not parsed.hostname
+        or parsed.username
+        or parsed.password
+        or parsed.query
+        or parsed.fragment
+        or (port is not None and not 1 <= port <= 65535)
+    ):
+        raise OperationalError(invalid_url)
+    return settings

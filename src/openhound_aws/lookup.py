@@ -7,8 +7,9 @@ from typing import Any
 import duckdb
 from dlt.common import json
 from duckdb import DuckDBPyConnection
-from openhound.core.lookup import LookupManager, logger
+from openhound.core.lookup import LookupManager
 
+from openhound_aws.errors import OperationalError
 from openhound_aws.permissions.native_evaluation import (
     evaluate_native_account_batches,
 )
@@ -73,31 +74,36 @@ class AWSLookup(LookupManager):
         except duckdb.OutOfMemoryException:
             raise
         except duckdb.CatalogException as err:
-            logger.error("DuckDB lookup failed, missing table: %s", err)
+            raise OperationalError(
+                "AWS conversion lookup is missing a required table; rerun preprocessing with this collector version"
+            ) from err
         except duckdb.Error as err:
-            logger.error("DuckDB lookup query failed: %s", err)
-        return []
+            raise OperationalError(
+                "AWS conversion lookup query failed; check the lookup database and rerun preprocessing"
+            ) from err
 
     def _find_single_object(self, *args: Any) -> str | None:
         row = self._find_single_row(*args)
         return str(row[0]) if row else None
 
     def _find_single_row(self, *args) -> tuple | None:
-        """Execute a lookup and return one row while logging DuckDB failures."""
+        """Execute a lookup and fail explicitly when the database cannot be read."""
         try:
             self.client.execute(*args)
             result = self.client.fetchone()
             return result if result else None
 
         except duckdb.CatalogException as err:
-            logger.error("DuckDB lookup failed, missing table: %s", err)
-            return None
+            raise OperationalError(
+                "AWS conversion lookup is missing a required table; rerun preprocessing with this collector version"
+            ) from err
 
         except duckdb.OutOfMemoryException:
             raise
         except duckdb.Error as err:
-            logger.error("DuckDB lookup query failed: %s", err)
-            return None
+            raise OperationalError(
+                "AWS conversion lookup query failed; check the lookup database and rerun preprocessing"
+            ) from err
 
     @lru_cache
     def account_organization(
@@ -374,11 +380,15 @@ class AWSLookup(LookupManager):
                         )
                     yield partition
         except duckdb.CatalogException as err:
-            logger.error("DuckDB lookup failed, missing table: %s", err)
+            raise OperationalError(
+                "AWS conversion lookup is missing a required table; rerun preprocessing with this collector version"
+            ) from err
         except duckdb.OutOfMemoryException:
             raise
         except duckdb.Error as err:
-            logger.error("DuckDB lookup query failed: %s", err)
+            raise OperationalError(
+                "AWS conversion lookup query failed; check the lookup database and rerun preprocessing"
+            ) from err
         finally:
             cursor.close()
 
@@ -761,11 +771,15 @@ class AWSLookup(LookupManager):
             while rows := cursor.fetchmany(batch_size):
                 yield from rows
         except duckdb.CatalogException as err:
-            logger.error("DuckDB lookup failed, missing table: %s", err)
+            raise OperationalError(
+                "AWS conversion lookup is missing a required table; rerun preprocessing with this collector version"
+            ) from err
         except duckdb.OutOfMemoryException:
             raise
         except duckdb.Error as err:
-            logger.error("DuckDB lookup query failed: %s", err)
+            raise OperationalError(
+                "AWS conversion lookup query failed; check the lookup database and rerun preprocessing"
+            ) from err
         finally:
             cursor.close()
 

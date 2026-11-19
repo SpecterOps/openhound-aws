@@ -586,8 +586,10 @@ def test_collect_logs_one_summary_after_pipeline_returns(
         )
 
     if fails:
-        with pytest.raises(RuntimeError, match="pipeline failed"):
+        with pytest.raises(__import__("click").exceptions.Exit) as stopped:
             collect()
+        assert stopped.value.exit_code == 1
+        assert "AWS collect failed" in caplog.text
     else:
         assert collect() is load_info
     assert events == ["collected"]

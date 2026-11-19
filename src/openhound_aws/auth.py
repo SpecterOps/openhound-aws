@@ -8,6 +8,7 @@ config was produced; see ``openhound_aws.survey`` for organization surveys.
 
 import json
 import logging
+import re
 from collections.abc import Iterator
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
@@ -31,6 +32,7 @@ from openhound_aws.configure import (
     is_enabled,
     sdk_session,
 )
+from openhound_aws.errors import OperationalError
 
 logger = logging.getLogger(__name__)
 
@@ -60,11 +62,11 @@ REMOVED_SETTINGS = {
 }
 
 
-class ConfigurationError(RuntimeError):
+class ConfigurationError(OperationalError):
     """The AWS credentials section is invalid; collection cannot start."""
 
 
-class CollectionAuthenticationError(RuntimeError):
+class CollectionAuthenticationError(OperationalError):
     """A required profile could not authenticate; collection cannot start."""
 
 
@@ -119,7 +121,7 @@ class BucketPolicyConfiguration(BaseConfiguration):
 
 @configspec
 class AWSCredentials(CredentialsConfiguration):
-    """The ``[sources.source.aws.credentials]`` section.
+    """The ``[sources.aws.credentials]`` section.
 
     Collection reads ``aws_config_file``. When it is unset, the survey keys
     describe how to build one; ``openhound_aws.survey`` consumes them.
@@ -153,6 +155,39 @@ class AWSCredentials(CredentialsConfiguration):
     config_file: str | None = None
 
     def validate(self) -> None:
+        for name in self.get_resolvable_fields():
+            value = getattr(self, name, None)
+            if isinstance(value, str) and not value.strip():
+                raise ConfigurationError(
+                    f"sources.aws.credentials.{name} must not be blank"
+                )
+        if self.management_account_id is not None and not re.fullmatch(
+            r"[0-9]{12}", self.management_account_id
+        ):
+            raise ConfigurationError(
+                "management_account_id must contain exactly 12 digits"
+            )
+        for name in ("collector_assumed_role_name", "management_role_name"):
+            value = getattr(self, name)
+            if value is not None and not re.fullmatch(r"[\w+=,.@/-]{1,512}", value):
+                raise ConfigurationError(
+                    f"{name} must be a valid IAM role name or path"
+                )
+        if self.collector_assumed_role_session_name is not None and not re.fullmatch(
+            r"[\w+=,.@-]{2,64}", self.collector_assumed_role_session_name
+        ):
+            raise ConfigurationError(
+                "collector_assumed_role_session_name must be 2-64 valid STS session-name characters"
+            )
+        if self.runtime_auth_mode not in (
+            None,
+            "auto",
+            "web_identity",
+            "default_chain",
+        ):
+            raise ConfigurationError(
+                "runtime_auth_mode must be auto, web_identity, or default_chain"
+            )
         removed = [name for name in REMOVED_SETTINGS if getattr(self, name) is not None]
         if removed:
             details = "; ".join(
@@ -194,6 +229,25 @@ class AWSCredentials(CredentialsConfiguration):
         if self.aws_config_file is None and not self.collector_assumed_role_name:
             raise ConfigurationError(
                 "collector_assumed_role_name is required to survey the organization"
+            )
+
+
+def validate_collection_settings(
+    max_pool_connections: int,
+    connect_timeout: int,
+    read_timeout: int,
+    max_attempts: int,
+) -> None:
+    """Reject invalid connection limits before survey or profile authentication."""
+    for name, value, minimum in (
+        ("max_pool_connections", max_pool_connections, 1),
+        ("connect_timeout", connect_timeout, 1),
+        ("read_timeout", read_timeout, 1),
+        ("max_attempts", max_attempts, 0),
+    ):
+        if isinstance(value, bool) or not isinstance(value, int) or value < minimum:
+            raise ConfigurationError(
+                f"sources.aws.{name} must be an integer >= {minimum}"
             )
 
 
@@ -317,6 +371,9 @@ class AWSAuth:
         read_timeout: int = 15,
         max_attempts: int = 10,
     ):
+        validate_collection_settings(
+            max_pool_connections, connect_timeout, read_timeout, max_attempts
+        )
         self.config_file = Path(config_file).expanduser()
         self.credentials_file = credentials_file
         self.endpoint_url = endpoint_url
@@ -414,7 +471,7 @@ class AWSAuth:
             if not self._contexts:
                 raise CollectionAuthenticationError(
                     f"No AWS profile in {self.config_file} could authenticate; "
-                    "nothing to collect"
+                    "nothing to collect. Check AWS profile credentials, refresh SSO or temporary credentials, and verify role trust and STS access"
                 )
             self._loaded = True
 

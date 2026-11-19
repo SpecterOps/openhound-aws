@@ -426,4 +426,6 @@ def transforms(
     except duckdb.Error as error:
         # OpenHound 0.4 catches DuckDB errors and otherwise reports partial output
         # as success. Cross that boundary with an exception it does not swallow.
-        raise RuntimeError(f"AWS preprocessing failed: {error}") from error
+        raise RuntimeError(
+            "AWS preprocessing failed; check the collected input, database permissions and available memory"
+        ) from error
