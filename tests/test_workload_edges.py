@@ -1,13 +1,25 @@
+import json
+from dataclasses import asdict
 from datetime import datetime
 
-from openhound_aws.graph import account_node_id
+import pytest
+from openhound.core.asset import BaseAsset
+from openhound.core.models.entries_dataclass import EdgePath
+from openhound.sources.opengraph.source import _generate_graph_content
+
+from openhound_aws.graph import (
+    TRAVERSABLE_EDGE_METADATA,
+    Edge,
+    EdgeProperties,
+    PermissionEdgeProperties,
+    account_node_id,
+)
 from openhound_aws.kinds import edges as ek
 from openhound_aws.models.cloudformation import CloudFormationStackSet
 from openhound_aws.models.ec2_instance import EC2Instance
 from openhound_aws.models.eks import EKSCluster
 from openhound_aws.models.gaad import AADRole
 from openhound_aws.models.pod_identity import EKSPodIdentity
-
 
 ACCOUNT_ID = "123456789012"
 INSTANCE_PROFILE_ARN = f"arn:aws:iam::{ACCOUNT_ID}:instance-profile/application-server"
@@ -157,8 +169,8 @@ def test_eks_cluster_emits_irsa_role_edge() -> None:
     assert irsa.properties.irsa_subject_operator == "StringEquals"
     assert irsa.properties.irsa_audience == '"sts.amazonaws.com"'
     assert irsa.properties.is_scoped is True
-    assert irsa.properties.description
-    assert irsa.properties.exploitation
+    assert "description" not in vars(irsa.properties)
+    assert "exploitation" not in vars(irsa.properties)
 
 
 def test_pod_identity_emits_cluster_to_role_assumption_edge() -> None:
@@ -183,5 +195,85 @@ def test_pod_identity_emits_cluster_to_role_assumption_edge() -> None:
     assert edges[0].start.value == CLUSTER_ARN
     assert edges[0].end.value == ROLE_ARN
     assert edges[0].properties.is_traversable is True
-    assert edges[0].properties.description
-    assert edges[0].properties.exploitation
+    assert "description" not in vars(edges[0].properties)
+    assert "exploitation" not in vars(edges[0].properties)
+
+
+@pytest.mark.parametrize("kind", [*TRAVERSABLE_EDGE_METADATA, ek.TRUSTS])
+def test_edge_conversion_omits_guidance_and_preserves_evidence(kind: str) -> None:
+    traversable = kind in TRAVERSABLE_EDGE_METADATA
+    components = json.dumps([{"action": "iam:PassRole", "source": ROLE_ARN}])
+    conditions = json.dumps({"StringEquals": {"aws:RequestedRegion": "us-east-1"}})
+    properties = PermissionEdgeProperties(
+        is_traversable=traversable,
+        composed=True,
+        composite_components=components,
+        methods='[{"service": "lambda"}]',
+        services="lambda",
+        conditions=conditions,
+        has_conditions=True,
+        allow_sources='[{"policy": "example"}]',
+    )
+
+    class EvidenceAsset(BaseAsset):
+        @property
+        def as_node(self):
+            return None
+
+        @property
+        def edges(self):
+            yield Edge(
+                kind, EdgePath("id", ROLE_ARN), EdgePath("id", CLUSTER_ARN), properties
+            )
+
+    contents = list(_generate_graph_content([{}], EvidenceAsset, 1))
+    emitted = [
+        edge
+        for item in contents
+        if item["graph"]["entity_type"] == "edge"
+        for edge in item["graph"]["content"]
+    ]
+    assert len(emitted) == 1
+    serialized = json.loads(json.dumps(emitted[0]))
+    assert serialized["kind"] == kind
+    assert serialized["start"]["value"] == ROLE_ARN
+    assert serialized["end"]["value"] == CLUSTER_ARN
+    actual = serialized["properties"]
+    assert "description" not in actual
+    assert "exploitation" not in actual
+    assert actual["composite_components"] == components
+    assert actual["conditions"] == conditions
+    assert actual["has_conditions"] is True
+    assert actual["composed"] is True
+    assert actual["methods"] == properties.methods
+    assert actual["services"] == "lambda"
+    assert actual["allow_sources"] == properties.allow_sources
+    assert actual["is_traversable"] == traversable
+    assert actual["required_edges"] == (
+        TRAVERSABLE_EDGE_METADATA[kind]["required_edges"] if traversable else []
+    )
+
+
+def test_default_edge_properties_omit_guidance() -> None:
+    assert asdict(EdgeProperties()) == {
+        "composed": False,
+        "is_traversable": False,
+        "required_edges": [],
+    }
+
+
+def test_required_edges_are_independent_for_each_edge() -> None:
+    def edge() -> Edge:
+        return Edge(
+            ek.CAN_CREATE_AND_PASS_ADMIN_ROLE,
+            EdgePath("id", ROLE_ARN),
+            EdgePath("id", CLUSTER_ARN),
+            EdgeProperties(is_traversable=True),
+        )
+
+    first, second = edge(), edge()
+    expected = list(second.properties.required_edges)
+    assert expected
+    first.properties.required_edges.clear()
+    assert second.properties.required_edges == expected
+    assert edge().properties.required_edges == expected
