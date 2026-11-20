@@ -36,6 +36,23 @@ class ConfigurationValueError(OperationalError, ValueError):
     """A safe collector validation error retaining the ValueError contract."""
 
 
+def suppress_sdk_logging() -> None:
+    """Keep credentials and response bodies out of AWS command diagnostics."""
+
+    def suppress(sdk_logger: logging.Logger) -> None:
+        # Parent logger filters/disabled flags do not apply to child records.
+        # Set existing children too; future loggers inherit their parent's level.
+        sdk_logger.setLevel(logging.CRITICAL + 1)
+        for child in sdk_logger.getChildren():
+            suppress(child)
+
+    # SDK and transport records can contain signed headers, provider output or
+    # response bodies even when the collector's exception reporting is safe.
+    # Keep our own value-free diagnostics enabled at the requested log level.
+    for namespace in ("boto3", "botocore", "s3transfer", "urllib3"):
+        suppress(logging.getLogger(namespace))
+
+
 def causes(error: BaseException) -> list[BaseException]:
     """Follow DLT and Python cause chains, including suppressed framework causes."""
     result = []
@@ -140,6 +157,7 @@ def command_boundary(operation: str, func: Callable[..., Any]) -> Callable[..., 
 
     @wraps(func)
     def run(*args: Any, **kwargs: Any) -> Any:
+        suppress_sdk_logging()
         try:
             with ExitStack() as cleanup:
                 token = command_cleanup.set(cleanup)
