@@ -225,6 +225,10 @@ def materialize_empty_resource_schemas(
             preprocessor.output_file.parent.mkdir(parents=True, exist_ok=True)
             with duckdb.connect(str(preprocessor.output_file)) as con:
                 configure_preprocessing_memory(con)
+                # Source schemas inherit naming from the active destination.
+                # Bind DuckDB before the framework constructs its reader, so a
+                # previous conversion's direct naming cannot contaminate loading.
+                preprocessor.pipeline.activate()
                 return original_run(resources, filters)
 
         finally:
