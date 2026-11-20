@@ -10,7 +10,6 @@ from openhound_aws.resources.organizations import (
     organizations,
 )
 
-
 MANAGEMENT_ACCOUNT_ID = "123456789012"
 ORGANIZATION_ID = "o-example"
 ROOT_A_ID = "r-roota"

@@ -6,9 +6,11 @@ from typing import Any
 import typer
 from dlt.common.pipeline import LoadInfo
 from dlt.extract.source import DltSource
-from openhound.core.collect import CollectContext
-from openhound.core.convert import ConvertContext
-from openhound.core.preproc import PreProcContext
+
+# OpenHound ships without py.typed; exempt only these imports.
+from openhound.core.collect import CollectContext  # type: ignore[import-untyped]
+from openhound.core.convert import ConvertContext  # type: ignore[import-untyped]
+from openhound.core.preproc import PreProcContext  # type: ignore[import-untyped]
 
 from openhound_aws.asset import AWSOpenHound
 from openhound_aws.errors import report_failure

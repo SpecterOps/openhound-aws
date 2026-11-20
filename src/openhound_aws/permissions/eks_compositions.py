@@ -4,7 +4,9 @@ from dataclasses import dataclass
 from fnmatch import fnmatchcase
 
 from dlt.common import json
-from openhound.core.asset import EdgeDef
+
+# OpenHound ships without py.typed; exempt only these imports.
+from openhound.core.asset import EdgeDef  # type: ignore[import-untyped]
 
 from openhound_aws.graph import (
     Edge,

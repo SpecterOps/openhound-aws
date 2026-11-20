@@ -25,5 +25,4 @@ def resources(account: Account, auth: AWSAuth):
             QueryString="arn",
             MaxResults=1000,
         ):
-            for resource in page.get("Resources", []):
-                yield resource
+            yield from page.get("Resources", [])

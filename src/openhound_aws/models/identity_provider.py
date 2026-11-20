@@ -1,7 +1,13 @@
 from collections.abc import Iterator
+from dataclasses import dataclass
 from datetime import datetime
 
-from openhound.core.asset import BaseAsset, EdgeDef, NodeDef
+# OpenHound ships without py.typed; exempt only these imports.
+from openhound.core.asset import (  # type: ignore[import-untyped]
+    BaseAsset,
+    EdgeDef,
+    NodeDef,
+)
 from pydantic import ConfigDict, Field
 
 from openhound_aws.graph import (
@@ -14,7 +20,6 @@ from openhound_aws.graph import (
 from openhound_aws.kinds import edges as ek
 from openhound_aws.kinds import nodes as nk
 from openhound_aws.main import app
-from dataclasses import dataclass
 
 
 @dataclass

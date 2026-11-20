@@ -6,12 +6,16 @@ from typing import Any
 
 import dlt
 import duckdb
-import openhound.core.preproc as core_preproc
+
+# OpenHound ships without py.typed; exempt only these imports.
+import openhound.core.preproc as core_preproc  # type: ignore[import-untyped]
 from dlt.extract import DltResource
 from dlt.sources.filesystem import filesystem, read_jsonl
-from openhound.core.preproc import PreProcessor
-from openhound.sources.resource_files.source import FileType
-from openhound.sources.resource_files.source import (
+from openhound.core.preproc import PreProcessor  # type: ignore[import-untyped]
+from openhound.sources.resource_files.source import (  # type: ignore[import-untyped]
+    FileType,
+)
+from openhound.sources.resource_files.source import (  # type: ignore[import-untyped]
     resource_files as core_resource_files,
 )
 

@@ -1,5 +1,5 @@
 import json
-from datetime import datetime
+from datetime import UTC, datetime
 
 from openhound_aws.graph import account_node_id
 from openhound_aws.kinds import edges as ek
@@ -39,13 +39,14 @@ class EmptyPermissionLookup:
     def group(self, account_id: str | None, group_name: str) -> str | None:
         return None
 
+
 def _role(assume_role_policy_document: dict | None = None) -> Role:
     role_data = {
         "RoleName": "app",
         "RoleId": "AROAAPP",
         "Arn": ROLE_ARN,
         "Path": "/",
-        "CreateDate": datetime(2024, 1, 1),
+        "CreateDate": datetime(2024, 1, 1, tzinfo=UTC),
         "AccountId": ACCOUNT_ID,
     }
     if assume_role_policy_document is not None:
@@ -66,7 +67,7 @@ def test_user_model_emits_only_structural_edges() -> None:
             "UserId": "AIDAALICE",
             "Arn": USER_ARN,
             "Path": "/",
-            "CreateDate": datetime(2024, 1, 1),
+            "CreateDate": datetime(2024, 1, 1, tzinfo=UTC),
             "AccountId": ACCOUNT_ID,
             "GroupList": [],
         }
@@ -409,9 +410,7 @@ def test_role_emits_management_permission_despite_trust_policy_flags() -> None:
     )
 
     edges = list(
-        PERMISSION_TARGETS_BY_RESOURCE_TYPE[Role.resource_type].permission_edges(
-            (row,)
-        )
+        PERMISSION_TARGETS_BY_RESOURCE_TYPE[Role.resource_type].permission_edges((row,))
     )
 
     assert [edge.kind for edge in edges] == [ek.CAN_ATTACH_ROLE_POLICY]

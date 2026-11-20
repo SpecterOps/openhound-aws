@@ -3,7 +3,9 @@ import logging
 import click
 import dlt
 import typer
-from openhound.scheduler.service import Service
+
+# OpenHound ships without py.typed; exempt only these imports.
+from openhound.scheduler.service import Service  # type: ignore[import-untyped]
 
 from openhound_aws.errors import OperationalError, command_boundary
 from openhound_aws.runtime import enterprise_settings, log_startup

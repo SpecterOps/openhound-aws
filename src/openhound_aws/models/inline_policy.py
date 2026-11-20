@@ -1,7 +1,8 @@
 from collections.abc import Iterator
 from typing import Literal
 
-from openhound.core.asset import BaseAsset
+# OpenHound ships without py.typed; exempt only these imports.
+from openhound.core.asset import BaseAsset  # type: ignore[import-untyped]
 from pydantic import ConfigDict, Field
 
 from openhound_aws.graph import Edge

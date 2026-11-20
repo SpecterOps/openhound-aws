@@ -8,8 +8,14 @@ from functools import wraps
 from typing import Any
 
 import dlt
-from openhound.core.app import OpenHound
-from openhound.core.asset import BaseAsset, EdgeDef, NodeDef
+
+# OpenHound ships without py.typed; exempt only these imports.
+from openhound.core.app import OpenHound  # type: ignore[import-untyped]
+from openhound.core.asset import (  # type: ignore[import-untyped]
+    BaseAsset,
+    EdgeDef,
+    NodeDef,
+)
 
 from openhound_aws.errors import (
     OperationalError,

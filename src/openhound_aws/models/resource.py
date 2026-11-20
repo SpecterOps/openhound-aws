@@ -2,7 +2,12 @@ from collections.abc import Iterator
 from dataclasses import dataclass
 from datetime import datetime
 
-from openhound.core.asset import BaseAsset, EdgeDef, NodeDef
+# OpenHound ships without py.typed; exempt only these imports.
+from openhound.core.asset import (  # type: ignore[import-untyped]
+    BaseAsset,
+    EdgeDef,
+    NodeDef,
+)
 from pydantic import BaseModel, ConfigDict, Field, computed_field
 
 from openhound_aws.graph import (
@@ -68,7 +73,7 @@ class Resource(BaseAsset):
     service: str = Field(alias="Service")
     properties: list[ResourceProperties] = Field(alias="Properties")
 
-    @computed_field
+    @computed_field  # type: ignore[prop-decorator]  # Pydantic supports computed properties.
     @property
     def name(self) -> str:
         return self.arn.split(":")[-1]

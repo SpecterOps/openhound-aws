@@ -5,7 +5,8 @@ from fnmatch import fnmatchcase
 from functools import cached_property
 from typing import TYPE_CHECKING
 
-from openhound.core.asset import EdgeDef
+# OpenHound ships without py.typed; exempt only these imports.
+from openhound.core.asset import EdgeDef  # type: ignore[import-untyped]
 
 from openhound_aws.graph import account_node_id
 from openhound_aws.kinds import edges as ek
@@ -304,9 +305,7 @@ class PrincipalCompositions:
             principal_arn=self.principal_arn,
             principal_account_id=account_id,
             action=ASSUME_ROLE_ACTION,
-            resource_arn=(
-                f"arn:aws:iam::{account_id}:role/openhound-admin-probe"
-            ),
+            resource_arn=(f"arn:aws:iam::{account_id}:role/openhound-admin-probe"),
             resource_account_id=account_id,
         )
         context = EvaluationContext.from_principal(

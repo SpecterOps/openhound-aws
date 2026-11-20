@@ -306,3 +306,7 @@ def test_large_required_evidence_factors_intermediate_products_without_inventing
     # Different mechanisms keep their different required layers.
     alternative = complete.alternative(option("grant", 0))
     assert len(alternative.any_of) == 2
+
+
+def test_malformed_evidence_json_uses_existing_empty_fallback() -> None:
+    assert ConditionEvidence.from_json('{"any_of":') is ConditionEvidence.empty()
