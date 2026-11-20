@@ -5,8 +5,17 @@ from datetime import datetime
 from typing import ClassVar
 
 from dlt.common.libs.pydantic import DltConfig
-from openhound.core.asset import BaseAsset, EdgeDef, NodeDef
-from openhound.core.models.entries_dataclass import ConditionalEdgePath, PropertyMatch
+
+# OpenHound ships without py.typed; exempt only these imports.
+from openhound.core.asset import (  # type: ignore[import-untyped]
+    BaseAsset,
+    EdgeDef,
+    NodeDef,
+)
+from openhound.core.models.entries_dataclass import (  # type: ignore[import-untyped]
+    ConditionalEdgePath,
+    PropertyMatch,
+)
 from pydantic import BaseModel, ConfigDict, Field, RootModel
 
 from openhound_aws.graph import (

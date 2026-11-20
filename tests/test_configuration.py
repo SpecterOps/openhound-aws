@@ -419,3 +419,25 @@ def test_member_paths_write_identical_configs_without_management_hop(tmp_path, r
         member_role_source="management",
     ).read_text()
     assert source == management
+
+
+def test_atomic_config_cleanup_preserves_replace_failure(tmp_path, monkeypatch):
+    from pathlib import Path
+
+    original_unlink = Path.unlink
+
+    def replace(self, target):
+        raise PermissionError("replace-primary")
+
+    def unlink(self, *args, **kwargs):
+        if self.name.startswith(".config-"):
+            raise OSError("cleanup-secondary")
+        return original_unlink(self, *args, **kwargs)
+
+    monkeypatch.setattr(Path, "replace", replace)
+    monkeypatch.setattr(Path, "unlink", unlink)
+    with pytest.raises(PermissionError, match="replace-primary"):
+        generate(
+            tmp_path,
+            runtime_source=RuntimeSource(credential_source="Ec2InstanceMetadata"),
+        )

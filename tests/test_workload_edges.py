@@ -1,6 +1,6 @@
 import json
 from dataclasses import asdict
-from datetime import datetime
+from datetime import UTC, datetime
 
 import pytest
 from openhound.core.asset import BaseAsset
@@ -59,7 +59,7 @@ def test_authorization_details_role_preserves_instance_profile_arns() -> None:
             "RoleId": "AROAAPPLICATION",
             "Arn": ROLE_ARN,
             "Path": "/",
-            "CreateDate": datetime(2024, 1, 1),
+            "CreateDate": datetime(2024, 1, 1, tzinfo=UTC),
             "InstanceProfileList": [{"Arn": INSTANCE_PROFILE_ARN}],
         }
     )

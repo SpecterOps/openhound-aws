@@ -13,7 +13,9 @@ from uuid import uuid4
 from weakref import finalize
 
 import duckdb
-import pyarrow as pa
+
+# PyArrow ships without py.typed; exempt only its import.
+import pyarrow as pa  # type: ignore[import-untyped]
 from dlt.common import json
 
 from openhound_aws.native_policy_evaluator import (  # type: ignore[import-untyped]

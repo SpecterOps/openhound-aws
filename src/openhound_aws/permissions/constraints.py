@@ -2,7 +2,7 @@ import json
 from collections import defaultdict
 from collections.abc import Iterable, MutableMapping
 from dataclasses import dataclass
-from typing import TYPE_CHECKING, Literal
+from typing import TYPE_CHECKING, Any, Literal
 
 from openhound_aws.permissions.evidence import (
     ConditionEvidence,
@@ -146,7 +146,9 @@ def _condition_evidence(
     evaluation_resource_arn: str | None = None,
 ) -> ConditionEvidence:
     try:
-        condition: object = json.loads(row.condition) if row.condition else None
+        condition: dict[str, Any] | str | None = (
+            json.loads(row.condition) if row.condition else None
+        )
     except json.JSONDecodeError:
         condition = row.condition
     return ConditionEvidence.from_scope(
@@ -441,9 +443,9 @@ def _evaluate_principal_constraints(
                         return scope_decision
                     evidence.append(scope_decision.condition_evidence)
         else:
-            for scope in (*prepared.scp, *prepared.rcp):
+            for prepared_scope in (*prepared.scp, *prepared.rcp):
                 scope_decision = _evaluate_prepared_scope(
-                    scope.statements,
+                    prepared_scope.statements,
                     request,
                     context,
                     require_allow=True,

@@ -5,7 +5,6 @@ from openhound_aws.permissions.principal_compositions import (
     PRINCIPAL_COMPOSITION_ACTIONS,
 )
 
-
 ROLE_SELF_PERMISSION_ACTIONS = frozenset({"sts:GetSessionToken"})
 USER_SELF_PERMISSION_ACTIONS = frozenset(
     {"sts:GetFederationToken", "sts:GetSessionToken"}

@@ -4,7 +4,13 @@ from dataclasses import dataclass
 from typing import ClassVar
 
 from dlt.common.libs.pydantic import DltConfig
-from openhound.core.asset import BaseAsset, EdgeDef, NodeDef
+
+# OpenHound ships without py.typed; exempt only these imports.
+from openhound.core.asset import (  # type: ignore[import-untyped]
+    BaseAsset,
+    EdgeDef,
+    NodeDef,
+)
 from pydantic import ConfigDict, Field
 
 from openhound_aws.graph import (
@@ -38,7 +44,7 @@ class AccountProperties(NodeProperties):
     org_id: str | None = None
     org_path: str | None = None
     management_account_id: str | None = None
-    collected: str = True
+    collected: bool = True
 
 
 @app.asset(

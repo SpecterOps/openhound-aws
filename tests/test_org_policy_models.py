@@ -7,7 +7,6 @@ from openhound_aws.models.org_policy import (
     ServiceControlPolicy,
 )
 
-
 ACCOUNT_IDS = ["123456789012", "210987654321"]
 
 

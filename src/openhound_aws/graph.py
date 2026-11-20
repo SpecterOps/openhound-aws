@@ -3,12 +3,17 @@ from collections.abc import Iterator
 from dataclasses import dataclass, field
 from importlib.resources import files
 
-from openhound.core.models.entries_dataclass import (
+# OpenHound ships without py.typed; exempt only these imports.
+from openhound.core.models.entries_dataclass import (  # type: ignore[import-untyped]
     ConditionalEdgePath,
     EdgePath,
 )
-from openhound.core.models.entries_dataclass import Node as BaseNode
-from openhound.core.models.entries_dataclass import NodeProperties as BaseProperties
+from openhound.core.models.entries_dataclass import (  # type: ignore[import-untyped]
+    Node as BaseNode,
+)
+from openhound.core.models.entries_dataclass import (  # type: ignore[import-untyped]
+    NodeProperties as BaseProperties,
+)
 
 from openhound_aws.kinds import edges as ek
 

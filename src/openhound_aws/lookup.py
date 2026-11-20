@@ -7,8 +7,11 @@ from typing import Any
 import duckdb
 from dlt.common import json
 from duckdb import DuckDBPyConnection
-from openhound.core.lookup import LookupManager, logger
 
+# OpenHound ships without py.typed; exempt only these imports.
+from openhound.core.lookup import LookupManager  # type: ignore[import-untyped]
+
+from openhound_aws.errors import OperationalError
 from openhound_aws.permissions.native_evaluation import (
     evaluate_native_account_batches,
 )
@@ -56,6 +59,49 @@ class AWSLookup(LookupManager):
         self.schema = schema
         self.client = client
         self._principal_constraint_inputs: dict[str, PrincipalConstraintInput] = {}
+        # Caches belong to this database snapshot and are released with the lookup.
+        self.account_organization = lru_cache(maxsize=128)(
+            self._load_account_organization
+        )
+        self.principal_condition_values = lru_cache(maxsize=16384)(
+            self._load_principal_condition_values
+        )
+        self.principal_resource_tags = lru_cache(maxsize=16384)(
+            self._load_principal_resource_tags
+        )
+        self.resource_condition_tags = lru_cache(maxsize=256)(
+            self._load_resource_condition_tags
+        )
+        self.iam_principal_exists = lru_cache(maxsize=16384)(
+            self._load_iam_principal_exists
+        )
+        self.role_trusted_services = lru_cache(maxsize=2)(
+            self._load_role_trusted_services
+        )
+        self.instance_profile_role = lru_cache(maxsize=128)(
+            self._load_instance_profile_role
+        )
+        self.account_exists = lru_cache(maxsize=128)(self._load_account_exists)
+        self.permission_boundary = lru_cache(maxsize=16384)(
+            self._load_permission_boundary
+        )
+        self.policy_document = lru_cache(maxsize=256)(self._load_policy_document)
+        self.principal_policy_relationships = lru_cache(maxsize=2)(
+            self._load_principal_policy_relationships
+        )
+        self.group = lru_cache(maxsize=128)(self._load_group)
+        self.account_permission_rows = lru_cache(maxsize=2)(
+            self._load_account_permission_rows
+        )
+        self.principal_constraint_statements = lru_cache(maxsize=256)(
+            self._load_principal_constraint_statements
+        )
+        self.organization_constraint_statements = lru_cache(maxsize=128)(
+            self._load_organization_constraint_statements
+        )
+        self.organization_policy_scopes = lru_cache(maxsize=128)(
+            self._load_organization_policy_scopes
+        )
 
     def _iter_objects(self, query: str, parameters: list[str]) -> Iterator[tuple]:
         cursor = self.client.cursor()
@@ -73,34 +119,38 @@ class AWSLookup(LookupManager):
         except duckdb.OutOfMemoryException:
             raise
         except duckdb.CatalogException as err:
-            logger.error("DuckDB lookup failed, missing table: %s", err)
+            raise OperationalError(
+                "AWS conversion lookup is missing a required table; rerun preprocessing with this collector version"
+            ) from err
         except duckdb.Error as err:
-            logger.error("DuckDB lookup query failed: %s", err)
-        return []
+            raise OperationalError(
+                "AWS conversion lookup query failed; check the lookup database and rerun preprocessing"
+            ) from err
 
     def _find_single_object(self, *args: Any) -> str | None:
         row = self._find_single_row(*args)
         return str(row[0]) if row else None
 
     def _find_single_row(self, *args) -> tuple | None:
-        """Execute a lookup and return one row while logging DuckDB failures."""
+        """Execute a lookup and fail explicitly when the database cannot be read."""
         try:
             self.client.execute(*args)
             result = self.client.fetchone()
             return result if result else None
 
         except duckdb.CatalogException as err:
-            logger.error("DuckDB lookup failed, missing table: %s", err)
-            return None
+            raise OperationalError(
+                "AWS conversion lookup is missing a required table; rerun preprocessing with this collector version"
+            ) from err
 
         except duckdb.OutOfMemoryException:
             raise
         except duckdb.Error as err:
-            logger.error("DuckDB lookup query failed: %s", err)
-            return None
+            raise OperationalError(
+                "AWS conversion lookup query failed; check the lookup database and rerun preprocessing"
+            ) from err
 
-    @lru_cache
-    def account_organization(
+    def _load_account_organization(
         self, account_id: str
     ) -> tuple[str | None, str | None, str | None] | None:
         """Return organization condition context for one collected account."""
@@ -142,8 +192,7 @@ class AWSLookup(LookupManager):
 
     # Wildcard resource policies revisit every principal for multiple actions.
     # Fit a quota-sized account inventory, evicting entries across accounts.
-    @lru_cache(maxsize=16384)
-    def principal_condition_values(
+    def _load_principal_condition_values(
         self, principal_arn: str
     ) -> (
         tuple[
@@ -186,8 +235,7 @@ class AWSLookup(LookupManager):
             [principal_arn],
         )
 
-    @lru_cache(maxsize=16384)
-    def principal_resource_tags(self, principal_arn: str) -> str | None:
+    def _load_principal_resource_tags(self, principal_arn: str) -> str | None:
         """Return collected IAM tags when the principal is the target resource."""
         return self._find_single_object(
             f"""SELECT
@@ -201,8 +249,7 @@ class AWSLookup(LookupManager):
             [principal_arn],
         )
 
-    @lru_cache(maxsize=256)
-    def resource_condition_tags(self, resource_arn: str) -> str | None:
+    def _load_resource_condition_tags(self, resource_arn: str) -> str | None:
         """Return known tags for a collected condition-evaluation resource."""
         return self._find_single_object(
             f"""SELECT tags::VARCHAR
@@ -274,8 +321,7 @@ class AWSLookup(LookupManager):
                 statements=statements,
             )
 
-    @lru_cache(maxsize=16384)
-    def iam_principal_exists(self, principal_arn: str) -> tuple[bool] | None:
+    def _load_iam_principal_exists(self, principal_arn: str) -> tuple[bool] | None:
         """Return whether an explicit IAM principal endpoint was collected."""
         return self._find_single_row(
             f"""SELECT EXISTS (
@@ -374,11 +420,15 @@ class AWSLookup(LookupManager):
                         )
                     yield partition
         except duckdb.CatalogException as err:
-            logger.error("DuckDB lookup failed, missing table: %s", err)
+            raise OperationalError(
+                "AWS conversion lookup is missing a required table; rerun preprocessing with this collector version"
+            ) from err
         except duckdb.OutOfMemoryException:
             raise
         except duckdb.Error as err:
-            logger.error("DuckDB lookup query failed: %s", err)
+            raise OperationalError(
+                "AWS conversion lookup query failed; check the lookup database and rerun preprocessing"
+            ) from err
         finally:
             cursor.close()
 
@@ -399,8 +449,7 @@ class AWSLookup(LookupManager):
             )
         )
 
-    @lru_cache(maxsize=2)
-    def role_trusted_services(
+    def _load_role_trusted_services(
         self,
         account_id: str,
     ) -> _ReplayableRows[tuple[str, str]]:
@@ -437,8 +486,7 @@ class AWSLookup(LookupManager):
             )
         )
 
-    @lru_cache
-    def instance_profile_role(
+    def _load_instance_profile_role(
         self, account_id: str, instance_profile_arn: str
     ) -> str | None:
         """Resolve an instance profile to its attached role within one account."""
@@ -469,8 +517,7 @@ class AWSLookup(LookupManager):
             )
         )
 
-    @lru_cache
-    def account_exists(self, account_id: str) -> tuple[bool] | None:
+    def _load_account_exists(self, account_id: str) -> tuple[bool] | None:
         """Return whether the account is present in the collected account inventory."""
         return self._find_single_row(
             f"""SELECT EXISTS (
@@ -481,8 +528,7 @@ class AWSLookup(LookupManager):
             [account_id],
         )
 
-    @lru_cache(maxsize=16384)
-    def permission_boundary(self, principal_arn: str) -> str | None:
+    def _load_permission_boundary(self, principal_arn: str) -> str | None:
         """Return the managed-policy ARN attached as a principal boundary."""
         return self._find_single_object(
             f"""SELECT
@@ -493,8 +539,7 @@ class AWSLookup(LookupManager):
             [principal_arn],
         )
 
-    @lru_cache(maxsize=256)
-    def policy_document(self, policy_arn: str) -> str | None:
+    def _load_policy_document(self, policy_arn: str) -> str | None:
         """Return a collected managed-policy document by ARN."""
         return self._find_single_object(
             f"""SELECT policy_document::VARCHAR
@@ -503,8 +548,7 @@ class AWSLookup(LookupManager):
             [policy_arn],
         )
 
-    @lru_cache(maxsize=2)
-    def principal_policy_relationships(
+    def _load_principal_policy_relationships(
         self,
         account_id: str,
     ) -> list[tuple[str, str, str]]:
@@ -527,8 +571,7 @@ class AWSLookup(LookupManager):
             [account_id, account_id],
         )
 
-    @lru_cache
-    def group(self, account_id: str | None, group_name: str) -> str | None:
+    def _load_group(self, account_id: str | None, group_name: str) -> str | None:
         """Resolve an IAM group name to its ARN within one account."""
         return self._find_single_object(
             f"""SELECT DISTINCT
@@ -709,8 +752,7 @@ class AWSLookup(LookupManager):
             resource_cursor.close()
             header_cursor.close()
 
-    @lru_cache(maxsize=2)
-    def account_permission_rows(
+    def _load_account_permission_rows(
         self,
         account_id: str,
     ) -> AccountPermissionRows:
@@ -761,11 +803,15 @@ class AWSLookup(LookupManager):
             while rows := cursor.fetchmany(batch_size):
                 yield from rows
         except duckdb.CatalogException as err:
-            logger.error("DuckDB lookup failed, missing table: %s", err)
+            raise OperationalError(
+                "AWS conversion lookup is missing a required table; rerun preprocessing with this collector version"
+            ) from err
         except duckdb.OutOfMemoryException:
             raise
         except duckdb.Error as err:
-            logger.error("DuckDB lookup query failed: %s", err)
+            raise OperationalError(
+                "AWS conversion lookup query failed; check the lookup database and rerun preprocessing"
+            ) from err
         finally:
             cursor.close()
 
@@ -794,8 +840,7 @@ class AWSLookup(LookupManager):
         finally:
             cursor.close()
 
-    @lru_cache(maxsize=256)
-    def principal_constraint_statements(
+    def _load_principal_constraint_statements(
         self, principal_arn: str
     ) -> tuple[ConstraintPolicyStatementRow, ...]:
         """Return identity and boundary statements for concrete reevaluation."""
@@ -894,8 +939,7 @@ class AWSLookup(LookupManager):
             for principal_arn in requested
         )
 
-    @lru_cache
-    def organization_constraint_statements(
+    def _load_organization_constraint_statements(
         self,
         policy_eval_type: str,
         account_id: str,
@@ -922,8 +966,7 @@ class AWSLookup(LookupManager):
             )
         )
 
-    @lru_cache
-    def organization_policy_scopes(
+    def _load_organization_policy_scopes(
         self,
         policy_eval_type: str,
         account_id: str,

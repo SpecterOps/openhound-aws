@@ -62,7 +62,10 @@ def eks_cluster_access_entries(cluster: EKSCluster, auth: AWSAuth):
         "authenticationMode"
     ) == "CONFIG_MAP":
         return
-    ctx = auth[cluster.account_id]
+    account_id = cluster.account_id
+    if account_id is None:
+        raise KeyError(account_id)
+    ctx = auth[account_id]
 
     @safe_defer
     def _describe_access_entry(cluster_data, principal):
@@ -114,7 +117,10 @@ def eks_node_groups(cluster: EKSCluster, auth: AWSAuth):
         (EKSNodeGroup): Node group records enriched with account, region, and cluster ARN.
     """
     cluster_data = cluster.model_dump(by_alias=True)
-    ctx = auth[cluster.account_id]
+    account_id = cluster.account_id
+    if account_id is None:
+        raise KeyError(account_id)
+    ctx = auth[account_id]
 
     @safe_defer
     def _describe_node_group(cluster_data, node_group_name):
@@ -159,7 +165,10 @@ def eks_pod_identity_associations(cluster: EKSCluster, auth: AWSAuth):
         (EKSPodIdentity): Pod identity association records.
     """
     cluster_data = cluster.model_dump(by_alias=True)
-    ctx = auth[cluster.account_id]
+    account_id = cluster.account_id
+    if account_id is None:
+        raise KeyError(account_id)
+    ctx = auth[account_id]
 
     @safe_defer
     def _describe_pod_assoc(cluster_data, assoc):

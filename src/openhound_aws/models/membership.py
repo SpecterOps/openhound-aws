@@ -1,6 +1,7 @@
 from collections.abc import Iterator
 
-from openhound.core.asset import BaseAsset, EdgeDef
+# OpenHound ships without py.typed; exempt only these imports.
+from openhound.core.asset import BaseAsset, EdgeDef  # type: ignore[import-untyped]
 from pydantic import ConfigDict, Field
 
 from openhound_aws.graph import Edge, EdgePath

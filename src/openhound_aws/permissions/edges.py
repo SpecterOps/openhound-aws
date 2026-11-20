@@ -1,7 +1,9 @@
 from collections.abc import Iterable, Iterator
 
 from dlt.common import json
-from openhound.core.asset import EdgeDef
+
+# OpenHound ships without py.typed; exempt only these imports.
+from openhound.core.asset import EdgeDef  # type: ignore[import-untyped]
 
 from openhound_aws.graph import Edge, EdgePath, PermissionEdgeProperties
 from openhound_aws.kinds import edges as ek

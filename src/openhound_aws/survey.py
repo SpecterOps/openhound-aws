@@ -30,13 +30,14 @@ from openhound_aws.configure import (
     select_runtime_auth_mode,
     web_identity_token_path,
 )
+from openhound_aws.errors import OperationalError, failure_message
 
 logger = logging.getLogger(__name__)
 
 DEFAULT_ROLE_SESSION_NAME = "openhound-aws-collection"
 
 
-class SurveyError(RuntimeError):
+class SurveyError(OperationalError):
     """The organization could not be surveyed; collection cannot start."""
 
 
@@ -232,14 +233,21 @@ def _describe_source(settings: SurveySettings) -> str:
 
 def survey_organization(settings: SurveySettings) -> Path:
     """Inventory the organization and write the AWS config for collection."""
-    auth_mode = (
-        "default_chain"
-        if settings.collector_profile_name
-        else select_runtime_auth_mode(settings.runtime_auth_mode)
-    )
-    source = _source_session(settings, auth_mode)
+    try:
+        auth_mode = (
+            "default_chain"
+            if settings.collector_profile_name
+            else select_runtime_auth_mode(settings.runtime_auth_mode)
+        )
+        source = _source_session(settings, auth_mode)
+    except (BotoCoreError, ClientError, OSError, ValueError) as error:
+        raise SurveyError(
+            "Cannot initialize the survey source identity. Check collector_profile_name, source_config_file, credentials_file, runtime_auth_mode and AWS_ROLE_ARN/AWS_WEB_IDENTITY_TOKEN_FILE. "
+            + failure_message(error)
+        ) from error
     management_account_id = settings.management_account_id
     role_name = settings.effective_management_role_name
+    operation = "STS GetCallerIdentity / source credential resolution"
     try:
         caller = _client(source, "sts", settings).get_caller_identity()
         caller_arn = caller["Arn"]
@@ -277,19 +285,21 @@ def survey_organization(settings: SurveySettings) -> Path:
             management = source
             management_role_name = None
         else:
+            operation = "STS AssumeRole"
             management = _assume_role(
                 source, settings, management_account_id, role_name
             )
             management_role_name = role_name
+        operation = "Organizations ListAccounts"
         accounts = _list_active_accounts(management, settings)
     except (BotoCoreError, ClientError, KeyError, ValueError) as error:
         raise SurveyError(
-            "Cannot survey the AWS organization: failed to authenticate role "
+            f"Cannot survey the AWS organization: {operation} failed for role "
             f"{role_name} in management account {management_account_id} from "
             f"{_describe_source(settings)} ({error_reason(error)}). Check the "
             "source credentials and that the management role trusts the source "
             "identity."
-        ) from None
+        ) from error
 
     source_profiles, source_sso_sessions = _source_profile_config(
         runtime_source.profile_name, settings
@@ -309,7 +319,14 @@ def survey_organization(settings: SurveySettings) -> Path:
             source_sso_session_configs=source_sso_sessions,
         )
     except ValueError as error:
-        raise SurveyError(f"Cannot write the surveyed AWS config: {error}") from None
+        raise SurveyError(
+            f"Cannot write the surveyed AWS config: {failure_message(error)}"
+        ) from error
+    except OSError as error:
+        raise SurveyError(
+            "Cannot write the surveyed AWS config. Check the output directory, permissions and disk space. "
+            + failure_message(error)
+        ) from error
 
     logger.info(
         "Surveyed AWS organization %s: %s active accounts; wrote %s",
