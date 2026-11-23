@@ -7,6 +7,46 @@ source and `COMPATIBILITY.md` records the schema each release emits.
 
 ## [Unreleased]
 
+## [0.5.0] - 2026-11-23
+
+Install schema v0.0.6 before rolling out this collector: edge descriptions
+and exploitation guidance now come from the schema, not from collected data.
+
+### Added
+
+- BED-10656 Managed policies have an Attached Principals panel: an Explore
+  link, selected by the full policy ARN, to the users, groups and roles the
+  policy is directly attached to across the collected accounts, capped at 500
+  paths. A policy without an ARN shows an explanation instead. Principals that
+  only inherit the policy through a group, and permissions-boundary
+  references, are not listed.
+- BED-10657 `collect`, `preprocess`, `convert` and the scheduler end with an
+  actionable message when AWS, the network, the configuration or the input is
+  at fault, instead of a traceback or a run that reports success. Messages
+  carry no credentials or response bodies; the failing location is logged at
+  DEBUG. Configuration is checked before work starts, and the scheduler names
+  a missing or blank BloodHound Enterprise setting at startup. File output
+  does not require those settings.
+
+### Changed
+
+- BED-10620 Emit schema v0.0.6. Description and Exploitation guidance for the
+  37 traversable edge kinds is stored in schema Markdown panels, and newly
+  collected edges no longer carry `Description` or `Exploitation` properties.
+  Composite Views, instance evidence and prerequisite mappings are unchanged.
+  Properties on previously ingested edges are not removed; the panels ignore
+  them.
+- BED-10657 `boto3`, `botocore`, `s3transfer` and `urllib3` log records are
+  suppressed during AWS commands, because they can contain signed headers and
+  response bodies. Validation errors no longer echo the rejected value.
+
+### Fixed
+
+- BED-10621 Traversable primitive edges showed a Composite View section that
+  led back to the same edge. The section is removed from the 22 kinds that
+  are not composites, including `AWS_CanGetSSMParameter`; the 15 composite
+  kinds keep theirs.
+
 ## [0.4.1] - 2026-11-10
 
 ### Fixed
