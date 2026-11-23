@@ -1,5 +1,7 @@
 {
+  "query_key": "AWS_account_trusts_inbound_management",
   "name": "AWS: Account Trusts Inbound to Management Account",
   "query": "MATCH p=(a:AWS_Account)-[:AWS_HasExternalRoleTrust]->(b:AWS_Account)\nWHERE a.account_id = a.management_account_id\nRETURN p\nLIMIT 1000",
-  "description": "Cross-account role trusts extended by the organization's management account — roles in the management account that trust principals in other accounts, i.e. the inbound access surface into the management account. The management account is identified by account_id = management_account_id."
+  "description": "Cross-account role trusts extended by the organization's management account — roles in the management account that trust principals in other accounts, i.e. the inbound access surface into the management account. The management account is identified by account_id = management_account_id.",
+  "category": "Account Trusts"
 }

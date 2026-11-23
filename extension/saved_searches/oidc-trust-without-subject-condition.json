@@ -1,5 +1,7 @@
 {
+  "query_key": "AWS_oidc_trust_without_subject_condition",
   "name": "AWS: OIDC Trust Without Subject Condition",
   "query": "MATCH p=(:AWS_OIDCProvider)-[t:AWS_CanAssumeRoleWithWebIdentity]->(r:AWS_Role)\nWHERE NOT COALESCE(t.trust_policy_conditions, '') =~ '(?s).*\"([^\"]*:)?sub\"\\\\s*:.*'\nRETURN p\nLIMIT 1000",
-  "description": "OIDC provider-to-role assumption edges whose trust statement has no sub (subject) condition key. Inspects the statement-specific trust_policy_conditions on AWS_CanAssumeRoleWithWebIdentity, so conditions on other statements and incidental sub text do not hide a result. Returns the provider and role with their assumption edge. A present sub key can still be overly broad; this query only detects its absence."
+  "description": "OIDC provider-to-role assumption edges whose trust statement has no sub (subject) condition key. Inspects the statement-specific trust_policy_conditions on AWS_CanAssumeRoleWithWebIdentity, so conditions on other statements and incidental sub text do not hide a result. Returns the provider and role with their assumption edge. A present sub key can still be overly broad; this query only detects its absence.",
+  "category": "Risky Configuration"
 }
