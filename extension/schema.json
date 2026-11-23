@@ -2,7 +2,7 @@
   "schema": {
     "name": "SOAWS",
     "display_name": "AWS",
-    "version": "v0.0.5",
+    "version": "v0.0.6",
     "namespace": "AWS"
   },
   "node_kinds": [
