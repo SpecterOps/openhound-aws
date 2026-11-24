@@ -19,7 +19,6 @@ from openhound_aws.statements import (
     StringNotLikeCondition,
 )
 
-
 PRINCIPAL_ARN = "arn:aws:iam::123456789012:user/alice"
 
 
@@ -75,9 +74,7 @@ def test_static_tag_keys_and_exact_policy_variables_are_resolved() -> None:
         {
             "Effect": "Allow",
             "Action": "sts:AssumeRole",
-            "Condition": {
-                "StringEquals": {"aws:PrincipalTag/Team": "platform"}
-            },
+            "Condition": {"StringEquals": {"aws:PrincipalTag/Team": "platform"}},
         }
     )
     mismatching_variable = Statement.model_validate(
@@ -85,18 +82,13 @@ def test_static_tag_keys_and_exact_policy_variables_are_resolved() -> None:
             "Effect": "Allow",
             "Action": "sts:AssumeRole",
             "Condition": {
-                "StringEquals": {
-                    "aws:PrincipalTag/Team": "${aws:ResourceTag/Team}"
-                }
+                "StringEquals": {"aws:PrincipalTag/Team": "${aws:ResourceTag/Team}"}
             },
         }
     )
 
     assert matching.evaluate_conditions(context) == ConditionResult.TRUE
-    assert (
-        mismatching_variable.evaluate_conditions(context)
-        == ConditionResult.FALSE
-    )
+    assert mismatching_variable.evaluate_conditions(context) == ConditionResult.FALSE
 
 
 def test_policy_variables_resolve_embedded_defaults_and_multiple_values() -> None:
@@ -125,18 +117,14 @@ def test_policy_variables_distinguish_absent_from_unavailable_context() -> None:
     known_absent = EvaluationContext(resource_tags={})
     unavailable = EvaluationContext(resource_tags=None)
 
-    assert known_absent.resolve_policy_values(
-        ["${aws:ResourceTag/Owner}"]
-    ) == []
-    assert unavailable.resolve_policy_values(
-        ["${aws:ResourceTag/Owner}"]
-    ) is None
+    assert known_absent.resolve_policy_values(["${aws:ResourceTag/Owner}"]) == []
+    assert unavailable.resolve_policy_values(["${aws:ResourceTag/Owner}"]) is None
     assert known_absent.resolve_policy_values(
         ["${aws:ResourceTag/Owner, 'guest'}"]
     ) == ["guest"]
-    assert unavailable.resolve_policy_values(
-        ["${aws:ResourceTag/Owner, 'guest'}"]
-    ) == ["guest"]
+    assert unavailable.resolve_policy_values(["${aws:ResourceTag/Owner, 'guest'}"]) == [
+        "guest"
+    ]
 
 
 def test_resource_and_not_resource_variables_use_request_context() -> None:
@@ -195,14 +183,20 @@ def test_resource_selector_variables_preserve_unknown_and_known_precedence() -> 
     assert resource_statement.resource_match_details(target, unavailable)[0] == (
         ConditionResult.TRUE
     )
-    assert unknown_resource_statement.resource_match_details(
-        target,
-        unavailable,
-    )[0] == ConditionResult.UNKNOWN
-    assert unknown_not_resource_statement.resource_match_details(
-        target,
-        unavailable,
-    )[0] == ConditionResult.UNKNOWN
+    assert (
+        unknown_resource_statement.resource_match_details(
+            target,
+            unavailable,
+        )[0]
+        == ConditionResult.UNKNOWN
+    )
+    assert (
+        unknown_not_resource_statement.resource_match_details(
+            target,
+            unavailable,
+        )[0]
+        == ConditionResult.UNKNOWN
+    )
     assert not unknown_resource_statement.matches_resource(target, unavailable)
     assert not unknown_not_resource_statement.matches_resource(
         target,
@@ -286,9 +280,7 @@ def test_statement_parses_discriminated_conditions_and_modifier() -> None:
             "Action": "ec2:RunInstances",
             "Resource": "*",
             "Condition": {
-                "ForAnyValue:StringEquals": {
-                    "aws:PrincipalArn": [PRINCIPAL_ARN]
-                },
+                "ForAnyValue:StringEquals": {"aws:PrincipalArn": [PRINCIPAL_ARN]},
                 "ArnLike": {"aws:PrincipalArn": "arn:aws:iam::*:user/*"},
             },
         }
@@ -314,10 +306,7 @@ def test_statement_matches_action_and_aws_principal_selectors() -> None:
     assert statement.matches_action("sts:AssumeRole") is True
     assert statement.matches_principal(PRINCIPAL_ARN) is True
     assert (
-        statement.matches_principal(
-            "arn:aws:iam::210987654321:user/external"
-        )
-        is False
+        statement.matches_principal("arn:aws:iam::210987654321:user/external") is False
     )
 
 
@@ -331,12 +320,7 @@ def test_statement_not_principal_excludes_matching_principal() -> None:
     )
 
     assert statement.matches_principal(PRINCIPAL_ARN) is False
-    assert (
-        statement.matches_principal(
-            "arn:aws:iam::123456789012:user/bob"
-        )
-        is True
-    )
+    assert statement.matches_principal("arn:aws:iam::123456789012:user/bob") is True
 
 
 def test_unknown_condition_key_and_operator_remain_unresolved() -> None:
@@ -344,16 +328,11 @@ def test_unknown_condition_key_and_operator_remain_unresolved() -> None:
         {
             "Effect": "Allow",
             "Action": "sts:AssumeRole",
-            "Condition": {
-                "IpAddress": {"aws:SourceIp": "203.0.113.0/24"}
-            },
+            "Condition": {"IpAddress": {"aws:SourceIp": "203.0.113.0/24"}},
         }
     )
 
-    assert (
-        statement.evaluate_conditions(EvaluationContext())
-        == ConditionResult.UNKNOWN
-    )
+    assert statement.evaluate_conditions(EvaluationContext()) == ConditionResult.UNKNOWN
 
 
 @pytest.mark.parametrize(
@@ -380,9 +359,7 @@ def test_condition_applies_multivalue_modifier(
 
 
 def test_condition_returns_unknown_for_unavailable_static_context() -> None:
-    condition = StringEqualsCondition(
-        patterns={"aws:ResourceOrgID": "o-example"}
-    )
+    condition = StringEqualsCondition(patterns={"aws:ResourceOrgID": "o-example"})
 
     assert condition.evaluate(EvaluationContext()) == ConditionResult.UNKNOWN
 
@@ -398,9 +375,7 @@ def test_statement_conditions_use_and_semantics() -> None:
                     "aws:PrincipalAccount": "123456789012",
                     "aws:PrincipalOrgID": "o-example",
                 },
-                "ArnLike": {
-                    "aws:PrincipalArn": "arn:aws:iam::123456789012:user/*"
-                },
+                "ArnLike": {"aws:PrincipalArn": "arn:aws:iam::123456789012:user/*"},
             },
         }
     )
@@ -471,9 +446,7 @@ def test_if_exists_parses_and_allows_known_absent_key() -> None:
             "Effect": "Allow",
             "Action": "s3:GetObject",
             "Resource": "arn:aws:s3:::example/*",
-            "Condition": {
-                "StringEqualsIfExists": {"aws:username": "alice"}
-            },
+            "Condition": {"StringEqualsIfExists": {"aws:username": "alice"}},
         }
     )
 
@@ -481,15 +454,10 @@ def test_if_exists_parses_and_allows_known_absent_key() -> None:
     assert isinstance(statement.conditions[0], StringEqualsCondition)
     assert statement.conditions[0].if_exists is True
     assert (
-        statement.evaluate_conditions(
-            EvaluationContext(known_absent={"aws:username"})
-        )
+        statement.evaluate_conditions(EvaluationContext(known_absent={"aws:username"}))
         == ConditionResult.TRUE
     )
-    assert (
-        statement.evaluate_conditions(EvaluationContext())
-        == ConditionResult.UNKNOWN
-    )
+    assert statement.evaluate_conditions(EvaluationContext()) == ConditionResult.UNKNOWN
 
 
 @pytest.mark.parametrize(

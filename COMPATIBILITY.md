@@ -17,3 +17,4 @@ against a named release.
 | 0.3.4 | v0.0.3 | pending | 4725882 (harness `main`; pins openhound-aws f02ef94, bhe-extensions 7c9a1fb) | 2026-10-28 (backfilled from `main`) |
 | 0.4.0 | v0.0.5 | pending | 79ec201ade23eb2c1ddf0cbf338b81d2f5a6c42f | 2026-10-31 |
 | 0.4.1 | v0.0.5 | pending | 9e3a51af194f (harness `dev`; live run manual-20261110T202642Z) | 2026-11-10 |
+| 0.5.0 | v0.0.6 | pending | pending | 2026-11-23 |

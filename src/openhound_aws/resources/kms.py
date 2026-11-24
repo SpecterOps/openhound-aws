@@ -25,7 +25,7 @@ def kms_keys(region: AWSRegion, auth: AWSAuth):
     )
     aliases_by_key_id: dict[str, list[dict]] = {}
 
-    def _rotation_status(key_id: str, errors: ReadErrors) -> bool:
+    def _rotation_status(key_id: str, errors: ReadErrors) -> bool | None:
         try:
             key_rotation_status = kms_client.get_key_rotation_status(KeyId=key_id)
             return key_rotation_status.get("KeyRotationEnabled")
@@ -57,7 +57,7 @@ def kms_keys(region: AWSRegion, auth: AWSAuth):
             errors.handle(error, "tags", (), operation="ListResourceTags")
             return []
 
-    def _get_policy(key_id: str, errors: ReadErrors) -> dict:
+    def _get_policy(key_id: str, errors: ReadErrors) -> str | None:
         try:
             key_policy = kms_client.get_key_policy(KeyId=key_id, PolicyName="default")
             return key_policy.get("Policy")

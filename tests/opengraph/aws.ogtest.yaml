@@ -265,8 +265,8 @@ expectations:
             end: { ref: primary_account }
             properties:
               is_traversable: { equals: true }
-              description: { exists: true }
-              exploitation: { exists: true }
+              description: { exists: false }
+              exploitation: { exists: false }
               required_edges: { exists: true }
           exists: true
         - { selector: { kind: AWS_CanCreateRole, end: { ref: primary_account } }, exists: true }
@@ -453,16 +453,16 @@ expectations:
             end: { ref: eks_irsa_role }
             properties:
               is_traversable: { equals: true }
-              description: { exists: true }
-              exploitation: { exists: true }
+              description: { exists: false }
+              exploitation: { exists: false }
           exists: true
         - selector:
             kind: AWS_CanAssumeRoleViaPodIdentity
             end: { ref: eks_pod_role }
             properties:
               is_traversable: { equals: true }
-              description: { exists: true }
-              exploitation: { exists: true }
+              description: { exists: false }
+              exploitation: { exists: false }
           exists: true
 
   - id: operator_eks_capabilities

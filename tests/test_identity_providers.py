@@ -1,14 +1,16 @@
 import gzip
 import json
 from dataclasses import asdict
-from datetime import datetime
+from datetime import UTC, datetime
 
 import dlt
 import pytest
 from botocore.exceptions import ClientError
+from dlt.extract.exceptions import ResourceExtractionError
 from openhound.core.collect import Collector
 from openhound.core.progress import Progress
 
+from openhound_aws.errors import OperationalError
 from openhound_aws.kinds import edges as ek
 from openhound_aws.kinds import nodes as nk
 from openhound_aws.models.account import Account
@@ -106,8 +108,8 @@ def test_saml_provider_emits_saml_node_and_contains_edge() -> None:
             "AccountId": ACCOUNT_ID,
             "Arn": SAML_ARN,
             "Name": "CorpSSO",
-            "CreateDate": datetime(2024, 1, 1),
-            "ValidUntil": datetime(2025, 1, 1),
+            "CreateDate": datetime(2024, 1, 1, tzinfo=UTC),
+            "ValidUntil": datetime(2025, 1, 1, tzinfo=UTC),
             "Tags": [{"Key": "env", "Value": "prod"}],
         }
     )
@@ -119,8 +121,8 @@ def test_saml_provider_emits_saml_node_and_contains_edge() -> None:
     assert node.kinds == [nk.SAML_PROVIDER]
     assert node.properties.arn == SAML_ARN
     assert node.properties.provider_name == "CorpSSO"
-    assert node.properties.create_date == "2024-01-01T00:00:00"
-    assert node.properties.valid_until == "2025-01-01T00:00:00"
+    assert node.properties.create_date == "2024-01-01T00:00:00+00:00"
+    assert node.properties.valid_until == "2025-01-01T00:00:00+00:00"
     assert edges[0].kind == ek.CONTAINS
     assert edges[0].end.value == node.id
 
@@ -133,7 +135,7 @@ def test_oidc_provider_emits_oidc_node_and_contains_edge() -> None:
             "Url": "token.actions.githubusercontent.com",
             "ClientIDList": ["sts.amazonaws.com"],
             "ThumbprintList": ["abcdef"],
-            "CreateDate": datetime(2024, 1, 1),
+            "CreateDate": datetime(2024, 1, 1, tzinfo=UTC),
         }
     )
     provider._lookup = EmptyPermissionLookup()
@@ -143,7 +145,7 @@ def test_oidc_provider_emits_oidc_node_and_contains_edge() -> None:
 
     assert node.kinds == [nk.OIDC_PROVIDER]
     assert node.properties.arn == OIDC_ARN
-    assert node.properties.create_date == "2024-01-01T00:00:00"
+    assert node.properties.create_date == "2024-01-01T00:00:00+00:00"
     assert node.properties.url == "token.actions.githubusercontent.com"
     assert node.properties.client_id_list == ["sts.amazonaws.com"]
     assert node.properties.thumbprint_list == ["abcdef"]
@@ -157,15 +159,15 @@ def test_saml_provider_collection_enriches_listed_provider() -> None:
         "SAMLProviderList": [
             {
                 "Arn": SAML_ARN,
-                "CreateDate": datetime(2024, 1, 1),
-                "ValidUntil": datetime(2025, 1, 1),
+                "CreateDate": datetime(2024, 1, 1, tzinfo=UTC),
+                "ValidUntil": datetime(2025, 1, 1, tzinfo=UTC),
             }
         ]
     }
     iam.saml_details = {
         SAML_ARN: {
-            "CreateDate": datetime(2024, 1, 2),
-            "ValidUntil": datetime(2025, 1, 1),
+            "CreateDate": datetime(2024, 1, 2, tzinfo=UTC),
+            "ValidUntil": datetime(2025, 1, 1, tzinfo=UTC),
             "SAMLMetadataDocument": SAML_METADATA,
             "AssertionEncryptionMode": "Required",
             "Tags": [{"Key": "env", "Value": "prod"}],
@@ -177,8 +179,8 @@ def test_saml_provider_collection_enriches_listed_provider() -> None:
     assert len(rows) == 1
     assert rows[0].account_id == ACCOUNT_ID
     assert rows[0].arn == SAML_ARN
-    assert rows[0].create_date == datetime(2024, 1, 1)
-    assert rows[0].valid_until == datetime(2025, 1, 1)
+    assert rows[0].create_date == datetime(2024, 1, 1, tzinfo=UTC)
+    assert rows[0].valid_until == datetime(2025, 1, 1, tzinfo=UTC)
     assert rows[0].tags_flat == ["env=prod"]
     assert rows[0].saml_metadata_document == SAML_METADATA
     assert rows[0].assertion_encryption_mode == "Required"
@@ -192,7 +194,7 @@ def test_oidc_provider_collection_enriches_listed_provider() -> None:
             "Url": "token.actions.githubusercontent.com",
             "ClientIDList": ["sts.amazonaws.com"],
             "ThumbprintList": ["abcdef"],
-            "CreateDate": datetime(2024, 1, 1),
+            "CreateDate": datetime(2024, 1, 1, tzinfo=UTC),
         }
     }
 
@@ -204,7 +206,7 @@ def test_oidc_provider_collection_enriches_listed_provider() -> None:
     assert rows[0].provider_url == "token.actions.githubusercontent.com"
     assert rows[0].client_id_list == ["sts.amazonaws.com"]
     assert rows[0].thumbprint_list == ["abcdef"]
-    assert rows[0].create_date == datetime(2024, 1, 1)
+    assert rows[0].create_date == datetime(2024, 1, 1, tzinfo=UTC)
 
 
 def test_provider_collection_keeps_listed_arn_when_detail_fetch_fails() -> None:
@@ -221,11 +223,35 @@ def test_provider_collection_keeps_listed_arn_when_detail_fetch_fails() -> None:
     assert rows[0].assertion_encryption_mode is None
 
 
-def test_provider_collection_returns_no_rows_when_list_fails() -> None:
-    iam = FakeIAM()
-    iam.oidc_list_error = _client_error()
+@pytest.mark.parametrize("transformer", [oidc_providers, saml_providers])
+def test_provider_collection_returns_no_rows_for_successful_empty_list(transformer):
+    assert _rows(transformer, FakeIAM()) == []
 
-    assert _rows(oidc_providers, iam) == []
+
+@pytest.mark.parametrize(
+    "transformer,error_attribute",
+    [(oidc_providers, "oidc_list_error"), (saml_providers, "saml_list_error")],
+)
+def test_provider_collection_propagates_list_failure(
+    transformer, error_attribute, caplog
+) -> None:
+    iam = FakeIAM()
+    error = ClientError(
+        {"Error": {"Code": "AccessDenied", "Message": "private provider response"}},
+        "TestOperation",
+    )
+    setattr(iam, error_attribute, error)
+
+    with pytest.raises(ResourceExtractionError) as caught:
+        _rows(transformer, iam)
+
+    contextual_error = caught.value.__cause__
+    assert isinstance(contextual_error, OperationalError)
+    assert contextual_error.__cause__ is error
+    assert transformer.name in str(contextual_error)
+    assert "AccessDenied" in str(contextual_error)
+    assert "permissions" in str(contextual_error)
+    assert "private provider response" not in str(caught.value) + caplog.text
 
 
 @pytest.mark.parametrize("details", [{}, {"AssertionEncryptionMode": "Allowed"}])

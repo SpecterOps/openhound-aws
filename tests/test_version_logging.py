@@ -66,8 +66,10 @@ def test_scheduler_entrypoint_logs_version_before_configuration(
     caplog.set_level(logging.INFO)
     scheduler = Path(__file__).parents[1] / "src" / "scheduler.py"
 
-    with pytest.raises(KeyError, match="offline missing configuration"):
+    with pytest.raises(SystemExit) as stopped:
         runpy.run_path(str(scheduler), run_name="__main__")
+    assert stopped.value.code == 1
+    assert "destination.bloodhoundenterprise.url" in caplog.text
 
     [record] = [r for r in caplog.records if "Starting openhound-aws" in r.message]
     assert record.levelno == logging.INFO
@@ -97,8 +99,8 @@ def test_processing_logs_version_before_work(
 
     result = CliRunner().invoke(app, args)
 
-    assert isinstance(result.exception, RuntimeError)
-    assert str(result.exception) == "offline work stopped"
+    assert result.exit_code == 1
+    assert f"AWS {operation} failed" in caplog.text
     [record] = [r for r in caplog.records if "Starting openhound-aws" in r.message]
     assert record.levelno == logging.INFO
 

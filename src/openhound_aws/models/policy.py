@@ -5,7 +5,13 @@ from typing import ClassVar
 
 from dlt.common import json
 from dlt.common.libs.pydantic import DltConfig
-from openhound.core.asset import BaseAsset, EdgeDef, NodeDef
+
+# OpenHound ships without py.typed; exempt only these imports.
+from openhound.core.asset import (  # type: ignore[import-untyped]
+    BaseAsset,
+    EdgeDef,
+    NodeDef,
+)
 from pydantic import ConfigDict, Field
 
 from openhound_aws.graph import (

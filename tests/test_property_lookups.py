@@ -375,14 +375,12 @@ def test_condition_context_uses_principal_and_resource_organization_data() -> No
         lookup.principal_condition_values("arn:aws:iam::123456789012:role/missing")
         is None
     )
-    assert lookup.principal_resource_tags(
-        "arn:aws:iam::210987654321:role/application"
-    ) == '[{"Key":"Team","Value":"engineering"}]'
     assert (
-        lookup.principal_resource_tags(
-            "arn:aws:iam::210987654321:role/missing"
-        )
-        is None
+        lookup.principal_resource_tags("arn:aws:iam::210987654321:role/application")
+        == '[{"Key":"Team","Value":"engineering"}]'
+    )
+    assert (
+        lookup.principal_resource_tags("arn:aws:iam::210987654321:role/missing") is None
     )
     context = EvaluationContext.from_principal(
         lookup=lookup,
@@ -419,3 +417,77 @@ def test_account_exists_is_bounded_to_collected_accounts() -> None:
 
     assert lookup.account_exists("123456789012") == (True,)
     assert lookup.account_exists("210987654321") == (False,)
+
+
+@pytest.mark.parametrize(
+    ("method", "arguments", "limit"),
+    [
+        ("account_organization", ("account",), 128),
+        ("principal_condition_values", ("principal",), 16384),
+        ("principal_resource_tags", ("principal",), 16384),
+        ("resource_condition_tags", ("resource",), 256),
+        ("iam_principal_exists", ("principal",), 16384),
+        ("role_trusted_services", ("account",), 2),
+        ("instance_profile_role", ("account", "profile"), 128),
+        ("account_exists", ("account",), 128),
+        ("permission_boundary", ("principal",), 16384),
+        ("policy_document", ("policy",), 256),
+        ("principal_policy_relationships", ("account",), 2),
+        ("group", ("account", "group"), 128),
+        ("account_permission_rows", ("account",), 2),
+        ("principal_constraint_statements", ("principal",), 256),
+        ("organization_constraint_statements", ("scp", "account"), 128),
+        ("organization_policy_scopes", ("scp", "account"), 128),
+    ],
+)
+def test_lookup_caches_release_completed_lookups(method, arguments, limit) -> None:
+    import gc
+    import weakref
+
+    class EmptyConnection:
+        def execute(self, *_args, **_kwargs):
+            return self
+
+        def fetchone(self):
+            return None
+
+        def fetchall(self):
+            return []
+
+        def fetchmany(self, *_args):
+            return []
+
+        def cursor(self):
+            return self
+
+        def close(self):
+            pass
+
+    def run_conversion():
+        lookup = AWSLookup(EmptyConnection())
+        cached = getattr(lookup, method)
+        first = cached(*arguments)
+        assert cached(*arguments) is first
+        assert cached.cache_info().maxsize == limit
+        other_lookup = AWSLookup(EmptyConnection())
+        assert getattr(other_lookup, method).cache_info().currsize == 0
+        for index in range(limit + 1):
+            cached(str(index), *arguments[1:])
+        assert cached.cache_info().currsize == limit
+        reference = weakref.ref(lookup)
+        return reference
+
+    reference = run_conversion()
+    gc.collect()
+    assert reference() is None, (
+        "A completed lookup must not be retained by a class cache"
+    )
+
+
+def test_malformed_principal_tag_json_uses_existing_empty_fallback() -> None:
+    context = EvaluationContext.from_principal_values(
+        "arn:aws:iam::123456789012:user/alice",
+        ("123456789012", "IAMUser", "alice", "AIDAALICE", '[{"Key":', True),
+    )
+    assert context.principal_tags == {}
+    assert context.principal_account_id == "123456789012"

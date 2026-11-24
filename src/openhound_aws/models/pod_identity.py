@@ -2,8 +2,13 @@ from collections.abc import Iterator
 from typing import ClassVar
 
 from dlt.common.libs.pydantic import DltConfig
-from openhound.core.asset import BaseAsset, EdgeDef
-from openhound.core.models.entries_dataclass import ConditionalEdgePath, PropertyMatch
+
+# OpenHound ships without py.typed; exempt only these imports.
+from openhound.core.asset import BaseAsset, EdgeDef  # type: ignore[import-untyped]
+from openhound.core.models.entries_dataclass import (  # type: ignore[import-untyped]
+    ConditionalEdgePath,
+    PropertyMatch,
+)
 from pydantic import ConfigDict, Field
 
 from openhound_aws.graph import (

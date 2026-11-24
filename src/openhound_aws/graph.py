@@ -3,12 +3,17 @@ from collections.abc import Iterator
 from dataclasses import dataclass, field
 from importlib.resources import files
 
-from openhound.core.models.entries_dataclass import (
+# OpenHound ships without py.typed; exempt only these imports.
+from openhound.core.models.entries_dataclass import (  # type: ignore[import-untyped]
     ConditionalEdgePath,
     EdgePath,
 )
-from openhound.core.models.entries_dataclass import Node as BaseNode
-from openhound.core.models.entries_dataclass import NodeProperties as BaseProperties
+from openhound.core.models.entries_dataclass import (  # type: ignore[import-untyped]
+    Node as BaseNode,
+)
+from openhound.core.models.entries_dataclass import (  # type: ignore[import-untyped]
+    NodeProperties as BaseProperties,
+)
 
 from openhound_aws.kinds import edges as ek
 
@@ -26,15 +31,11 @@ class EdgeProperties:
     Attributes:
         composed: Whether the edge combines multiple permissions.
         is_traversable: Whether BloodHound may traverse the edge in a path.
-        description: Analyst-facing explanation of the traversable edge.
-        exploitation: Analyst-facing exploitation guidance for the edge.
         required_edges: Prerequisite edge kinds for a composite edge.
     """
 
     composed: bool = field(default=False, kw_only=True)
     is_traversable: bool = field(default=False, kw_only=True)
-    description: str = field(default="", kw_only=True)
-    exploitation: str = field(default="", kw_only=True)
     required_edges: list[str] = field(default_factory=list, kw_only=True)
 
 
@@ -48,7 +49,7 @@ class Edge:
     properties: EdgeProperties = field(default_factory=EdgeProperties)
 
     def __post_init__(self) -> None:
-        """Attach catalogue metadata to traversable edges."""
+        """Attach prerequisite edge kinds to traversable edges."""
         if not self.properties.is_traversable:
             return
 
@@ -56,8 +57,6 @@ class Edge:
         if metadata is None:
             return
 
-        self.properties.description = metadata["description"]
-        self.properties.exploitation = metadata["exploitation"]
         self.properties.required_edges = list(metadata["required_edges"])
 
 

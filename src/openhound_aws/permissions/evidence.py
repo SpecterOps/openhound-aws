@@ -1,7 +1,7 @@
 from collections.abc import Iterable
 from itertools import chain
 from math import prod
-from typing import Any, Literal, Self
+from typing import Any, Literal, Self, cast
 
 from dlt.common import json
 from pydantic import BaseModel, ConfigDict, ValidationError
@@ -188,7 +188,9 @@ class ConditionEvidence(BaseModel):
     def empty(cls) -> Self:
         """Return the shared immutable empty evidence value."""
         if cls is ConditionEvidence:
-            return EMPTY_CONDITION_EVIDENCE
+            return cast(
+                Self, EMPTY_CONDITION_EVIDENCE
+            )  # cls is exactly ConditionEvidence.
         return cls()
 
     @classmethod
@@ -198,7 +200,7 @@ class ConditionEvidence(BaseModel):
             return cls.empty()
         try:
             parsed = json.loads(value)
-        except (json.JSONDecodeError, TypeError):
+        except (ValueError, TypeError):
             return cls.empty()
         if isinstance(parsed, dict) and "any_of" in parsed:
             return cls.model_validate(parsed)
@@ -345,9 +347,9 @@ class ConditionEvidence(BaseModel):
             )
         )
 
-    def require(self, *others: "ConditionEvidence") -> Self:
+    def require(self, *others: "ConditionEvidence") -> "ConditionEvidence":
         """Combine evidence sets whose complete authorization paths are all required."""
-        result = self
+        result: ConditionEvidence = self
         for other in others:
             if not result:
                 result = other
@@ -385,7 +387,7 @@ class ConditionEvidence(BaseModel):
     def partition_evaluation_type(self, evaluation_type: str) -> tuple[Self, Self]:
         """Split graph evidence into matching and remaining policy scopes."""
 
-        def filtered(*, matching: bool) -> Self:
+        def filtered(evidence: Self, *, matching: bool) -> Self:
             paths = tuple(
                 path.model_copy(
                     update={
@@ -396,15 +398,15 @@ class ConditionEvidence(BaseModel):
                         )
                     }
                 )
-                for path in self.any_of
+                for path in evidence.any_of
                 if any(
                     (scope.evaluation_type == evaluation_type) is matching
                     for scope in path.all_of
                 )
             )
-            return type(self)(any_of=paths) if paths else type(self).empty()
+            return type(evidence)(any_of=paths) if paths else type(evidence).empty()
 
-        return filtered(matching=True), filtered(matching=False)
+        return filtered(self, matching=True), filtered(self, matching=False)
 
     def allows(
         self,

@@ -4,7 +4,13 @@ from typing import cast
 
 import dlt
 
-from .auth import AWSAuth, AWSCredentials, BucketPolicyConfiguration
+from .auth import (
+    AWSAuth,
+    AWSCredentials,
+    BucketPolicyConfiguration,
+    ConfigurationError,
+    validate_collection_settings,
+)
 from .configure import MemberRoleSource, generated_config_file
 from .main import app
 from .resources.account import all_resources as account_resources
@@ -79,6 +85,13 @@ def source(
     ``aws_config_file`` is configured and authenticates every profile up front.
     ``on_authenticated`` gives the command its inventory for completion reporting.
     """
+    validate_collection_settings(
+        max_pool_connections, connect_timeout, read_timeout, max_attempts
+    )
+    if bucket_policy.max_objects < 0:
+        raise ConfigurationError(
+            "sources.source.aws.bucket_policy.max_objects must be >= 0"
+        )
     auth = AWSAuth(
         resolve_aws_config_file(credentials, survey=survey),
         credentials_file=credentials.credentials_file,

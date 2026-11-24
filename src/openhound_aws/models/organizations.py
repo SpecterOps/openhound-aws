@@ -3,7 +3,13 @@ from dataclasses import dataclass
 from typing import Any, ClassVar
 
 from dlt.common.libs.pydantic import DltConfig
-from openhound.core.asset import BaseAsset, EdgeDef, NodeDef
+
+# OpenHound ships without py.typed; exempt only these imports.
+from openhound.core.asset import (  # type: ignore[import-untyped]
+    BaseAsset,
+    EdgeDef,
+    NodeDef,
+)
 from pydantic import BaseModel, ConfigDict, Field
 
 from openhound_aws.graph import (

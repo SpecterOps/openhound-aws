@@ -3,8 +3,10 @@
 from __future__ import annotations
 
 import configparser
+import logging
 import os
 import shutil
+import sys
 import tempfile
 from collections.abc import Mapping
 from dataclasses import dataclass
@@ -17,6 +19,8 @@ import botocore.session
 from boto3.session import Session
 from botocore.config import Config
 from botocore.exceptions import ClientError
+
+from openhound_aws.errors import ConfigurationValueError
 
 MemberRoleSource = Literal["source", "management"]
 
@@ -71,7 +75,7 @@ def select_runtime_auth_mode(
 ) -> SelectedAuthMode:
     if configured == "web_identity":
         if not has_web_identity_environment(environ):
-            raise ValueError(
+            raise ConfigurationValueError(
                 "runtime_auth_mode=web_identity requires AWS_ROLE_ARN, "
                 "AWS_WEB_IDENTITY_TOKEN_FILE, and an existing token file"
             )
@@ -80,8 +84,8 @@ def select_runtime_auth_mode(
         return "web_identity"
     if configured in ("auto", "default_chain"):
         return "default_chain"
-    raise ValueError(
-        f"Unsupported runtime_auth_mode {configured!r}; use auto, web_identity, or default_chain"
+    raise ConfigurationValueError(
+        "Unsupported runtime_auth_mode; use auto, web_identity, or default_chain"
     )
 
 
@@ -109,7 +113,7 @@ def runtime_source_for_session(
             ),
         )
     if credentials is None:
-        raise ValueError(
+        raise ConfigurationValueError(
             "boto3 could not resolve credentials from the runtime provider chain"
         )
 
@@ -144,7 +148,9 @@ def bootstrap_web_identity_config(path: Path, runtime_source: RuntimeSource) -> 
         not runtime_source.web_identity_role_arn
         or not runtime_source.web_identity_token_file
     ):
-        raise ValueError("web identity profile requires a role ARN and token file")
+        raise ConfigurationValueError(
+            "web identity profile requires a role ARN and token file"
+        )
     path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
     config = configparser.RawConfigParser()
     config[f"profile {WEB_IDENTITY_PROFILE}"] = {
@@ -222,7 +228,9 @@ def _write_source(
     elif source.credential_source:
         section["credential_source"] = source.credential_source
     else:
-        raise ValueError("runtime source must select a profile or credential_source")
+        raise ConfigurationValueError(
+            "runtime source must select a profile or credential_source"
+        )
 
 
 def generate_organization_config(
@@ -250,7 +258,7 @@ def generate_organization_config(
     ``bloodhound_organization_management = true``.
     """
     if member_role_source not in ("source", "management"):
-        raise ValueError("member_role_source must be source or management")
+        raise ConfigurationValueError("member_role_source must be source or management")
     for label, value in (
         ("member_role_name", member_role_name),
         ("role_session_name", role_session_name),
@@ -258,17 +266,17 @@ def generate_organization_config(
         ("management_role_name", management_role_name or "unset"),
     ):
         if not value or any(character in value for character in "\r\n"):
-            raise ValueError(f"Invalid {label} for generated AWS config")
+            raise ConfigurationValueError(f"Invalid {label} for generated AWS config")
     directory = directory.expanduser().resolve()
     config_path = directory / "config"
     bootstrap_path = directory / ".bootstrap-config"
     if config_path.is_symlink():
-        raise ValueError(
+        raise ConfigurationValueError(
             f"Generated AWS config must not be a symbolic link: {config_path}"
         )
     protected = {Path(path).expanduser().resolve() for path in protected_config_paths}
     if config_path.resolve() in protected or bootstrap_path.resolve() in protected:
-        raise ValueError(
+        raise ConfigurationValueError(
             "Generated AWS config directory must be separate from user AWS files"
         )
 
@@ -320,7 +328,7 @@ def generate_organization_config(
         # the runtime credential_source. botocore skips environment credentials
         # for a named profile, so those cannot be the management identity.
         if runtime_source.credential_source == "Environment":
-            raise ValueError(
+            raise ConfigurationValueError(
                 "Environment credentials that already are the management identity "
                 "cannot be written to an AWS config; put the credentials in a "
                 "credentials_file and set collector_profile_name to its profile"
@@ -356,6 +364,15 @@ def generate_organization_config(
         temporary.chmod(0o600)
         temporary.replace(config_path)
     finally:
-        temporary.unlink(missing_ok=True)
+        primary_error = sys.exception()
+        try:
+            temporary.unlink(missing_ok=True)
+        except OSError as cleanup_error:
+            if primary_error is None:
+                raise
+            logging.getLogger(__name__).warning(
+                "Cannot remove temporary AWS config after a write failure (%s); check the generated config directory permissions",
+                type(cleanup_error).__name__,
+            )
     bootstrap_path.unlink(missing_ok=True)
     return config_path

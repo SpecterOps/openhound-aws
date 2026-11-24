@@ -9,7 +9,6 @@ from openhound_aws.resources.common import safe_defer
 from openhound_aws.resources.organizations import _organization_policies
 from openhound_aws.resources.s3 import all_resources, s3_buckets, s3_objects
 
-
 ACCOUNT_ID = "123456789012"
 BUCKET_NAME = "restricted-tags"
 
@@ -376,7 +375,7 @@ def test_org_policy_keeps_summary_when_hydration_is_denied() -> None:
     )()
     auth = type("Auth", (), {"organization_ctx": context})()
 
-    deferred_policy = list(_organization_policies(auth, "SERVICE_CONTROL_POLICY"))[0]
+    deferred_policy = next(iter(_organization_policies(auth, "SERVICE_CONTROL_POLICY")))
     policy = deferred_policy()
 
     assert policy["Id"] == "p-example"

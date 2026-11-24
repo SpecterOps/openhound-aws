@@ -6,12 +6,16 @@ from typing import Any
 
 import dlt
 import duckdb
-import openhound.core.preproc as core_preproc
+
+# OpenHound ships without py.typed; exempt only these imports.
+import openhound.core.preproc as core_preproc  # type: ignore[import-untyped]
 from dlt.extract import DltResource
 from dlt.sources.filesystem import filesystem, read_jsonl
-from openhound.core.preproc import PreProcessor
-from openhound.sources.resource_files.source import FileType
-from openhound.sources.resource_files.source import (
+from openhound.core.preproc import PreProcessor  # type: ignore[import-untyped]
+from openhound.sources.resource_files.source import (  # type: ignore[import-untyped]
+    FileType,
+)
+from openhound.sources.resource_files.source import (  # type: ignore[import-untyped]
     resource_files as core_resource_files,
 )
 
@@ -225,6 +229,10 @@ def materialize_empty_resource_schemas(
             preprocessor.output_file.parent.mkdir(parents=True, exist_ok=True)
             with duckdb.connect(str(preprocessor.output_file)) as con:
                 configure_preprocessing_memory(con)
+                # Source schemas inherit naming from the active destination.
+                # Bind DuckDB before the framework constructs its reader, so a
+                # previous conversion's direct naming cannot contaminate loading.
+                preprocessor.pipeline.activate()
                 return original_run(resources, filters)
 
         finally:

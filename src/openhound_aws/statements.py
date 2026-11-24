@@ -85,7 +85,7 @@ class EvaluationContext(BaseModel):
         if isinstance(value, str):
             try:
                 value = json.loads(value)
-            except json.JSONDecodeError:
+            except ValueError:
                 return {}
         if not isinstance(value, list):
             return {}
@@ -184,9 +184,7 @@ class EvaluationContext(BaseModel):
             resource_values = lookup.principal_condition_values(resource_arn)
             resource_tags = (
                 self._parse_tags(resource_values[4])
-                if resource_values
-                and len(resource_values) > 5
-                and resource_values[5]
+                if resource_values and len(resource_values) > 5 and resource_values[5]
                 else None
             )
         return self.model_copy(update={"resource_tags": resource_tags})
@@ -267,11 +265,7 @@ class EvaluationContext(BaseModel):
         if not separator:
             return key.strip(), None
         default = default.strip()
-        if (
-            len(default) >= 2
-            and default[0] == default[-1]
-            and default[0] in {"'", '"'}
-        ):
+        if len(default) >= 2 and default[0] == default[-1] and default[0] in {"'", '"'}:
             default = default[1:-1]
         return key.strip(), default
 
@@ -292,14 +286,16 @@ class EvaluationContext(BaseModel):
                 replacements = [literal]
             else:
                 key, default = self._parse_policy_variable(expression)
-                replacements = self.values_for(key)
-                if not replacements:
+                values = self.values_for(key)
+                if not values:
                     if default is not None:
                         replacements = [default]
-                    elif replacements is None:
+                    elif values is None:
                         return None
                     else:
                         return []
+                else:
+                    replacements = values
 
             resolved = [
                 current.replace(variable.group(0), replacement, 1)
@@ -345,6 +341,7 @@ class EvaluationContext(BaseModel):
         if resource_values is None:
             return None
         return [":".join((*parts[:5], value)) for value in resource_values]
+
 
 class ConditionModifier(StrEnum):
     FOR_ALL_VALUES = "ForAllValues"
@@ -407,9 +404,7 @@ class Condition(BaseModel):
         if not actual:
             if isinstance(self, NullCondition):
                 result = self.match_missing(expected)
-            elif self.if_exists:
-                result = True
-            elif self.modifier == ConditionModifier.FOR_ALL_VALUES:
+            elif self.if_exists or self.modifier == ConditionModifier.FOR_ALL_VALUES:
                 result = True
             elif self.modifier == ConditionModifier.FOR_ANY_VALUE:
                 result = False
@@ -808,9 +803,7 @@ class Statement(BaseModel):
                     )
                     if context is not None
                     else (
-                        None
-                        if variables_enabled and "${" in selector
-                        else [selector]
+                        None if variables_enabled and "${" in selector else [selector]
                     )
                 )
                 if resolved is None:
@@ -818,8 +811,7 @@ class Statement(BaseModel):
                     continue
                 expansion_count += len(resolved)
                 if any(
-                    self._matches_selector(resource_arn, value)
-                    for value in resolved
+                    self._matches_selector(resource_arn, value) for value in resolved
                 ):
                     return ConditionResult.TRUE, expansion_count
             return (
@@ -840,19 +832,13 @@ class Statement(BaseModel):
                     variables_enabled=variables_enabled,
                 )
                 if context is not None
-                else (
-                    None
-                    if variables_enabled and "${" in selector
-                    else [selector]
-                )
+                else (None if variables_enabled and "${" in selector else [selector])
             )
             if resolved is None:
                 has_unknown = True
                 continue
             expansion_count += len(resolved)
-            if any(
-                self._matches_selector(resource_arn, value) for value in resolved
-            ):
+            if any(self._matches_selector(resource_arn, value) for value in resolved):
                 return ConditionResult.FALSE, expansion_count
         return (
             ConditionResult.UNKNOWN if has_unknown else ConditionResult.TRUE,
