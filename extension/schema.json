@@ -1,7 +1,7 @@
 {
   "schema": {
     "name": "SOAWS",
-    "display_name": "AWS",
+    "display_name": "AWS Extension (by SpecterOps)",
     "version": "v0.0.6",
     "namespace": "AWS"
   },
