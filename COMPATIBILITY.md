@@ -9,7 +9,7 @@ version.
 The schema the current source emits is declared in `extension.yaml`
 (`schema.version`) and enforced against `extension/schema.json` on every
 build; a row here records the pair at the moment a version was released. Rows
-are added as part of release preparation (see `docs/releasing.md`). The BloodHound column reads `pending` until the pair has been validated
+are added as part of release preparation. The BloodHound column reads `pending` until the pair has been validated
 against a named release.
 
 | Collector | Schema | BloodHound validated | Harness commit | Date |
