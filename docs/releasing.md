@@ -1,7 +1,8 @@
 # Releasing the collector
 
 This is the tagging contract for `openhound-aws`: what git tags exist, what
-image tags land in ECR, and which event creates each one.
+image tags land in GHCR, which Python distributions land in PyPI, and which
+event creates each one.
 `.github/workflows/publish-image.yml` enforces it; this document is the
 reason it looks the way it does. The collector is versioned together with
 the AWS OpenGraph schema it emits; `COMPATIBILITY.md` records which collector
@@ -10,9 +11,11 @@ repository's artifacts.
 
 ## The rule
 
-**`main` is the integration line, not the latest release.** Every commit on
-`main` is built and pushed to ECR, and every commit on `main` is expected to
-be releasable, but publishing is a separate human act. `:latest` moves only
+**`dev` is the integration branch; `main` is the release branch.** Changes
+land in `dev` first. The owner opens the `dev` → `main` release PR, which
+requires an external human review before merging. Pushes to both branches
+build images in GHCR. Every commit on `main` is expected to be releasable,
+but publishing a release is a separate human act. `:latest` moves only
 when a GitHub Release is published.
 
 A push never releases. A bare pushed git tag never releases either: no
@@ -24,7 +27,7 @@ For a prerelease, mark the GitHub Release as a prerelease and use
 
 ## Tags
 
-| Event | Git tag | ECR tags |
+| Event | Git tag | GHCR tags |
 | --- | --- | --- |
 | push to `dev` | none | `<sha>`, `dev` |
 | push to `main` | none | `<sha>`, `main` |
@@ -35,11 +38,13 @@ For a prerelease, mark the GitHub Release as a prerelease and use
 is a name for one of those.
 
 - `vX.Y.Z` and `vX.Y.Z-rcN` are immutable. The workflow refuses to overwrite
-  either tag if ECR already holds it. Choose the next rc number for another
-  prerelease; reserve a new version in both version files for another full release.
-- Only `dev`, `main` and `latest` are moving pointers and are excluded from
-  ECR tag immutability. `dev` and `main` serve integration deployments and
-  smoke environments; `latest` follows full releases.
+  either tag if GHCR already holds it. This is enforced by workflow checks
+  and serialized publication, not a registry immutability policy; restrict
+  other writers so they cannot overwrite these tags. Choose the next rc
+  number for another prerelease; reserve a new version in both version files
+  for another full release.
+- Only `dev`, `main` and `latest` are moving pointers. `dev` and `main` serve
+  integration deployments and smoke environments; `latest` follows full releases.
 - Every other image tag is immutable: `<sha>` and every version-shaped tag,
   including `vX.Y.Z`, `vX.Y.Z-rcN` and `X.Y`, identify one definitive build
   forever. Any existing `X.Y` tag is a snapshot; this workflow no longer
@@ -54,7 +59,7 @@ push build uses that action so the shape is recognisable.
 
 `extension.yaml` `version` is the single source; `Cargo.toml` must equal it.
 Both hold plain `X.Y.Z`, including during prereleases; the `-rcN` suffix
-belongs only to the GitHub Release's git tag and its ECR tag. Every build
+belongs only to the GitHub Release's git tag and its GHCR tag. Every build
 checks both files, so a mismatch fails at push time rather than at release time.
 
 Because `main` is always expected to be releasable, the bump happens at the
@@ -91,7 +96,7 @@ released number.
 A suffixed prerelease does not require that bump: after publishing
 `v0.4.0-rc1`, `refs/tags/v0.4.0` still does not exist. The gate checks that
 exact bare tag, so pushes to `main` can continue reserving `0.4.0` until GA.
-The prerelease occupies neither the bare git tag nor the bare ECR tag.
+The prerelease occupies neither the bare git tag nor the bare GHCR tag.
 
 ## Cutting a release
 
@@ -100,7 +105,8 @@ The prerelease occupies neither the bare git tag nor the bare ECR tag.
    `COMPATIBILITY.md` row is added with the schema version this build emits
    and the integration-suite commit that validated the pair.
 2. CI on `dev` tests the candidate and builds `:<sha>` / `:dev`.
-3. Open the `dev` → `main` PR, get it reviewed, and merge it with a merge
+3. The owner opens the `dev` → `main` PR, obtains an external human review,
+   and merges it with a merge
    commit. CI on `main` verifies the version is not already released and
    normally builds `:<sha>` / `:main` afresh for the new merge commit. Its
    digest need not equal the `dev` smoke image's digest. If that exact commit
@@ -115,12 +121,15 @@ The prerelease occupies neither the bare git tag nor the bare ECR tag.
    `COMPATIBILITY.md` row for `X.Y.Z`. Prereleases use these same plain-version
    records and publish only their full rc tag. Digest identity holds from
    the existing main SHA image to the release.
-6. After full-release publication, reserve the next version in both version
+6. For a full release, CI then builds and validates the Python distributions
+   from that tag and uploads them to PyPI through the `pypi` environment.
+   Prereleases skip PyPI entirely.
+7. After full-release publication, reserve the next version in both version
    files through `dev`, so the first subsequent merge into `main` carries
    that reservation. A fix normally reserves the next patch version. After
    a suffixed prerelease, keep the current reservation for GA.
 
-The job fails without touching ECR if the release tag and `extension.yaml`
+Release validation fails before mutating GHCR if the release tag and `extension.yaml`
 disagree, the tagged commit is not on `main`, `main` has no build for it,
 `CHANGELOG.md` has no dated `## [X.Y.Z]` section or still has entries under
 `[Unreleased]`, or `COMPATIBILITY.md` has no row for `X.Y.Z` naming the
@@ -161,7 +170,7 @@ notes-and-prerelease concern, which is the one that matters here.
 
 The common pattern puts a prerelease suffix in the package version. Here
 `extension.yaml` and `Cargo.toml` keep `X.Y.Z`; only the Release tag and
-ECR tag carry `-rcN`, with `N` matching `[1-9][0-9]*`.
+GHCR tag carry `-rcN`, with `N` matching `[1-9][0-9]*`.
 
 Reason: preview publication must not consume the immutable `vX.Y.Z` reserved
 for GA or trip the exact bare-tag gate on `main`. Keeping the single plain
@@ -180,10 +189,11 @@ with `docker buildx imagetools create`.
 Reason: the image that ships should be the exact digest that has been running
 as `:main` in integration deployments since the merge, not a fresh build that
 can differ because a base image moved or a build step behaved differently on
-the day. It also means a release cannot fail for build reasons: by the time
-the Release is published the artifact already exists, and the job only
-verifies and renames. The cost is a constraint: a release can only point at a
-commit `main` has already built, and the job enforces that.
+the day. Image promotion needs no build: by the time the Release is published
+the image already exists, and the image job only verifies and renames. A full
+release also builds Python distributions, which can fail independently. The
+cost is a constraint: a release can only point at a commit `main` has already
+built, and the job enforces that.
 
 The guarantee is precise: digest identity holds from the `main` build to the
 release. The `dev` → `main` promotion uses a reviewed PR with a merge commit.
@@ -213,3 +223,79 @@ real departure from convention, and it is gone: it forced every merge to
 Release tooling that does create tags (release-please, semantic-release)
 gates it behind a release PR a human merges, which is the same decision
 point as publishing a Release here.
+
+
+## Registry setup before the next release
+
+Images publish to `ghcr.io/<lowercase GitHub owner>/openhound-aws`, normally
+`ghcr.io/specterops/openhound-aws`. Image jobs log in with the repository's
+`GITHUB_TOKEN` and job-scoped `packages: write`; no AWS publication role,
+region or ECR repository variables are used. Ensure organization policy
+allows package creation and this repository's Actions can write the package.
+For an existing package, connect it to this repository and grant Actions
+access. Set its visibility to public if anonymous pulls are intended; first
+publication does not guarantee public visibility. The OCI source label links
+the package to the GitHub repository. Historical ECR images are not copied or
+deleted by these workflows.
+
+For an authenticated local pull, use a token with `read:packages`:
+
+```sh
+printf '%s' "$GHCR_TOKEN" | docker login ghcr.io -u "$GITHUB_USER" --password-stdin
+docker pull ghcr.io/specterops/openhound-aws:main
+```
+
+The workflow resolves the original manifest digest before promotion and
+copies that digest to the release tags. A SHA image must already exist in
+GHCR; a historical image that exists only in ECR cannot be promoted. Registry
+authentication, authorization and network failures stop publication. Reruns
+reuse existing SHA images, while an existing version tag is rejected. GHCR
+checks and publication share a concurrency group; queued runs are subject to
+GitHub Actions concurrency scheduling, so check that the desired release run
+completed.
+
+### PyPI Trusted Publishing
+
+Before the next full release, a maintainer must own the PyPI project
+`openhound-aws` (or register a pending publisher for first publication) and
+configure a GitHub Trusted Publisher with exactly:
+
+| Setting | Value |
+| --- | --- |
+| PyPI project | `openhound-aws` |
+| GitHub owner | `SpecterOps` |
+| GitHub repository | `openhound-aws` |
+| Workflow filename | `publish-image.yml` |
+| GitHub environment | `pypi` |
+
+Use the actual owner if publishing from another repository. Create the
+GitHub `pypi` environment and restrict its deployment policy to authorized
+release tags; configure any required human approvals there. Only the dedicated
+upload job receives `id-token: write`. It downloads the validated artifacts
+and uses PyPI Trusted Publishing, without a stored PyPI API token.
+
+Only a published, non-draft, **full** GitHub Release uploads to PyPI. Pushes,
+PRs, bare tag pushes and manual dispatches never upload. An rc event keeps
+the source version `X.Y.Z`, so uploading it would consume GA's PyPI version;
+prereleases therefore publish images only. Package publication depends on
+successful image promotion and its version, schema, main ancestry, changelog
+and compatibility checks.
+
+The initial artifact set is an sdist and a Linux x86_64 manylinux CPython
+3.13 wheel built with Maturin. Other interpreters and platforms may need a
+source build with Rust; no universal wheel is claimed. CI builds the wheel
+from the sdist, checks both metadata versions against `X.Y.Z`, verifies the
+native module and collector assets, and installs and imports the wheel in a
+clean environment outside the checkout. Exactly those artifacts are uploaded.
+Duplicate versions, authorization errors and other upload failures are not
+ignored. If PyPI fails after image promotion, resolve the cause and rerun
+only the failed jobs; rerunning image promotion rejects its existing version
+tag. Registry publication is not atomic across GHCR and PyPI.
+
+Changing this automation does not create a tag, publish a release, change a
+version, or upload existing artifacts. Verify the account and environment
+settings before a future release; do not create one just to test setup.
+
+References: [GHCR authentication](https://docs.github.com/en/packages/working-with-a-github-packages-registry/working-with-the-container-registry),
+[PyPI Trusted Publishing](https://docs.pypi.org/trusted-publishers/using-a-publisher/),
+[Maturin distribution builds](https://www.maturin.rs/distribution.html).

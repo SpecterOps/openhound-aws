@@ -7,6 +7,12 @@ source and `COMPATIBILITY.md` records the schema each release emits.
 
 ## [Unreleased]
 
+### Changed
+
+- BED-10736 Publish container images to GHCR and publish validated Python
+  distributions to PyPI on future full GitHub Releases. Prereleases continue
+  to publish image rc tags only. No release or version change is made here.
+
 ## [0.5.0] - 2026-11-23
 
 Install schema v0.0.6 before rolling out this collector: edge descriptions
