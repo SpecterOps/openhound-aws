@@ -1,12 +1,9 @@
-name: Publish release to PyPI
+name: Publish release
 
 on:
-  workflow_dispatch:
-    inputs:
-      tag:
-        description: manual release tag version to validate pypi publish
-        required: true
-        type: string
+  push:
+    branches:
+      - lfalslev/bed-10701
   release:
     types: [ published ]
 
@@ -21,7 +18,7 @@ jobs:
     needs: test
     uses: SpecterOps/openhound-workflows/.github/workflows/build-python.yml@5c902e58782c9552e2d36950dc743e9237ca4356
     with:
-      tag: ${{ github.event.release.tag_name || inputs.tag }}
+      tag: ${{ github.event.release.tag_name || 'v0.5.0' }}
       python-version: '3.14'
 
   publish-pypi:
@@ -37,7 +34,7 @@ jobs:
           name: python-distributions
           path: dist/
       - uses: astral-sh/setup-uv@v7
-      - run: uv publish --trusted-publishing always --check-url https://pypi.org/simple/ dist/*
+      - run: uv publish --trusted-publishing always dist/*
 
   publish-container:
     needs: publish-pypi
@@ -46,5 +43,5 @@ jobs:
       packages: write
     uses: SpecterOps/openhound-workflows/.github/workflows/publish-container.yml@bd6b59e0018dc3b3326858e4a8baa5b7ebf6efe5
     with:
-      tag: ${{ github.event.release.tag_name || inputs.tag }}
+      tag: ${{ github.event.release.tag_name || 'v0.5.0' }}
       prerelease: ${{ github.event.release.prerelease || false }}
