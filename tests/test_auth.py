@@ -765,3 +765,34 @@ def test_web_identity_token_path_keeps_the_rotating_kubernetes_symlink(tmp_path)
     assert web_identity_token_path(str(link)) == str(link)
     assert web_identity_token_path("~/token").startswith("/")
     assert web_identity_token_path(str(tmp_path) + "/./token") == str(link)
+
+
+def test_denied_authentication_is_in_final_failed_call_summary(
+    config_file, opened, caplog
+):
+    opened.profiles[f"openhound-account-{MEMBER}"] = denied()
+    auth = AWSAuth(config_file)
+    with caplog.at_level(logging.INFO):
+        auth.load()
+        auth.log_summary()
+    summary = caplog.text.split("AWS failed collection calls:")[-1]
+    assert "sts:GetCallerIdentity" in summary
+    assert MEMBER in summary and "AccessDenied" in summary
+
+
+def test_failed_authentication_cli_reports_calls_before_extraction(
+    config_file, opened, caplog, monkeypatch, tmp_path
+):
+    from openhound.main import app as cli_app
+    from typer.testing import CliRunner
+
+    for profile in opened.profiles:
+        opened.profiles[profile] = denied()
+    monkeypatch.setenv("SOURCES__AWS__CREDENTIALS__AWS_CONFIG_FILE", str(config_file))
+    with caplog.at_level(logging.INFO):
+        result = CliRunner().invoke(cli_app, ["collect", "aws", str(tmp_path / "raw")])
+    assert result.exit_code == 1
+    assert "No AWS profile" in caplog.text
+    summary = caplog.text.split("AWS failed collection calls:")[-1]
+    assert "sts:GetCallerIdentity" in summary
+    assert all(account in summary for account in (MANAGEMENT, MEMBER, OTHER))

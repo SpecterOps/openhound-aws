@@ -3,6 +3,8 @@ import logging
 from botocore.exceptions import ClientError, ConnectionError, HTTPClientError
 from dlt.common.json import json
 
+from openhound_aws.collection_errors import is_permission_error, record_failure
+
 from ..auth import AWSAuth
 from ..main import app
 from ..models import (
@@ -26,7 +28,7 @@ def organizations(auth: AWSAuth):
     organizations_client = ctx.session.client(
         "organizations", endpoint_url=ctx.endpoint_url
     )
-    # Organization discovery has no resource identity on failure; log and propagate.
+    # Discovery has no identity on failure; report denials and propagate other errors.
     try:
         organization = organizations_client.describe_organization().get("Organization")
         if not organization or not organization.get("Arn"):
@@ -52,7 +54,7 @@ def organizations(auth: AWSAuth):
             "organization_inventory",
             ("AWSOrganizationsNotInUseException",),
             operation="DescribeOrganization",
-        ):
+        ) and not is_permission_error(error):
             raise
         return
 
@@ -75,31 +77,37 @@ def _organization_relationship_rows(
         errors.handle(error, "child_name", (), operation="ListAccounts")
         account_names = {}
 
-    # Each parent list discovers child identities. A failed subtree cannot be
-    # invented or declared empty; propagate with inventory diagnostics below.
-    # Organization/root records remain in their separately collected table.
+    # Skip only the denied parent/type inventory, retaining other subtrees.
     children_paginator = organizations_client.get_paginator("list_children")
     pending_parents = [(root["Id"], "ROOT") for root in organization.roots]
 
     while pending_parents:
         parent_id, parent_type = pending_parents.pop()
         for child_type in ("ORGANIZATIONAL_UNIT", "ACCOUNT"):
-            for page in children_paginator.paginate(
-                ParentId=parent_id,
-                ChildType=child_type,
-            ):
-                for child in page.get("Children", []):
-                    yield {
-                        "OrganizationId": organization.organization.organization_id,
-                        "ParentId": parent_id,
-                        "ParentType": parent_type,
-                        "ChildId": child["Id"],
-                        "ChildType": child["Type"],
-                        "ChildName": account_names.get(child["Id"]),
-                        **errors.fields,
-                    }
-                    if child["Type"] == "ORGANIZATIONAL_UNIT":
-                        pending_parents.append((child["Id"], child["Type"]))
+            try:
+                for page in children_paginator.paginate(
+                    ParentId=parent_id,
+                    ChildType=child_type,
+                ):
+                    for child in page.get("Children", []):
+                        yield {
+                            "OrganizationId": organization.organization.organization_id,
+                            "ParentId": parent_id,
+                            "ParentType": parent_type,
+                            "ChildId": child["Id"],
+                            "ChildType": child["Type"],
+                            "ChildName": account_names.get(child["Id"]),
+                            **errors.fields,
+                        }
+                        if child["Type"] == "ORGANIZATIONAL_UNIT":
+                            pending_parents.append((child["Id"], child["Type"]))
+            except ClientError as error:
+                if not is_permission_error(error):
+                    raise
+                record_failure(
+                    error,
+                    resource=f"{organization.organization.arn}/{parent_id}/{child_type}",
+                )
 
 
 @app.transformer(
@@ -126,7 +134,7 @@ def organization_relationships(organization: Organization, auth: AWSAuth):
             "organization_inventory",
             ("AWSOrganizationsNotInUseException",),
             operation="ListChildren",
-        ):
+        ) and not is_permission_error(error):
             raise
         return
 
@@ -170,7 +178,7 @@ def _organization_policies(auth: AWSAuth, policy_type: str):
 
         return {**policy, **errors.fields}
 
-    # Policy discovery has no unseen policy identities on failure; log and propagate.
+    # Policy discovery cannot invent identities; skip denials and propagate other errors.
     try:
         policy_paginator = organizations_client.get_paginator("list_policies")
 
@@ -184,7 +192,7 @@ def _organization_policies(auth: AWSAuth, policy_type: str):
             "organization_inventory",
             ("AWSOrganizationsNotInUseException",),
             operation="ListPolicies",
-        ):
+        ) and not is_permission_error(error):
             raise
         return
 

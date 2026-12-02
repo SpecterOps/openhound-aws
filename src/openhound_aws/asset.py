@@ -17,6 +17,12 @@ from openhound.core.asset import (  # type: ignore[import-untyped]
     NodeDef,
 )
 
+from openhound_aws.collection_errors import (
+    bind_scope,
+    is_permission_error,
+    record_failure,
+    resource_scope,
+)
 from openhound_aws.errors import (
     OperationalError,
     close_resource,
@@ -85,15 +91,27 @@ class AWSOpenHound(OpenHound):
         def decorator(func: Any) -> Any:
             @wraps(func)
             def checked(*values: Any, **options: Any) -> Iterator[Any]:
+                scope = resource_scope(func, values, options)
                 try:
-                    result = func(*values, **options)
+                    with bind_scope(scope):
+                        result = func(*values, **options)
                     if inspect.isgenerator(result):
-                        yield from result
+                        while True:
+                            with bind_scope(scope):
+                                try:
+                                    item = next(result)
+                                except StopIteration:
+                                    return
+                            yield item
                     else:
                         yield result
                 except Exception as error:
                     if isinstance(error, CancelledError):
                         raise
+                    if is_permission_error(error):
+                        with bind_scope(scope):
+                            record_failure(error)
+                        return
                     raise OperationalError(
                         f"Resource {func.__name__} failed: {failure_message(error)}"
                     ) from error

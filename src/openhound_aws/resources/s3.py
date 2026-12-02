@@ -4,6 +4,8 @@ import re
 from botocore.exceptions import ClientError, ConnectionError, HTTPClientError
 from dlt.extract import DltResource
 
+from openhound_aws.collection_errors import is_permission_error
+
 from ..auth import AWSAuth, BucketPolicyConfiguration, Rule
 from ..main import app
 from ..models import (
@@ -155,19 +157,24 @@ def s3_buckets(
                 )
             except (ClientError, ConnectionError, HTTPClientError) as error:
                 errors.handle(error, "region", (), operation="GetBucketLocation")
-            bucket_client = ctx.session.client(
-                "s3", region_name=region_name, endpoint_url=ctx.endpoint_url
-            )
-            yield _get_details(
-                {
-                    "AccountId": ctx.account_id,
-                    "Arn": f"arn:aws:s3:::{bucket_name}",
-                    "Region": region_name,
-                    "Bucket": bucket,
-                    **errors.fields,
-                },
-                bucket_client,
-            )
+            target_bucket = {
+                "AccountId": ctx.account_id,
+                "Arn": f"arn:aws:s3:::{bucket_name}",
+                "Region": region_name,
+                "Bucket": bucket,
+                **errors.fields,
+            }
+            try:
+                bucket_client = ctx.session.client(
+                    "s3", region_name=region_name, endpoint_url=ctx.endpoint_url
+                )
+            except ClientError as error:
+                if not is_permission_error(error):
+                    raise
+                errors.handle(error, "bucket_details", (), operation="CreateClient")
+                yield {**target_bucket, **errors.fields}
+                continue
+            yield _get_details(target_bucket, bucket_client)
     else:
         return
 
@@ -195,7 +202,7 @@ def s3_objects(
     )
     seen = 0
     # Failure is scoped to this bucket; the bucket node remains collected.
-    # Unseen object identities cannot be emitted, so propagate inventory failures.
+    # Unseen objects cannot be emitted; the wrapper reports and skips denials.
     paginator = s3.get_paginator("list_objects_v2")
     pages = paginator.paginate(
         Bucket=bucket.bucket.name,

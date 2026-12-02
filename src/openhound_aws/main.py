@@ -75,6 +75,13 @@ def collect(ctx: CollectContext):
     except SurveyOnly as done:
         typer.echo(str(done))
         raise typer.Exit(code=0) from None
+    except BaseException:
+        for auth in authenticated:
+            try:
+                auth.log_summary(completed=False)
+            except Exception as error:  # noqa: BLE001 - preserve the primary failure
+                report_failure("collection summary", error)
+        raise
 
     # The framework runs the returned source after this callback exits. Wrap
     # only this command's runner to report completion and preserve LoadInfo for

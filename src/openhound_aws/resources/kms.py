@@ -91,7 +91,7 @@ def kms_keys(region: AWSRegion, auth: AWSAuth):
         alias_errors.handle(error, "aliases", (), operation="ListAliases")
         aliases_by_key_id = {}
 
-    # ListKeys is identity discovery; propagate failures rather than claim no keys exist.
+    # ListKeys discovers identities; the wrapper reports and skips denied inventory.
     paginator = kms_client.get_paginator("list_keys")
     for page in paginator.paginate():
         for key_entry in page.get("Keys", []):

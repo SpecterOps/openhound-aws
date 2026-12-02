@@ -14,7 +14,7 @@ def resources(account: Account, auth: AWSAuth):
     ctx = auth[_account_id(account)]
     re = ctx.session.client("resource-explorer-2")
     # View discovery and search are inventory prerequisites, not resource hydration.
-    # Propagate failure: neither call supplies identities for unseen resources.
+    # Neither call supplies unseen identities; the wrapper skips denied inventory.
     views = re.list_views()
     if views["Views"]:
         view_arn = views["Views"][0]
