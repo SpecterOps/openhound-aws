@@ -1,4 +1,4 @@
-name: Publish GHCR images and PyPI distributions
+name: Build and push image to ECR
 
 # Tagging contract: docs/releasing.md.
 #
@@ -21,17 +21,13 @@ on:
     types: [ published ]
 
 permissions:
+  id-token: write   # OIDC role assumption for ECR
   contents: read
-
-# Serialize the check-and-push sequence across branch builds and releases.
-concurrency:
-  group: publish-artifacts
-  cancel-in-progress: false
 
 jobs:
   pytest:
     name: Run pytest
-    if: (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && (github.ref == 'refs/heads/dev' || github.ref == 'refs/heads/main')
+    if: github.event_name != 'release'
     runs-on: ubuntu-latest
     steps:
       - name: Checkout
@@ -60,24 +56,12 @@ jobs:
     outputs:
       version: ${{ steps.resolve.outputs.version }}
       schema: ${{ steps.resolve.outputs.schema }}
-      image: ${{ steps.image.outputs.image }}
-      sha: ${{ steps.image.outputs.sha }}
     steps:
       - name: Checkout
         uses: actions/checkout@v4
         with:
-          ref: ${{ github.event_name == 'release' && github.event.release.tag_name || github.sha }}
-          persist-credentials: false
           fetch-depth: 0
           fetch-tags: true
-
-      - name: Resolve lowercase GHCR image name
-        id: image
-        env:
-          REPOSITORY: ${{ github.repository }}
-        run: |
-          echo "image=ghcr.io/${REPOSITORY,,}" >> "$GITHUB_OUTPUT"
-          echo "sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
 
       - name: Resolve version from extension.yaml
         id: resolve
@@ -122,17 +106,13 @@ jobs:
 
   build-and-push:
     name: Build or retag branch image
-    if: (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && (github.ref == 'refs/heads/dev' || github.ref == 'refs/heads/main')
+    if: github.event_name != 'release'
     needs: [pytest, version]
     runs-on: ubuntu-latest
-    permissions:
-      contents: read
-      packages: write
     env:
       VERSION: ${{ needs.version.outputs.version }}
       SCHEMA: ${{ needs.version.outputs.schema }}
-      IMAGE: ${{ needs.version.outputs.image }}
-      GH_TOKEN: ${{ github.token }}
+      REPOSITORY: ${{ vars.ECR_REPOSITORY }}
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -140,12 +120,16 @@ jobs:
           submodules: recursive
           token: ${{ secrets.GITHUB_TOKEN }}
 
-      - name: Log in to GHCR
-        uses: docker/login-action@v3
+      - name: Configure AWS credentials
+        uses: aws-actions/configure-aws-credentials@v3
         with:
-          registry: ghcr.io
-          username: ${{ github.actor }}
-          password: ${{ github.token }}
+          role-to-assume: ${{ vars.AWS_ROLE_ARN }}
+          role-session-name: github-actions-ecr
+          aws-region: ${{ vars.AWS_REGION }}
+
+      - name: Login to Amazon ECR
+        id: login-ecr
+        uses: aws-actions/amazon-ecr-login@v2
 
       # A commit that already has an image (a re-run, a manual dispatch, a
       # fast-forward) is only renamed: rebuilding would give :<sha> a new
@@ -154,12 +138,10 @@ jobs:
         id: existing
         run: |
           set -euo pipefail
-          if digest="$(python3 .github/scripts/ghcr_manifest.py "$IMAGE" "$GITHUB_SHA")"; then
-            echo "digest=${digest}" >> "$GITHUB_OUTPUT"
+          if aws ecr describe-images --repository-name "$REPOSITORY" --image-ids "imageTag=${GITHUB_SHA}" >/dev/null 2>&1; then
+            echo "${REPOSITORY}:${GITHUB_SHA} exists; it will be retagged, not rebuilt"
             echo "built=true" >> "$GITHUB_OUTPUT"
           else
-            status=$?
-            if [[ "$status" != 3 ]]; then exit "$status"; fi
             echo "built=false" >> "$GITHUB_OUTPUT"
           fi
 
@@ -170,7 +152,7 @@ jobs:
         id: meta
         uses: docker/metadata-action@v5
         with:
-          images: ${{ env.IMAGE }}
+          images: ${{ steps.login-ecr.outputs.registry }}/${{ vars.ECR_REPOSITORY }}
           tags: |
             type=sha,format=long,prefix=
             type=ref,event=branch
@@ -207,12 +189,11 @@ jobs:
       - name: Point the branch tag at the existing image
         if: steps.existing.outputs.built == 'true'
         env:
+          IMAGE: ${{ steps.login-ecr.outputs.registry }}/${{ vars.ECR_REPOSITORY }}
           BRANCH: ${{ github.ref_name }}
-          DIGEST: ${{ steps.existing.outputs.digest }}
         run: |
           set -euo pipefail
-          docker buildx imagetools create --prefer-index=false -t "${IMAGE}:${BRANCH}" "${IMAGE}@${DIGEST}"
-          test "$(python3 .github/scripts/ghcr_manifest.py "$IMAGE" "$BRANCH")" = "$DIGEST"
+          docker buildx imagetools create -t "${IMAGE}:${BRANCH}" "${IMAGE}:${GITHUB_SHA}"
           docker buildx imagetools inspect "${IMAGE}:${BRANCH}"
 
   release:
@@ -220,27 +201,22 @@ jobs:
     # released commit. It never builds, so the released digest is the one main
     # has been running.
     name: Promote release image
-    if: github.event_name == 'release' && github.event.action == 'published' && !github.event.release.draft
+    if: github.event_name == 'release'
     needs: version
-    outputs:
-      sha: ${{ steps.commit.outputs.sha }}
     runs-on: ubuntu-latest
     permissions:
-      contents: read
-      packages: write
+      id-token: write
+      contents: write   # to set the Release body from CHANGELOG.md
     env:
       VERSION: ${{ needs.version.outputs.version }}
       SCHEMA: ${{ needs.version.outputs.schema }}
       TAG: ${{ github.event.release.tag_name }}
       PRERELEASE: ${{ github.event.release.prerelease }}
-      IMAGE: ${{ needs.version.outputs.image }}
-      GH_TOKEN: ${{ github.token }}
+      REPOSITORY: ${{ vars.ECR_REPOSITORY }}
     steps:
       - name: Checkout
         uses: actions/checkout@v4
         with:
-          ref: ${{ needs.version.outputs.sha }}
-          persist-credentials: false
           fetch-depth: 0
           fetch-tags: true
 
@@ -310,10 +286,6 @@ jobs:
         run: |
           set -euo pipefail
           sha="$(git rev-parse "refs/tags/${TAG}^{commit}")"
-          if [[ "$sha" != "$(git rev-parse HEAD)" ]]; then
-            echo "::error::Release tag moved after version validation"
-            exit 1
-          fi
           git fetch --no-tags origin main
           if ! git merge-base --is-ancestor "$sha" FETCH_HEAD; then
             echo "::error::${TAG} points at ${sha}, which is not on main; releases are cut from main"
@@ -321,125 +293,54 @@ jobs:
           fi
           echo "sha=${sha}" >> "$GITHUB_OUTPUT"
 
-      - name: Log in to GHCR
-        uses: docker/login-action@v3
+      - name: Configure AWS credentials
+        uses: aws-actions/configure-aws-credentials@v3
         with:
-          registry: ghcr.io
-          username: ${{ github.actor }}
-          password: ${{ github.token }}
+          role-to-assume: ${{ vars.AWS_ROLE_ARN }}
+          role-session-name: github-actions-ecr
+          aws-region: ${{ vars.AWS_REGION }}
+
+      - name: Login to Amazon ECR
+        id: login-ecr
+        uses: aws-actions/amazon-ecr-login@v2
 
       - name: Require the built image and refuse to overwrite a published version
-        id: manifest
         env:
           SHA: ${{ steps.commit.outputs.sha }}
         run: |
           set -euo pipefail
-          if python3 .github/scripts/ghcr_manifest.py "$IMAGE" "$TAG"; then
-            echo "::error::${IMAGE}:${TAG} already exists; published version tags are immutable"
+          if ! aws ecr describe-images --repository-name "$REPOSITORY" --image-ids "imageTag=${SHA}" >/dev/null 2>&1; then
+            echo "::error::${REPOSITORY}:${SHA} is not in ECR; the build for ${TAG} has not run or did not succeed"
             exit 1
-          else
-            status=$?
-            if [[ "$status" != 3 ]]; then exit "$status"; fi
           fi
-          digest="$(python3 .github/scripts/ghcr_manifest.py "$IMAGE" "$SHA")"
-          echo "digest=${digest}" >> "$GITHUB_OUTPUT"
+          if output="$(aws ecr describe-images --repository-name "$REPOSITORY" --image-ids "imageTag=${TAG}" 2>&1)"; then
+            echo "::error::${REPOSITORY}:${TAG} already exists; published tags are immutable; choose the next rc number for a prerelease or bump extension.yaml and Cargo.toml for a full release"
+            exit 1
+          elif [[ "$output" != *ImageNotFoundException* ]]; then
+            echo "::error::could not query ECR for ${TAG}: ${output}"
+            exit 1
+          fi
 
       - name: Set up Docker Buildx
         uses: docker/setup-buildx-action@v4
 
       - name: Retag the built image as the release
         env:
-          DIGEST: ${{ steps.manifest.outputs.digest }}
+          IMAGE: ${{ steps.login-ecr.outputs.registry }}/${{ vars.ECR_REPOSITORY }}
+          SHA: ${{ steps.commit.outputs.sha }}
         run: |
           set -euo pipefail
           tags=(-t "${IMAGE}:${TAG}")
           if [[ "$PRERELEASE" != "true" ]]; then
             tags+=(-t "${IMAGE}:latest")
           fi
-          docker buildx imagetools create --prefer-index=false "${tags[@]}" "${IMAGE}@${DIGEST}"
-          test "$(python3 .github/scripts/ghcr_manifest.py "$IMAGE" "$TAG")" = "$DIGEST"
+          docker buildx imagetools create "${tags[@]}" "${IMAGE}:${SHA}"
           docker buildx imagetools inspect "${IMAGE}:${TAG}"
 
-      - name: Save validated release notes
-        uses: actions/upload-artifact@v4
-        with:
-          name: release-notes
-          path: ${{ steps.records.outputs.notes }}
-          if-no-files-found: error
-
-  release-notes:
-    name: Set release notes from the changelog
-    needs: release
-    runs-on: ubuntu-latest
-    permissions:
-      contents: write
-    steps:
-      - uses: actions/download-artifact@v4
-        with:
-          name: release-notes
-          path: notes
-      - name: Set release notes
+      # The Release body is derived from CHANGELOG.md, not hand-written, so
+      # the notes on GitHub always equal the changelog section at the tag.
+      - name: Set the Release notes from the changelog
         env:
           GH_TOKEN: ${{ github.token }}
-          TAG: ${{ github.event.release.tag_name }}
-        run: gh release edit "$TAG" --repo "$GITHUB_REPOSITORY" --notes-file notes/release-notes.md
-
-  python-distributions:
-    name: Build and validate Python distributions
-    needs: [version, release]
-    # Source versions stay X.Y.Z on rc events; reserve that PyPI version for GA.
-    if: github.event_name == 'release' && github.event.action == 'published' && !github.event.release.draft && !github.event.release.prerelease
-    runs-on: ubuntu-latest
-    env:
-      VERSION: ${{ needs.version.outputs.version }}
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          ref: ${{ needs.release.outputs.sha }}
-          persist-credentials: false
-      - uses: astral-sh/setup-uv@v7
-        with:
-          python-version: "3.13"
-      - name: Build sdist and a manylinux CPython 3.13 wheel from it
-        uses: PyO3/maturin-action@v1
-        with:
-          target: x86_64
-          manylinux: '2_28'
-          args: --release --locked --sdist --out dist -i python3.13
-      - name: Validate distribution versions and contents
-        run: python3 .github/scripts/validate_distributions.py dist "$VERSION"
-      - name: Smoke test the installed wheel outside the checkout
-        run: |
-          set -euo pipefail
-          uv venv "$RUNNER_TEMP/wheel-smoke"
-          uv pip install --python "$RUNNER_TEMP/wheel-smoke/bin/python" dist/*.whl
-          cd "$RUNNER_TEMP"
-          "$RUNNER_TEMP/wheel-smoke/bin/python" - <<'PYTHON'
-          from importlib.metadata import distribution
-          import openhound_aws.native_policy_evaluator
-          entry, = distribution("openhound-aws").entry_points.select(group="openhound.sources", name="aws")
-          assert entry.load() is not None
-          PYTHON
-      - uses: actions/upload-artifact@v4
-        with:
-          name: python-distributions
-          path: dist/*
-          if-no-files-found: error
-
-  publish-pypi:
-    name: Publish to PyPI
-    needs: python-distributions
-    if: github.event_name == 'release' && github.event.action == 'published' && !github.event.release.draft && !github.event.release.prerelease
-    runs-on: ubuntu-latest
-    environment:
-      name: pypi
-      url: https://pypi.org/p/openhound-aws
-    permissions:
-      id-token: write
-    steps:
-      - uses: actions/download-artifact@v4
-        with:
-          name: python-distributions
-          path: dist
-      - name: Upload validated distributions with Trusted Publishing
-        uses: pypa/gh-action-pypi-publish@release/v1
+          NOTES: ${{ steps.records.outputs.notes }}
+        run: gh release edit "$TAG" --repo "$GITHUB_REPOSITORY" --notes-file "$NOTES"
