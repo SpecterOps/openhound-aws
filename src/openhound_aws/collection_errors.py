@@ -152,8 +152,14 @@ def record_failure(
     account, region = scope.account, scope.region
     parts = resource.split(":", 5)
     if len(parts) == 6 and parts[0] == "arn":
-        region = parts[3] or region
-        account = parts[4] or account
+        # A related principal may belong to a different account. The bound
+        # collection context identifies where the API call actually ran.
+        if region in {"unknown", "global"}:
+            region = parts[3] or region
+        if account == "unknown":
+            account = parts[4] or account
+    if scope.resource != "unknown" and resource != scope.resource:
+        resource = f"{scope.resource} -> {resource}"
     logger.info(
         "AWS collection is partial: operation=%s error_code=%s account=%s region=%s resource=%s",
         operation,
