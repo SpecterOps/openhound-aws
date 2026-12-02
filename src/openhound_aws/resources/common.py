@@ -49,22 +49,24 @@ class ReadErrors:
             operation = error.operation_name
         else:
             code = type(error).__name__
-        operation = f"{self.service}:{operation}"
+        qualified_operation = f"{self.service}:{operation}"
         self.errors.append(
             {
                 "resource_arn": self.arn,
-                "operation": operation,
+                "operation": qualified_operation,
                 "attribute": attribute,
                 "error_code": code,
             }
         )
-        record_failure(error, service=self.service, resource=self.arn)
+        record_failure(
+            error, service=self.service, operation=operation, resource=self.arn
+        )
         if is_permission_error(error):
             return False
         logger.warning(
             "AWS collection is partial: resource=%s operation=%s attribute=%s error_code=%s",
             self.arn,
-            operation,
+            qualified_operation,
             attribute,
             code,
         )

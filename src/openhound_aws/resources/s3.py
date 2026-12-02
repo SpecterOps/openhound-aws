@@ -1,10 +1,16 @@
 import json
 import re
+from dataclasses import replace
 
 from botocore.exceptions import ClientError, ConnectionError, HTTPClientError
 from dlt.extract import DltResource
 
-from openhound_aws.collection_errors import is_permission_error
+from openhound_aws.collection_errors import (
+    CollectionScope,
+    bind_scope,
+    collection_scope,
+    is_permission_error,
+)
 
 from ..auth import AWSAuth, BucketPolicyConfiguration, Rule
 from ..main import app
@@ -164,17 +170,25 @@ def s3_buckets(
                 "Bucket": bucket,
                 **errors.fields,
             }
-            try:
-                bucket_client = ctx.session.client(
-                    "s3", region_name=region_name, endpoint_url=ctx.endpoint_url
-                )
-            except ClientError as error:
-                if not is_permission_error(error):
-                    raise
-                errors.handle(error, "bucket_details", (), operation="CreateClient")
-                yield {**target_bucket, **errors.fields}
-                continue
-            yield _get_details(target_bucket, bucket_client)
+            bucket_scope = replace(
+                collection_scope.get() or CollectionScope(),
+                account=ctx.account_id,
+                region=region_name or "global",
+                resource=target_bucket["Arn"],
+            )
+            with bind_scope(bucket_scope):
+                try:
+                    bucket_client = ctx.session.client(
+                        "s3", region_name=region_name, endpoint_url=ctx.endpoint_url
+                    )
+                except ClientError as error:
+                    if not is_permission_error(error):
+                        raise
+                    errors.handle(error, "bucket_details", (), operation="CreateClient")
+                    details = {**target_bucket, **errors.fields}
+                else:
+                    details = _get_details(target_bucket, bucket_client)
+            yield details
     else:
         return
 
