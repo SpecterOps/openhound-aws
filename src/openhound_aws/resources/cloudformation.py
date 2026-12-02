@@ -1,6 +1,8 @@
 from botocore.exceptions import ClientError, ConnectionError, HTTPClientError
 from dlt.extract import DltResource
 
+from openhound_aws.collection_errors import is_permission_error
+
 from ..auth import AWSAuth
 from ..main import app
 from ..models import (
@@ -49,7 +51,7 @@ def cloudformation_stack_resources(stack: CloudFormationStack, auth: AWSAuth):
         "cloudformation", region_name=stack.region, endpoint_url=ctx.endpoint_url
     )
     # Failure is scoped to this stack; its node remains in the parent table.
-    # Child identities are unavailable, so propagate rather than claim an empty inventory.
+    # Child identities are unavailable; the wrapper reports and skips denials.
     paginator = cloudformation.get_paginator("list_stack_resources")
     for page in paginator.paginate(StackName=stack.stack.stack_id):
         for resource in page.get("StackResourceSummaries", []):
@@ -75,7 +77,7 @@ def cloudformation_stack_sets(region: AWSRegion, auth: AWSAuth):
         region_name=region_name,
         endpoint_url=ctx.endpoint_url,
     )
-    # List failure cannot identify unseen StackSets; log inventory failure and propagate.
+    # List failure cannot identify unseen StackSets; report denials and continue.
     paginator = cloudformation.get_paginator("list_stack_sets")
     try:
         for page in paginator.paginate(Status="ACTIVE"):
@@ -119,7 +121,8 @@ def cloudformation_stack_sets(region: AWSRegion, auth: AWSAuth):
             "cloudformation",
         )
         errors.handle(error, "stack_set_inventory", (), operation="ListStackSets")
-        raise
+        if not is_permission_error(error):
+            raise
 
 
 def all_resources(regions_resource: DltResource, auth: AWSAuth):

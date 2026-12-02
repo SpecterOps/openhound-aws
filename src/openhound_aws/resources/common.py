@@ -1,6 +1,7 @@
 import json
 import logging
 from collections.abc import Callable
+from contextvars import copy_context
 from functools import wraps
 
 import dlt
@@ -10,6 +11,8 @@ from botocore.exceptions import (
     ConnectionError,
     HTTPClientError,
 )
+
+from openhound_aws.collection_errors import is_permission_error, record_failure
 
 from ..main import app
 from ..models import Account, AWSResource
@@ -46,19 +49,24 @@ class ReadErrors:
             operation = error.operation_name
         else:
             code = type(error).__name__
-        operation = f"{self.service}:{operation}"
+        qualified_operation = f"{self.service}:{operation}"
         self.errors.append(
             {
                 "resource_arn": self.arn,
-                "operation": operation,
+                "operation": qualified_operation,
                 "attribute": attribute,
                 "error_code": code,
             }
         )
+        record_failure(
+            error, service=self.service, operation=operation, resource=self.arn
+        )
+        if is_permission_error(error):
+            return False
         logger.warning(
             "AWS collection is partial: resource=%s operation=%s attribute=%s error_code=%s",
             self.arn,
-            operation,
+            qualified_operation,
             attribute,
             code,
         )
@@ -87,7 +95,7 @@ def safe_defer(func: Callable) -> Callable:
                 or record.get("arn")
                 or record.get("FunctionArn")
                 or record.get("KeyMetadata", {}).get("Arn")
-                or "unknown"
+                or (args[0] if args and isinstance(args[0], str) else "unknown")
             )
             operation = (
                 error.operation_name if isinstance(error, ClientError) else "unknown"
@@ -97,6 +105,9 @@ def safe_defer(func: Callable) -> Callable:
                 if isinstance(error, ClientError)
                 else type(error).__name__
             )
+            record_failure(error, resource=arn)
+            if is_permission_error(error):
+                return None
             logger.warning(
                 "AWS collection is partial: resource=%s operation=%s error_code=%s; skipping deferred resource %s",
                 arn,
@@ -106,7 +117,12 @@ def safe_defer(func: Callable) -> Callable:
             )
             return None
 
-    return dlt.defer(wrapper)
+    @wraps(func)
+    def schedule(*args, **kwargs):
+        context = copy_context()
+        return dlt.defer(lambda: context.run(wrapper, *args, **kwargs))()
+
+    return schedule
 
 
 def _account_id(account: Account | dict) -> str:

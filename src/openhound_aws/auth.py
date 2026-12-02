@@ -23,6 +23,7 @@ from botocore.exceptions import BotoCoreError, ClientError
 from dlt.common.configuration import configspec
 from dlt.common.configuration.specs import BaseConfiguration, CredentialsConfiguration
 
+from openhound_aws.collection_errors import CollectionFailures
 from openhound_aws.configure import (
     COLLECT_KEY,
     DEFAULT_REGION,
@@ -383,6 +384,7 @@ class AWSAuth:
             read_timeout=read_timeout,
             retries={"max_attempts": max_attempts, "mode": "adaptive"},
         )
+        self.failures = CollectionFailures()
         self._lock = RLock()
         self._loaded = False
         self._skipped: dict[str, str] = {}
@@ -441,6 +443,14 @@ class AWSAuth:
                     role_arn = profiles[profile_name].get("role_arn", "")
                     parts = role_arn.split(":", 5)
                     account = parts[4] if len(parts) == 6 else ""
+                    if isinstance(error, ClientError):
+                        self.failures.record(
+                            f"sts:{error.operation_name}",
+                            error.response.get("Error", {}).get("Code", "Unknown"),
+                            account or "unknown",
+                            "global",
+                            role_arn or "unknown",
+                        )
                     self._skipped[account or profile_name] = error_reason(error)
                     logger.error(
                         "Skipping AWS profile %s: failed to authenticate (%s)%s",
@@ -494,6 +504,8 @@ class AWSAuth:
                 }
             ),
         )
+
+        self.failures.log_summary()
 
     def _open(self, profile_name: str) -> SourceContext:
         session = profile_session(

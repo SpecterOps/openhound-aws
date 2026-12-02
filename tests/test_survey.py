@@ -417,3 +417,44 @@ def test_web_identity_bootstrap_refuses_to_overwrite_source_input(
             settings(tmp_path, source_config_file=str(mounted)), "web_identity"
         )
     assert mounted.read_text() == "operator input"
+
+
+@pytest.mark.parametrize("phase", ["assume", "first_page", "later_page"])
+def test_real_collection_cli_survey_denials_are_fatal(
+    phase, tmp_path, monkeypatch, isolated_aws, caplog
+):
+    from openhound.main import app as cli_app
+    from typer.testing import CliRunner
+
+    source = FakeSession(f"arn:aws:sts::{SOURCE}:assumed-role/Pod/x", "container-role")
+    management = FakeSession("unused", "env", ACCOUNTS)
+    install(monkeypatch, source, None if phase == "assume" else management)
+
+    def pages():
+        if phase == "later_page":
+            yield {"Accounts": ACCOUNTS}
+        raise ClientError(
+            {"Error": {"Code": "AccessDenied", "Message": "survey-secret"}},
+            "ListAccounts",
+        )
+
+    if phase != "assume":
+        management.organizations.get_paginator = lambda name: SimpleNamespace(
+            paginate=pages
+        )
+    for name, value in {
+        "MANAGEMENT_ACCOUNT_ID": MANAGEMENT,
+        "COLLECTOR_ASSUMED_ROLE_NAME": "CollectorRole",
+        "MEMBER_ROLE_SOURCE": "management",
+    }.items():
+        monkeypatch.setenv("SOURCES__AWS__CREDENTIALS__" + name, value)
+
+    def no_collection(*args, **kwargs):
+        pytest.fail("collection must not start after a survey denial")
+
+    monkeypatch.setattr(source_module.AWSAuth, "load", no_collection)
+    result = CliRunner().invoke(cli_app, ["collect", "aws", str(tmp_path / "raw")])
+    assert result.exit_code == 1
+    assert "AccessDenied" in caplog.text
+    assert "survey-secret" not in caplog.text + result.output
+    assert "AWS failed collection calls:" not in caplog.text
