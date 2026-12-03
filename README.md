@@ -45,10 +45,17 @@ OpenHound is a standardized framework for building OpenGraph collectors and conv
 - [AWS authentication](docs/authentication.md)
 - [AWS runtime credentials](docs/runtime-credentials.md)
 
+## Python packages
+
+Publishing a GitHub Release publishes `openhound-aws` to PyPI with:
+
+- a CPython 3.13 manylinux AMD64 (`x86_64`) wheel
+- a CPython 3.13 manylinux ARM64 (`aarch64`) wheel
+- a source distribution
+
 ## Container images
 
-Publishing a GitHub Release runs tests against its tag, publishes the
-`openhound-aws` package to PyPI, and publishes Linux AMD64 and ARM64 images to
+Publishing a GitHub Release also publishes Linux AMD64 and ARM64 images to
 GitHub Container Registry:
 
 - `ghcr.io/specterops/openhound-aws:<version>` starts the OpenHound scheduler.
