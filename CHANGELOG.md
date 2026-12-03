@@ -5,7 +5,7 @@ All notable changes to the OpenHound AWS collector. The format follows
 [Semantic Versioning](https://semver.org/); `extension.yaml` is the version
 source and `COMPATIBILITY.md` records the schema each release emits.
 
-## [Unreleased]
+## [0.5.1] - 2026-12-03
 
 ### Changed
 
