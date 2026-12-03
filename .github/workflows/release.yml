@@ -1,6 +1,9 @@
 name: Publish release
 
 on:
+  push:
+    branches:
+      - lfalslev/bed-10701
   release:
     types: [ published ]
 
@@ -24,7 +27,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: refs/tags/${{ github.event.release.tag_name }}
+          ref: refs/tags/${{ github.event.release.tag_name || 'v0.5.0' }}
           fetch-depth: 0
           persist-credentials: false
 
@@ -64,7 +67,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: refs/tags/${{ github.event.release.tag_name }}
+          ref: refs/tags/${{ github.event.release.tag_name || 'v0.5.0' }}
           fetch-depth: 0
           persist-credentials: false
 
@@ -106,7 +109,7 @@ jobs:
 
       - name: Verify wheels and source distribution
         env:
-          RELEASE_TAG: ${{ github.event.release.tag_name }}
+          RELEASE_TAG: ${{ github.event.release.tag_name || 'v0.5.0' }}
         run: |
           uv run --no-project --with packaging python - <<'PY'
           import email
@@ -201,5 +204,5 @@ jobs:
       packages: write
     uses: SpecterOps/openhound-workflows/.github/workflows/publish-container.yml@bd6b59e0018dc3b3326858e4a8baa5b7ebf6efe5
     with:
-      tag: ${{ github.event.release.tag_name }}
+      tag: ${{ github.event.release.tag_name || 'v0.5.0' }}
       prerelease: ${{ github.event.release.prerelease || false }}
