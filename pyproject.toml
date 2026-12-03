@@ -30,7 +30,13 @@ build-backend = "maturin"
 [tool.maturin]
 module-name = "openhound_aws.native_policy_evaluator"
 python-source = "src"
-include = ["extension.yaml"]
+include = [
+    { path = "extension.yaml", format = "sdist" },
+    { path = "openhound_aws/extension.yaml", format = ["sdist", "wheel"] },
+]
+# PyPI does not accept the native `linux_x86_64` platform tag. Build a
+# manylinux-compatible wheel when the release workflow runs `uv build`.
+compatibility = "manylinux2014"
 
 
 [dependency-groups]
