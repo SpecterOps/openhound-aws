@@ -7,13 +7,15 @@ source and `COMPATIBILITY.md` records the schema each release emits.
 
 ## [Unreleased]
 
+## [0.5.1] - 2026-12-03
+
 ### Changed
 
 - The schema display name is now `AWS Extension (by SpecterOps)`.
 
 ### Fixed
 
-- BED-10736 (OHAWS-68) A permission denial during collection no longer ends
+- BED-10736 A permission denial during collection no longer ends
   the run: the denied call is logged at INFO, the affected resource is skipped,
   and the run ends with an `AWS failed collection calls:` inventory. Survey
   permission failures remain fatal. In 0.5.0, the first denied listing call
