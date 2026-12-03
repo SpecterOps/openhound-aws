@@ -1,5 +1,6 @@
 import gzip
 import json
+import logging
 from dataclasses import asdict
 from datetime import UTC, datetime
 
@@ -232,12 +233,13 @@ def test_provider_collection_returns_no_rows_for_successful_empty_list(transform
     "transformer,error_attribute",
     [(oidc_providers, "oidc_list_error"), (saml_providers, "saml_list_error")],
 )
-def test_provider_collection_propagates_list_failure(
-    transformer, error_attribute, caplog
+@pytest.mark.parametrize("code", ["InternalError", "ThrottlingException"])
+def test_provider_collection_propagates_non_permission_list_failure(
+    transformer, error_attribute, code, caplog
 ) -> None:
     iam = FakeIAM()
     error = ClientError(
-        {"Error": {"Code": "AccessDenied", "Message": "private provider response"}},
+        {"Error": {"Code": code, "Message": "private provider response"}},
         "TestOperation",
     )
     setattr(iam, error_attribute, error)
@@ -249,9 +251,42 @@ def test_provider_collection_propagates_list_failure(
     assert isinstance(contextual_error, OperationalError)
     assert contextual_error.__cause__ is error
     assert transformer.name in str(contextual_error)
-    assert "AccessDenied" in str(contextual_error)
+    assert code in str(contextual_error)
     assert "permissions" in str(contextual_error)
     assert "private provider response" not in str(caught.value) + caplog.text
+
+
+@pytest.mark.parametrize(
+    "transformer,error_attribute,operation",
+    [
+        (oidc_providers, "oidc_list_error", "ListOpenIDConnectProviders"),
+        (saml_providers, "saml_list_error", "ListSAMLProviders"),
+    ],
+)
+@pytest.mark.parametrize("code", ["AccessDenied", "AccessDeniedException"])
+def test_provider_collection_logs_and_skips_denied_list(
+    transformer, error_attribute, operation, code, caplog
+) -> None:
+    iam = FakeIAM()
+    setattr(
+        iam,
+        error_attribute,
+        ClientError(
+            {"Error": {"Code": code, "Message": "private provider response"}},
+            operation,
+        ),
+    )
+
+    with caplog.at_level(logging.INFO):
+        assert _rows(transformer, iam) == []
+
+    failures = [r for r in caplog.records if "AWS collection is partial:" in r.message]
+    assert len(failures) == 1
+    assert failures[0].levelno == logging.INFO
+    assert f"iam:{operation}" in failures[0].message
+    assert code in failures[0].message
+    assert ACCOUNT_ID in failures[0].message
+    assert "private provider response" not in caplog.text
 
 
 @pytest.mark.parametrize("details", [{}, {"AssertionEncryptionMode": "Allowed"}])

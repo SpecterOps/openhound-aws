@@ -83,7 +83,8 @@ def source(
 
     ``survey`` is set only by ``collect``: it surveys the organization when no
     ``aws_config_file`` is configured and authenticates every profile up front.
-    ``on_authenticated`` gives the command its inventory for completion reporting.
+    ``on_authenticated`` registers the inventory before authentication so the
+    command can report failed calls even when no profile authenticates.
     """
     validate_collection_settings(
         max_pool_connections, connect_timeout, read_timeout, max_attempts
@@ -102,9 +103,9 @@ def source(
         max_attempts=max_attempts,
     )
     if survey:
-        auth.load()
         if on_authenticated is not None:
             on_authenticated(auth)
+        auth.load()
 
     account_resource_group = account_resources(auth)
     # bucket_policy = bucket_policy(auth)

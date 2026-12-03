@@ -1,8 +1,16 @@
 import json
 import re
+from dataclasses import replace
 
 from botocore.exceptions import ClientError, ConnectionError, HTTPClientError
 from dlt.extract import DltResource
+
+from openhound_aws.collection_errors import (
+    CollectionScope,
+    bind_scope,
+    collection_scope,
+    is_permission_error,
+)
 
 from ..auth import AWSAuth, BucketPolicyConfiguration, Rule
 from ..main import app
@@ -155,19 +163,32 @@ def s3_buckets(
                 )
             except (ClientError, ConnectionError, HTTPClientError) as error:
                 errors.handle(error, "region", (), operation="GetBucketLocation")
-            bucket_client = ctx.session.client(
-                "s3", region_name=region_name, endpoint_url=ctx.endpoint_url
+            target_bucket = {
+                "AccountId": ctx.account_id,
+                "Arn": f"arn:aws:s3:::{bucket_name}",
+                "Region": region_name,
+                "Bucket": bucket,
+                **errors.fields,
+            }
+            bucket_scope = replace(
+                collection_scope.get() or CollectionScope(),
+                account=ctx.account_id,
+                region=region_name or "global",
+                resource=target_bucket["Arn"],
             )
-            yield _get_details(
-                {
-                    "AccountId": ctx.account_id,
-                    "Arn": f"arn:aws:s3:::{bucket_name}",
-                    "Region": region_name,
-                    "Bucket": bucket,
-                    **errors.fields,
-                },
-                bucket_client,
-            )
+            with bind_scope(bucket_scope):
+                try:
+                    bucket_client = ctx.session.client(
+                        "s3", region_name=region_name, endpoint_url=ctx.endpoint_url
+                    )
+                except ClientError as error:
+                    if not is_permission_error(error):
+                        raise
+                    errors.handle(error, "bucket_details", (), operation="CreateClient")
+                    details = {**target_bucket, **errors.fields}
+                else:
+                    details = _get_details(target_bucket, bucket_client)
+            yield details
     else:
         return
 
@@ -195,7 +216,7 @@ def s3_objects(
     )
     seen = 0
     # Failure is scoped to this bucket; the bucket node remains collected.
-    # Unseen object identities cannot be emitted, so propagate inventory failures.
+    # Unseen objects cannot be emitted; the wrapper reports and skips denials.
     paginator = s3.get_paginator("list_objects_v2")
     pages = paginator.paginate(
         Bucket=bucket.bucket.name,

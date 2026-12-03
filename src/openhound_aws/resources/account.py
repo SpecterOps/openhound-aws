@@ -47,9 +47,9 @@ def _organization_accounts(
     if ctx is None:
         return {}
 
-    client = ctx.session.client("organizations", endpoint_url=ctx.endpoint_url)
     accounts: dict[str, dict[str, Any]] = {}
     try:
+        client = ctx.session.client("organizations", endpoint_url=ctx.endpoint_url)
         for page in client.get_paginator("list_accounts").paginate():
             for account in page.get("Accounts", []):
                 if account.get("Id"):

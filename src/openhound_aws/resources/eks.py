@@ -101,7 +101,7 @@ def eks_cluster_access_entries(cluster: EKSCluster, auth: AWSAuth):
 
     eks_client = ctx.session.client("eks", region_name=cluster.region)
     # Inventory failure is scoped to this cluster; its row remains collected.
-    # Unseen principals cannot be emitted, so let inventory errors propagate.
+    # The resource wrapper skips denials for this cluster; other errors propagate.
     access_entries = eks_client.list_access_entries(clusterName=cluster.name)
     for principal in access_entries["accessEntries"]:
         yield _describe_access_entry(cluster_data, principal)
@@ -146,7 +146,7 @@ def eks_node_groups(cluster: EKSCluster, auth: AWSAuth):
 
     eks_client = ctx.session.client("eks", region_name=cluster.region)
     # Inventory failure is scoped to this cluster, whose row remains collected.
-    # Failed pages supply no unseen node-group identities; propagate the error.
+    # The resource wrapper skips denied pages; other inventory errors propagate.
     paginator = eks_client.get_paginator("list_nodegroups")
     for page in paginator.paginate(clusterName=cluster.name):
         for node_group_name in page.get("nodegroups", []):
@@ -202,7 +202,7 @@ def eks_pod_identity_associations(cluster: EKSCluster, auth: AWSAuth):
 
     eks_client = ctx.session.client("eks", region_name=cluster.region)
     # Inventory failure is scoped to this cluster, whose row remains collected.
-    # No unseen association IDs can be emitted; propagate inventory errors.
+    # The resource wrapper skips denials; other inventory errors propagate.
     pod_associations = eks_client.list_pod_identity_associations(
         clusterName=cluster.name
     )
