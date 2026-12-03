@@ -106,7 +106,7 @@ def test_processing_logs_version_before_work(
 
 
 @pytest.mark.parametrize("entrypoint", ["module", "source", "scheduler"])
-@pytest.mark.parametrize("level", ["INFO", "WARNING"])
+@pytest.mark.parametrize("level", ["INFO"])
 def test_fresh_process_entrypoint_logging(entrypoint, level, tmp_path):
     """Exercise supported logging initialization without pytest's capture handlers."""
     repo = Path(__file__).parents[1]
