@@ -23,7 +23,7 @@ def eks(account: Account, auth: AWSAuth):
 
     ctx = auth[account.account_id]
 
-    @safe_defer
+    @safe_defer(resource=lambda cluster_name: cluster_name)
     def _get_cluster(cluster_name):
         eks_client = collection_client(ctx, "eks")
         errors = ReadErrors(cluster_name, "eks")
