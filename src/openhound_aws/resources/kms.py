@@ -41,8 +41,8 @@ def kms_keys(region: AWSRegion, auth: AWSAuth):
             return None
 
     def _get_grants(key_id: str, errors: ReadErrors) -> list[dict]:
-        paginator = kms_client.get_paginator("list_grants")
         try:
+            paginator = kms_client.get_paginator("list_grants")
             kms_grants = []
             for page in paginator.paginate(KeyId=key_id):
                 with collection_unit(resource=resource_identifier(page)):

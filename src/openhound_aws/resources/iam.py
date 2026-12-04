@@ -28,6 +28,7 @@ from ..models import (
     SAMLProvider,
     User,
 )
+from ..models.gaad import AADGroup, AADRole, AADUser
 from .common import ReadErrors, _account_id, resource_identity, safe_defer
 
 
@@ -91,7 +92,24 @@ def gaad(account: Account, auth: AWSAuth):
     paginator = iam.get_paginator("get_account_authorization_details")
     for page in paginator.paginate():
         with collection_unit(resource=resource_identifier(page)):
-            yield _with_account(page, ctx)
+            # Validate each independent principal before the composite page reaches
+            # DLT; one malformed record must not discard its healthy siblings.
+            validated_page = {**page}
+            for field, model in (
+                ("UserDetailList", AADUser),
+                ("GroupDetailList", AADGroup),
+                ("RoleDetailList", AADRole),
+                ("Policies", AADPolicy),
+            ):
+                records = []
+                with collection_unit():
+                    for record in page.get(field, []):
+                        with collection_unit(resource=resource_identifier(record)):
+                            records.append(
+                                model.model_validate(record).model_dump(by_alias=True)
+                            )
+                validated_page[field] = records
+            yield _with_account(validated_page, ctx)
 
 
 @app.transformer(name="users", columns=User)
