@@ -14,7 +14,7 @@ from importlib import import_module
 
 import dlt
 import pytest
-from collection_registry_fixtures import ACCOUNTS, FIXTURES, REGIONS, fixture
+from collection_registry_fixtures import ACCOUNTS, FIXTURES, LABELS, REGIONS, fixture
 
 from openhound_aws import resources
 from openhound_aws.collection_errors import (
@@ -522,6 +522,10 @@ def test_every_collection_site_uses_the_shared_mechanism():
                         and isinstance(node.iter.func, ast.Name)
                         and node.iter.func.id == "collection_iter"
                     ), f"{path.name}:{node.lineno}: unguarded iteration"
+                if isinstance(node, ast.For) and function.name == "_policy_document":
+                    assert (str(path), node.lineno) in visited, (
+                        "The bounded policy-version loop needs a fixture"
+                    )
                 if not isinstance(node, ast.Call):
                     continue
                 call = node.func
@@ -593,3 +597,97 @@ def test_nested_items_keep_each_owning_principal(name, monkeypatch, caplog):
     }
     assert all(key[4].endswith("same") for key in failures.calls)
     assert "synthetic-secret" not in caplog.text
+
+
+@pytest.mark.parametrize("name", sorted(REGISTRY))
+def test_registered_deferred_boundary_contract(name, monkeypatch, caplog):
+    """Inject at the AWS-owned scheduling and deferred-call interfaces too."""
+    from functools import partial, wraps
+
+    module = import_module(inspect.unwrap(REGISTRY[name].__wrapped__).__module__)
+    original = getattr(module, "safe_defer", None)
+    if original is None:
+        return  # No deferred site in this module; SDK/model phases still execute.
+    observed = []
+
+    def observe(func=None, **options):
+        if func is None:
+            return partial(observe, **options)
+        schedule = original(func, **options)
+
+        @wraps(schedule)
+        def call(*args, **kwargs):
+            observed.append(func.__name__)
+            return schedule(*args, **kwargs)
+
+        return call
+
+    caplog.set_level(logging.INFO)
+    with monkeypatch.context() as patch:
+        patch.setattr(module, "safe_defer", observe)
+        baseline, _ = collect(name, *SCOPES[0], failures=CollectionFailures())
+    for selected in dict.fromkeys(observed):
+        target = 2 if observed.count(selected) >= 3 else 1
+        for phase in ("schedule", "execute"):
+            count = 0
+            injected = False
+
+            def instrument(
+                func=None, selected=selected, target=target, phase=phase, **options
+            ):
+                if func is None:
+                    return partial(instrument, **options)
+
+                def fail_once():
+                    nonlocal count, injected
+                    if func.__name__ == selected:
+                        count += 1
+                        if count == target:
+                            injected = True
+                            raise RuntimeError("synthetic-secret-deferred")
+
+                @wraps(func)
+                def execute(*args, **kwargs):
+                    if phase == "execute":
+                        fail_once()
+                    return func(*args, **kwargs)
+
+                scheduled = original(execute, **options)
+
+                @wraps(scheduled)
+                def schedule(*args, **kwargs):
+                    if phase == "schedule":
+                        fail_once()
+                    return scheduled(*args, **kwargs)
+
+                return schedule
+
+            failures = CollectionFailures()
+            with monkeypatch.context() as patch:
+                patch.setattr(module, "safe_defer", instrument)
+                for unit in SCOPES:
+                    rows, _ = collect(name, *unit, failures=failures)
+                    if unit == SCOPES[0]:
+                        expected = encoded(baseline)
+                        expected.pop(target - 1)
+                    else:
+                        # Healthy controls use the same real registration.
+                        with monkeypatch.context() as control:
+                            control.setattr(module, "safe_defer", original)
+                            expected_rows, _ = collect(
+                                name, *unit, failures=CollectionFailures()
+                            )
+                        expected = encoded(expected_rows)
+                    assert encoded(rows) == expected, (name, selected, phase, unit)
+            assert injected, (name, selected, phase)
+            assert sum(failures.calls.values()) == 1, (
+                name,
+                selected,
+                phase,
+                failures.calls,
+            )
+            key = next(iter(failures.calls))
+            assert key[2] == ACCOUNTS[0] and key[3] in {REGIONS[0], "global"}
+            assert key[4].endswith(LABELS[target - 1]), (name, selected, phase, key)
+            assert "synthetic-secret" not in caplog.text
+            assert all(record.exc_info is None for record in caplog.records)

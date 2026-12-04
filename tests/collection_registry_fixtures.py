@@ -76,7 +76,10 @@ def iam_record(account, label, kind):
         "Path": "/",
         "CreateDate": DATE,
         "DefaultVersionId": "v1",
-        "PolicyDocument": {"Statement": []},
+        "PolicyDocument": None if kind == "policy" else {"Statement": []},
+        "PolicyVersionList": [
+            {"VersionId": "v1", "IsDefaultVersion": True, "Document": {"Statement": []}}
+        ],
         "PermissionsBoundary": {
             "PermissionsBoundaryType": "Policy",
             "PermissionsBoundaryArn": f"arn:aws:iam::{account}:policy/{label}",
