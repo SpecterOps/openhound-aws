@@ -102,6 +102,7 @@ class CollectionScope:
     region: str = "unknown"
     resource: str = "unknown"
     related_resource: str | None = None
+    item_resource: str | None = None
 
 
 run_failures: ContextVar[CollectionFailures | None] = ContextVar(

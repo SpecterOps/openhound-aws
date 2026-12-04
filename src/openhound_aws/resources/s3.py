@@ -11,6 +11,7 @@ from openhound_aws.collection_errors import (
 )
 from openhound_aws.collection_execution import (
     collection_client,
+    collection_iter,
     collection_unit,
     resource_identifier,
 )
@@ -29,7 +30,7 @@ from .common import ReadErrors, resource_identity, safe_defer
 
 def _is_explicitly_included(value: str, rules: list[Rule]) -> bool:
     included = False
-    for rule in rules:
+    for rule in collection_iter(lambda rules=rules: rules):
         with collection_unit(resource=resource_identifier(rule)):
             if re.search(rule.match, value) is None:
                 continue
@@ -51,75 +52,64 @@ def s3_buckets(
     s3 = collection_client(ctx, "s3", endpoint_url=ctx.endpoint_url)
 
     def _get_acl(s3_client, bucket_name: str, errors: ReadErrors):
-        try:
+        with errors.capture("acl", operation="GetBucketAcl") as _outcome:
             acl = s3_client.get_bucket_acl(Bucket=bucket_name)
             acl.pop("ResponseMetadata", None)
             return acl
-        except Exception as error:  # noqa: BLE001 - isolate ordinary collection failures
-            errors.handle(error, "acl", (), operation="GetBucketAcl")
+        if _outcome.failed:
             return None
 
     def _get_policy(s3_client, bucket_name: str, errors: ReadErrors):
-        try:
+        with errors.capture(
+            "bucket_policy",
+            operation="GetBucketPolicy",
+            absence_codes=("NoSuchBucketPolicy",),
+        ) as _outcome:
             response = s3_client.get_bucket_policy(Bucket=bucket_name)
             return response.get("Policy")
-        except Exception as error:  # noqa: BLE001 - isolate ordinary collection failures
-            errors.handle(
-                error,
-                "bucket_policy",
-                ("NoSuchBucketPolicy",),
-                operation="GetBucketPolicy",
-            )
+        if _outcome.failed:
             return None
 
     def _get_policy_is_public(s3_client, bucket_name: str, errors: ReadErrors):
-        try:
+        with errors.capture(
+            "policy_is_public",
+            operation="GetBucketPolicyStatus",
+            absence_codes=("NoSuchBucketPolicy",),
+        ) as _outcome:
             response = s3_client.get_bucket_policy_status(Bucket=bucket_name)
             return response.get("PolicyStatus", {}).get("IsPublic")
-        except Exception as error:  # noqa: BLE001 - isolate ordinary collection failures
-            errors.handle(
-                error,
-                "policy_is_public",
-                ("NoSuchBucketPolicy",),
-                operation="GetBucketPolicyStatus",
-            )
+        if _outcome.failed:
             return None
 
     def _get_public_access_block(s3_client, bucket_name: str, errors: ReadErrors):
-        try:
+        with errors.capture(
+            "public_access_block",
+            operation="GetPublicAccessBlock",
+            absence_codes=("NoSuchPublicAccessBlockConfiguration",),
+        ) as _outcome:
             response = s3_client.get_public_access_block(Bucket=bucket_name)
             return response.get("PublicAccessBlockConfiguration")
-        except Exception as error:  # noqa: BLE001 - isolate ordinary collection failures
-            errors.handle(
-                error,
-                "public_access_block",
-                ("NoSuchPublicAccessBlockConfiguration",),
-                operation="GetPublicAccessBlock",
-            )
+        if _outcome.failed:
             return None
 
     def _get_ownership_controls(s3_client, bucket_name: str, errors: ReadErrors):
-        try:
+        with errors.capture(
+            "ownership_controls",
+            operation="GetBucketOwnershipControls",
+            absence_codes=("OwnershipControlsNotFoundError",),
+        ) as _outcome:
             response = s3_client.get_bucket_ownership_controls(Bucket=bucket_name)
             return response.get("OwnershipControls")
-        except Exception as error:  # noqa: BLE001 - isolate ordinary collection failures
-            errors.handle(
-                error,
-                "ownership_controls",
-                ("OwnershipControlsNotFoundError",),
-                operation="GetBucketOwnershipControls",
-            )
+        if _outcome.failed:
             return None
 
     def _get_tags(s3_client, bucket_name: str, errors: ReadErrors):
-        try:
+        with errors.capture(
+            "tags", operation="GetBucketTagging", absence_codes=("NoSuchTagSet",)
+        ) as _outcome:
             response = s3_client.get_bucket_tagging(Bucket=bucket_name)
             return response.get("TagSet", []), True
-        except Exception as err:  # noqa: BLE001 - isolate ordinary collection failures
-            known = errors.handle(
-                err, "tags", ("NoSuchTagSet",), operation="GetBucketTagging"
-            )
-            return [], known
+        return [], _outcome.absent
 
     @safe_defer
     def _get_details(target_bucket: dict, bucket_client):
@@ -152,7 +142,9 @@ def s3_buckets(
     if bucket_policy.include:
         # Bucket identity discovery must fail visibly, not claim an empty account.
         response = s3.list_buckets()
-        for bucket in response.get("Buckets", []):
+        for bucket in collection_iter(
+            lambda response=response: response.get("Buckets", [])
+        ):
             with collection_unit(resource=resource_identifier(bucket)):
                 bucket_name = bucket.get("Name")
                 if not bucket_name:
@@ -160,14 +152,14 @@ def s3_buckets(
 
                 errors = ReadErrors(f"arn:aws:s3:::{bucket_name}", "s3")
                 region_name = None
-                try:
+                with errors.capture(
+                    "region", operation="GetBucketLocation"
+                ) as _outcome:
                     location = s3.get_bucket_location(Bucket=bucket_name)
                     region_name = {"EU": "eu-west-1"}.get(
                         location.get("LocationConstraint"),
                         location.get("LocationConstraint") or "us-east-1",
                     )
-                except Exception as error:  # noqa: BLE001 - isolate ordinary collection failures
-                    errors.handle(error, "region", (), operation="GetBucketLocation")
                 target_bucket = {
                     "AccountId": ctx.account_id,
                     "Arn": f"arn:aws:s3:::{bucket_name}",
@@ -182,20 +174,21 @@ def s3_buckets(
                     resource=target_bucket["Arn"],
                 )
                 with bind_scope(bucket_scope):
-                    try:
-                        bucket_client = collection_client(
+                    bucket_client = errors.read(
+                        "bucket_details",
+                        lambda region_name=region_name: collection_client(
                             ctx,
                             "s3",
                             region_name=region_name,
                             endpoint_url=ctx.endpoint_url,
-                        )
-                    except Exception as error:  # noqa: BLE001 - isolate ordinary collection failures
-                        errors.handle(
-                            error, "bucket_details", (), operation="CreateClient"
-                        )
-                        details = {**target_bucket, **errors.fields}
-                    else:
-                        details = _get_details(target_bucket, bucket_client)
+                        ),
+                        operation="CreateClient",
+                    )
+                    details = (
+                        _get_details(target_bucket, bucket_client)
+                        if bucket_client is not None
+                        else {**target_bucket, **errors.fields}
+                    )
                 yield details
     else:
         return
@@ -231,9 +224,9 @@ def s3_objects(
         PaginationConfig={"MaxItems": bucket_policy.max_objects},
     )
     object_rules = bucket_policy.object_whitelist
-    for page in pages:
+    for page in collection_iter(lambda pages=pages: pages):
         with collection_unit(resource=resource_identifier(page)):
-            for obj in page.get("Contents", []):
+            for obj in collection_iter(lambda page=page: page.get("Contents", [])):
                 with collection_unit(resource=resource_identifier(obj)):
                     object_name = obj.get("Key")
                     if not object_name or not _is_explicitly_included(
@@ -270,16 +263,13 @@ def s3_account_public_access_blocks(account: Account, auth: AWSAuth):
     )
     config = None
     errors = ReadErrors(f"arn:aws:iam::{ctx.account_id}:root", "s3control")
-    try:
+    with errors.capture(
+        "public_access_block",
+        operation="GetPublicAccessBlock",
+        absence_codes=("NoSuchPublicAccessBlockConfiguration",),
+    ) as _outcome:
         response = s3control.get_public_access_block(AccountId=ctx.account_id)
         config = response.get("PublicAccessBlockConfiguration")
-    except Exception as error:  # noqa: BLE001 - isolate ordinary collection failures
-        errors.handle(
-            error,
-            "public_access_block",
-            ("NoSuchPublicAccessBlockConfiguration",),
-            operation="GetPublicAccessBlock",
-        )
     yield {
         "AccountId": ctx.account_id,
         "Region": region_name,

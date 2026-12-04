@@ -20,7 +20,11 @@ from openhound_aws.collection_errors import (
     record_failure,
     run_failures,
 )
-from openhound_aws.collection_execution import preserve_control_flow
+from openhound_aws.collection_execution import (
+    collection_unit,
+    preserve_control_flow,
+    resource_identifier,
+)
 
 from ..main import app
 from ..models import Account, AWSResource
@@ -43,12 +47,47 @@ class ReadErrors:
         self.errors: list[dict[str, str]] = []
 
     @contextmanager
-    def capture(self, attribute: str, *, operation: str) -> Iterator[None]:
-        """Keep optional-read failures attached to their owning attribute."""
-        try:
-            yield
-        except Exception as error:  # noqa: BLE001 - isolate ordinary collection failures
-            self.handle(error, attribute, (), operation=operation)
+    def capture(
+        self,
+        attribute: str,
+        *,
+        operation: str,
+        absence_codes: tuple[str, ...] = (),
+        resource: str | None = None,
+    ) -> Iterator:
+        """One independent attribute read, with its identity bound for cleanup."""
+        with collection_unit(
+            resource or self.arn,
+            item=False,
+            operation=operation,
+            on_error=lambda error: self.handle(
+                error,
+                attribute,
+                absence_codes,
+                operation=operation,
+                resource=resource
+                or (
+                    scope.related_resource
+                    if (scope := collection_scope.get())
+                    else None
+                ),
+            ),
+        ) as result:
+            yield result
+
+    def read(
+        self,
+        attribute: str,
+        call: Callable,
+        *,
+        operation: str,
+        default=None,
+        absence_codes: tuple[str, ...] = (),
+    ):
+        """A failed read supplies its compatibility fallback; later reads run."""
+        with self.capture(attribute, operation=operation, absence_codes=absence_codes):
+            return call()
+        return default
 
     def handle(
         self,
@@ -57,6 +96,7 @@ class ReadErrors:
         absence_codes: tuple[str, ...],
         *,
         operation: str,
+        resource: str | None = None,
     ) -> bool:
         preserve_control_flow(error)
         if isinstance(error, ClientError):
@@ -79,7 +119,10 @@ class ReadErrors:
             }
         )
         record_failure(
-            error, service=self.service, operation=operation, resource=self.arn
+            error,
+            service=self.service,
+            operation=operation,
+            resource=resource or self.arn,
         )
         return False
 
@@ -103,22 +146,14 @@ def safe_defer(
 
     @wraps(func)
     def wrapper(*args, **kwargs):
-        try:
+        record = args[0] if args else None
+        scope = collection_scope.get()
+        identity = (scope.related_resource if scope else None) or resource_identifier(
+            record
+        )
+        with collection_unit(identity, item=False):
             return func(*args, **kwargs)
-        except Exception as error:  # noqa: BLE001 - isolate ordinary collection failures
-            preserve_control_flow(error)
-            record = args[0] if args and isinstance(args[0], dict) else {}
-            scope = collection_scope.get()
-            arn = (
-                (scope.related_resource if scope else None)
-                or record.get("Arn")
-                or record.get("arn")
-                or record.get("FunctionArn")
-                or record.get("KeyMetadata", {}).get("Arn")
-                or (args[0] if args and isinstance(args[0], str) else "unknown")
-            )
-            record_failure(error, resource=arn)
-            return None
+        return None
 
     @wraps(func)
     def schedule(*args, **kwargs):

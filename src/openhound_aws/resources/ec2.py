@@ -2,6 +2,7 @@ from dlt.extract import DltResource
 
 from openhound_aws.collection_execution import (
     collection_client,
+    collection_iter,
     collection_unit,
     resource_identifier,
 )
@@ -28,11 +29,15 @@ def ec2_instances(region: AWSRegion, auth: AWSAuth):
     )
     # DescribeInstances supplies inventory directly; failure has no per-instance identity.
     paginator = ec2.get_paginator("describe_instances")
-    for page in paginator.paginate():
+    for page in collection_iter(lambda paginator=paginator: paginator.paginate()):
         with collection_unit(resource=resource_identifier(page)):
-            for reservation in page.get("Reservations", []):
+            for reservation in collection_iter(
+                lambda page=page: page.get("Reservations", [])
+            ):
                 with collection_unit(resource=resource_identifier(reservation)):
-                    for instance in reservation.get("Instances", []):
+                    for instance in collection_iter(
+                        lambda reservation=reservation: reservation.get("Instances", [])
+                    ):
                         with collection_unit(resource=resource_identifier(instance)):
                             instance_id = instance.get("InstanceId")
                             if not instance_id:

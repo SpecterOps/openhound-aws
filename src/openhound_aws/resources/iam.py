@@ -1,7 +1,9 @@
 from openhound_aws.collection_execution import (
     collection_client,
+    collection_iter,
     collection_unit,
     resource_identifier,
+    validate_collection_model,
 )
 
 """Collect IAM inventories and provider details.
@@ -90,7 +92,7 @@ def gaad(account: Account, auth: AWSAuth):
     iam = collection_client(ctx, "iam", endpoint_url=ctx.endpoint_url)
     # GAAD is the identity inventory; failure cannot identify unseen principals/policies.
     paginator = iam.get_paginator("get_account_authorization_details")
-    for page in paginator.paginate():
+    for page in collection_iter(lambda paginator=paginator: paginator.paginate()):
         with collection_unit(resource=resource_identifier(page)):
             # Validate each independent principal before the composite page reaches
             # DLT; one malformed record must not discard its healthy siblings.
@@ -103,10 +105,14 @@ def gaad(account: Account, auth: AWSAuth):
             ):
                 records = []
                 with collection_unit():
-                    for record in page.get(field, []):
+                    for record in collection_iter(
+                        lambda field=field, page=page: page.get(field, [])
+                    ):
                         with collection_unit(resource=resource_identifier(record)):
                             records.append(
-                                model.model_validate(record).model_dump(by_alias=True)
+                                validate_collection_model(model, record)[0].model_dump(
+                                    by_alias=True
+                                )
                             )
                 validated_page[field] = records
             yield _with_account(validated_page, ctx)
@@ -116,7 +122,7 @@ def gaad(account: Account, auth: AWSAuth):
 def users(gaad_row: AccountAuthorizationDetails, auth: AWSAuth):
     """DLT transformer, emits IAM users from GAAD."""
     ctx = auth[gaad_row.account_id]
-    for user in gaad_row.user_detail_list:
+    for user in collection_iter(lambda gaad_row=gaad_row: gaad_row.user_detail_list):
         with collection_unit(resource=resource_identifier(user)):
             yield _with_account(user.model_dump(by_alias=True), ctx)
 
@@ -125,7 +131,7 @@ def users(gaad_row: AccountAuthorizationDetails, auth: AWSAuth):
 def groups(gaad_row: AccountAuthorizationDetails, auth: AWSAuth):
     """DLT transformer, emits IAM groups from GAAD."""
     ctx = auth[gaad_row.account_id]
-    for group in gaad_row.group_detail_list:
+    for group in collection_iter(lambda gaad_row=gaad_row: gaad_row.group_detail_list):
         with collection_unit(resource=resource_identifier(group)):
             yield _with_account(group.model_dump(by_alias=True), ctx)
 
@@ -134,7 +140,7 @@ def groups(gaad_row: AccountAuthorizationDetails, auth: AWSAuth):
 def roles(gaad_row: AccountAuthorizationDetails, auth: AWSAuth):
     """DLT transformer, emits IAM roles from GAAD."""
     ctx = auth[gaad_row.account_id]
-    for role in gaad_row.role_detail_list:
+    for role in collection_iter(lambda gaad_row=gaad_row: gaad_row.role_detail_list):
         with collection_unit(resource=resource_identifier(role)):
             yield _with_account(role.model_dump(by_alias=True), ctx)
 
@@ -143,7 +149,7 @@ def roles(gaad_row: AccountAuthorizationDetails, auth: AWSAuth):
 def policies(gaad_row: AccountAuthorizationDetails, auth: AWSAuth):
     """DLT transformer, emits managed IAM policies from GAAD."""
     ctx = auth[gaad_row.account_id]
-    for policy in gaad_row.policies:
+    for policy in collection_iter(lambda gaad_row=gaad_row: gaad_row.policies):
         with collection_unit(resource=resource_identifier(policy)):
             record = policy.model_dump(by_alias=True)
             record["AccountId"] = _policy_account_id(policy.arn, ctx)
@@ -156,9 +162,9 @@ def policies(gaad_row: AccountAuthorizationDetails, auth: AWSAuth):
 def inline_policies(gaad_row: AccountAuthorizationDetails, auth: AWSAuth):
     """DLT transformer, emits user, group, and role inline policies from GAAD."""
     ctx = auth[gaad_row.account_id]
-    for user in gaad_row.user_detail_list:
+    for user in collection_iter(lambda gaad_row=gaad_row: gaad_row.user_detail_list):
         with collection_unit(resource=resource_identifier(user)):
-            for policy in user.user_policy_list:
+            for policy in collection_iter(lambda user=user: user.user_policy_list):
                 with collection_unit(resource=resource_identifier(policy)):
                     yield {
                         "EntityType": "User",
@@ -170,9 +176,9 @@ def inline_policies(gaad_row: AccountAuthorizationDetails, auth: AWSAuth):
                         "AccountId": ctx.account_id,
                     }
 
-    for group in gaad_row.group_detail_list:
+    for group in collection_iter(lambda gaad_row=gaad_row: gaad_row.group_detail_list):
         with collection_unit(resource=resource_identifier(group)):
-            for policy in group.group_policy_list:
+            for policy in collection_iter(lambda group=group: group.group_policy_list):
                 with collection_unit(resource=resource_identifier(policy)):
                     yield {
                         "EntityType": "Group",
@@ -184,9 +190,9 @@ def inline_policies(gaad_row: AccountAuthorizationDetails, auth: AWSAuth):
                         "AccountId": ctx.account_id,
                     }
 
-    for role in gaad_row.role_detail_list:
+    for role in collection_iter(lambda gaad_row=gaad_row: gaad_row.role_detail_list):
         with collection_unit(resource=resource_identifier(role)):
-            for policy in role.role_policy_list:
+            for policy in collection_iter(lambda role=role: role.role_policy_list):
                 with collection_unit(resource=resource_identifier(policy)):
                     yield {
                         "EntityType": "Role",
@@ -206,7 +212,7 @@ def inline_policies(gaad_row: AccountAuthorizationDetails, auth: AWSAuth):
 def permission_boundaries(gaad_row: AccountAuthorizationDetails, auth: AWSAuth):
     """Project collected data locally without AWS reads."""
     ctx = auth[gaad_row.account_id]
-    for user in gaad_row.user_detail_list:
+    for user in collection_iter(lambda gaad_row=gaad_row: gaad_row.user_detail_list):
         with collection_unit(resource=resource_identifier(user)):
             if user.permissions_boundary is not None:
                 yield {
@@ -218,7 +224,7 @@ def permission_boundaries(gaad_row: AccountAuthorizationDetails, auth: AWSAuth):
                     "AccountId": ctx.account_id,
                 }
 
-    for role in gaad_row.role_detail_list:
+    for role in collection_iter(lambda gaad_row=gaad_row: gaad_row.role_detail_list):
         with collection_unit(resource=resource_identifier(role)):
             if role.permissions_boundary is not None:
                 yield {
@@ -239,9 +245,11 @@ def policy_attachments(gaad_row: AccountAuthorizationDetails, auth: AWSAuth):
     graph edges are emitted by the User, Group, and Role models.
     """
     ctx = auth[gaad_row.account_id]
-    for user in gaad_row.user_detail_list:
+    for user in collection_iter(lambda gaad_row=gaad_row: gaad_row.user_detail_list):
         with collection_unit(resource=resource_identifier(user)):
-            for policy in user.attached_managed_policies:
+            for policy in collection_iter(
+                lambda user=user: user.attached_managed_policies
+            ):
                 with collection_unit(resource=resource_identifier(policy)):
                     yield {
                         "PolicyArn": policy.policy_arn,
@@ -254,9 +262,11 @@ def policy_attachments(gaad_row: AccountAuthorizationDetails, auth: AWSAuth):
                         # "PolicyDocument": policies_by_arn.get(policy.policy_arn) or {},
                     }
 
-    for group in gaad_row.group_detail_list:
+    for group in collection_iter(lambda gaad_row=gaad_row: gaad_row.group_detail_list):
         with collection_unit(resource=resource_identifier(group)):
-            for policy in group.attached_managed_policies:
+            for policy in collection_iter(
+                lambda group=group: group.attached_managed_policies
+            ):
                 with collection_unit(resource=resource_identifier(policy)):
                     yield {
                         "PolicyArn": policy.policy_arn,
@@ -269,9 +279,11 @@ def policy_attachments(gaad_row: AccountAuthorizationDetails, auth: AWSAuth):
                         # "PolicyDocument": policies_by_arn.get(policy.policy_arn) or {},
                     }
 
-    for role in gaad_row.role_detail_list:
+    for role in collection_iter(lambda gaad_row=gaad_row: gaad_row.role_detail_list):
         with collection_unit(resource=resource_identifier(role)):
-            for policy in role.attached_managed_policies:
+            for policy in collection_iter(
+                lambda role=role: role.attached_managed_policies
+            ):
                 with collection_unit(resource=resource_identifier(policy)):
                     yield {
                         "PolicyArn": policy.policy_arn,
@@ -295,11 +307,12 @@ def saml_providers(account: Account, auth: AWSAuth):
 
     @safe_defer
     def _get_provider_details(provider_content: dict):
-        try:
+        errors = ReadErrors(provider_content["Arn"], "iam")
+        with errors.capture(
+            "provider_details", operation="GetSAMLProvider"
+        ) as _outcome:
             detail = iam.get_saml_provider(SAMLProviderArn=provider_content["Arn"])
-        except Exception as error:  # noqa: BLE001 - isolate ordinary collection failures
-            errors = ReadErrors(provider_content["Arn"], "iam")
-            errors.handle(error, "provider_details", (), operation="GetSAMLProvider")
+        if _outcome.failed:
             return {**provider_content, **errors.fields}
 
         return {
@@ -310,7 +323,7 @@ def saml_providers(account: Account, auth: AWSAuth):
             "Tags": detail.get("Tags"),
         }
 
-    for entry in providers:
+    for entry in collection_iter(lambda providers=providers: providers):
         with collection_unit(resource=resource_identifier(entry)):
             arn = entry.get("Arn")
             record = {
@@ -336,15 +349,14 @@ def oidc_providers(account: Account, auth: AWSAuth):
 
     @safe_defer
     def _get_provider_details(provider_content: dict):
-        try:
+        errors = ReadErrors(provider_content["Arn"], "iam")
+        with errors.capture(
+            "provider_details", operation="GetOpenIDConnectProvider"
+        ) as _outcome:
             detail = iam.get_open_id_connect_provider(
                 OpenIDConnectProviderArn=provider_content["Arn"]
             )
-        except Exception as error:  # noqa: BLE001 - isolate ordinary collection failures
-            errors = ReadErrors(provider_content["Arn"], "iam")
-            errors.handle(
-                error, "provider_details", (), operation="GetOpenIDConnectProvider"
-            )
+        if _outcome.failed:
             return {**provider_content, **errors.fields}
 
         return {
@@ -355,7 +367,7 @@ def oidc_providers(account: Account, auth: AWSAuth):
             "Tags": detail.get("Tags"),
         }
 
-    for entry in providers:
+    for entry in collection_iter(lambda providers=providers: providers):
         with collection_unit(resource=resource_identifier(entry)):
             arn = entry.get("Arn")
             record = {

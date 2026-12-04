@@ -3,6 +3,7 @@ from typing import Any
 
 from openhound_aws.collection_execution import (
     collection_client,
+    collection_iter,
     collection_unit,
     resource_identifier,
 )
@@ -34,8 +35,10 @@ def accounts(auth: AWSAuth):
         "organizations",
     )
     organization_accounts = _organization_accounts(auth, errors)
-    for context in auth.contexts:
-        with collection_unit(resource=resource_identifier(context)):
+    for context in collection_iter(lambda auth=auth: auth.contexts):
+        with collection_unit(
+            resource=resource_identifier(context), account=context.account_id
+        ):
             row: dict[str, str] = {"AccountId": context.account_id}
             account = organization_accounts.get(context.account_id, {})
             if account.get("Arn"):
@@ -53,25 +56,28 @@ def _organization_accounts(
         return {}
 
     accounts: dict[str, dict[str, Any]] = {}
-    try:
+    if errors is None:
+        errors = ReadErrors(f"arn:aws:iam::{ctx.account_id}:root", "organizations")
+    with errors.capture(
+        "organization_account_name",
+        operation="ListAccounts",
+        absence_codes=ORGANIZATION_ABSENT_CODES,
+    ):
         client = collection_client(ctx, "organizations", endpoint_url=ctx.endpoint_url)
-        for page in client.get_paginator("list_accounts").paginate():
-            with collection_unit(resource=resource_identifier(page)):
-                for account in page.get("Accounts", []):
-                    with collection_unit(resource=resource_identifier(account)):
+        for page in collection_iter(
+            lambda client=client: client.get_paginator("list_accounts").paginate()
+        ):
+            with errors.capture("organization_account_name", operation="ListAccounts"):
+                for account in collection_iter(
+                    lambda page=page: page.get("Accounts", [])
+                ):
+                    with errors.capture(
+                        "organization_account_name",
+                        operation="ListAccounts",
+                        resource=resource_identifier(account),
+                    ):
                         if account.get("Id"):
                             accounts[account["Id"]] = account
-    except Exception as error:  # noqa: BLE001 - isolate ordinary collection failures
-        if errors is None:
-            errors = ReadErrors(f"arn:aws:iam::{ctx.account_id}:root", "organizations")
-        errors.handle(
-            error,
-            "organization_account_name",
-            ORGANIZATION_ABSENT_CODES,
-            operation="ListAccounts",
-        )
-        return accounts
-
     return accounts
 
 
@@ -97,7 +103,7 @@ def regions(account: Account, auth: AWSAuth):
         yield {"AccountId": ctx.account_id, "RegionName": default_region}
         return
 
-    for region in region_records:
+    for region in collection_iter(lambda region_records=region_records: region_records):
         with collection_unit(resource=resource_identifier(region)):
             region["AccountId"] = ctx.account_id
             yield region

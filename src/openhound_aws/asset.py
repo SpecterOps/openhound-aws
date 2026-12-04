@@ -4,7 +4,8 @@ import inspect
 import logging
 from collections.abc import Callable, Iterator
 from contextlib import ExitStack
-from functools import partial, wraps
+from contextvars import copy_context
+from functools import wraps
 from typing import Any
 
 import dlt
@@ -19,15 +20,16 @@ from openhound.core.asset import (  # type: ignore[import-untyped]
 
 from openhound_aws.collection_errors import (
     CollectionScope,
-    bind_scope,
-    record_failure,
+    collection_scope,
     resource_scope,
     run_failures,
 )
 from openhound_aws.collection_execution import (
-    preserve_control_flow,
+    collection_iter,
+    collection_unit,
     resource_cleanup,
     resource_identifier,
+    validate_collection_model,
 )
 from openhound_aws.errors import (
     close_resource,
@@ -100,78 +102,78 @@ class AWSOpenHound(OpenHound):
                 scope = CollectionScope(
                     failures=run_failures.get(), operation=func.__name__
                 )
-                try:
-                    scope = resource_scope(func, values, options)
-                except Exception as error:  # noqa: BLE001 - context resolution is collection work
-                    preserve_control_flow(error)
-                    with bind_scope(scope):
-                        record_failure(error, operation="ResolveContext")
+                # Every generator owns a Context, retained across next()/yield.
+                # A suspended item must neither lose its identity on resume nor
+                # leak it to another DLT resource in the caller's context.
+                context = copy_context()
+                context.run(collection_scope.set, scope)
+
+                def resolve_scope() -> bool:
+                    with collection_unit(
+                        operation="ResolveContext", item=False
+                    ) as outcome:
+                        context_scope = resource_scope(func, values, options)
+                    if outcome.failed:
+                        return False
+                    collection_scope.set(context_scope)
+                    return True
+
+                if not context.run(resolve_scope):
                     return
-                result = None
                 cleanup = ExitStack()
+                context.run(resource_cleanup.set, cleanup)
+                sentinel = object()
 
-                def invoke(call: Callable[[], Any]) -> Any:
-                    with bind_scope(scope):
-                        token = resource_cleanup.set(cleanup)
-                        try:
-                            return call()
-                        finally:
-                            resource_cleanup.reset(token)
+                def start() -> Any:
+                    with collection_unit(operation=func.__name__, item=False):
+                        return func(*values, **options)
+                    return None
 
-                try:
-                    result = invoke(lambda: func(*values, **options))
-                    iterator = (
-                        result if inspect.isgenerator(result) else iter((result,))
-                    )
-                    while True:
-                        try:
-                            item = invoke(lambda: next(iterator))
-                        except StopIteration:
-                            break
-                        item_resource = resource_identifier(item)
-                        try:
-                            if callable(item):
-                                item = invoke(item)
-                            if item is None:
-                                continue
-                            # Deferred reads can supply the identity only when
-                            # resolved. Keep it before validation/serialization.
-                            item_resource = resource_identifier(item) or item_resource
+                def validate(item: Any) -> Any:
+                    identity = resource_identifier(item)
+                    with collection_unit(
+                        identity, operation=func.__name__, item=False
+                    ) as outcome:
+                        if callable(item):
+                            item = item()
+                        if item is None:
+                            return sentinel
+                        identity = resource_identifier(item) or identity
+                        with collection_unit(
+                            identity, operation=func.__name__, item=False
+                        ) as validation:
                             model = kwargs.get("columns")
                             if model is not None and hasattr(model, "model_validate"):
-                                validated = invoke(partial(model.model_validate, item))
-                                dumped = invoke(
-                                    partial(validated.model_dump, by_alias=True)
+                                validated, item = validate_collection_model(model, item)
+                                dumped = validated.model_dump(
+                                    by_alias=True, mode="json"
                                 )
-                                # Preserve the provider shape and let DLT apply
-                                # its configured schema contract. A model must
-                                # be serialized before DLT builds a derived type.
                                 if not isinstance(item, dict):
                                     item = dumped
-                        except Exception as error:  # noqa: BLE001 - isolate ordinary collection failures
-                            preserve_control_flow(error)
-                            with bind_scope(scope):
-                                record_failure(
-                                    error,
-                                    operation=func.__name__,
-                                    resource=item_resource,
-                                )
-                            continue
-                        yield item
-                except Exception as error:  # noqa: BLE001 - isolate ordinary collection failures
-                    preserve_control_flow(error)
-                    with bind_scope(scope):
-                        record_failure(error, operation=func.__name__)
+                        if validation.failed:
+                            return sentinel
+                    return sentinel if outcome.failed else item
+
+                result = context.run(start)
+                iterator = collection_iter(
+                    lambda: result if inspect.isgenerator(result) else (result,),
+                    operation=func.__name__,
+                )
+                try:
+                    while True:
+                        item = context.run(next, iterator, sentinel)
+                        if item is sentinel:
+                            break
+                        item = context.run(validate, item)
+                        if item is not sentinel:
+                            yield item
                 finally:
-                    with bind_scope(scope):
-                        try:
-                            if inspect.isgenerator(result):
-                                result.close()
-                        except Exception as error:  # noqa: BLE001 - isolate ordinary collection failures
-                            preserve_control_flow(error)
-                            record_failure(error, operation="CloseIterator")
-                        finally:
-                            cleanup.close()
+                    # Also handles consumer cancellation/early generator close.
+                    # Per-client callbacks retain their creating item context.
+                    try:
+                        context.run(iterator.close)
+                    finally:
+                        context.run(cleanup.close)
 
             resource = factory(checked, *args, **kwargs)
             self.dlt_resources.append(resource)

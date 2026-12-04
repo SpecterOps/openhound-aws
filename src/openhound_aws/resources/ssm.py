@@ -2,6 +2,7 @@ from dlt.extract import DltResource
 
 from openhound_aws.collection_execution import (
     collection_client,
+    collection_iter,
     collection_unit,
     resource_identifier,
 )
@@ -28,14 +29,13 @@ def ssm_parameters(region: AWSRegion, auth: AWSAuth):
     paginator = ssm.get_paginator("describe_parameters")
 
     def _get_tags(parameter_name: str, errors: ReadErrors):
-        try:
+        with errors.capture("tags", operation="ListTagsForResource") as _outcome:
             response = ssm.list_tags_for_resource(
                 ResourceType="Parameter",
                 ResourceId=parameter_name,
             )
             return response.get("TagList", [])
-        except Exception as error:  # noqa: BLE001 - isolate ordinary collection failures
-            errors.handle(error, "tags", (), operation="ListTagsForResource")
+        if _outcome.failed:
             return []
 
     @safe_defer
@@ -48,9 +48,11 @@ def ssm_parameters(region: AWSRegion, auth: AWSAuth):
         tags = _get_tags(parameter_name, errors)
         return {**parameter, "Tags": tags, **errors.fields}
 
-    for page in paginator.paginate():
+    for page in collection_iter(lambda paginator=paginator: paginator.paginate()):
         with collection_unit(resource=resource_identifier(page)):
-            for parameter in page.get("Parameters", []):
+            for parameter in collection_iter(
+                lambda page=page: page.get("Parameters", [])
+            ):
                 with collection_unit(resource=resource_identifier(parameter)):
                     if not parameter.get("Name"):
                         continue
@@ -79,9 +81,11 @@ def ssm_managed_instances(region: AWSRegion, auth: AWSAuth):
     )
     # This is instance inventory itself; no per-instance identities exist on failure.
     paginator = ssm.get_paginator("describe_instance_information")
-    for page in paginator.paginate():
+    for page in collection_iter(lambda paginator=paginator: paginator.paginate()):
         with collection_unit(resource=resource_identifier(page)):
-            for instance in page.get("InstanceInformationList", []):
+            for instance in collection_iter(
+                lambda page=page: page.get("InstanceInformationList", [])
+            ):
                 with collection_unit(resource=resource_identifier(instance)):
                     yield {
                         "AccountId": ctx.account_id,

@@ -2,6 +2,7 @@ from dlt.extract import DltResource
 
 from openhound_aws.collection_execution import (
     collection_client,
+    collection_iter,
     collection_unit,
     resource_identifier,
 )
@@ -31,9 +32,9 @@ def cloudformation_stacks(region: AWSRegion, auth: AWSAuth):
     )
     # This is stack inventory itself; failed pages cannot identify unseen stacks.
     paginator = cloudformation.get_paginator("describe_stacks")
-    for page in paginator.paginate():
+    for page in collection_iter(lambda paginator=paginator: paginator.paginate()):
         with collection_unit(resource=resource_identifier(page)):
-            for stack in page.get("Stacks", []):
+            for stack in collection_iter(lambda page=page: page.get("Stacks", [])):
                 with collection_unit(resource=resource_identifier(stack)):
                     if not stack or not stack.get("StackId"):
                         continue
@@ -58,9 +59,15 @@ def cloudformation_stack_resources(stack: CloudFormationStack, auth: AWSAuth):
     # Failure is scoped to this stack; its node remains in the parent table.
     # Child identities are unavailable; the wrapper reports and skips denials.
     paginator = cloudformation.get_paginator("list_stack_resources")
-    for page in paginator.paginate(StackName=stack.stack.stack_id):
+    for page in collection_iter(
+        lambda paginator=paginator, stack=stack: paginator.paginate(
+            StackName=stack.stack.stack_id
+        )
+    ):
         with collection_unit(resource=resource_identifier(page)):
-            for resource in page.get("StackResourceSummaries", []):
+            for resource in collection_iter(
+                lambda page=page: page.get("StackResourceSummaries", [])
+            ):
                 with collection_unit(resource=resource_identifier(resource)):
                     yield {
                         "AccountId": stack.account_id,
@@ -87,50 +94,45 @@ def cloudformation_stack_sets(region: AWSRegion, auth: AWSAuth):
     )
     # List failure cannot identify unseen StackSets; report denials and continue.
     paginator = cloudformation.get_paginator("list_stack_sets")
-    try:
-        for page in paginator.paginate(Status="ACTIVE"):
+    inventory_errors = ReadErrors(
+        f"arn:aws:cloudformation:{region_name}:{ctx.account_id}:stackset/*",
+        "cloudformation",
+    )
+    with inventory_errors.capture("stack_set_inventory", operation="ListStackSets"):
+        for page in collection_iter(
+            lambda paginator=paginator: paginator.paginate(Status="ACTIVE")
+        ):
             with collection_unit(resource=resource_identifier(page)):
-                for summary in page.get("Summaries", []):
+                for summary in collection_iter(
+                    lambda page=page: page.get("Summaries", [])
+                ):
                     with collection_unit(resource=resource_identifier(summary)):
                         stack_set_name = summary.get("StackSetName")
                         if not stack_set_name:
                             continue
-
-                        arn = (
-                            summary.get("StackSetARN")
-                            or f"arn:aws:cloudformation:{region_name}:{ctx.account_id}:stackset/{summary.get('StackSetId') or stack_set_name + ':*'}"
+                        arn = summary.get("StackSetARN") or (
+                            f"arn:aws:cloudformation:{region_name}:{ctx.account_id}:stackset/"
+                            f"{summary.get('StackSetId') or stack_set_name + ':*'}"
                         )
                         errors = ReadErrors(arn, "cloudformation")
-                        try:
-                            detail = cloudformation.describe_stack_set(
-                                StackSetName=stack_set_name
-                            ).get("StackSet", {})
-                        except Exception as error:  # noqa: BLE001 - isolate ordinary collection failures
-                            # Disappearance after listing leaves details unknown, not absent.
-                            errors.handle(
-                                error,
-                                "stack_set_details",
-                                (),
-                                operation="DescribeStackSet",
-                            )
-                            detail = {**summary, "StackSetARN": arn}
-
+                        detail = errors.read(
+                            "stack_set_details",
+                            lambda stack_set_name=stack_set_name: (
+                                cloudformation.describe_stack_set(
+                                    StackSetName=stack_set_name
+                                ).get("StackSet", {})
+                            ),
+                            operation="DescribeStackSet",
+                            default={**summary, "StackSetARN": arn},
+                        )
                         if not detail.get("StackSetARN"):
                             continue
-
                         yield {
                             "AccountId": ctx.account_id,
                             "Region": region_name,
                             "StackSet": detail,
                             **errors.fields,
                         }
-
-    except Exception as error:  # noqa: BLE001 - isolate ordinary collection failures
-        errors = ReadErrors(
-            f"arn:aws:cloudformation:{region_name}:{ctx.account_id}:stackset/*",
-            "cloudformation",
-        )
-        errors.handle(error, "stack_set_inventory", (), operation="ListStackSets")
 
 
 def all_resources(regions_resource: DltResource, auth: AWSAuth):
