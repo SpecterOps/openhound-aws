@@ -154,3 +154,36 @@ def test_eks_deferred_child_lifetime_keeps_context(kind, fault, caplog):
     assert {
         (key[2], key[3], key[4].split(" -> ")[-1]) for key in auth.failures.calls
     } == expected_failures, auth.failures.calls
+
+
+@pytest.mark.parametrize("explicit_child", [False, True])
+def test_deferred_failure_keeps_run_summary_without_parent_scope(
+    explicit_child, caplog
+):
+    from openhound_aws.collection_errors import run_failures
+    from openhound_aws.resources.common import safe_defer
+
+    failures = CollectionFailures()
+
+    def read(parent, child):
+        raise RuntimeError("synthetic-secret")
+
+    deferred = (
+        safe_defer(resource=lambda parent, child: child)(read)
+        if explicit_child
+        else safe_defer(read)
+    )
+    token = run_failures.set(failures)
+    try:
+        with caplog.at_level(logging.INFO):
+            task = deferred({"Arn": "parent"}, "child")
+            assert task() is None
+            failures.log_summary()
+    finally:
+        run_failures.reset(token)
+    assert sum(failures.calls.values()) == 1
+    assert {key[4] for key in failures.calls} == {
+        "child" if explicit_child else "parent"
+    }
+    assert "synthetic-secret" not in caplog.text
+    assert all(record.exc_info is None for record in caplog.records)
