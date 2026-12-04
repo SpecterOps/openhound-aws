@@ -179,7 +179,8 @@ def record_failure(
     code = type(error).__name__
     if isinstance(error, ClientError):
         code = error.response.get("Error", {}).get("Code", "Unknown")
-        operation = error.operation_name or operation
+        if isinstance(error.operation_name, str) and error.operation_name:
+            operation = error.operation_name
     if operation in {"AssumeRole", "AssumeRoleWithWebIdentity", "GetCallerIdentity"}:
         service = "sts"
     qualified = getattr(error, "aws_collection_operation", None)
@@ -187,7 +188,9 @@ def record_failure(
         operation = scope.operation
     operation = (
         f"{service or scope.service}:{operation}"
-        if isinstance(error, ClientError) and error.operation_name
+        if isinstance(error, ClientError)
+        and isinstance(error.operation_name, str)
+        and error.operation_name
         else qualified or f"{service or scope.service}:{operation}"
     )
     # Provider error codes and operation names are not trusted diagnostic text.

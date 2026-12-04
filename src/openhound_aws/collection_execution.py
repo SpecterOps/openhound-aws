@@ -7,7 +7,7 @@ back to the resource/read boundary, even when botocore supplies no such field.
 from collections.abc import Callable, Iterator
 from concurrent.futures import CancelledError
 from contextlib import ExitStack, contextmanager
-from contextvars import ContextVar
+from contextvars import ContextVar, copy_context
 from typing import Any
 
 from openhound_aws.collection_errors import record_failure
@@ -87,7 +87,8 @@ def collection_client(context: Any, service: str, **kwargs: Any) -> CollectionCl
     cleanup = resource_cleanup.get()
     close = getattr(client, "close", None)
     if cleanup is not None and callable(close):
-        cleanup.callback(close_collection_resource, close, service)
+        # Cleanup runs after the creating bucket/item scope has ended.
+        cleanup.callback(copy_context().run, close_collection_resource, close, service)
     return CollectionClient(client, service)
 
 
@@ -123,6 +124,12 @@ def _resource_identifier(item: Any) -> str | None:
             "StackId",
             "InstanceId",
             "KeyArn",
+            "accessEntryArn",
+            "principalArn",
+            "nodegroupArn",
+            "nodegroupName",
+            "associationArn",
+            "associationId",
             "Id",
             "Name",
         ):

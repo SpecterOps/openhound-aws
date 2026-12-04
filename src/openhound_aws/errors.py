@@ -104,7 +104,8 @@ def failure_message(error: Exception) -> str:
             operation = cause.operation_name
             operation = (
                 operation
-                if re.fullmatch(r"[A-Za-z][A-Za-z0-9]{0,79}", operation)
+                if isinstance(operation, str)
+                and re.fullmatch(r"[A-Za-z][A-Za-z0-9]{0,79}", operation)
                 else "AWS request"
             )
             return f"{operation} failed ({code}). Check AWS credentials, permissions and role trust; retry after resolving the reported AWS error."
