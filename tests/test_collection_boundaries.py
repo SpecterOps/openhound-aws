@@ -9,7 +9,26 @@ import pytest
 from openhound_aws.asset import AWSOpenHound
 from openhound_aws.collection_errors import CollectionFailures
 from openhound_aws.models import AWSRegion
-from openhound_aws.resources.common import safe_defer
+from openhound_aws.resources.common import ReadErrors, safe_defer
+
+
+@pytest.mark.parametrize("failure", [CancelledError, KeyboardInterrupt, SystemExit])
+@pytest.mark.parametrize("wrapped", [False, True])
+def test_optional_read_capture_preserves_control_flow(failure, wrapped):
+    errors = ReadErrors("arn:aws:kms:us-east-1:111111111111:key/test", "kms")
+    signal = failure()
+    with (
+        pytest.raises(failure) as raised,
+        errors.capture("grants", operation="ListGrants"),
+    ):
+        if wrapped:
+            try:
+                raise signal
+            except BaseException as cause:
+                raise RuntimeError("synthetic-secret") from cause
+        raise signal
+    assert raised.value is signal
+    assert errors.fields == {}
 
 
 @pytest.mark.parametrize("failure", [RuntimeError, ValueError, OSError])

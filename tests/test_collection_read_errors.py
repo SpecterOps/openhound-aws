@@ -368,6 +368,56 @@ def test_kms_failures_mark_every_failed_attribute_unknown():
     assert key.as_node.properties.collection_partial
 
 
+@pytest.mark.parametrize("metadata_failure", [False, True])
+def test_kms_bad_alias_keeps_siblings_and_unknown_status(metadata_failure, caplog):
+    from openhound_aws.resources.kms import kms_keys
+
+    key_arn = f"arn:aws:kms:us-east-1:{ACCOUNT}:key/example"
+    aliases = [
+        {"TargetKeyId": "example", "AliasName": f"alias/{name}"}
+        for name in ("before", "after")
+    ]
+
+    def paginator(operation):
+        if operation == "list_keys":
+            pages = [{"Keys": [{"KeyId": "example"}]}]
+        elif operation == "list_aliases":
+            pages = [{"Aliases": [aliases[0], None, aliases[1]]}]
+        else:
+            pages = [{}]
+        return SimpleNamespace(paginate=lambda **kwargs: pages)
+
+    def describe_key(**kwargs):
+        if metadata_failure:
+            raise RuntimeError("synthetic-secret")
+        return {"KeyMetadata": {"KeyId": "example", "Arn": key_arn}}
+
+    client = SimpleNamespace(
+        get_paginator=paginator,
+        describe_key=describe_key,
+        get_key_policy=lambda **kwargs: {},
+        get_key_rotation_status=lambda **kwargs: {},
+    )
+    ctx = SimpleNamespace(
+        account_id=ACCOUNT,
+        endpoint_url=None,
+        session=SimpleNamespace(client=lambda *args, **kwargs: client),
+    )
+    regions = dlt.resource(
+        [AWSRegion(AccountId=ACCOUNT, RegionName="us-east-1")],
+        name="test_kms_alias_items",
+    )
+    [key] = list(regions | kms_keys({ACCOUNT: ctx}))
+    assert key.aliases == aliases
+    assert key.collection_partial
+    assert key.unknown_attributes == (
+        ["aliases", "key_metadata"] if metadata_failure else ["aliases"]
+    )
+    assert len(json.loads(key.collection_errors)) == 1 + int(metadata_failure)
+    assert "synthetic-secret" not in caplog.text
+    assert all(record.exc_info is None for record in caplog.records)
+
+
 def test_ssm_tag_failure_is_retained():
     from openhound_aws.resources.ssm import ssm_parameters
 

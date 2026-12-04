@@ -11,6 +11,7 @@ from types import SimpleNamespace
 
 import dlt
 import pytest
+
 from openhound_aws.collection_errors import CollectionFailures
 from openhound_aws.models import AWSRegion
 from openhound_aws.resources.cloudformation import cloudformation_stacks
