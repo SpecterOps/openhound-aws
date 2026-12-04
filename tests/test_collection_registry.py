@@ -14,7 +14,14 @@ from importlib import import_module
 
 import dlt
 import pytest
-from collection_registry_fixtures import ACCOUNTS, FIXTURES, LABELS, REGIONS, fixture
+from collection_registry_fixtures import (
+    ACCOUNTS,
+    FIXTURES,
+    LABELS,
+    REGIONS,
+    expected_model_identity,
+    fixture,
+)
 
 from openhound_aws import resources
 from openhound_aws.collection_errors import (
@@ -247,21 +254,18 @@ def test_registered_collection_boundary_contract(name, monkeypatch, caplog):
 
     model = model_for(REGISTRY[name])
     original = model.model_validate
-    injected, failed_identity = False, None
+    injected = False
     validated_count = 0
     validation_target = 2 if len(baseline[SCOPES[0]]) >= 3 else 1
     failures = CollectionFailures()
 
     def validate(value, *args, **kwargs):
-        nonlocal injected, failed_identity, validated_count
+        nonlocal injected, validated_count
         scope = collection_scope.get()
         if not injected and scope is not None and scope.account == ACCOUNTS[0]:
             validated_count += 1
         if not injected and validated_count == validation_target:
             injected = True
-            from openhound_aws.collection_execution import resource_identifier
-
-            failed_identity = resource_identifier(value)
             raise RuntimeError("synthetic-secret-validation")
         return original(value, *args, **kwargs)
 
@@ -277,8 +281,8 @@ def test_registered_collection_boundary_contract(name, monkeypatch, caplog):
     assert sum(failures.calls.values()) == 1, (name, "model", failures.calls)
     key = next(iter(failures.calls))
     assert key[2] == ACCOUNTS[0], (name, key)
-    if failed_identity is not None:
-        assert key[4].endswith(failed_identity), (name, key, failed_identity)
+    expected_identity = expected_model_identity(name, *SCOPES[0], validation_target - 1)
+    assert key[4].endswith(expected_identity), (name, key, expected_identity)
     assert "synthetic-secret" not in caplog.text
 
 
@@ -691,3 +695,37 @@ def test_registered_deferred_boundary_contract(name, monkeypatch, caplog):
             assert key[4].endswith(LABELS[target - 1]), (name, selected, phase, key)
             assert "synthetic-secret" not in caplog.text
             assert all(record.exc_info is None for record in caplog.records)
+
+
+@pytest.mark.parametrize(
+    "name",
+    sorted(
+        {
+            "cloudformation_stacks",
+            "cloudformation_stack_resources",
+            "cloudformation_stack_sets",
+            "ec2_instances",
+            "gaad",
+            "kms_keys",
+            "lambda_functions",
+            "resources",
+            "s3_objects",
+            "ssm_parameters",
+            "ssm_managed_instances",
+            "saml_providers",
+            "oidc_providers",
+            "s3_buckets",
+        }
+    ),
+)
+def test_structured_inventory_scalar_is_never_a_diagnostic_identity(name, caplog):
+    caplog.set_level(logging.INFO)
+    failures = CollectionFailures()
+    baseline, _ = collect(name, *SCOPES[0], failures=CollectionFailures())
+    rows, events = collect(name, *SCOPES[0], failures=failures, item_fault="scalar")
+    assert any(op == "item-fault" for op, _ in events)
+    assert rows and len(rows) >= len(baseline) - 1
+    assert sum(failures.calls.values()) == 1
+    assert "synthetic-secret" not in caplog.text
+    assert "synthetic-secret" not in str(failures.calls)
+    assert all(r.exc_info is None for r in caplog.records)

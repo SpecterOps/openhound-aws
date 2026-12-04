@@ -126,13 +126,15 @@ def kms_keys(region: AWSRegion, auth: AWSAuth):
                         "key_metadata", operation="DescribeKey"
                     ) as _outcome:
                         metadata = kms_client.describe_key(KeyId=key_id)["KeyMetadata"]
+                        metadata_arn = metadata["Arn"]
                     if _outcome.failed:
                         metadata = {"KeyId": key_id, "Arn": key_arn}
+                        metadata_arn = key_arn
                     yield _get_details(
                         {
                             "AccountId": ctx.account_id,
                             "Region": region_name,
-                            "Arn": metadata["Arn"],
+                            "Arn": metadata_arn,
                             "KeyMetadata": metadata,
                             "Aliases": aliases_by_key_id.get(key_id, []),
                         },

@@ -30,6 +30,8 @@ def eks(account: Account, auth: AWSAuth):
         errors = ReadErrors(cluster_name, "eks")
         with errors.capture("cluster_details", operation="DescribeCluster") as _outcome:
             cluster = eks_client.describe_cluster(name=cluster_name)["cluster"]
+            cluster["accountId"] = cluster["arn"].split(":")[4]
+            cluster["region"] = cluster["arn"].split(":")[3]
         if _outcome.failed:
             return {
                 "name": cluster_name,
@@ -37,8 +39,6 @@ def eks(account: Account, auth: AWSAuth):
                 "region": ctx.session.region_name,
                 **errors.fields,
             }
-        cluster["accountId"] = cluster["arn"].split(":")[4]
-        cluster["region"] = cluster["arn"].split(":")[3]
         return cluster
 
     eks_client = collection_client(ctx, "eks")
@@ -49,7 +49,9 @@ def eks(account: Account, auth: AWSAuth):
             for cluster_name in collection_iter(
                 lambda page=page: page.get("clusters", [])
             ):
-                with collection_unit(resource=resource_identifier(cluster_name)):
+                with collection_unit(
+                    resource=resource_identifier(cluster_name, strings=True)
+                ):
                     yield _get_cluster(cluster_name)
 
 
@@ -111,7 +113,7 @@ def eks_cluster_access_entries(cluster: EKSCluster, auth: AWSAuth):
     for principal in collection_iter(
         lambda access_entries=access_entries: access_entries["accessEntries"]
     ):
-        with collection_unit(resource=resource_identifier(principal)):
+        with collection_unit(resource=resource_identifier(principal, strings=True)):
             yield _describe_access_entry(cluster_data, principal)
 
 
@@ -165,7 +167,9 @@ def eks_node_groups(cluster: EKSCluster, auth: AWSAuth):
             for node_group_name in collection_iter(
                 lambda page=page: page.get("nodegroups", [])
             ):
-                with collection_unit(resource=resource_identifier(node_group_name)):
+                with collection_unit(
+                    resource=resource_identifier(node_group_name, strings=True)
+                ):
                     yield _describe_node_group(cluster_data, node_group_name)
 
 

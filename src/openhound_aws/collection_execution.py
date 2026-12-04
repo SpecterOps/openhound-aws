@@ -225,7 +225,9 @@ def collection_iter(
                 close()
 
 
-def validate_collection_model(model: Any, item: Any) -> tuple[Any, Any]:
+def validate_collection_model(
+    model: Any, item: Any, *, _errors: list[dict[str, str]] | None = None
+) -> tuple[Any, Any]:
     """Validate independent list members before validating a composite model.
 
     A malformed inline policy, tag or version must not discard its principal,
@@ -235,12 +237,33 @@ def validate_collection_model(model: Any, item: Any) -> tuple[Any, Any]:
     if not isinstance(item, dict):
         return model.model_validate(item), item
     normalized = dict(item)
+    errors: list[dict[str, str]] = []
     for name, field in model.model_fields.items():
         # Selecting a default policy version is part of interpreting one policy
         # document. Removing an invalid version could fabricate an empty policy.
-        if name == "policy_version_list":
+        if name in {
+            "policy_version_list",
+            "policy",
+            "policy_document",
+            "document",
+            "assume_role_policy_document",
+        }:
             continue
         annotation = field.annotation
+        envelope = next(
+            (
+                a
+                for a in (annotation, *get_args(annotation))
+                if isinstance(a, type) and issubclass(a, BaseModel)
+            ),
+            None,
+        )
+        key = field.alias or name
+        if envelope is not None and isinstance(normalized.get(key), dict):
+            _, normalized[key] = validate_collection_model(
+                envelope, normalized[key], _errors=errors
+            )
+            continue
         if get_origin(annotation) is not list:
             annotation = next(
                 (a for a in get_args(annotation) if get_origin(a) is list), None
@@ -254,7 +277,6 @@ def validate_collection_model(model: Any, item: Any) -> tuple[Any, Any]:
         element = get_args(annotation)[0]
         adapter = TypeAdapter(element)
         retained = []
-        errors: list[dict[str, str]] = []
         parent = resource_identifier(item)
 
         def failed(error: Exception, parent=parent, errors=errors, name=name) -> None:
@@ -284,30 +306,41 @@ def validate_collection_model(model: Any, item: Any) -> tuple[Any, Any]:
             with (
                 bind_scope(scope),
                 collection_unit(
-                    resource_identifier(value) or parent,
+                    # Scalars in structured lists are payload, never identity.
+                    (
+                        resource_identifier(value, strings=element is str)
+                        if isinstance(value, (dict, BaseModel))
+                        or (element is str and isinstance(value, str))
+                        else None
+                    )
+                    or parent,
                     operation="ValidateItem",
                     on_error=failed,
                 ),
             ):
                 if isinstance(element, type) and issubclass(element, BaseModel):
-                    validated, child = validate_collection_model(element, value)
+                    validated, child = validate_collection_model(
+                        element, value, _errors=errors
+                    )
                 else:
                     validated = adapter.validate_python(value)
                     child = value
                 adapter.dump_python(validated, mode="json", warnings="error")
                 retained.append(child)
         normalized[key] = retained
-        if errors and "collection_partial" in model.model_fields:
-            normalized["CollectionPartial"] = True
-            normalized["CollectionErrors"] = json.dumps(
-                [
-                    *json.loads(normalized.get("CollectionErrors", "[]")),
-                    *errors,
-                ]
-            )
-            normalized["UnknownAttributes"] = sorted(
-                {*normalized.get("UnknownAttributes", []), name}
-            )
+    if _errors is not None:
+        _errors.extend(errors)
+    if errors and "collection_partial" in model.model_fields:
+        normalized["CollectionPartial"] = True
+        normalized["CollectionErrors"] = json.dumps(
+            [*json.loads(normalized.get("CollectionErrors", "[]")), *errors]
+        )
+        normalized["UnknownAttributes"] = sorted(
+            {
+                *normalized.get("UnknownAttributes", []),
+                *(e["attribute"] for e in errors),
+            }
+        )
     return model.model_validate(normalized), normalized
 
 
@@ -334,6 +367,7 @@ def _resource_identifier(item: Any) -> str | None:
             "Arn",
             "arn",
             "ARN",
+            "PrincipalArn",
             "FunctionArn",
             "StackSetARN",
             "StackSetName",
@@ -373,6 +407,7 @@ def _resource_identifier(item: Any) -> str | None:
         # Explicit envelopes emitted by SSM and CloudFormation transformers.
         # Do not search arbitrary nested provider data for diagnostic strings.
         for envelope, keys in (
+            ("Organization", ("Arn", "Id")),
             ("Parameter", ("ARN", "Name")),
             ("Stack", ("StackId", "StackName")),
             ("InstanceInformation", ("InstanceId",)),
@@ -395,8 +430,14 @@ def _resource_identifier(item: Any) -> str | None:
     )
 
 
-def resource_identifier(item: Any) -> str | None:
-    """Identity inspection must not consume the item's own isolation boundary."""
+def resource_identifier(item: Any, *, strings: bool = False) -> str | None:
+    """Select identity for the declared item shape without processing it.
+
+    Raw strings only identify resources at explicitly scalar inventory sites;
+    a string where a mapping/model is expected is untrusted provider payload.
+    """
+    if isinstance(item, str) and not strings:
+        return None
     try:
         return _resource_identifier(item)
     except Exception as error:  # noqa: BLE001 - the enclosing item boundary reports the failure

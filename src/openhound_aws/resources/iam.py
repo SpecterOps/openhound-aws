@@ -308,20 +308,16 @@ def saml_providers(account: Account, auth: AWSAuth):
     @safe_defer
     def _get_provider_details(provider_content: dict):
         errors = ReadErrors(provider_content["Arn"], "iam")
-        with errors.capture(
-            "provider_details", operation="GetSAMLProvider"
-        ) as _outcome:
+        with errors.capture("provider_details", operation="GetSAMLProvider"):
             detail = iam.get_saml_provider(SAMLProviderArn=provider_content["Arn"])
-        if _outcome.failed:
-            return {**provider_content, **errors.fields}
-
-        return {
-            **provider_content,
-            "SAMLProviderUUID": detail.get("SAMLProviderUUID"),
-            "SAMLMetadataDocument": detail.get("SAMLMetadataDocument"),
-            "AssertionEncryptionMode": detail.get("AssertionEncryptionMode"),
-            "Tags": detail.get("Tags"),
-        }
+            return {
+                **provider_content,
+                "SAMLProviderUUID": detail.get("SAMLProviderUUID"),
+                "SAMLMetadataDocument": detail.get("SAMLMetadataDocument"),
+                "AssertionEncryptionMode": detail.get("AssertionEncryptionMode"),
+                "Tags": detail.get("Tags"),
+            }
+        return {**provider_content, **errors.fields}
 
     for entry in collection_iter(lambda providers=providers: providers):
         with collection_unit(resource=resource_identifier(entry)):
@@ -350,22 +346,18 @@ def oidc_providers(account: Account, auth: AWSAuth):
     @safe_defer
     def _get_provider_details(provider_content: dict):
         errors = ReadErrors(provider_content["Arn"], "iam")
-        with errors.capture(
-            "provider_details", operation="GetOpenIDConnectProvider"
-        ) as _outcome:
+        with errors.capture("provider_details", operation="GetOpenIDConnectProvider"):
             detail = iam.get_open_id_connect_provider(
                 OpenIDConnectProviderArn=provider_content["Arn"]
             )
-        if _outcome.failed:
-            return {**provider_content, **errors.fields}
-
-        return {
-            **provider_content,
-            "ClientIDList": detail.get("ClientIDList"),
-            "ThumbprintList": detail.get("ThumbprintList"),
-            "CreateDate": detail.get("CreateDate"),
-            "Tags": detail.get("Tags"),
-        }
+            return {
+                **provider_content,
+                "ClientIDList": detail.get("ClientIDList"),
+                "ThumbprintList": detail.get("ThumbprintList"),
+                "CreateDate": detail.get("CreateDate"),
+                "Tags": detail.get("Tags"),
+            }
+        return {**provider_content, **errors.fields}
 
     for entry in collection_iter(lambda providers=providers: providers):
         with collection_unit(resource=resource_identifier(entry)):

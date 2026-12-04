@@ -321,6 +321,8 @@ def fixture(
             ):
                 item_injected = True
                 events.append(("item-fault", {}))
+                if item_fault == "scalar":
+                    return "synthetic-secret-provider-item"
                 if name == "gaad":
                     return {**value, "CreateDate": "synthetic-secret-invalid-date"}
                 if name == "cloudformation_stack_resources":
@@ -643,3 +645,52 @@ def fixture(
         upstream = BrokenModel(upstream)
         events.append(("item-fault", {}))
     return upstream, args, events
+
+
+def expected_model_identity(name, account, region, index):
+    """Independent oracle from the synthetic records, never collector selectors."""
+    label = LABELS[index]
+    regional = lambda service, kind, value=label: (
+        f"arn:aws:{service}:{region}:{account}:{kind}/{value}"
+    )
+    iam = lambda kind: f"arn:aws:iam::{account}:{kind}/{label}"
+    identities = {
+        "accounts": f"arn:aws:organizations::{account}:account/o-fixture/{account}",
+        "regions": label,
+        "gaad": account,
+        "organizations": f"arn:aws:organizations::{account}:organization/o-fixture",
+        "organization_relationships": label,
+        "service_control_policies": f"arn:aws:organizations::{account}:policy/o-fixture/service_control_policy/{label}",
+        "resource_control_policies": f"arn:aws:organizations::{account}:policy/o-fixture/service_control_policy/{label}",
+        "users": iam("user"),
+        "groups": iam("group"),
+        "roles": iam("role"),
+        "policies": iam("policy"),
+        "inline_policies": iam("user") + "/" + label,
+        "permission_boundaries": iam("user"),
+        "policy_attachments": iam("user") + "/" + label,
+        "saml_providers": iam("saml-provider"),
+        "oidc_providers": iam("oidc-provider"),
+        "ec2_instances": regional("ec2", "instance"),
+        "resources": regional("ec2", "instance"),
+        "cloudformation_stacks": regional("cloudformation", "stack"),
+        "cloudformation_stack_resources": label,
+        "cloudformation_stack_sets": regional("cloudformation", "stackset"),
+        "eks": regional("eks", "cluster"),
+        "eks_cluster_access_entries": iam("role"),
+        "eks_node_groups": label,
+        "eks_pod_identity_associations": regional("eks", "podidentityassociation"),
+        "resource_identity": regional("eks", "cluster", "parent"),
+        "kms_keys": regional("kms", "key"),
+        "kms_resource_policies": regional("kms", "key", "parent"),
+        "lambda_functions": regional("lambda", "function"),
+        "lambda_resource_policies": regional("lambda", "function", "parent"),
+        "s3_buckets": f"arn:aws:s3:::{label}",
+        "s3_objects": f"arn:aws:s3:::parent/{label}",
+        "s3_resource_policies": "arn:aws:s3:::parent",
+        "s3_account_public_access_blocks": account,
+        "ssm_parameters": label,
+        "ssm_managed_instances": label,
+    }
+    assert set(identities) == FIXTURES, "New fixtures require independent identities"
+    return identities[name]

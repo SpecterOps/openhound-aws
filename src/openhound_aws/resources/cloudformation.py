@@ -115,17 +115,17 @@ def cloudformation_stack_sets(region: AWSRegion, auth: AWSAuth):
                             f"{summary.get('StackSetId') or stack_set_name + ':*'}"
                         )
                         errors = ReadErrors(arn, "cloudformation")
-                        detail = errors.read(
-                            "stack_set_details",
-                            lambda stack_set_name=stack_set_name: (
-                                cloudformation.describe_stack_set(
-                                    StackSetName=stack_set_name
-                                ).get("StackSet", {})
-                            ),
-                            operation="DescribeStackSet",
-                            default={**summary, "StackSetARN": arn},
-                        )
-                        if not detail.get("StackSetARN"):
+                        with errors.capture(
+                            "stack_set_details", operation="DescribeStackSet"
+                        ) as outcome:
+                            detail = cloudformation.describe_stack_set(
+                                StackSetName=stack_set_name
+                            ).get("StackSet", {})
+                            detail_arn = detail.get("StackSetARN")
+                        if outcome.failed:
+                            detail = {**summary, "StackSetARN": arn}
+                            detail_arn = arn
+                        if not detail_arn:
                             continue
                         yield {
                             "AccountId": ctx.account_id,
