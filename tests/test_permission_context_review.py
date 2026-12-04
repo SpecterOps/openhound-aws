@@ -3,6 +3,7 @@
 import logging
 
 import dlt
+import pytest
 from botocore.exceptions import ClientError
 from test_permission_review import ACCOUNT, OTHER, loaded_auth
 
@@ -60,3 +61,88 @@ def test_eks_failed_calls_keep_cluster_and_collected_account(tmp_path, caplog):
         summary
     )
     assert all("count=1" in line for line in entries), summary
+
+
+@pytest.mark.parametrize("service", ["eks", "ssm", "cloudformation"])
+def test_related_resource_summary_keeps_distinct_safe_parents(service, caplog):
+    from openhound_aws.collection_errors import (
+        CollectionFailures,
+        CollectionScope,
+        bind_scope,
+        record_failure,
+    )
+
+    failures = CollectionFailures()
+    principal = f"arn:aws:iam::{OTHER}:role/shared"
+    parents = [
+        f"arn:aws:{service}:us-east-1:{ACCOUNT}:resource/{name}"
+        for name in ("alpha", "beta")
+    ]
+    with caplog.at_level(logging.INFO):
+        for parent in parents:
+            with bind_scope(
+                CollectionScope(
+                    failures=failures,
+                    service=service,
+                    account=ACCOUNT,
+                    region="us-east-1",
+                    resource=parent,
+                )
+            ):
+                record_failure(
+                    RuntimeError("private provider response"),
+                    operation="ReadRelatedResource",
+                    resource=principal,
+                )
+        failures.log_summary()
+    calls = failures.calls
+    assert len(calls) == 2
+    assert {key[4] for key in calls} == {
+        f"{parent} -> {principal}" for parent in parents
+    }
+    assert all(
+        key[:4]
+        == (f"{service}:ReadRelatedResource", "RuntimeError", ACCOUNT, "us-east-1")
+        and count == 1
+        for key, count in calls.items()
+    )
+    assert "private provider response" not in caplog.text
+    assert all(record.exc_info is None for record in caplog.records)
+
+
+@pytest.mark.parametrize("unsafe_part", ["parent", "related"])
+def test_related_resource_context_sanitizes_each_identifier(unsafe_part, caplog):
+    from openhound_aws.collection_errors import (
+        CollectionFailures,
+        CollectionScope,
+        bind_scope,
+        record_failure,
+    )
+
+    parent = f"arn:aws:eks:us-east-1:{ACCOUNT}:cluster/alpha"
+    related = f"arn:aws:iam::{OTHER}:role/shared"
+    unsafe = "unsafe\nprivate credential value"
+    failures = CollectionFailures()
+    with (
+        caplog.at_level(logging.INFO),
+        bind_scope(
+            CollectionScope(
+                failures=failures,
+                service="eks",
+                account=ACCOUNT,
+                region="us-east-1",
+                resource=unsafe if unsafe_part == "parent" else parent,
+            )
+        ),
+    ):
+        record_failure(
+            RuntimeError("private provider response"),
+            operation="DescribeAccessEntry",
+            resource=unsafe if unsafe_part == "related" else related,
+        )
+    key, count = next(iter(failures.calls.items()))
+    assert key[4] == (related if unsafe_part == "parent" else f"{parent} -> unknown")
+    assert key[2:4] == (ACCOUNT, "us-east-1")
+    assert count == 1
+    assert "private credential value" not in caplog.text
+    assert "private provider response" not in caplog.text

@@ -7,11 +7,9 @@ from datetime import UTC, datetime
 import dlt
 import pytest
 from botocore.exceptions import ClientError
-from dlt.extract.exceptions import ResourceExtractionError
 from openhound.core.collect import Collector
 from openhound.core.progress import Progress
 
-from openhound_aws.errors import OperationalError
 from openhound_aws.kinds import edges as ek
 from openhound_aws.kinds import nodes as nk
 from openhound_aws.models.account import Account
@@ -230,30 +228,84 @@ def test_provider_collection_returns_no_rows_for_successful_empty_list(transform
 
 
 @pytest.mark.parametrize(
-    "transformer,error_attribute",
-    [(oidc_providers, "oidc_list_error"), (saml_providers, "saml_list_error")],
+    "transformer,error_attribute,operation,arn,key,details",
+    [
+        (
+            oidc_providers,
+            "oidc_list_error",
+            "ListOpenIDConnectProviders",
+            OIDC_ARN,
+            "OpenIDConnectProviderList",
+            {"Url": "token.actions.githubusercontent.com"},
+        ),
+        (
+            saml_providers,
+            "saml_list_error",
+            "ListSAMLProviders",
+            SAML_ARN,
+            "SAMLProviderList",
+            {"SAMLMetadataDocument": SAML_METADATA},
+        ),
+    ],
 )
 @pytest.mark.parametrize("code", ["InternalError", "ThrottlingException"])
-def test_provider_collection_propagates_non_permission_list_failure(
-    transformer, error_attribute, code, caplog
+def test_provider_collection_continues_after_non_permission_list_failure(
+    transformer, error_attribute, operation, arn, key, details, code, caplog
 ) -> None:
+    from types import SimpleNamespace
+
+    from openhound_aws.collection_errors import CollectionFailures
+
+    other = "210987654321"
     iam = FakeIAM()
-    error = ClientError(
-        {"Error": {"Code": code, "Message": "private provider response"}},
-        "TestOperation",
+    setattr(
+        iam,
+        error_attribute,
+        ClientError(
+            {"Error": {"Code": code, "Message": "private provider response"}}, operation
+        ),
     )
-    setattr(iam, error_attribute, error)
+    healthy = FakeIAM()
+    healthy_arn = arn.replace(ACCOUNT_ID, other)
+    setattr(
+        healthy,
+        error_attribute.replace("_error", "_response"),
+        {key: [{"Arn": healthy_arn}]},
+    )
+    setattr(
+        healthy,
+        error_attribute.replace("_list_error", "_details"),
+        {healthy_arn: details},
+    )
 
-    with pytest.raises(ResourceExtractionError) as caught:
-        _rows(transformer, iam)
+    class Auth(dict):
+        failures = CollectionFailures()
 
-    contextual_error = caught.value.__cause__
-    assert isinstance(contextual_error, OperationalError)
-    assert contextual_error.__cause__ is error
-    assert transformer.name in str(contextual_error)
-    assert code in str(contextual_error)
-    assert "permissions" in str(contextual_error)
-    assert "private provider response" not in str(caught.value) + caplog.text
+    auth = Auth(
+        {
+            ACCOUNT_ID: _auth(iam)[ACCOUNT_ID],
+            other: SimpleNamespace(
+                account_id=other, endpoint_url=None, session=FakeSession(healthy)
+            ),
+        }
+    )
+    # A later failing scope must also preserve the earlier healthy account's row.
+    accounts = dlt.resource(
+        [_account(), Account(AccountId=other), _account()], name="provider_accounts"
+    )
+    with caplog.at_level(logging.INFO):
+        rows = list(accounts | transformer(auth))
+        auth.failures.log_summary()
+    assert [(row.account_id, row.arn) for row in rows] == [(other, healthy_arn)]
+    assert auth.failures.calls == {
+        (f"iam:{operation}", code, ACCOUNT_ID, "global", "unknown"): 2
+    }
+    assert any(
+        f"operation=iam:{operation}" in record.message and "count=2" in record.message
+        for record in caplog.records
+    )
+    assert "private provider response" not in caplog.text
+    assert all(record.exc_info is None for record in caplog.records)
 
 
 @pytest.mark.parametrize(
