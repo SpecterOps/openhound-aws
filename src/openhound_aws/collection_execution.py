@@ -134,6 +134,8 @@ def _resource_identifier(item: Any) -> str | None:
         for envelope, keys in (
             ("Parameter", ("ARN", "Name")),
             ("Stack", ("StackId", "StackName")),
+            ("InstanceInformation", ("InstanceId",)),
+            ("StackSet", ("StackSetARN", "StackSetName")),
         ):
             nested = item.get(envelope)
             if isinstance(nested, dict):

@@ -67,10 +67,8 @@ def kms_keys(region: AWSRegion, auth: AWSAuth):
             return None
 
     @safe_defer
-    def _get_details(kms_key: dict) -> dict:
+    def _get_details(kms_key: dict, errors: ReadErrors) -> dict:
         key_id = kms_key["Arn"]
-        errors = ReadErrors(key_id, "kms")
-        errors.errors.extend(alias_errors.errors)
         details = {
             **kms_key,
             "Tags": _get_tags(key_id, errors),
@@ -119,15 +117,8 @@ def kms_keys(region: AWSRegion, auth: AWSAuth):
                         metadata_errors.handle(
                             error, "key_metadata", (), operation="DescribeKey"
                         )
-                        yield {
-                            "AccountId": ctx.account_id,
-                            "Region": region_name,
-                            "Arn": key_arn,
-                            "KeyMetadata": {"KeyId": key_id, "Arn": key_arn},
-                            "Aliases": aliases_by_key_id.get(key_id, []),
-                            **metadata_errors.fields,
-                        }
-                        continue
+                        # ListKeys supplied the identity needed for independent reads.
+                        metadata = {"KeyId": key_id, "Arn": key_arn}
                     yield _get_details(
                         {
                             "AccountId": ctx.account_id,
@@ -135,7 +126,8 @@ def kms_keys(region: AWSRegion, auth: AWSAuth):
                             "Arn": metadata["Arn"],
                             "KeyMetadata": metadata,
                             "Aliases": aliases_by_key_id.get(key_id, []),
-                        }
+                        },
+                        metadata_errors,
                     )
 
 
