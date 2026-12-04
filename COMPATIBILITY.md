@@ -19,3 +19,4 @@ against a named release.
 | 0.4.1 | v0.0.5 | pending | 9e3a51af194f (harness `dev`; live run manual-20261110T202642Z) | 2026-11-10 |
 | 0.5.0 | v0.0.6 | pending | pending | 2026-11-23 |
 | 0.5.1 | v0.0.6 | pending | b6d5de7 (harness dev; live run manual-20261202T224012Z: standard 2630/2630, auth matrix 91/91) | 2026-12-03 |
+| 0.5.2 | v0.0.6 | pending | 2b8c3ed700c4 (AWSHound-Integration-Tests dev; live run manual-20261204T145619Z: standard 2630/2630; pins openhound-aws 9da47f1ad1e9, bhe-extensions aws 2f3b6c6b4d2e; auth matrix not run for this pair) | 2026-12-04 |
