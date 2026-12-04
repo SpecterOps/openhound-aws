@@ -117,6 +117,7 @@ def _resource_identifier(item: Any) -> str | None:
         for key in (
             "Arn",
             "arn",
+            "FunctionArn",
             "StackSetARN",
             "StackId",
             "InstanceId",

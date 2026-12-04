@@ -578,6 +578,7 @@ class AWSAuth:
             failures=self.failures,
         )
         sts = session.client("sts", endpoint_url=self.endpoint_url)
+        account_id = "unknown"
         try:
             account_id = sts.get_caller_identity()["Account"]
         finally:
@@ -585,7 +586,15 @@ class AWSAuth:
             if callable(close):
                 from openhound_aws.collection_execution import close_collection_resource
 
-                with bind_scope(CollectionScope(failures=self.failures, service="sts")):
+                with bind_scope(
+                    CollectionScope(
+                        failures=self.failures,
+                        service="sts",
+                        account=account_id,
+                        region="global",
+                        resource=profile_name,
+                    )
+                ):
                     close_collection_resource(close, "sts")
         return SourceContext(
             account_id=account_id,

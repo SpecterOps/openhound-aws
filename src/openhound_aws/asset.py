@@ -24,7 +24,11 @@ from openhound_aws.collection_errors import (
     resource_scope,
     run_failures,
 )
-from openhound_aws.collection_execution import preserve_control_flow, resource_cleanup
+from openhound_aws.collection_execution import (
+    preserve_control_flow,
+    resource_cleanup,
+    resource_identifier,
+)
 from openhound_aws.errors import (
     close_resource,
     command_boundary,
@@ -124,11 +128,15 @@ class AWSOpenHound(OpenHound):
                             item = invoke(lambda: next(iterator))
                         except StopIteration:
                             break
+                        item_resource = resource_identifier(item)
                         try:
                             if callable(item):
                                 item = invoke(item)
                             if item is None:
                                 continue
+                            # Deferred reads can supply the identity only when
+                            # resolved. Keep it before validation/serialization.
+                            item_resource = resource_identifier(item) or item_resource
                             model = kwargs.get("columns")
                             if model is not None and hasattr(model, "model_validate"):
                                 validated = invoke(partial(model.model_validate, item))
@@ -143,7 +151,11 @@ class AWSOpenHound(OpenHound):
                         except Exception as error:  # noqa: BLE001 - isolate ordinary collection failures
                             preserve_control_flow(error)
                             with bind_scope(scope):
-                                record_failure(error, operation=func.__name__)
+                                record_failure(
+                                    error,
+                                    operation=func.__name__,
+                                    resource=item_resource,
+                                )
                             continue
                         yield item
                 except Exception as error:  # noqa: BLE001 - isolate ordinary collection failures

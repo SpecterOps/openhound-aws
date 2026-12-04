@@ -2,6 +2,7 @@ import ast
 import json
 import logging
 import os
+from concurrent.futures import CancelledError
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -873,3 +874,45 @@ def test_diagnostic_failure_keeps_usable_session(monkeypatch, caplog, tmp_path):
         )
     assert len(failures.calls) == 1
     assert "synthetic-secret" not in caplog.text
+
+
+@pytest.mark.parametrize(
+    "signal", [RuntimeError, CancelledError, KeyboardInterrupt, SystemExit]
+)
+def test_identity_failure_survives_sts_cleanup_failure(
+    signal, monkeypatch, tmp_path, caplog
+):
+    primary = signal("synthetic-secret-identity")
+
+    def identity():
+        raise primary
+
+    def close():
+        raise RuntimeError("synthetic-secret-cleanup")
+
+    monkeypatch.setattr(
+        auth_module,
+        "profile_session",
+        lambda *args, **kwargs: SimpleNamespace(
+            client=lambda *a, **kw: SimpleNamespace(
+                get_caller_identity=identity, close=close
+            )
+        ),
+    )
+    auth = AWSAuth(tmp_path / "unused-config")
+    with caplog.at_level(logging.INFO), pytest.raises(signal) as caught:
+        auth._open("fixture-profile")
+    assert caught.value is primary
+    cleanup_calls = {
+        (
+            "sts:CloseClient",
+            "RuntimeError",
+            "unknown",
+            "global",
+            "fixture-profile",
+        ): 1
+    }
+    # A chained cancellation remains control flow, including during cleanup.
+    assert auth.failures.calls == (cleanup_calls if signal is RuntimeError else {})
+    assert "synthetic-secret" not in caplog.text
+    assert all(record.exc_info is None for record in caplog.records)
