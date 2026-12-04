@@ -162,7 +162,10 @@ sys.argv = ['openhound', 'collect', 'aws', {str(tmp_path / "raw")!r}]
         check=False,
     )
     assert result.returncode == (0 if entrypoint == "scheduler" else 1), result.stderr
-    logs = (tmp_path / "logs" / "openhound.log").read_text()
+    log_path = tmp_path / "logs" / "openhound.log"
+    # The file handler opens the log when it first writes a record.
+    expect_log_file = entrypoint != "scheduler" or level == "INFO"
+    logs = log_path.read_text() if expect_log_file or log_path.exists() else ""
     version = importlib.metadata.version("openhound-aws")
     expected = f"Starting openhound-aws {version} ({operation})"
     assert logs.count(expected) == (1 if level == "INFO" else 0)
