@@ -212,6 +212,13 @@ def test_registered_collection_boundary_contract(name, monkeypatch, caplog):
                 events[SCOPES[0]],
                 traces[SCOPES[0]],
             )
+        if operation.startswith("setup:") and target == 2:
+            # Losing one optional paginator must not skip the known resource's
+            # other reads, later siblings or other enumeration operations.
+            own = {operation, "page:" + operation.split(":", 1)[1]}
+            assert [e for e in events[SCOPES[0]] if e[0] not in own] == [
+                e for e in traces[SCOPES[0]] if e[0] not in own
+            ], (name, operation)
         if operation.startswith("page:") or operation == "close":
             assert len(results[SCOPES[0]]) == len(baseline[SCOPES[0]]), (
                 name,
@@ -232,7 +239,7 @@ def test_registered_collection_boundary_contract(name, monkeypatch, caplog):
         if (
             target == 2
             and operation not in {"close", "client"}
-            and not operation.startswith(("setup:", "page:"))
+            and not operation.startswith("page:")
         ):
             supported = [
                 row for row in results[SCOPES[0]] if hasattr(row, "collection_partial")
@@ -894,6 +901,13 @@ def test_registered_read_response_processing_contract(name, caplog):
                 e for e in traces[unit] if e[0] != "client"
             ], (name, operation)
             assert len(rows) >= len(baseline[unit]) - 1, (name, operation)
+            supported = [row for row in rows if hasattr(row, "collection_partial")]
+            if supported and len(rows) == len(baseline[unit]):
+                assert sum(row.collection_partial for row in supported) == 1, (
+                    name,
+                    operation,
+                    "Only the affected resource is partial",
+                )
             if target == 2:
                 assert encoded(rows[:1]) == encoded(baseline[unit][:1])
                 assert encoded(rows[-1:]) == encoded(baseline[unit][-1:])
