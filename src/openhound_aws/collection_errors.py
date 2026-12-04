@@ -205,8 +205,6 @@ def record_failure(
             region = parts[3] or region
         if account == "unknown":
             account = parts[4] or account
-    if scope.resource != "unknown" and resource != scope.resource:
-        resource = f"{scope.resource} -> {resource}"
 
     def safe_identifier(value: str) -> str:
         return (
@@ -216,6 +214,11 @@ def record_failure(
         )
 
     account, region, resource = map(safe_identifier, (account, region, resource))
+    parent_resource = safe_identifier(scope.resource)
+    if parent_resource != "unknown" and resource != parent_resource:
+        # Sanitize provider identifiers independently. The separator is trusted
+        # diagnostic text, and must not erase distinct parent call contexts.
+        resource = f"{parent_resource} -> {resource}"
     from openhound_aws.errors import failure_message
 
     logger.info(
