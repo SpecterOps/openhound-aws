@@ -62,10 +62,26 @@ def model_for(resource):
 
 
 def collect(
-    name, account, region, fault=None, failures=None, item_fault=False, page_fault=None
+    name,
+    account,
+    region,
+    fault=None,
+    failures=None,
+    item_fault=False,
+    page_fault=None,
+    response_fault=None,
+    cleanup_lookup_fault=None,
 ):
     upstream, args, events = fixture(
-        name, account, region, fault, failures, item_fault, page_fault
+        name,
+        account,
+        region,
+        fault,
+        failures,
+        item_fault,
+        page_fault,
+        response_fault=response_fault,
+        cleanup_lookup_fault=cleanup_lookup_fault,
     )
     resource = REGISTRY[name]
     if name in ROOTS:
@@ -151,6 +167,10 @@ def test_registered_collection_boundary_contract(name, monkeypatch, caplog):
             key,
         )
         assert key[3] in {REGIONS[0], "global"}, (name, operation, key)
+        if operation.startswith(("setup:", "page:")):
+            requested = operation.split(":", 1)[1]
+            expected = "".join(p[:1].upper() + p[1:] for p in requested.split("_"))
+            assert key[0].rsplit(":", 1)[-1] == expected, (name, operation, key)
         identities = [
             v
             for k, v in failed_kwargs.items()
@@ -729,3 +749,177 @@ def test_structured_inventory_scalar_is_never_a_diagnostic_identity(name, caplog
     assert "synthetic-secret" not in caplog.text
     assert "synthetic-secret" not in str(failures.calls)
     assert all(r.exc_info is None for r in caplog.records)
+
+
+@pytest.mark.parametrize("name", sorted(REGISTRY))
+def test_registered_cleanup_discovery_contract(name, caplog):
+    """Discovery and invocation of cleanup have the same isolation contract."""
+    caplog.set_level(logging.INFO)
+    failures = CollectionFailures()
+    baseline, traces = {}, {}
+    for unit in SCOPES:
+        baseline[unit], traces[unit] = collect(
+            name, *unit, failures=CollectionFailures()
+        )
+    client_count = sum(op == "client" for op, _ in traces[SCOPES[0]])
+    # Pure local registrations are executing controls, with no invented clients.
+    target = 3 if client_count >= 4 else 1
+    discovered = 0
+    injected = False
+    identity = None
+
+    def fail_lookup(resource):
+        nonlocal discovered, injected, identity
+        discovered += 1
+        if discovered == target:
+            injected = True
+            identity = resource
+            raise RuntimeError("synthetic-secret-cleanup-lookup")
+
+    for unit in SCOPES:
+        rows, events = collect(
+            name,
+            *unit,
+            failures=failures,
+            cleanup_lookup_fault=fail_lookup if unit == SCOPES[0] else None,
+        )
+        assert encoded(rows) == encoded(baseline[unit]), (name, unit)
+        # Cleanup discovery cannot remove any independent provider read.
+        assert [e for e in events if e[0] != "close"] == [
+            e for e in traces[unit] if e[0] != "close"
+        ]
+        assert sum(op == "close" for op, _ in events) == sum(
+            op == "close" for op, _ in traces[unit]
+        ) - int(unit == SCOPES[0] and bool(client_count))
+    assert injected == bool(client_count), name
+    assert sum(failures.calls.values()) == int(bool(client_count)), (
+        name,
+        failures.calls,
+    )
+    if injected:
+        key = next(iter(failures.calls))
+        assert key[0].endswith(":CloseClient"), (name, key)
+        assert key[1:3] == ("RuntimeError", ACCOUNTS[0])
+        assert key[3] in {REGIONS[0], "global"}
+        if identity:
+            assert key[4].endswith(identity), (name, key, identity)
+        assert failures.accounts == {ACCOUNTS[0]}
+    assert "synthetic-secret" not in caplog.text
+    assert all(record.exc_info is None for record in caplog.records)
+
+
+class FailedResponse(dict):
+    """An API succeeded but processing its response fails before assignment."""
+
+    def __getitem__(self, key):
+        raise RuntimeError("synthetic-secret-response-projection")
+
+    def get(self, *args):
+        raise RuntimeError("synthetic-secret-response-projection")
+
+    def keys(self):
+        raise RuntimeError("synthetic-secret-response-projection")
+
+    def __iter__(self):
+        raise RuntimeError("synthetic-secret-response-projection")
+
+    def pop(self, *args):
+        raise RuntimeError("synthetic-secret-response-projection")
+
+
+@pytest.mark.parametrize("name", sorted(REGISTRY))
+def test_registered_read_response_processing_contract(name, caplog):
+    """Every observed independent read includes response processing in its scope.
+
+    Inventory prerequisites cannot promise a resource that has not been discovered;
+    their item/page contracts run above. Every other observed response participates
+    automatically, including a new read added to an existing registration.
+    """
+    inventory = {
+        "describe_regions",
+        "describe_organization",
+        "list_access_entries",
+        "list_pod_identity_associations",
+        "list_buckets",
+        "list_saml_providers",
+        "list_open_id_connect_providers",
+        "list_views",
+        # This response is passed intact to model validation, with no projection.
+        # API and nested-model failure phases exercise it in the same registry.
+        "get_function_url_config",
+    }
+    caplog.set_level(logging.INFO)
+    baseline, traces = {}, {}
+    for unit in SCOPES:
+        baseline[unit], traces[unit] = collect(
+            name, *unit, failures=CollectionFailures()
+        )
+    observed = []
+
+    def observe(operation, arguments, response):
+        if operation not in inventory:
+            assert isinstance(response, dict), (name, operation)
+            observed.append(operation)
+        return response
+
+    collect(name, *SCOPES[0], failures=CollectionFailures(), response_fault=observe)
+    for operation in dict.fromkeys(observed):
+        failures = CollectionFailures()
+        target = 2 if observed.count(operation) >= 3 else 1
+        reached = 0
+        injected = False
+
+        def corrupt(op, arguments, response, operation=operation, target=target):
+            nonlocal reached, injected
+            if op == operation:
+                reached += 1
+                if reached == target:
+                    injected = True
+                    return FailedResponse(response)
+            return response
+
+        for unit in SCOPES:
+            rows, events = collect(
+                name,
+                *unit,
+                failures=failures,
+                response_fault=corrupt if unit == SCOPES[0] else None,
+            )
+            if unit != SCOPES[0]:
+                assert encoded(rows) == encoded(baseline[unit]), (name, operation, unit)
+                continue
+            # Reading location can change the region on the next client; every
+            # independent API call must still run with the same resource arguments.
+            assert [e for e in events if e[0] != "client"] == [
+                e for e in traces[unit] if e[0] != "client"
+            ], (name, operation)
+            assert len(rows) >= len(baseline[unit]) - 1, (name, operation)
+            if target == 2:
+                assert encoded(rows[:1]) == encoded(baseline[unit][:1])
+                assert encoded(rows[-1:]) == encoded(baseline[unit][-1:])
+        assert injected, (name, operation)
+        assert sum(failures.calls.values()) == 1, (name, operation, failures.calls)
+        key = next(iter(failures.calls))
+        expected = {
+            "get_saml_provider": "GetSAMLProvider",
+            "get_open_id_connect_provider": "GetOpenIDConnectProvider",
+        }.get(operation) or "".join(p[:1].upper() + p[1:] for p in operation.split("_"))
+        assert key[0].rsplit(":", 1)[-1] == expected, (name, operation, key)
+        assert key[1:3] == ("RuntimeError", ACCOUNTS[0])
+        assert key[3] in {REGIONS[0], "global"}
+        assert failures.accounts == {ACCOUNTS[0]}
+        if target == 2:
+            # Before DescribeCluster succeeds only its discovered name is known.
+            expected_identity = (
+                LABELS[target - 1]
+                if name == "eks"
+                else expected_model_identity(name, *SCOPES[0], target - 1)
+            )
+            assert key[4].endswith(expected_identity), (
+                name,
+                operation,
+                key,
+                expected_identity,
+            )
+        assert "synthetic-secret" not in caplog.text
+        assert all(record.exc_info is None for record in caplog.records)

@@ -582,20 +582,18 @@ class AWSAuth:
         try:
             account_id = sts.get_caller_identity()["Account"]
         finally:
-            close = getattr(sts, "close", None)
-            if callable(close):
-                from openhound_aws.collection_execution import close_collection_resource
+            from openhound_aws.collection_execution import close_collection_resource
 
-                with bind_scope(
-                    CollectionScope(
-                        failures=self.failures,
-                        service="sts",
-                        account=account_id,
-                        region="global",
-                        resource=profile_name,
-                    )
-                ):
-                    close_collection_resource(close, "sts")
+            with bind_scope(
+                CollectionScope(
+                    failures=self.failures,
+                    service="sts",
+                    account=account_id,
+                    region="global",
+                    resource=profile_name,
+                )
+            ):
+                close_collection_resource(sts, "sts", method="close")
         return SourceContext(
             account_id=account_id,
             endpoint_url=self.endpoint_url,

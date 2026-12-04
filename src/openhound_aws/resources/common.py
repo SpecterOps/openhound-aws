@@ -83,10 +83,12 @@ class ReadErrors:
         operation: str,
         default=None,
         absence_codes: tuple[str, ...] = (),
+        project: Callable | None = None,
     ):
-        """A failed read supplies its compatibility fallback; later reads run."""
+        """Read and project within one boundary; failures use the known fallback."""
         with self.capture(attribute, operation=operation, absence_codes=absence_codes):
-            return call()
+            result = call()
+            return project(result) if project is not None else result
         return default
 
     def handle(

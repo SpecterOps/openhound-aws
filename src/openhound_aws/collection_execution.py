@@ -59,7 +59,13 @@ class CollectionClient:
 
     def __getattr__(self, name: str) -> Any:
         try:
-            target = getattr(self.client, name)
+            # Paginator lookup is setup for the requested AWS operation. Defer
+            # even method discovery until its arguments establish that context.
+            target = (
+                (lambda *args, **kwargs: self.client.get_paginator(*args, **kwargs))
+                if name == "get_paginator"
+                else getattr(self.client, name)
+            )
         except Exception as error:
             annotate(error, self.service, operation_name(name))
             raise
@@ -67,13 +73,15 @@ class CollectionClient:
             return target
 
         def call(*args: Any, **kwargs: Any) -> Any:
-            operation = operation_name(name)
+            operation = operation_name(
+                (args[0] if args else kwargs["operation_name"])
+                if name == "get_paginator"
+                else name
+            )
             try:
                 result = target(*args, **kwargs)
                 if name == "get_paginator":
-                    return CollectionPaginator(
-                        result, self.service, operation_name(args[0])
-                    )
+                    return CollectionPaginator(result, self.service, operation)
                 return result
             except Exception as error:
                 annotate(error, self.service, operation)
@@ -104,24 +112,21 @@ def collection_client(context: Any, service: str, **kwargs: Any) -> CollectionCl
         annotate(error, service, "CreateClient")
         raise
     cleanup = resource_cleanup.get()
-    # Discovering cleanup is itself cleanup work. A failed descriptor must not
-    # discard an otherwise usable client or skip its independent reads.
-    with collection_unit(
-        operation="CloseClient",
-        item=False,
-        on_error=lambda error: record_failure(
-            error, service=service, operation="CloseClient"
-        ),
-    ):
-        close = getattr(client, "close", None)
-        if cleanup is not None and callable(close):
-            cleanup.callback(
-                copy_context().run, close_collection_resource, close, service
-            )
+    if cleanup is not None:
+        cleanup.callback(
+            copy_context().run,
+            close_collection_resource,
+            client,
+            service,
+            method="close",
+        )
     return CollectionClient(client, service)
 
 
-def close_collection_resource(close: Callable[[], None], service: str) -> None:
+def close_collection_resource(
+    resource: Any, service: str, *, method: str | None = None
+) -> None:
+    """Isolate both cleanup discovery and invocation, retaining the owner scope."""
     with collection_unit(
         operation="CloseClient",
         item=False,
@@ -129,7 +134,9 @@ def close_collection_resource(close: Callable[[], None], service: str) -> None:
             error, service=service, operation="CloseClient"
         ),
     ):
-        close()
+        close = getattr(resource, method, None) if method else resource
+        if callable(close):
+            close()
 
 
 @dataclass

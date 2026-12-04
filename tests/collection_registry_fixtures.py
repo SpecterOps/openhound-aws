@@ -143,7 +143,15 @@ class BrokenModel:
 
 
 def fixture(
-    name, account, region, fault=None, failures=None, item_fault=False, page_fault=None
+    name,
+    account,
+    region,
+    fault=None,
+    failures=None,
+    item_fault=False,
+    page_fault=None,
+    response_fault=None,
+    cleanup_lookup_fault=None,
 ):
     """Return arguments, transport events and the real column model for a site."""
     events = []
@@ -473,7 +481,12 @@ def fixture(
                         ),
                         None,
                     )
-                return request(operation, **kwargs)
+                response = request(operation, **kwargs)
+                return (
+                    response_fault(operation, kwargs, response)
+                    if response_fault is not None
+                    else response
+                )
 
             return call
 
@@ -522,7 +535,13 @@ def fixture(
 
             return SimpleNamespace(paginate=pages)
 
+        @property
         def close(self):
+            if cleanup_lookup_fault is not None:
+                cleanup_lookup_fault(self.identity)
+            return self._close
+
+        def _close(self):
             identity = {"resource": self.identity} if self.identity else {}
             events.append(("close", identity))
             if fault is not None:

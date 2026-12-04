@@ -501,3 +501,64 @@ def test_resource_group_setup_failure_keeps_independent_inventory(
     assert {"kept": True} in rows
     assert len(auth.failures.calls) == 1
     assert "synthetic-secret" not in caplog.text
+
+
+@pytest.mark.parametrize("keyword", [False, True])
+@pytest.mark.parametrize("lookup_failure", [False, True])
+def test_paginator_setup_includes_method_discovery_and_requested_operation(
+    keyword, lookup_failure, caplog
+):
+    from openhound_aws.collection_errors import CollectionScope, bind_scope
+    from openhound_aws.collection_execution import CollectionClient, collection_unit
+
+    class Client:
+        @property
+        def get_paginator(self):
+            if lookup_failure:
+                raise RuntimeError("synthetic-secret-factory-lookup")
+
+            def setup(operation_name):
+                raise RuntimeError("synthetic-secret-factory-call")
+
+            return setup
+
+    failures = CollectionFailures()
+    scope = CollectionScope(
+        failures=failures, service="ec2", account="111111111111", region="us-east-1"
+    )
+    with caplog.at_level(logging.INFO), bind_scope(scope), collection_unit():
+        client = CollectionClient(Client(), "ec2")
+        if keyword:
+            client.get_paginator(operation_name="describe_instances")
+        else:
+            client.get_paginator("describe_instances")
+    assert failures.calls == {
+        (
+            "ec2:DescribeInstances",
+            "RuntimeError",
+            "111111111111",
+            "us-east-1",
+            "unknown",
+        ): 1
+    }
+    assert "synthetic-secret" not in caplog.text
+    assert all(record.exc_info is None for record in caplog.records)
+
+
+@pytest.mark.parametrize("signal", [CancelledError, KeyboardInterrupt, SystemExit])
+@pytest.mark.parametrize("wrapped", [False, True])
+def test_client_cleanup_discovery_preserves_control_flow(signal, wrapped):
+    from openhound_aws.collection_execution import close_collection_resource
+
+    error = signal()
+
+    class Client:
+        @property
+        def close(self):
+            if wrapped:
+                raise RuntimeError("synthetic-secret-cancel-lookup") from error
+            raise error
+
+    with pytest.raises(signal) as raised:
+        close_collection_resource(Client(), "sts", method="close")
+    assert raised.value is error

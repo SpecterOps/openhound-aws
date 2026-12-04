@@ -82,14 +82,16 @@ def eks_cluster_access_entries(cluster: EKSCluster, auth: AWSAuth):
     def _describe_access_entry(cluster_data, principal):
         eks_client = collection_client(ctx, "eks", region_name=cluster_data["region"])
         errors = ReadErrors(principal, "eks")
-        detail = {}
-        policies = []
-        with errors.capture(
-            "access_entry_details", operation="DescribeAccessEntry"
-        ) as _outcome:
-            detail = eks_client.describe_access_entry(
+        detail = errors.read(
+            "access_entry_details",
+            lambda: eks_client.describe_access_entry(
                 clusterName=cluster_data["name"], principalArn=principal
-            )["accessEntry"]
+            ),
+            operation="DescribeAccessEntry",
+            project=lambda response: {**response["accessEntry"]},
+            default={},
+        )
+        policies = []
         with errors.capture(
             "policies", operation="ListAssociatedAccessPolicies"
         ) as _outcome:
@@ -137,13 +139,15 @@ def eks_node_groups(cluster: EKSCluster, auth: AWSAuth):
         eks_client = collection_client(ctx, "eks", region_name=cluster_data["region"])
         # ListNodegroups has no ARN suffix; use the parent/name for diagnostics.
         errors = ReadErrors(f"{cluster_data['name']}/{node_group_name}", "eks")
-        node_group = {}
-        with errors.capture(
-            "nodegroup_details", operation="DescribeNodegroup"
-        ) as _outcome:
-            node_group = eks_client.describe_nodegroup(
+        node_group = errors.read(
+            "nodegroup_details",
+            lambda: eks_client.describe_nodegroup(
                 clusterName=cluster_data["name"], nodegroupName=node_group_name
-            )["nodegroup"]
+            ),
+            operation="DescribeNodegroup",
+            project=lambda response: {**response["nodegroup"]},
+            default={},
+        )
         return {
             "nodegroupName": node_group_name,
             "clusterName": cluster_data["name"],
