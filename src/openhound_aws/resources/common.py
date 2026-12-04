@@ -1,18 +1,30 @@
 import json
 import logging
-from collections.abc import Callable
+import re
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager
 from contextvars import copy_context
-from functools import wraps
+from dataclasses import replace
+from functools import partial, wraps
 
 import dlt
 from botocore.exceptions import (
-    BotoCoreError,
     ClientError,
-    ConnectionError,
-    HTTPClientError,
 )
 
-from openhound_aws.collection_errors import is_permission_error, record_failure
+from openhound_aws.collection_errors import (
+    CollectionScope,
+    bind_scope,
+    collection_scope,
+    error_category,
+    record_failure,
+    run_failures,
+)
+from openhound_aws.collection_execution import (
+    collection_unit,
+    preserve_control_flow,
+    resource_identifier,
+)
 
 from ..main import app
 from ..models import Account, AWSResource
@@ -34,19 +46,69 @@ class ReadErrors:
         self.service = service
         self.errors: list[dict[str, str]] = []
 
+    @contextmanager
+    def capture(
+        self,
+        attribute: str,
+        *,
+        operation: str,
+        absence_codes: tuple[str, ...] = (),
+        resource: str | None = None,
+    ) -> Iterator:
+        """One independent attribute read, with its identity bound for cleanup."""
+        with collection_unit(
+            resource or self.arn,
+            item=False,
+            operation=operation,
+            on_error=lambda error: self.handle(
+                error,
+                attribute,
+                absence_codes,
+                operation=operation,
+                resource=resource
+                or (
+                    scope.related_resource
+                    if (scope := collection_scope.get())
+                    else None
+                ),
+            ),
+        ) as result:
+            yield result
+
+    def read(
+        self,
+        attribute: str,
+        call: Callable,
+        *,
+        operation: str,
+        default=None,
+        absence_codes: tuple[str, ...] = (),
+        project: Callable | None = None,
+    ):
+        """Read and project within one boundary; failures use the known fallback."""
+        with self.capture(attribute, operation=operation, absence_codes=absence_codes):
+            result = call()
+            return project(result) if project is not None else result
+        return default
+
     def handle(
         self,
-        error: ClientError | ConnectionError | HTTPClientError,
+        error: Exception,
         attribute: str,
         absence_codes: tuple[str, ...],
         *,
         operation: str,
+        resource: str | None = None,
     ) -> bool:
+        preserve_control_flow(error)
         if isinstance(error, ClientError):
-            code = error.response.get("Error", {}).get("Code", "Unknown")
+            code = error_category(error)
             if code in absence_codes:
                 return True
-            operation = error.operation_name
+            if isinstance(error.operation_name, str) and re.fullmatch(
+                r"[A-Za-z_][A-Za-z0-9_]{0,79}", error.operation_name
+            ):
+                operation = error.operation_name
         else:
             code = type(error).__name__
         qualified_operation = f"{self.service}:{operation}"
@@ -59,16 +121,10 @@ class ReadErrors:
             }
         )
         record_failure(
-            error, service=self.service, operation=operation, resource=self.arn
-        )
-        if is_permission_error(error):
-            return False
-        logger.warning(
-            "AWS collection is partial: resource=%s operation=%s attribute=%s error_code=%s",
-            self.arn,
-            qualified_operation,
-            attribute,
-            code,
+            error,
+            service=self.service,
+            operation=operation,
+            resource=resource or self.arn,
         )
         return False
 
@@ -83,43 +139,34 @@ class ReadErrors:
         }
 
 
-def safe_defer(func: Callable) -> Callable:
+def safe_defer(
+    func: Callable | None = None, *, resource: Callable | None = None
+) -> Callable:
+    """Capture explicitly known child context before deferred work starts."""
+    if func is None:
+        return partial(safe_defer, resource=resource)
+
     @wraps(func)
     def wrapper(*args, **kwargs):
-        try:
+        record = args[0] if args else None
+        scope = collection_scope.get()
+        identity = (scope.related_resource if scope else None) or resource_identifier(
+            record
+        )
+        with collection_unit(identity, item=False):
             return func(*args, **kwargs)
-        except (BotoCoreError, ClientError) as error:
-            record = args[0] if args and isinstance(args[0], dict) else {}
-            arn = (
-                record.get("Arn")
-                or record.get("arn")
-                or record.get("FunctionArn")
-                or record.get("KeyMetadata", {}).get("Arn")
-                or (args[0] if args and isinstance(args[0], str) else "unknown")
-            )
-            operation = (
-                error.operation_name if isinstance(error, ClientError) else "unknown"
-            )
-            code = (
-                error.response.get("Error", {}).get("Code", "Unknown")
-                if isinstance(error, ClientError)
-                else type(error).__name__
-            )
-            record_failure(error, resource=arn)
-            if is_permission_error(error):
-                return None
-            logger.warning(
-                "AWS collection is partial: resource=%s operation=%s error_code=%s; skipping deferred resource %s",
-                arn,
-                operation,
-                code,
-                func.__name__,
-            )
-            return None
+        return None
 
     @wraps(func)
     def schedule(*args, **kwargs):
         context = copy_context()
+        if resource is not None:
+            scope = collection_scope.get() or CollectionScope(
+                failures=run_failures.get()
+            )
+            scope = replace(scope, related_resource=resource(*args, **kwargs))
+            with bind_scope(scope):
+                context = copy_context()
         return dlt.defer(lambda: context.run(wrapper, *args, **kwargs))()
 
     return schedule

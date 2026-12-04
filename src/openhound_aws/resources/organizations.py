@@ -1,9 +1,11 @@
-import logging
-
-from botocore.exceptions import ClientError, ConnectionError, HTTPClientError
 from dlt.common.json import json
 
-from openhound_aws.collection_errors import is_permission_error, record_failure
+from openhound_aws.collection_execution import (
+    collection_client,
+    collection_iter,
+    collection_unit,
+    resource_identifier,
+)
 
 from ..auth import AWSAuth
 from ..main import app
@@ -15,99 +17,94 @@ from ..models import (
 )
 from .common import ReadErrors, safe_defer
 
-logger = logging.getLogger(__name__)
+ORGANIZATION_ABSENT_CODES = ("AWSOrganizationsNotInUseException",)
 
 
 @app.resource(name="organizations", parallelized=True, columns=Organization)
 def organizations(auth: AWSAuth):
-    """DLT resource, fetches AWS Organizations metadata and roots."""
+    """Fetch organization metadata and independently read its roots."""
     ctx = auth.organization_ctx
     if ctx is None:
         return
-
-    organizations_client = ctx.session.client(
-        "organizations", endpoint_url=ctx.endpoint_url
+    client = collection_client(ctx, "organizations", endpoint_url=ctx.endpoint_url)
+    inventory = ReadErrors(f"arn:aws:iam::{ctx.account_id}:root", "organizations")
+    organization = inventory.read(
+        "organization_inventory",
+        lambda: client.describe_organization().get("Organization"),
+        operation="DescribeOrganization",
+        absence_codes=ORGANIZATION_ABSENT_CODES,
     )
-    # Discovery has no identity on failure; report denials and propagate other errors.
-    try:
-        organization = organizations_client.describe_organization().get("Organization")
-        if not organization or not organization.get("Arn"):
-            return
-
-        errors = ReadErrors(organization["Arn"], "organizations")
-        try:
-            roots = organizations_client.list_roots().get("Roots", [])
-        except (ClientError, ConnectionError, HTTPClientError) as error:
-            errors.handle(error, "roots", (), operation="ListRoots")
-            roots = []
-        yield {
-            "AccountId": ctx.account_id,
-            "Organization": organization,
-            "Roots": roots,
-            **errors.fields,
-        }
-
-    except (ClientError, ConnectionError, HTTPClientError) as error:
-        errors = ReadErrors(f"arn:aws:iam::{ctx.account_id}:root", "organizations")
-        if not errors.handle(
-            error,
-            "organization_inventory",
-            ("AWSOrganizationsNotInUseException",),
-            operation="DescribeOrganization",
-        ) and not is_permission_error(error):
-            raise
+    if not organization or not organization.get("Arn"):
         return
+    errors = ReadErrors(organization["Arn"], "organizations")
+    roots = errors.read(
+        "roots",
+        lambda: client.list_roots().get("Roots", []),
+        operation="ListRoots",
+        default=[],
+    )
+    yield {
+        "AccountId": ctx.account_id,
+        "Organization": organization,
+        "Roots": roots,
+        **errors.fields,
+    }
 
 
-def _organization_relationship_rows(
-    organization: Organization,
-    organizations_client,
-):
+def _organization_relationship_rows(organization: Organization, organizations_client):
     account_names: dict[str, str] = {}
     errors = ReadErrors(organization.organization.arn, "organizations")
-    try:
+    with errors.capture("child_name", operation="ListAccounts"):
         account_paginator = organizations_client.get_paginator("list_accounts")
-        for page in account_paginator.paginate():
-            for account in page.get("Accounts", []):
-                account_id = account.get("Id")
-                account_name = account.get("Name")
-                if account_id and account_name:
-                    account_names[account_id] = account_name
-    except (ClientError, ConnectionError, HTTPClientError) as error:
-        errors.handle(error, "child_name", (), operation="ListAccounts")
-        account_names = {}
+        for page in collection_iter(
+            lambda account_paginator=account_paginator: account_paginator.paginate()
+        ):
+            with errors.capture("child_name", operation="ListAccounts"):
+                for account in collection_iter(
+                    lambda page=page: page.get("Accounts", [])
+                ):
+                    with errors.capture(
+                        "child_name",
+                        operation="ListAccounts",
+                        resource=resource_identifier(account),
+                    ):
+                        account_id = account.get("Id")
+                        account_name = account.get("Name")
+                        if account_id and account_name:
+                            account_names[account_id] = account_name
 
-    # Skip only the denied parent/type inventory, retaining other subtrees.
-    children_paginator = organizations_client.get_paginator("list_children")
-    pending_parents = [(root["Id"], "ROOT") for root in organization.roots]
-
+    pending_parents = []
+    for root in collection_iter(lambda: organization.roots):
+        with collection_unit(resource_identifier(root)):
+            pending_parents.append((root["Id"], "ROOT"))
     while pending_parents:
         parent_id, parent_type = pending_parents.pop()
         for child_type in ("ORGANIZATIONAL_UNIT", "ACCOUNT"):
-            try:
-                for page in children_paginator.paginate(
-                    ParentId=parent_id,
-                    ChildType=child_type,
+            subtree = f"{organization.organization.arn}/{parent_id}/{child_type}"
+            # Paginator creation is scoped to this independent parent/type too.
+            with collection_unit(subtree, operation="ListChildren"):
+                paginator = organizations_client.get_paginator("list_children")
+                for page in collection_iter(
+                    lambda child_type=child_type, paginator=paginator, parent_id=parent_id: (
+                        paginator.paginate(ParentId=parent_id, ChildType=child_type)
+                    )
                 ):
-                    for child in page.get("Children", []):
-                        yield {
-                            "OrganizationId": organization.organization.organization_id,
-                            "ParentId": parent_id,
-                            "ParentType": parent_type,
-                            "ChildId": child["Id"],
-                            "ChildType": child["Type"],
-                            "ChildName": account_names.get(child["Id"]),
-                            **errors.fields,
-                        }
-                        if child["Type"] == "ORGANIZATIONAL_UNIT":
-                            pending_parents.append((child["Id"], child["Type"]))
-            except ClientError as error:
-                if not is_permission_error(error):
-                    raise
-                record_failure(
-                    error,
-                    resource=f"{organization.organization.arn}/{parent_id}/{child_type}",
-                )
+                    with collection_unit(subtree, operation="ListChildren"):
+                        for child in collection_iter(
+                            lambda page=page: page.get("Children", [])
+                        ):
+                            with collection_unit(resource_identifier(child)):
+                                yield {
+                                    "OrganizationId": organization.organization.organization_id,
+                                    "ParentId": parent_id,
+                                    "ParentType": parent_type,
+                                    "ChildId": child["Id"],
+                                    "ChildType": child["Type"],
+                                    "ChildName": account_names.get(child["Id"]),
+                                    **errors.fields,
+                                }
+                                if child["Type"] == "ORGANIZATIONAL_UNIT":
+                                    pending_parents.append((child["Id"], child["Type"]))
 
 
 @app.transformer(
@@ -116,37 +113,25 @@ def _organization_relationship_rows(
     columns=OrganizationRelationship,
 )
 def organization_relationships(organization: Organization, auth: AWSAuth):
-    """DLT transformer, fetches immediate parent-child organization links."""
+    """Fetch independent immediate parent-child organization links."""
     ctx = auth.organization_ctx
     if ctx is None:
         return
-
-    organizations_client = ctx.session.client(
-        "organizations", endpoint_url=ctx.endpoint_url
-    )
-
-    try:
-        yield from _organization_relationship_rows(organization, organizations_client)
-    except (ClientError, ConnectionError, HTTPClientError) as error:
-        errors = ReadErrors(f"arn:aws:iam::{ctx.account_id}:root", "organizations")
-        if not errors.handle(
-            error,
-            "organization_inventory",
-            ("AWSOrganizationsNotInUseException",),
-            operation="ListChildren",
-        ) and not is_permission_error(error):
-            raise
-        return
+    client = collection_client(ctx, "organizations", endpoint_url=ctx.endpoint_url)
+    errors = ReadErrors(organization.organization.arn, "organizations")
+    with errors.capture(
+        "organization_inventory",
+        operation="ListChildren",
+        absence_codes=ORGANIZATION_ABSENT_CODES,
+    ):
+        yield from _organization_relationship_rows(organization, client)
 
 
 def _organization_policies(auth: AWSAuth, policy_type: str):
     ctx = auth.organization_ctx
     if ctx is None:
         return
-
-    organizations_client = ctx.session.client(
-        "organizations", endpoint_url=ctx.endpoint_url
-    )
+    client = collection_client(ctx, "organizations", endpoint_url=ctx.endpoint_url)
 
     @safe_defer
     def _hydrate_policy(policy: dict):
@@ -157,44 +142,41 @@ def _organization_policies(auth: AWSAuth, policy_type: str):
             "organizations",
         )
         policy = {**policy, "AccountId": ctx.account_id, "Targets": []}
-
-        try:
-            policy_content = organizations_client.describe_policy(PolicyId=policy_id)
-            policy_body = policy_content["Policy"].get("Content")
-            if policy_body:
-                policy["Content"] = json.loads(policy_body)
-        except (ClientError, ConnectionError, HTTPClientError) as error:
-            errors.handle(error, "content", (), operation="DescribePolicy")
-
-        try:
-            targets_paginator = organizations_client.get_paginator(
-                "list_targets_for_policy"
+        with errors.capture("content", operation="DescribePolicy"):
+            content = client.describe_policy(PolicyId=policy_id)["Policy"].get(
+                "Content"
             )
-            for target_page in targets_paginator.paginate(PolicyId=policy_id):
-                policy["Targets"].extend(target_page.get("Targets", []))
-        except (ClientError, ConnectionError, HTTPClientError) as error:
-            errors.handle(error, "targets", (), operation="ListTargetsForPolicy")
-            policy["Targets"] = []
-
+            if content:
+                policy["Content"] = json.loads(content)
+        with errors.capture("targets", operation="ListTargetsForPolicy"):
+            paginator = client.get_paginator("list_targets_for_policy")
+            for page in collection_iter(
+                lambda paginator=paginator, policy_id=policy_id: paginator.paginate(
+                    PolicyId=policy_id
+                )
+            ):
+                with errors.capture("targets", operation="ListTargetsForPolicy"):
+                    policy["Targets"].extend(page.get("Targets", []))
         return {**policy, **errors.fields}
 
-    # Policy discovery cannot invent identities; skip denials and propagate other errors.
-    try:
-        policy_paginator = organizations_client.get_paginator("list_policies")
-
-        for policy_page in policy_paginator.paginate(Filter=policy_type):
-            for policy in policy_page.get("Policies", []):
-                yield _hydrate_policy(policy)
-    except (ClientError, ConnectionError, HTTPClientError) as error:
-        errors = ReadErrors(f"arn:aws:iam::{ctx.account_id}:root", "organizations")
-        if not errors.handle(
-            error,
-            "organization_inventory",
-            ("AWSOrganizationsNotInUseException",),
-            operation="ListPolicies",
-        ) and not is_permission_error(error):
-            raise
-        return
+    errors = ReadErrors(f"arn:aws:iam::{ctx.account_id}:root", "organizations")
+    with errors.capture(
+        "organization_inventory",
+        operation="ListPolicies",
+        absence_codes=ORGANIZATION_ABSENT_CODES,
+    ):
+        paginator = client.get_paginator("list_policies")
+        for page in collection_iter(
+            lambda paginator=paginator, policy_type=policy_type: paginator.paginate(
+                Filter=policy_type
+            )
+        ):
+            with collection_unit(resource_identifier(page)):
+                for policy in collection_iter(
+                    lambda page=page: page.get("Policies", [])
+                ):
+                    with collection_unit(resource_identifier(policy)):
+                        yield _hydrate_policy(policy)
 
 
 @app.resource(

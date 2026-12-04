@@ -7,13 +7,44 @@ source and `COMPATIBILITY.md` records the schema each release emits.
 
 ## [0.5.1] - 2026-12-03
 
+## [0.5.2] - 2026-12-04
+
+### Changed
+
+- Regional collection now completes one account-region at a time, including
+  deferred reads and cleanup, before starting the next. The collection scope
+  is unchanged: all regions enabled for each account are collected.
+
+### Fixed
+
+- Ordinary collection errors, including exhausted connection or read timeouts,
+  non-permission AWS API errors, unexpected exceptions, malformed records and
+  cleanup failures, no longer abort the whole run as they could in 0.5.1.
+  Each failure is logged once without a traceback, with operation, account,
+  region and resource context, and only the affected resource or scope is
+  marked partial. Data already collected is retained and independent items,
+  reads, services, regions and accounts continue. Failed pagination retains
+  earlier pages without restarting the failed iterator. The run ends with an
+  `AWS failed collection calls:` summary. Permission denials were already
+  recoverable in 0.5.1; survey failures still stop collection.
+- Network error messages now direct users to check connectivity rather than
+  suggesting that they refresh credentials.
+
+### Known limitations
+
+- When a run cannot proceed and has no usable data, it is reported `FAILED`
+  and nothing is uploaded. The OpenHound 0.4.2 scheduler still prints its own
+  traceback for that failure.
+
+## [0.5.1] - 2026-12-03
+
 ### Changed
 
 - The schema display name is now `AWS Extension (by SpecterOps)`.
 
 ### Fixed
 
-- BED-10736 (OHAWS-68) A permission denial during collection no longer ends
+- BED-10736 A permission denial during collection no longer ends
   the run: the denied call is logged at INFO, the affected resource is skipped,
   and the run ends with an `AWS failed collection calls:` inventory. Survey
   permission failures remain fatal. In 0.5.0, the first denied listing call
