@@ -1,7 +1,8 @@
 import json
 import logging
 import re
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager
 from contextvars import copy_context
 from functools import wraps
 
@@ -32,6 +33,14 @@ class ReadErrors:
         self.arn = arn
         self.service = service
         self.errors: list[dict[str, str]] = []
+
+    @contextmanager
+    def capture(self, attribute: str, *, operation: str) -> Iterator[None]:
+        """Keep optional-read failures attached to their owning attribute."""
+        try:
+            yield
+        except Exception as error:  # noqa: BLE001 - isolate ordinary collection failures
+            self.handle(error, attribute, (), operation=operation)
 
     def handle(
         self,

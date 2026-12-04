@@ -41,28 +41,22 @@ def kms_keys(region: AWSRegion, auth: AWSAuth):
             return None
 
     def _get_grants(key_id: str, errors: ReadErrors) -> list[dict]:
-        try:
+        kms_grants: list[dict] = []
+        with errors.capture("grants", operation="ListGrants"):
             paginator = kms_client.get_paginator("list_grants")
-            kms_grants = []
             for page in paginator.paginate(KeyId=key_id):
-                with collection_unit(resource=resource_identifier(page)):
+                with errors.capture("grants", operation="ListGrants"):
                     kms_grants.extend(page.get("Grants", []))
-            return kms_grants
-        except Exception as error:  # noqa: BLE001 - isolate ordinary collection failures
-            errors.handle(error, "grants", (), operation="ListGrants")
-            return []
+        return kms_grants
 
     def _get_tags(key_id: str, errors: ReadErrors) -> list[dict[str, str]]:
-        try:
+        kms_tags: list[dict[str, str]] = []
+        with errors.capture("tags", operation="ListResourceTags"):
             paginator = kms_client.get_paginator("list_resource_tags")
-            kms_tags = []
             for page in paginator.paginate(KeyId=key_id):
-                with collection_unit(resource=resource_identifier(page)):
+                with errors.capture("tags", operation="ListResourceTags"):
                     kms_tags.extend(page.get("Tags", []))
-            return kms_tags
-        except Exception as error:  # noqa: BLE001 - isolate ordinary collection failures
-            errors.handle(error, "tags", (), operation="ListResourceTags")
-            return []
+        return kms_tags
 
     def _get_policy(key_id: str, errors: ReadErrors) -> str | None:
         try:
@@ -87,20 +81,17 @@ def kms_keys(region: AWSRegion, auth: AWSAuth):
         return {**details, **errors.fields}
 
     alias_errors = ReadErrors(f"arn:aws:kms:{region_name}:{ctx.account_id}:*", "kms")
-    try:
+    with alias_errors.capture("aliases", operation="ListAliases"):
         alias_paginator = kms_client.get_paginator("list_aliases")
         for alias_page in alias_paginator.paginate():
-            with collection_unit(resource=resource_identifier(alias_page)):
+            with alias_errors.capture("aliases", operation="ListAliases"):
                 for alias in alias_page.get("Aliases", []):
-                    with collection_unit(resource=resource_identifier(alias)):
+                    with alias_errors.capture("aliases", operation="ListAliases"):
                         target_key_id = alias.get("TargetKeyId")
                         if target_key_id:
                             aliases_by_key_id.setdefault(target_key_id, []).append(
                                 alias
                             )
-    except Exception as error:  # noqa: BLE001 - isolate ordinary collection failures
-        alias_errors.handle(error, "aliases", (), operation="ListAliases")
-        aliases_by_key_id = {}
 
     # ListKeys discovers identities; the wrapper reports and skips denied inventory.
     paginator = kms_client.get_paginator("list_keys")
@@ -117,6 +108,7 @@ def kms_keys(region: AWSRegion, auth: AWSAuth):
                         or f"arn:aws:kms:{region_name}:{ctx.account_id}:key/{key_id}"
                     )
                     metadata_errors = ReadErrors(key_arn, "kms")
+                    metadata_errors.errors.extend(alias_errors.errors)
                     try:
                         metadata = kms_client.describe_key(KeyId=key_id)["KeyMetadata"]
                     except Exception as error:  # noqa: BLE001 - isolate ordinary collection failures

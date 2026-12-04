@@ -117,6 +117,7 @@ def _resource_identifier(item: Any) -> str | None:
         for key in (
             "Arn",
             "arn",
+            "ARN",
             "FunctionArn",
             "StackSetARN",
             "StackId",
@@ -128,6 +129,18 @@ def _resource_identifier(item: Any) -> str | None:
             value = item.get(key)
             if isinstance(value, str):
                 return value
+        # Explicit envelopes emitted by SSM and CloudFormation transformers.
+        # Do not search arbitrary nested provider data for diagnostic strings.
+        for envelope, keys in (
+            ("Parameter", ("ARN", "Name")),
+            ("Stack", ("StackId", "StackName")),
+        ):
+            nested = item.get(envelope)
+            if isinstance(nested, dict):
+                for key in keys:
+                    value = nested.get(key)
+                    if isinstance(value, str):
+                        return value
         return None
     return getattr(item, "arn", None) or getattr(item, "name", None)
 

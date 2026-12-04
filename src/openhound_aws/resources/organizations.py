@@ -174,16 +174,13 @@ def _organization_policies(auth: AWSAuth, policy_type: str):
         except Exception as error:  # noqa: BLE001 - isolate ordinary collection failures
             errors.handle(error, "content", (), operation="DescribePolicy")
 
-        try:
+        with errors.capture("targets", operation="ListTargetsForPolicy"):
             targets_paginator = organizations_client.get_paginator(
                 "list_targets_for_policy"
             )
             for target_page in targets_paginator.paginate(PolicyId=policy_id):
-                with collection_unit(resource=resource_identifier(target_page)):
+                with errors.capture("targets", operation="ListTargetsForPolicy"):
                     policy["Targets"].extend(target_page.get("Targets", []))
-        except Exception as error:  # noqa: BLE001 - isolate ordinary collection failures
-            errors.handle(error, "targets", (), operation="ListTargetsForPolicy")
-            policy["Targets"] = []
 
         return {**policy, **errors.fields}
 
