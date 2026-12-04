@@ -1,5 +1,5 @@
 name: aws
-version: 0.5.1
+version: 0.5.2
 
 # The AWS OpenGraph schema this collector emits. Declarative: it must equal
 # extension/schema.json .schema.version, and CI fails when it does not.
