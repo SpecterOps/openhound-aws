@@ -537,6 +537,8 @@ class AWSAuth:
             if account not in self._contexts
         }
         affected = self.failures.accounts
+        if any(key[0] == "source:BuildResources" for key in self.failures.calls):
+            affected.update(self._contexts)
         outcome = (
             "unable to collect"
             if not completed

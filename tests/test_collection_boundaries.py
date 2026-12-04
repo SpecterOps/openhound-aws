@@ -428,3 +428,57 @@ def test_policy_filter_failure_does_not_discard_valid_siblings(caplog):
     with caplog.at_level(logging.INFO):
         assert [p for p in [{}, good, good] if keep(p)] == [good]
     assert "KeyError" in caplog.text
+
+
+def test_resource_group_setup_failure_keeps_independent_inventory(
+    monkeypatch, tmp_path, caplog
+):
+    from types import SimpleNamespace
+
+    from openhound_aws import source
+    from openhound_aws.auth import AWSCredentials, BucketPolicyConfiguration
+    from openhound_aws.models import Account
+
+    auth = SimpleNamespace(failures=CollectionFailures())
+    monkeypatch.setattr(source, "AWSAuth", lambda *a, **kw: auth)
+    monkeypatch.setattr(
+        source,
+        "account_resources",
+        lambda auth: (
+            dlt.resource([Account(AccountId="111111111111")], name="accounts"),
+            dlt.resource(
+                [AWSRegion(AccountId="111111111111", RegionName="us-east-1")],
+                name="regions",
+            ),
+        ),
+    )
+
+    def fail(*args):
+        raise RuntimeError("synthetic-secret")
+
+    monkeypatch.setattr(source, "ec2_resources", fail)
+    for name in (
+        "kms_resources",
+        "lambda_resources",
+        "ssm_resources",
+        "cloudformation_resources",
+        "s3_resources",
+        "eks_resources",
+        "iam_resources",
+    ):
+        monkeypatch.setattr(source, name, lambda *a, **kw: ())
+    monkeypatch.setattr(
+        source,
+        "organization_resources",
+        lambda auth: (dlt.resource([{"kept": True}], name="independent"),),
+    )
+    with caplog.at_level(logging.INFO):
+        rows = list(
+            source.source(
+                credentials=AWSCredentials(aws_config_file=str(tmp_path / "config")),
+                bucket_policy=BucketPolicyConfiguration(include=False),
+            )
+        )
+    assert {"kept": True} in rows
+    assert len(auth.failures.calls) == 1
+    assert "synthetic-secret" not in caplog.text
