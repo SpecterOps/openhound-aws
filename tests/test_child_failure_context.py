@@ -120,7 +120,6 @@ def test_eks_deferred_client_failure_keeps_known_child(kind, inject_fault, caplo
             calls[region_name] = calls.get(region_name, 0) + 1
             call = calls[region_name]
             reached.add((account, region_name))
-            cluster_arn = f"arn:aws:eks:{region_name}:{account}:cluster/review"
             identities = {
                 "access": {
                     name: f"arn:aws:iam::{account}:role/{name}" for name in NAMES
