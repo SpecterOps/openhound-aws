@@ -1,5 +1,10 @@
-from botocore.exceptions import ClientError, ConnectionError, HTTPClientError
 from dlt.extract import DltResource
+
+from openhound_aws.collection_execution import (
+    collection_client,
+    collection_unit,
+    resource_identifier,
+)
 
 from ..auth import AWSAuth
 from ..main import app
@@ -16,8 +21,8 @@ def ssm_parameters(region: AWSRegion, auth: AWSAuth):
     """
     ctx = auth[region.account_id]
     region_name = region.region_name
-    ssm = ctx.session.client(
-        "ssm", region_name=region_name, endpoint_url=ctx.endpoint_url
+    ssm = collection_client(
+        ctx, "ssm", region_name=region_name, endpoint_url=ctx.endpoint_url
     )
     # Inventory provides identities directly; failed pages cannot yield unseen parameters.
     paginator = ssm.get_paginator("describe_parameters")
@@ -29,7 +34,7 @@ def ssm_parameters(region: AWSRegion, auth: AWSAuth):
                 ResourceId=parameter_name,
             )
             return response.get("TagList", [])
-        except (ClientError, ConnectionError, HTTPClientError) as error:
+        except Exception as error:  # noqa: BLE001 - isolate ordinary collection failures
             errors.handle(error, "tags", (), operation="ListTagsForResource")
             return []
 
@@ -44,16 +49,18 @@ def ssm_parameters(region: AWSRegion, auth: AWSAuth):
         return {**parameter, "Tags": tags, **errors.fields}
 
     for page in paginator.paginate():
-        for parameter in page.get("Parameters", []):
-            if not parameter.get("Name"):
-                continue
-            yield _get_details(
-                {
-                    "AccountId": ctx.account_id,
-                    "Region": region_name,
-                    "Parameter": parameter,
-                }
-            )
+        with collection_unit(resource=resource_identifier(page)):
+            for parameter in page.get("Parameters", []):
+                with collection_unit(resource=resource_identifier(parameter)):
+                    if not parameter.get("Name"):
+                        continue
+                    yield _get_details(
+                        {
+                            "AccountId": ctx.account_id,
+                            "Region": region_name,
+                            "Parameter": parameter,
+                        }
+                    )
 
 
 @app.transformer(
@@ -67,18 +74,20 @@ def ssm_managed_instances(region: AWSRegion, auth: AWSAuth):
     """
     ctx = auth[region.account_id]
     region_name = region.region_name
-    ssm = ctx.session.client(
-        "ssm", region_name=region_name, endpoint_url=ctx.endpoint_url
+    ssm = collection_client(
+        ctx, "ssm", region_name=region_name, endpoint_url=ctx.endpoint_url
     )
     # This is instance inventory itself; no per-instance identities exist on failure.
     paginator = ssm.get_paginator("describe_instance_information")
     for page in paginator.paginate():
-        for instance in page.get("InstanceInformationList", []):
-            yield {
-                "AccountId": ctx.account_id,
-                "Region": region_name,
-                "InstanceInformation": instance,
-            }
+        with collection_unit(resource=resource_identifier(page)):
+            for instance in page.get("InstanceInformationList", []):
+                with collection_unit(resource=resource_identifier(instance)):
+                    yield {
+                        "AccountId": ctx.account_id,
+                        "Region": region_name,
+                        "InstanceInformation": instance,
+                    }
 
 
 def all_resources(regions_resource: DltResource, auth: AWSAuth):

@@ -170,3 +170,93 @@ def test_regional_inventory_waits_for_current_account_region(tmp_path):
         if e["kind"] == "regional_overlap"
     ]
     assert not overlap, "\n".join(overlap)
+
+
+def test_no_usable_data_fails_honestly_and_scheduler_recovers(tmp_path):
+    """Owner 2026-12-04 accepts framework traceback for a wholly unable run."""
+    root, outcomes, events, records = run_scheduler_case("unavailable", tmp_path)
+    assert [job["status"] for job in outcomes] == ["failed", "complete"]
+    assert not [
+        e for e in events if e["kind"] in ("network_rejected", "unexpected_bhe_path")
+    ]
+    assert not [
+        e for e in events if e["kind"] == "upload_accepted" and e["job_id"] == FIRST_JOB
+    ]
+    assert any(
+        e["kind"] == "upload_accepted" and e["job_id"] == RECOVERY_JOB for e in events
+    )
+    ends = [e for e in events if e["kind"] == "job_end"]
+    assert not ends[0]["output_files"]
+    assert any('"outcome": "unable to collect"' in r["message"] for r in records)
+    assert any(
+        "Collection subprocess failed." == r["message"] and r.get("exception")
+        for r in records
+    )
+    assert all(
+        not r.get("exception")
+        for r in records
+        if r["logger"].startswith("openhound_aws")
+    )
+    assert "synthetic-secret-provider-response" not in "\n".join(
+        p.read_text() for p in root.glob("process-*")
+    )
+    assert (
+        "synthetic-secret-provider-response" not in (root / "console.log").read_text()
+    )
+
+
+def test_delayed_read_settles_before_summary_and_next_scope(tmp_path):
+    root, outcomes, events, records = run_scheduler_case(
+        "delayed", tmp_path, settings={"OHAWS_REPRO_MULTI_REGION": "1"}
+    )
+    assert [job["status"] for job in outcomes] == ["complete", "complete"]
+    assert not [
+        e for e in events if e["kind"] in ("network_rejected", "unexpected_bhe_path")
+    ]
+    summary = next(
+        e
+        for e in events
+        if e["kind"] == "log" and e["message"].startswith("AWS collection summary:")
+    )
+    finished = [e for e in events if e["kind"] == "delayed_read_finished"]
+    assert finished
+    assert all(e["time_ns"] < summary["time_ns"] for e in finished)
+    assert any(
+        "operation=kms:ListAliases" in r["message"] and "count=1" in r["message"]
+        for r in records
+    )
+    assert not any(r.get("exception") for r in records)
+    assert not any("still alive" in r["message"] for r in records)
+    assert all(
+        "Traceback (most recent call last)" not in p.read_text()
+        for p in root.glob("process-*")
+    )
+
+
+@pytest.mark.parametrize("case", ["cloudformation", "ec2"])
+def test_direct_cli_retains_partial_output_without_tracebacks(case, tmp_path):
+    import gzip
+    import json
+
+    root, _, events, records = run_scheduler_case(
+        case, tmp_path, run_name=f"cli-{case}", settings={"OHAWS_REPRO_CLI": "1"}
+    )
+    assert not [
+        e for e in events if e["kind"] in ("network_rejected", "unexpected_bhe_path")
+    ]
+    assert any(e["kind"] == "fault" for e in events)
+    rows = []
+    for path in (root / "output").rglob("*.jsonl.gz"):
+        with gzip.open(path, "rt") as stream:
+            rows += [json.loads(line) for line in stream]
+    assert {r.get("account_id") for r in rows if "account_id" in r} >= {
+        ACCOUNT,
+        OTHER_ACCOUNT,
+    }
+    assert any('"outcome": "partial"' in r["message"] for r in records)
+    assert all(not r.get("exception") for r in records)
+    assert "Traceback (most recent call last)" not in (root / "console.log").read_text()
+    assert all(
+        "Traceback (most recent call last)" not in p.read_text()
+        for p in root.glob("process-*")
+    )

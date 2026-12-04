@@ -3,6 +3,7 @@ from functools import wraps
 from importlib import import_module
 from typing import Any
 
+import dlt
 import typer
 from dlt.common.pipeline import LoadInfo
 from dlt.extract.source import DltSource
@@ -66,6 +67,14 @@ def collect(ctx: CollectContext):
     log_startup("collect")
 
     from openhound_aws.auth import AWSAuth
+    from openhound_aws.collection_errors import (
+        CollectionScope,
+        bind_scope,
+        record_failure,
+        run_failures,
+    )
+    from openhound_aws.collection_execution import preserve_control_flow
+    from openhound_aws.errors import OperationalError
     from openhound_aws.source import source as aws_source
     from openhound_aws.survey import SurveyOnly
 
@@ -80,22 +89,50 @@ def collect(ctx: CollectContext):
             try:
                 auth.log_summary(completed=False)
             except Exception as error:  # noqa: BLE001 - preserve the primary failure
+                preserve_control_flow(error)
                 report_failure("collection summary", error)
         raise
 
     # The framework runs the returned source after this callback exits. Wrap
     # only this command's runner to report completion and preserve LoadInfo for
     # the managed scheduler, resource selection and normal framework handling.
+    # With synchronous resource/deferred execution, FIFO drains every child of
+    # an account-region before requesting the next seed. No pool can outlive it.
+    dlt.config["extract.next_item_mode"] = "fifo"
     run = ctx.pipeline.run
 
     @wraps(run)
     def run_with_summary(source_object: DltSource, **kwargs: Any) -> LoadInfo:
         completed = False
+        failures = (
+            authenticated[0].failures
+            if authenticated and hasattr(authenticated[0], "failures")
+            else None
+        )
+        token = run_failures.set(failures)
         try:
             result = run(source_object, **kwargs)
+            if failures is not None and failures.calls:
+                usable = any(
+                    not job.job_file_info.table_name.startswith("_dlt")
+                    for package in result.load_packages
+                    for job in package.jobs["completed_jobs"]
+                )
+                if not usable:
+                    raise OperationalError(
+                        "Unable to collect usable AWS data; no output will be processed or uploaded."
+                    )
             completed = True
             return result
+        except Exception as error:
+            preserve_control_flow(error)
+            with bind_scope(
+                CollectionScope(failures=failures, service="dlt", region="global")
+            ):
+                record_failure(error, operation="Extract")
+            raise
         finally:
+            run_failures.reset(token)
             for auth in authenticated:
                 try:
                     auth.log_summary(completed=completed)

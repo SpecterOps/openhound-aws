@@ -15,7 +15,12 @@ from typing import Any
 import click
 import openhound.core.clients.bloodhound as bh_client  # type: ignore[import-untyped]
 import requests
-from botocore.exceptions import BotoCoreError, ClientError
+from botocore.exceptions import (
+    BotoCoreError,
+    ClientError,
+    ConnectionError,
+    HTTPClientError,
+)
 from dlt.common.configuration.exceptions import (
     ConfigFieldMissingException,
     ConfigValueCannotBeCoercedException,
@@ -61,6 +66,8 @@ def causes(error: BaseException) -> list[BaseException]:
         nested = (
             getattr(error, "exception", None) or error.__cause__ or error.__context__
         )
+        if isinstance(nested, StopIteration) and error.__cause__ is None:
+            break
         if not isinstance(nested, BaseException):
             break
         error = nested
@@ -101,6 +108,8 @@ def failure_message(error: Exception) -> str:
                 else "AWS request"
             )
             return f"{operation} failed ({code}). Check AWS credentials, permissions and role trust; retry after resolving the reported AWS error."
+        if isinstance(cause, (ConnectionError, HTTPClientError)):
+            return f"{type(cause).__name__}. Check AWS endpoint, region, network, proxy and TLS connectivity; retry after restoring connectivity."
         if isinstance(cause, BotoCoreError):
             return f"{type(cause).__name__}. Check the AWS profile/provider configuration, refresh SSO or temporary credentials, and verify endpoint, region and network connectivity."
         if isinstance(cause, bh_client.BloodHoundHTTPError):

@@ -8,6 +8,7 @@ import dlt
 import pytest
 from botocore.exceptions import ClientError, ConnectTimeoutError, ReadTimeoutError
 from dlt.extract.exceptions import ResourceExtractionError
+
 from openhound_aws.collection_errors import CollectionFailures
 from openhound_aws.models import AWSRegion
 

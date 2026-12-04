@@ -1,10 +1,15 @@
+from openhound_aws.collection_execution import (
+    collection_client,
+    collection_unit,
+    resource_identifier,
+)
+
 """Collect IAM inventories and provider details.
 
 Users, groups, roles, policies, inline policies, boundaries and attachments
 project GAAD records locally without making further AWS reads.
 """
 
-from botocore.exceptions import ClientError, ConnectionError, HTTPClientError
 from dlt.extract import DltResource
 
 from ..auth import AWSAuth, SourceContext
@@ -61,14 +66,14 @@ def _unique_aws_managed_policies():
     seen_arns: set[str] = set()
 
     def keep(policy: dict) -> bool:
-        if not policy["IsAWSManaged"]:
+        with collection_unit(resource=resource_identifier(policy)):
+            if not policy["IsAWSManaged"]:
+                return True
+            if policy["Arn"] in seen_arns:
+                return False
+            seen_arns.add(policy["Arn"])
             return True
-
-        if policy["Arn"] in seen_arns:
-            return False
-
-        seen_arns.add(policy["Arn"])
-        return True
+        return False
 
     return keep
 
@@ -81,11 +86,12 @@ def gaad(account: Account, auth: AWSAuth):
     OpenHound IAM tables by downstream transformers.
     """
     ctx = auth[_account_id(account)]
-    iam = ctx.session.client("iam", endpoint_url=ctx.endpoint_url)
+    iam = collection_client(ctx, "iam", endpoint_url=ctx.endpoint_url)
     # GAAD is the identity inventory; failure cannot identify unseen principals/policies.
     paginator = iam.get_paginator("get_account_authorization_details")
     for page in paginator.paginate():
-        yield _with_account(page, ctx)
+        with collection_unit(resource=resource_identifier(page)):
+            yield _with_account(page, ctx)
 
 
 @app.transformer(name="users", columns=User)
@@ -93,7 +99,8 @@ def users(gaad_row: AccountAuthorizationDetails, auth: AWSAuth):
     """DLT transformer, emits IAM users from GAAD."""
     ctx = auth[gaad_row.account_id]
     for user in gaad_row.user_detail_list:
-        yield _with_account(user.model_dump(by_alias=True), ctx)
+        with collection_unit(resource=resource_identifier(user)):
+            yield _with_account(user.model_dump(by_alias=True), ctx)
 
 
 @app.transformer(name="groups", columns=Group)
@@ -101,7 +108,8 @@ def groups(gaad_row: AccountAuthorizationDetails, auth: AWSAuth):
     """DLT transformer, emits IAM groups from GAAD."""
     ctx = auth[gaad_row.account_id]
     for group in gaad_row.group_detail_list:
-        yield _with_account(group.model_dump(by_alias=True), ctx)
+        with collection_unit(resource=resource_identifier(group)):
+            yield _with_account(group.model_dump(by_alias=True), ctx)
 
 
 @app.transformer(name="roles", columns=Role)
@@ -109,7 +117,8 @@ def roles(gaad_row: AccountAuthorizationDetails, auth: AWSAuth):
     """DLT transformer, emits IAM roles from GAAD."""
     ctx = auth[gaad_row.account_id]
     for role in gaad_row.role_detail_list:
-        yield _with_account(role.model_dump(by_alias=True), ctx)
+        with collection_unit(resource=resource_identifier(role)):
+            yield _with_account(role.model_dump(by_alias=True), ctx)
 
 
 @app.transformer(name="policies", columns=Policy)
@@ -117,11 +126,12 @@ def policies(gaad_row: AccountAuthorizationDetails, auth: AWSAuth):
     """DLT transformer, emits managed IAM policies from GAAD."""
     ctx = auth[gaad_row.account_id]
     for policy in gaad_row.policies:
-        record = policy.model_dump(by_alias=True)
-        record["AccountId"] = _policy_account_id(policy.arn, ctx)
-        record["IsAWSManaged"] = policy.arn.startswith("arn:aws:iam::aws:policy/")
-        record["PolicyDocument"] = _policy_document(policy)
-        yield record
+        with collection_unit(resource=resource_identifier(policy)):
+            record = policy.model_dump(by_alias=True)
+            record["AccountId"] = _policy_account_id(policy.arn, ctx)
+            record["IsAWSManaged"] = policy.arn.startswith("arn:aws:iam::aws:policy/")
+            record["PolicyDocument"] = _policy_document(policy)
+            yield record
 
 
 @app.transformer(name="inline_policies", columns=InlinePolicy)
@@ -129,40 +139,46 @@ def inline_policies(gaad_row: AccountAuthorizationDetails, auth: AWSAuth):
     """DLT transformer, emits user, group, and role inline policies from GAAD."""
     ctx = auth[gaad_row.account_id]
     for user in gaad_row.user_detail_list:
-        for policy in user.user_policy_list:
-            yield {
-                "EntityType": "User",
-                "EntityName": user.user_name,
-                "EntityId": user.user_id,
-                "EntityArn": user.arn,
-                "PolicyName": policy.policy_name,
-                "PolicyDocument": policy.policy_document,
-                "AccountId": ctx.account_id,
-            }
+        with collection_unit(resource=resource_identifier(user)):
+            for policy in user.user_policy_list:
+                with collection_unit(resource=resource_identifier(policy)):
+                    yield {
+                        "EntityType": "User",
+                        "EntityName": user.user_name,
+                        "EntityId": user.user_id,
+                        "EntityArn": user.arn,
+                        "PolicyName": policy.policy_name,
+                        "PolicyDocument": policy.policy_document,
+                        "AccountId": ctx.account_id,
+                    }
 
     for group in gaad_row.group_detail_list:
-        for policy in group.group_policy_list:
-            yield {
-                "EntityType": "Group",
-                "EntityName": group.group_name,
-                "EntityId": group.group_id,
-                "EntityArn": group.arn,
-                "PolicyName": policy.policy_name,
-                "PolicyDocument": policy.policy_document,
-                "AccountId": ctx.account_id,
-            }
+        with collection_unit(resource=resource_identifier(group)):
+            for policy in group.group_policy_list:
+                with collection_unit(resource=resource_identifier(policy)):
+                    yield {
+                        "EntityType": "Group",
+                        "EntityName": group.group_name,
+                        "EntityId": group.group_id,
+                        "EntityArn": group.arn,
+                        "PolicyName": policy.policy_name,
+                        "PolicyDocument": policy.policy_document,
+                        "AccountId": ctx.account_id,
+                    }
 
     for role in gaad_row.role_detail_list:
-        for policy in role.role_policy_list:
-            yield {
-                "EntityType": "Role",
-                "EntityName": role.role_name,
-                "EntityId": role.role_id,
-                "EntityArn": role.arn,
-                "PolicyName": policy.policy_name,
-                "PolicyDocument": policy.policy_document,
-                "AccountId": ctx.account_id,
-            }
+        with collection_unit(resource=resource_identifier(role)):
+            for policy in role.role_policy_list:
+                with collection_unit(resource=resource_identifier(policy)):
+                    yield {
+                        "EntityType": "Role",
+                        "EntityName": role.role_name,
+                        "EntityId": role.role_id,
+                        "EntityArn": role.arn,
+                        "PolicyName": policy.policy_name,
+                        "PolicyDocument": policy.policy_document,
+                        "AccountId": ctx.account_id,
+                    }
 
 
 @app.transformer(
@@ -173,26 +189,28 @@ def permission_boundaries(gaad_row: AccountAuthorizationDetails, auth: AWSAuth):
     """Project collected data locally without AWS reads."""
     ctx = auth[gaad_row.account_id]
     for user in gaad_row.user_detail_list:
-        if user.permissions_boundary is not None:
-            yield {
-                "PrincipalType": "User",
-                "PrincipalName": user.user_name,
-                "PrincipalArn": user.arn,
-                "BoundaryPolicyArn": user.permissions_boundary.permissions_boundary_arn,
-                "BoundaryPolicyType": user.permissions_boundary.permissions_boundary_type,
-                "AccountId": ctx.account_id,
-            }
+        with collection_unit(resource=resource_identifier(user)):
+            if user.permissions_boundary is not None:
+                yield {
+                    "PrincipalType": "User",
+                    "PrincipalName": user.user_name,
+                    "PrincipalArn": user.arn,
+                    "BoundaryPolicyArn": user.permissions_boundary.permissions_boundary_arn,
+                    "BoundaryPolicyType": user.permissions_boundary.permissions_boundary_type,
+                    "AccountId": ctx.account_id,
+                }
 
     for role in gaad_row.role_detail_list:
-        if role.permissions_boundary is not None:
-            yield {
-                "PrincipalType": "Role",
-                "PrincipalName": role.role_name,
-                "PrincipalArn": role.arn,
-                "BoundaryPolicyArn": role.permissions_boundary.permissions_boundary_arn,
-                "BoundaryPolicyType": role.permissions_boundary.permissions_boundary_type,
-                "AccountId": ctx.account_id,
-            }
+        with collection_unit(resource=resource_identifier(role)):
+            if role.permissions_boundary is not None:
+                yield {
+                    "PrincipalType": "Role",
+                    "PrincipalName": role.role_name,
+                    "PrincipalArn": role.arn,
+                    "BoundaryPolicyArn": role.permissions_boundary.permissions_boundary_arn,
+                    "BoundaryPolicyType": role.permissions_boundary.permissions_boundary_type,
+                    "AccountId": ctx.account_id,
+                }
 
 
 @app.transformer(name="policy_attachments", columns=PolicyAttachment)
@@ -204,50 +222,56 @@ def policy_attachments(gaad_row: AccountAuthorizationDetails, auth: AWSAuth):
     """
     ctx = auth[gaad_row.account_id]
     for user in gaad_row.user_detail_list:
-        for policy in user.attached_managed_policies:
-            yield {
-                "PolicyArn": policy.policy_arn,
-                "EntityType": "User",
-                "EntityName": user.user_name,
-                "EntityId": user.user_id,
-                "EntityArn": user.arn,
-                "AccountId": ctx.account_id,
-                "PolicyName": policy.policy_name,
-                # "PolicyDocument": policies_by_arn.get(policy.policy_arn) or {},
-            }
+        with collection_unit(resource=resource_identifier(user)):
+            for policy in user.attached_managed_policies:
+                with collection_unit(resource=resource_identifier(policy)):
+                    yield {
+                        "PolicyArn": policy.policy_arn,
+                        "EntityType": "User",
+                        "EntityName": user.user_name,
+                        "EntityId": user.user_id,
+                        "EntityArn": user.arn,
+                        "AccountId": ctx.account_id,
+                        "PolicyName": policy.policy_name,
+                        # "PolicyDocument": policies_by_arn.get(policy.policy_arn) or {},
+                    }
 
     for group in gaad_row.group_detail_list:
-        for policy in group.attached_managed_policies:
-            yield {
-                "PolicyArn": policy.policy_arn,
-                "EntityType": "Group",
-                "EntityName": group.group_name,
-                "EntityId": group.group_id,
-                "EntityArn": group.arn,
-                "AccountId": ctx.account_id,
-                "PolicyName": policy.policy_name,
-                # "PolicyDocument": policies_by_arn.get(policy.policy_arn) or {},
-            }
+        with collection_unit(resource=resource_identifier(group)):
+            for policy in group.attached_managed_policies:
+                with collection_unit(resource=resource_identifier(policy)):
+                    yield {
+                        "PolicyArn": policy.policy_arn,
+                        "EntityType": "Group",
+                        "EntityName": group.group_name,
+                        "EntityId": group.group_id,
+                        "EntityArn": group.arn,
+                        "AccountId": ctx.account_id,
+                        "PolicyName": policy.policy_name,
+                        # "PolicyDocument": policies_by_arn.get(policy.policy_arn) or {},
+                    }
 
     for role in gaad_row.role_detail_list:
-        for policy in role.attached_managed_policies:
-            yield {
-                "PolicyArn": policy.policy_arn,
-                "EntityType": "Role",
-                "EntityName": role.role_name,
-                "EntityId": role.role_id,
-                "EntityArn": role.arn,
-                "AccountId": ctx.account_id,
-                "PolicyName": policy.policy_name,
-                # "PolicyDocument": policies_by_arn.get(policy.policy_arn) or {},
-            }
+        with collection_unit(resource=resource_identifier(role)):
+            for policy in role.attached_managed_policies:
+                with collection_unit(resource=resource_identifier(policy)):
+                    yield {
+                        "PolicyArn": policy.policy_arn,
+                        "EntityType": "Role",
+                        "EntityName": role.role_name,
+                        "EntityId": role.role_id,
+                        "EntityArn": role.arn,
+                        "AccountId": ctx.account_id,
+                        "PolicyName": policy.policy_name,
+                        # "PolicyDocument": policies_by_arn.get(policy.policy_arn) or {},
+                    }
 
 
 @app.transformer(name="saml_providers", parallelized=True, columns=SAMLProvider)
 def saml_providers(account: Account, auth: AWSAuth):
     """DLT resource, fetches IAM SAML identity providers."""
     ctx = auth[account.account_id]
-    iam = ctx.session.client("iam", endpoint_url=ctx.endpoint_url)
+    iam = collection_client(ctx, "iam", endpoint_url=ctx.endpoint_url)
     # Discovery must fail visibly: no provider identities are known until this list succeeds.
     providers = iam.list_saml_providers().get("SAMLProviderList", [])
 
@@ -255,7 +279,7 @@ def saml_providers(account: Account, auth: AWSAuth):
     def _get_provider_details(provider_content: dict):
         try:
             detail = iam.get_saml_provider(SAMLProviderArn=provider_content["Arn"])
-        except (ClientError, ConnectionError, HTTPClientError) as error:
+        except Exception as error:  # noqa: BLE001 - isolate ordinary collection failures
             errors = ReadErrors(provider_content["Arn"], "iam")
             errors.handle(error, "provider_details", (), operation="GetSAMLProvider")
             return {**provider_content, **errors.fields}
@@ -269,23 +293,24 @@ def saml_providers(account: Account, auth: AWSAuth):
         }
 
     for entry in providers:
-        arn = entry.get("Arn")
-        record = {
-            "AccountId": ctx.account_id,
-            "Arn": arn,
-            "Name": arn.rsplit("/", 1)[-1],
-            "CreateDate": entry.get("CreateDate"),
-            "ValidUntil": entry.get("ValidUntil"),
-        }
+        with collection_unit(resource=resource_identifier(entry)):
+            arn = entry.get("Arn")
+            record = {
+                "AccountId": ctx.account_id,
+                "Arn": arn,
+                "Name": arn.rsplit("/", 1)[-1],
+                "CreateDate": entry.get("CreateDate"),
+                "ValidUntil": entry.get("ValidUntil"),
+            }
 
-        yield _get_provider_details(record)
+            yield _get_provider_details(record)
 
 
 @app.transformer(name="oidc_providers", parallelized=True, columns=OIDCProvider)
 def oidc_providers(account: Account, auth: AWSAuth):
     ctx = auth[account.account_id]
     """DLT resource, fetches IAM OIDC identity providers."""
-    iam = ctx.session.client("iam", endpoint_url=ctx.endpoint_url)
+    iam = collection_client(ctx, "iam", endpoint_url=ctx.endpoint_url)
     # Discovery must fail visibly: no provider identities are known until this list succeeds.
     providers = iam.list_open_id_connect_providers().get(
         "OpenIDConnectProviderList", []
@@ -297,7 +322,7 @@ def oidc_providers(account: Account, auth: AWSAuth):
             detail = iam.get_open_id_connect_provider(
                 OpenIDConnectProviderArn=provider_content["Arn"]
             )
-        except (ClientError, ConnectionError, HTTPClientError) as error:
+        except Exception as error:  # noqa: BLE001 - isolate ordinary collection failures
             errors = ReadErrors(provider_content["Arn"], "iam")
             errors.handle(
                 error, "provider_details", (), operation="GetOpenIDConnectProvider"
@@ -313,14 +338,15 @@ def oidc_providers(account: Account, auth: AWSAuth):
         }
 
     for entry in providers:
-        arn = entry.get("Arn")
-        record = {
-            "AccountId": ctx.account_id,
-            "Arn": arn,
-            "Url": _oidc_url_from_arn(arn),
-        }
+        with collection_unit(resource=resource_identifier(entry)):
+            arn = entry.get("Arn")
+            record = {
+                "AccountId": ctx.account_id,
+                "Arn": arn,
+                "Url": _oidc_url_from_arn(arn),
+            }
 
-        yield _get_provider_details(record)
+            yield _get_provider_details(record)
 
 
 def all_resources(accounts_resource: DltResource, auth: AWSAuth):

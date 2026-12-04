@@ -1,5 +1,10 @@
-from botocore.exceptions import ClientError, ConnectionError, HTTPClientError
 from dlt.extract import DltResource
+
+from openhound_aws.collection_execution import (
+    collection_client,
+    collection_unit,
+    resource_identifier,
+)
 
 from ..auth import AWSAuth
 from ..main import app
@@ -20,11 +25,11 @@ def eks(account: Account, auth: AWSAuth):
 
     @safe_defer
     def _get_cluster(cluster_name):
-        eks_client = ctx.session.client("eks")
+        eks_client = collection_client(ctx, "eks")
         errors = ReadErrors(cluster_name, "eks")
         try:
             cluster = eks_client.describe_cluster(name=cluster_name)["cluster"]
-        except (ClientError, ConnectionError, HTTPClientError) as error:
+        except Exception as error:  # noqa: BLE001 - isolate ordinary collection failures
             errors.handle(error, "cluster_details", (), operation="DescribeCluster")
             return {
                 "name": cluster_name,
@@ -36,12 +41,14 @@ def eks(account: Account, auth: AWSAuth):
         cluster["region"] = cluster["arn"].split(":")[3]
         return cluster
 
-    eks_client = ctx.session.client("eks")
+    eks_client = collection_client(ctx, "eks")
     # ListClusters discovers identities; failures cannot identify unseen clusters.
     paginator = eks_client.get_paginator("list_clusters")
     for page in paginator.paginate():
-        for cluster_name in page.get("clusters", []):
-            yield _get_cluster(cluster_name)
+        with collection_unit(resource=resource_identifier(page)):
+            for cluster_name in page.get("clusters", []):
+                with collection_unit(resource=resource_identifier(cluster_name)):
+                    yield _get_cluster(cluster_name)
 
 
 @app.transformer(
@@ -69,7 +76,7 @@ def eks_cluster_access_entries(cluster: EKSCluster, auth: AWSAuth):
 
     @safe_defer
     def _describe_access_entry(cluster_data, principal):
-        eks_client = ctx.session.client("eks", region_name=cluster_data["region"])
+        eks_client = collection_client(ctx, "eks", region_name=cluster_data["region"])
         errors = ReadErrors(principal, "eks")
         detail = {}
         policies = []
@@ -77,7 +84,7 @@ def eks_cluster_access_entries(cluster: EKSCluster, auth: AWSAuth):
             detail = eks_client.describe_access_entry(
                 clusterName=cluster_data["name"], principalArn=principal
             )["accessEntry"]
-        except (ClientError, ConnectionError, HTTPClientError) as error:
+        except Exception as error:  # noqa: BLE001 - isolate ordinary collection failures
             errors.handle(
                 error, "access_entry_details", (), operation="DescribeAccessEntry"
             )
@@ -85,7 +92,7 @@ def eks_cluster_access_entries(cluster: EKSCluster, auth: AWSAuth):
             policies = eks_client.list_associated_access_policies(
                 clusterName=cluster_data["name"], principalArn=principal
             )["associatedAccessPolicies"]
-        except (ClientError, ConnectionError, HTTPClientError) as error:
+        except Exception as error:  # noqa: BLE001 - isolate ordinary collection failures
             errors.handle(
                 error, "policies", (), operation="ListAssociatedAccessPolicies"
             )
@@ -99,12 +106,13 @@ def eks_cluster_access_entries(cluster: EKSCluster, auth: AWSAuth):
             **errors.fields,
         }
 
-    eks_client = ctx.session.client("eks", region_name=cluster.region)
+    eks_client = collection_client(ctx, "eks", region_name=cluster.region)
     # Inventory failure is scoped to this cluster; its row remains collected.
     # The resource wrapper skips denials for this cluster; other errors propagate.
     access_entries = eks_client.list_access_entries(clusterName=cluster.name)
     for principal in access_entries["accessEntries"]:
-        yield _describe_access_entry(cluster_data, principal)
+        with collection_unit(resource=resource_identifier(principal)):
+            yield _describe_access_entry(cluster_data, principal)
 
 
 @app.transformer(name="eks_node_groups", columns=EKSNodeGroup, parallelized=True)
@@ -124,7 +132,7 @@ def eks_node_groups(cluster: EKSCluster, auth: AWSAuth):
 
     @safe_defer
     def _describe_node_group(cluster_data, node_group_name):
-        eks_client = ctx.session.client("eks", region_name=cluster_data["region"])
+        eks_client = collection_client(ctx, "eks", region_name=cluster_data["region"])
         # ListNodegroups has no ARN suffix; use the parent/name for diagnostics.
         errors = ReadErrors(f"{cluster_data['name']}/{node_group_name}", "eks")
         node_group = {}
@@ -132,7 +140,7 @@ def eks_node_groups(cluster: EKSCluster, auth: AWSAuth):
             node_group = eks_client.describe_nodegroup(
                 clusterName=cluster_data["name"], nodegroupName=node_group_name
             )["nodegroup"]
-        except (ClientError, ConnectionError, HTTPClientError) as error:
+        except Exception as error:  # noqa: BLE001 - isolate ordinary collection failures
             errors.handle(error, "nodegroup_details", (), operation="DescribeNodegroup")
         return {
             "nodegroupName": node_group_name,
@@ -144,13 +152,15 @@ def eks_node_groups(cluster: EKSCluster, auth: AWSAuth):
             **errors.fields,
         }
 
-    eks_client = ctx.session.client("eks", region_name=cluster.region)
+    eks_client = collection_client(ctx, "eks", region_name=cluster.region)
     # Inventory failure is scoped to this cluster, whose row remains collected.
     # The resource wrapper skips denied pages; other inventory errors propagate.
     paginator = eks_client.get_paginator("list_nodegroups")
     for page in paginator.paginate(clusterName=cluster.name):
-        for node_group_name in page.get("nodegroups", []):
-            yield _describe_node_group(cluster_data, node_group_name)
+        with collection_unit(resource=resource_identifier(page)):
+            for node_group_name in page.get("nodegroups", []):
+                with collection_unit(resource=resource_identifier(node_group_name)):
+                    yield _describe_node_group(cluster_data, node_group_name)
 
 
 @app.transformer(
@@ -172,7 +182,7 @@ def eks_pod_identity_associations(cluster: EKSCluster, auth: AWSAuth):
 
     @safe_defer
     def _describe_pod_assoc(cluster_data, assoc):
-        eks_client = ctx.session.client("eks", region_name=cluster_data["region"])
+        eks_client = collection_client(ctx, "eks", region_name=cluster_data["region"])
         errors = ReadErrors(
             assoc.get("associationArn") or assoc["associationId"], "eks"
         )
@@ -184,7 +194,7 @@ def eks_pod_identity_associations(cluster: EKSCluster, auth: AWSAuth):
                     associationId=assoc["associationId"],
                 )["association"]
             )
-        except (ClientError, ConnectionError, HTTPClientError) as error:
+        except Exception as error:  # noqa: BLE001 - isolate ordinary collection failures
             errors.handle(
                 error,
                 "association_details",
@@ -200,14 +210,15 @@ def eks_pod_identity_associations(cluster: EKSCluster, auth: AWSAuth):
             **errors.fields,
         }
 
-    eks_client = ctx.session.client("eks", region_name=cluster.region)
+    eks_client = collection_client(ctx, "eks", region_name=cluster.region)
     # Inventory failure is scoped to this cluster, whose row remains collected.
     # The resource wrapper skips denials; other inventory errors propagate.
     pod_associations = eks_client.list_pod_identity_associations(
         clusterName=cluster.name
     )
     for assoc in pod_associations["associations"]:
-        yield _describe_pod_assoc(cluster_data, assoc)
+        with collection_unit(resource=resource_identifier(assoc)):
+            yield _describe_pod_assoc(cluster_data, assoc)
 
 
 def all_resources(accounts_resource: DltResource, auth: AWSAuth):

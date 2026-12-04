@@ -21,7 +21,7 @@ from collections.abc import Iterator
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Any
-from urllib.parse import parse_qs, urlsplit
+from urllib.parse import parse_qs
 
 ROOT = Path(os.environ["OHAWS_REPRO_ROOT"])
 CASE = os.environ["OHAWS_REPRO_CASE"]
@@ -86,8 +86,11 @@ def install_logs() -> None:
             event("log", logger=record.name, level=record.levelname, message=message)
             if message == "AWS failed collection calls:":
                 SUMMARY.set()
-            if (record.levelno == logging.WARNING and "operation=kms:ListAliases" in message
-                    and "ConnectTimeoutError" in message):
+            if (
+                record.levelno == logging.WARNING
+                and "operation=kms:ListAliases" in message
+                and "ConnectTimeoutError" in message
+            ):
                 KMS_LOGGED.set()
 
     handlers: list[logging.Handler] = []
@@ -117,9 +120,9 @@ def install_logs() -> None:
 def xml_response(operation: str, body: str) -> bytes:
     return (
         f'<{operation}Response xmlns="http://fixture.local/">'
-        f'<{operation}Result>{body}</{operation}Result>'
-        '<ResponseMetadata><RequestId>fixture-request</RequestId></ResponseMetadata>'
-        f'</{operation}Response>'
+        f"<{operation}Result>{body}</{operation}Result>"
+        "<ResponseMetadata><RequestId>fixture-request</RequestId></ResponseMetadata>"
+        f"</{operation}Response>"
     ).encode()
 
 
@@ -145,7 +148,12 @@ def install_transport() -> None:
                 probe_scope = scope
                 probe_open = True
             elif probe_open and scope != probe_scope:
-                event("regional_overlap", blocked=probe_scope, concurrent=scope, operation=operation)
+                event(
+                    "regional_overlap",
+                    blocked=probe_scope,
+                    concurrent=scope,
+                    operation=operation,
+                )
                 probe_peer.set()
         if first:
             event("regional_probe_started", scope=scope, operation=operation)
@@ -184,25 +192,78 @@ def install_transport() -> None:
             invocation = invocation.decode()
         if isinstance(retry, bytes):
             retry = retry.decode()
-        attempt = next(int(part.split("=", 1)[1]) for part in retry.split(";")
-                       if part.strip().startswith("attempt="))
-        event("request", account=account, region=region, service=service,
-              operation=operation, page=page, invocation=invocation, attempt=attempt)
+        attempt = next(
+            int(part.split("=", 1)[1])
+            for part in retry.split(";")
+            if part.strip().startswith("attempt=")
+        )
+        event(
+            "request",
+            account=account,
+            region=region,
+            service=service,
+            operation=operation,
+            page=page,
+            invocation=invocation,
+            attempt=attempt,
+        )
         observe_regional_call(account, region, operation)
         active_case = CASE if not (ROOT / "followup").exists() else "healthy"
-        fatal = account == ACCOUNTS[0] and page == "page-2" and (
-            (active_case in ("cloudformation", "shutdown") and operation == "ListStackSets")
-            or (active_case == "ec2" and operation == "DescribeInstances")
+        if active_case == "unavailable" and operation == "GetCallerIdentity":
+            event(
+                "fault",
+                account=account,
+                region=region,
+                operation=operation,
+                page="before-records",
+                invocation=invocation,
+                attempt=attempt,
+                error="RuntimeError",
+            )
+            raise RuntimeError("synthetic-secret-provider-response")
+        if (
+            active_case == "delayed"
+            and operation == "ListAliases"
+            and account == ACCOUNTS[0]
+        ):
+            event("delayed_read_started", account=account, region=region)
+            time.sleep(0.15)
+            event("delayed_read_finished", account=account, region=region)
+            raise ConnectTimeoutError(endpoint_url=request.url)
+        fatal = (
+            account == ACCOUNTS[0]
+            and page == "page-2"
+            and (
+                (
+                    active_case in ("cloudformation", "shutdown")
+                    and operation == "ListStackSets"
+                )
+                or (active_case == "ec2" and operation == "DescribeInstances")
+            )
         )
         if fatal:
             wait_for(YIELDED, "inventory yield")
             if active_case == "shutdown":
                 wait_for(KMS_STARTED, "independent KMS extraction")
-            error_type = ConnectTimeoutError if active_case == "ec2" else ReadTimeoutError
-            event("fault", account=account, region=region, operation=operation,
-                  page=page, invocation=invocation, attempt=attempt, error=error_type.__name__)
+            error_type = (
+                ConnectTimeoutError if active_case == "ec2" else ReadTimeoutError
+            )
+            event(
+                "fault",
+                account=account,
+                region=region,
+                operation=operation,
+                page=page,
+                invocation=invocation,
+                attempt=attempt,
+                error=error_type.__name__,
+            )
             raise error_type(endpoint_url=request.url)
-        if operation == "ListAliases" and active_case == "shutdown" and account == ACCOUNTS[0]:
+        if (
+            operation == "ListAliases"
+            and active_case == "shutdown"
+            and account == ACCOUNTS[0]
+        ):
             event("kms_blocked", account=account, region=region)
             KMS_STARTED.set()
             wait_for(SUMMARY, "collection summary")
@@ -211,39 +272,74 @@ def install_transport() -> None:
         status = 200
         headers: dict[str, str] = {}
         if operation == "GetCallerIdentity":
-            data = xml_response(operation, f"<Account>{account}</Account><Arn>arn:aws:iam::{account}:root</Arn><UserId>fixture</UserId>")
+            data = xml_response(
+                operation,
+                f"<Account>{account}</Account><Arn>arn:aws:iam::{account}:root</Arn><UserId>fixture</UserId>",
+            )
         elif operation == "DescribeRegions":
             enabled = (REGION,)
             if os.environ.get("OHAWS_REPRO_MULTI_REGION") == "1":
-                enabled = (REGION, "us-east-1") if account == ACCOUNTS[0] else ("us-east-1", "eu-west-1")
-            items = "".join(f"<item><regionName>{name}</regionName></item>" for name in enabled)
+                enabled = (
+                    (REGION, "us-east-1")
+                    if account == ACCOUNTS[0]
+                    else ("us-east-1", "eu-west-1")
+                )
+            items = "".join(
+                f"<item><regionName>{name}</regionName></item>" for name in enabled
+            )
             data = f"<DescribeRegionsResponse><regionInfo>{items}</regionInfo></DescribeRegionsResponse>".encode()
         elif operation == "ListStackSets":
             if not page:
-                data = xml_response(operation, '<Summaries><member><StackSetName>fixture-stackset</StackSetName><StackSetId>fixture-id</StackSetId></member></Summaries><NextToken>page-2</NextToken>')
+                data = xml_response(
+                    operation,
+                    "<Summaries><member><StackSetName>fixture-stackset</StackSetName><StackSetId>fixture-id</StackSetId></member></Summaries><NextToken>page-2</NextToken>",
+                )
             else:
-                data = xml_response(operation, '<Summaries/>')
+                data = xml_response(operation, "<Summaries/>")
         elif operation == "DescribeStackSet":
-            data = xml_response(operation, f'<StackSet><StackSetName>fixture-stackset</StackSetName><StackSetARN>arn:aws:cloudformation:{region}:{account}:stackset/fixture-id</StackSetARN></StackSet>')
+            data = xml_response(
+                operation,
+                f"<StackSet><StackSetName>fixture-stackset</StackSetName><StackSetARN>arn:aws:cloudformation:{region}:{account}:stackset/fixture-id</StackSetARN></StackSet>",
+            )
         elif operation == "DescribeInstances":
             instance = f"i-{account[:8]}"
             data = (
-                '<DescribeInstancesResponse><reservationSet><item><instancesSet><item>'
-                f'<instanceId>{instance}</instanceId><instanceType>t3.micro</instanceType>'
-                '</item></instancesSet></item></reservationSet>'
-                + ('<nextToken>page-2</nextToken>' if not page else '')
-                + '</DescribeInstancesResponse>'
-            ).encode() if not page else b'<DescribeInstancesResponse><reservationSet/></DescribeInstancesResponse>'
+                (
+                    "<DescribeInstancesResponse><reservationSet><item><instancesSet><item>"
+                    f"<instanceId>{instance}</instanceId><instanceType>t3.micro</instanceType>"
+                    "</item></instancesSet></item></reservationSet>"
+                    + ("<nextToken>page-2</nextToken>" if not page else "")
+                    + "</DescribeInstancesResponse>"
+                ).encode()
+                if not page
+                else b"<DescribeInstancesResponse><reservationSet/></DescribeInstancesResponse>"
+            )
         elif operation == "ListAliases":
             data = b'{"Aliases": []}'
         elif operation == "ListKeys":
-            data = json.dumps({"Keys": [{"KeyId": "fixture-key", "KeyArn": f"arn:aws:kms:{region}:{account}:key/fixture-key"}]}).encode()
+            data = json.dumps(
+                {
+                    "Keys": [
+                        {
+                            "KeyId": "fixture-key",
+                            "KeyArn": f"arn:aws:kms:{region}:{account}:key/fixture-key",
+                        }
+                    ]
+                }
+            ).encode()
         elif operation == "DescribeKey":
-            data = json.dumps({"KeyMetadata": {"KeyId": "fixture-key", "Arn": f"arn:aws:kms:{region}:{account}:key/fixture-key"}}).encode()
+            data = json.dumps(
+                {
+                    "KeyMetadata": {
+                        "KeyId": "fixture-key",
+                        "Arn": f"arn:aws:kms:{region}:{account}:key/fixture-key",
+                    }
+                }
+            ).encode()
         elif operation == "ListResourceTags":
             data = b'{"Tags": []}'
         elif operation == "GetKeyPolicy":
-            data = b'{}'
+            data = b"{}"
         elif operation == "ListGrants":
             data = b'{"Grants": []}'
         elif operation == "GetKeyRotationStatus":
@@ -256,8 +352,9 @@ def install_transport() -> None:
 
 
 def install_resources() -> None:
-    import openhound_aws.source as source
     from openhound.scheduler import dataflow
+
+    from openhound_aws import source
     from openhound_aws.resources.cloudformation import cloudformation_stack_sets
     from openhound_aws.resources.ec2 import ec2_instances
     from openhound_aws.resources.kms import kms_keys
@@ -267,7 +364,11 @@ def install_resources() -> None:
             record = row.model_dump(by_alias=True)
         else:
             record = row
-        arn = getattr(row, "arn", None) or record.get("Arn") or record.get("StackSet", {}).get("StackSetARN")
+        arn = (
+            getattr(row, "arn", None)
+            or record.get("Arn")
+            or record.get("StackSet", {}).get("StackSetARN")
+        )
         event("yield", record=record, arn=arn)
         inventory = "Instance" if CASE == "ec2" else "StackSet"
         if record.get("AccountId") == ACCOUNTS[0] and inventory in record:
@@ -281,13 +382,25 @@ def install_resources() -> None:
         return ((regions | ec2_instances(auth)).add_map(yielded),)
 
     def kms_group(regions: Any, auth: Any) -> tuple[Any, ...]:
-        return ((regions | kms_keys(auth)).add_map(yielded),) if CASE == "shutdown" else ()
+        return (
+            ((regions | kms_keys(auth)).add_map(yielded),)
+            if CASE in ("shutdown", "delayed")
+            else ()
+        )
 
     source.cloudformation_resources = cf_group
     source.ec2_resources = ec2_group
     source.kms_resources = kms_group
-    for group in ("lambda_resources", "ssm_resources", "s3_resources", "iam_resources", "eks_resources", "organization_resources"):
+    for group in (
+        "lambda_resources",
+        "ssm_resources",
+        "s3_resources",
+        "iam_resources",
+        "eks_resources",
+        "organization_resources",
+    ):
         setattr(source, group, lambda *args, **kwargs: ())
+
     # Remap the framework's fixed /tmp/openhound output without replacing dataflow.
     def fixture_path(value: str) -> Path:
         return ROOT / "output" if value == "/tmp/openhound" else Path(value)
@@ -314,15 +427,34 @@ def install() -> None:
     install_logs()
     install_transport()
     install_resources()
-    versions = {dist.metadata["Name"]: dist.version for dist in importlib.metadata.distributions()}
-    expected = {"openhound": "0.4.2", "openhound-aws": os.environ["OHAWS_REPRO_COLLECTOR_VERSION"], "dlt": "1.26.0", "botocore": "1.43.68", "boto3": "1.43.68", "click": "8.3.3", "typer": "0.25.1"}
-    assert all(versions.get(name) == version for name, version in expected.items()), versions
+    versions = {
+        dist.metadata["Name"]: dist.version
+        for dist in importlib.metadata.distributions()
+    }
+    expected = {
+        "openhound": "0.4.2",
+        "openhound-aws": os.environ["OHAWS_REPRO_COLLECTOR_VERSION"],
+        "dlt": "1.26.0",
+        "botocore": "1.43.68",
+        "boto3": "1.43.68",
+        "click": "8.3.3",
+        "typer": "0.25.1",
+    }
+    assert all(versions.get(name) == version for name, version in expected.items()), (
+        versions
+    )
     import dlt
     import openhound
+
     import openhound_aws
 
-    event("runtime", python=sys.version, platform=platform.platform(), versions=versions,
-          imports={m.__name__: m.__file__ for m in (dlt, openhound, openhound_aws)})
+    event(
+        "runtime",
+        python=sys.version,
+        platform=platform.platform(),
+        versions=versions,
+        imports={m.__name__: m.__file__ for m in (dlt, openhound, openhound_aws)},
+    )
 
 
 # ProcessPoolExecutor uses spawn (max_tasks_per_child=1); child setup runs here.
@@ -331,17 +463,47 @@ install()
 
 def job(job_id: int) -> dict[str, Any]:
     date = "2026-01-01T00:00:00Z"
-    return dict(id=job_id, client_id="fixture", client_name="fixture", event_id=None,
-                execution_time=date, status=0, status_message="fixture",
-                session_collection=False, local_group_collection=False,
-                ad_structure_collection=False, cert_services_collection=False,
-                ca_registry_collection=False, dc_registry_collection=False,
-                all_trusted_domains=False, domain_controller=None,
-                start_time=date, end_time=date, created_at=date, updated_at=date,
-                deleted_at=date, log_path=None, event_title="fixture", last_ingest=date)
+    return {
+        "id": job_id,
+        "client_id": "fixture",
+        "client_name": "fixture",
+        "event_id": None,
+        "execution_time": date,
+        "status": 0,
+        "status_message": "fixture",
+        "session_collection": False,
+        "local_group_collection": False,
+        "ad_structure_collection": False,
+        "cert_services_collection": False,
+        "ca_registry_collection": False,
+        "dc_registry_collection": False,
+        "all_trusted_domains": False,
+        "domain_controller": None,
+        "start_time": date,
+        "end_time": date,
+        "created_at": date,
+        "updated_at": date,
+        "deleted_at": date,
+        "log_path": None,
+        "event_title": "fixture",
+        "last_ingest": date,
+    }
 
 
 def main() -> None:
+    if os.environ.get("OHAWS_REPRO_CLI") == "1":
+        from openhound.main import app
+
+        sys.argv = [
+            "openhound",
+            "collect",
+            "aws",
+            str(ROOT / "output"),
+            "--progress",
+            "log",
+        ]
+        app()
+        return
     from openhound.scheduler.service import Service
 
     outcomes: list[dict[str, Any]] = []
@@ -359,7 +521,11 @@ def main() -> None:
             body = self.rfile.read(length)
             event("bhe_request", method=self.command, path=self.path, bytes=length)
             if self.path.endswith("/available"):
-                response = {"data": [job(ids.pop(0))] if ids else []} if "/jobs/" in self.path else {"data": []}
+                response = (
+                    {"data": [job(ids.pop(0))] if ids else []}
+                    if "/jobs/" in self.path
+                    else {"data": []}
+                )
             elif self.path.endswith("/start"):
                 current = job(json.loads(body)["id"])
                 response = {"data": current}
@@ -369,9 +535,18 @@ def main() -> None:
                 outcome = {"job_id": current["id"], **json.loads(body)}
                 output = ROOT / "output"
                 collect = ROOT / "dlt" / "pipelines" / "aws_collect"
-                event("job_end", **outcome,
-                      output_files=sorted(str(p.relative_to(ROOT)) for p in output.rglob("*") if p.is_file()),
-                      extract_files=sorted(str(p.relative_to(ROOT)) for p in collect.rglob("*.jsonl.gz")))
+                event(
+                    "job_end",
+                    **outcome,
+                    output_files=sorted(
+                        str(p.relative_to(ROOT))
+                        for p in output.rglob("*")
+                        if p.is_file()
+                    ),
+                    extract_files=sorted(
+                        str(p.relative_to(ROOT)) for p in collect.rglob("*.jsonl.gz")
+                    ),
+                )
                 outcomes.append(outcome)
                 if current["id"] == 73001 and CASE != "healthy":
                     (ROOT / "followup").touch()
@@ -379,13 +554,21 @@ def main() -> None:
                     service.exit = True
                 response = {"data": current}
             elif self.path == "/api/v2/ingest":
-                content = gzip.decompress(body) if self.headers.get("Content-Encoding") == "gzip" else body
+                content = (
+                    gzip.decompress(body)
+                    if self.headers.get("Content-Encoding") == "gzip"
+                    else body
+                )
                 with (ROOT / "uploads.jsonl").open("ab") as stream:
                     stream.write(content + b"\n")
                 graph = json.loads(content)["graph"]
-                event("upload_accepted", job_id=current["id"], bytes=len(content),
-                      sha256=hashlib.sha256(content).hexdigest(),
-                      node_ids=[node["id"] for node in graph["nodes"]])
+                event(
+                    "upload_accepted",
+                    job_id=current["id"],
+                    bytes=len(content),
+                    sha256=hashlib.sha256(content).hexdigest(),
+                    node_ids=[node["id"] for node in graph["nodes"]],
+                )
                 response = {}
             elif self.path == "/api/v2/clients/update":
                 response = {}

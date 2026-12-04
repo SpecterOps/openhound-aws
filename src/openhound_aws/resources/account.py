@@ -1,7 +1,11 @@
 import logging
 from typing import Any
 
-from botocore.exceptions import ClientError, ConnectionError, HTTPClientError
+from openhound_aws.collection_execution import (
+    collection_client,
+    collection_unit,
+    resource_identifier,
+)
 
 from ..auth import DEFAULT_REGION, AWSAuth
 from ..main import app
@@ -31,13 +35,14 @@ def accounts(auth: AWSAuth):
     )
     organization_accounts = _organization_accounts(auth, errors)
     for context in auth.contexts:
-        row: dict[str, str] = {"AccountId": context.account_id}
-        account = organization_accounts.get(context.account_id, {})
-        if account.get("Arn"):
-            row["Arn"] = account["Arn"]
-        if account.get("Name"):
-            row["Name"] = account["Name"]
-        yield {**row, **errors.fields}
+        with collection_unit(resource=resource_identifier(context)):
+            row: dict[str, str] = {"AccountId": context.account_id}
+            account = organization_accounts.get(context.account_id, {})
+            if account.get("Arn"):
+                row["Arn"] = account["Arn"]
+            if account.get("Name"):
+                row["Name"] = account["Name"]
+            yield {**row, **errors.fields}
 
 
 def _organization_accounts(
@@ -49,12 +54,14 @@ def _organization_accounts(
 
     accounts: dict[str, dict[str, Any]] = {}
     try:
-        client = ctx.session.client("organizations", endpoint_url=ctx.endpoint_url)
+        client = collection_client(ctx, "organizations", endpoint_url=ctx.endpoint_url)
         for page in client.get_paginator("list_accounts").paginate():
-            for account in page.get("Accounts", []):
-                if account.get("Id"):
-                    accounts[account["Id"]] = account
-    except (ClientError, ConnectionError, HTTPClientError) as error:
+            with collection_unit(resource=resource_identifier(page)):
+                for account in page.get("Accounts", []):
+                    with collection_unit(resource=resource_identifier(account)):
+                        if account.get("Id"):
+                            accounts[account["Id"]] = account
+    except Exception as error:  # noqa: BLE001 - isolate ordinary collection failures
         if errors is None:
             errors = ReadErrors(f"arn:aws:iam::{ctx.account_id}:root", "organizations")
         errors.handle(
@@ -63,7 +70,7 @@ def _organization_accounts(
             ORGANIZATION_ABSENT_CODES,
             operation="ListAccounts",
         )
-        return {}
+        return accounts
 
     return accounts
 
@@ -73,8 +80,8 @@ def regions(account: Account, auth: AWSAuth):
     """DLT resource, fetches the enabled AWS regions used to seed regional collection."""
     ctx = auth[_account_id(account)]
     default_region = ctx.session.region_name or DEFAULT_REGION
-    ec2 = ctx.session.client(
-        "ec2", region_name=default_region, endpoint_url=ctx.endpoint_url
+    ec2 = collection_client(
+        ctx, "ec2", region_name=default_region, endpoint_url=ctx.endpoint_url
     )
     # Region discovery seeds inventory; failure provides no enabled region identities.
     response = ec2.describe_regions(
@@ -91,8 +98,9 @@ def regions(account: Account, auth: AWSAuth):
         return
 
     for region in region_records:
-        region["AccountId"] = ctx.account_id
-        yield region
+        with collection_unit(resource=resource_identifier(region)):
+            region["AccountId"] = ctx.account_id
+            yield region
 
 
 def all_resources(auth: AWSAuth):

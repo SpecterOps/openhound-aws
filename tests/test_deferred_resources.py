@@ -38,13 +38,18 @@ def test_safe_defer_drops_aws_api_failures() -> None:
     assert deferred_call()() is None
 
 
-def test_safe_defer_preserves_programming_errors() -> None:
+def test_safe_defer_reports_programming_errors(caplog) -> None:
+    import logging
+
+    caplog.set_level(logging.INFO)
+
     @safe_defer
     def deferred_call():
         raise ValueError("invalid resource data")
 
-    with pytest.raises(ValueError, match="invalid resource data"):
-        deferred_call()()
+    assert deferred_call()() is None
+    assert "ValueError" in caplog.text
+    assert "invalid resource data" not in caplog.text
 
 
 class FakeObjectPaginator:

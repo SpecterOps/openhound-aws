@@ -1,18 +1,17 @@
 import json
 import logging
+import re
 from collections.abc import Callable
 from contextvars import copy_context
 from functools import wraps
 
 import dlt
 from botocore.exceptions import (
-    BotoCoreError,
     ClientError,
-    ConnectionError,
-    HTTPClientError,
 )
 
-from openhound_aws.collection_errors import is_permission_error, record_failure
+from openhound_aws.collection_errors import error_category, record_failure
+from openhound_aws.collection_execution import preserve_control_flow
 
 from ..main import app
 from ..models import Account, AWSResource
@@ -36,17 +35,21 @@ class ReadErrors:
 
     def handle(
         self,
-        error: ClientError | ConnectionError | HTTPClientError,
+        error: Exception,
         attribute: str,
         absence_codes: tuple[str, ...],
         *,
         operation: str,
     ) -> bool:
+        preserve_control_flow(error)
         if isinstance(error, ClientError):
-            code = error.response.get("Error", {}).get("Code", "Unknown")
+            code = error_category(error)
             if code in absence_codes:
                 return True
-            operation = error.operation_name
+            if isinstance(error.operation_name, str) and re.fullmatch(
+                r"[A-Za-z_][A-Za-z0-9_]{0,79}", error.operation_name
+            ):
+                operation = error.operation_name
         else:
             code = type(error).__name__
         qualified_operation = f"{self.service}:{operation}"
@@ -60,15 +63,6 @@ class ReadErrors:
         )
         record_failure(
             error, service=self.service, operation=operation, resource=self.arn
-        )
-        if is_permission_error(error):
-            return False
-        logger.warning(
-            "AWS collection is partial: resource=%s operation=%s attribute=%s error_code=%s",
-            self.arn,
-            qualified_operation,
-            attribute,
-            code,
         )
         return False
 
@@ -88,7 +82,8 @@ def safe_defer(func: Callable) -> Callable:
     def wrapper(*args, **kwargs):
         try:
             return func(*args, **kwargs)
-        except (BotoCoreError, ClientError) as error:
+        except Exception as error:  # noqa: BLE001 - isolate ordinary collection failures
+            preserve_control_flow(error)
             record = args[0] if args and isinstance(args[0], dict) else {}
             arn = (
                 record.get("Arn")
@@ -97,24 +92,7 @@ def safe_defer(func: Callable) -> Callable:
                 or record.get("KeyMetadata", {}).get("Arn")
                 or (args[0] if args and isinstance(args[0], str) else "unknown")
             )
-            operation = (
-                error.operation_name if isinstance(error, ClientError) else "unknown"
-            )
-            code = (
-                error.response.get("Error", {}).get("Code", "Unknown")
-                if isinstance(error, ClientError)
-                else type(error).__name__
-            )
             record_failure(error, resource=arn)
-            if is_permission_error(error):
-                return None
-            logger.warning(
-                "AWS collection is partial: resource=%s operation=%s error_code=%s; skipping deferred resource %s",
-                arn,
-                operation,
-                code,
-                func.__name__,
-            )
             return None
 
     @wraps(func)

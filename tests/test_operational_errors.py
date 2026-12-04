@@ -4,7 +4,6 @@ import logging
 from pathlib import Path
 
 import pytest
-from dlt.extract.exceptions import ResourceExtractionError
 from openhound.main import app
 from typer.testing import CliRunner
 
@@ -42,7 +41,7 @@ def test_blank_credentials_fail_before_aws(field):
         credentials.validate()
 
 
-def test_resource_iteration_failure_is_fatal_and_redacted(caplog):
+def test_resource_iteration_failure_preserves_records_and_is_redacted(caplog):
     from openhound_aws.asset import AWSOpenHound
 
     collector = AWSOpenHound("offline")
@@ -52,8 +51,7 @@ def test_resource_iteration_failure_is_fatal_and_redacted(caplog):
         yield {"id": 1}
         raise RuntimeError("secret-value-in-provider-output")
 
-    with pytest.raises(ResourceExtractionError):
-        list(broken)
+    assert list(broken) == [{"id": 1}]
     assert "secret-value-in-provider-output" not in caplog.text
 
 
@@ -270,7 +268,8 @@ def test_command_control_signals_propagate(signal, monkeypatch, tmp_path):
         ("resource_explorer", "resources", False),
     ],
 )
-def test_service_inventory_failure_propagates(module, name, regional, phase, caplog):
+def test_service_inventory_failure_is_isolated(module, name, regional, phase, caplog):
+    caplog.set_level(logging.INFO)
     import importlib
     from types import SimpleNamespace
 
@@ -327,8 +326,9 @@ def test_service_inventory_failure_propagates(module, name, regional, phase, cap
         from openhound_aws.auth import BucketPolicyConfiguration
 
         args.append(BucketPolicyConfiguration(include=True))
-    with pytest.raises(ResourceExtractionError):
-        list(dlt.resource([row], name="offline_input") | resource(*args))
+    rows = list(dlt.resource([row], name="offline_input") | resource(*args))
+    assert len(rows) == (1 if name == "gaad" and phase == "later_page" else 0)
+    assert "EndpointConnectionError" in caplog.text
     assert "secret-value-in-provider-output" not in caplog.text
 
 

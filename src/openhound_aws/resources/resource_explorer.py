@@ -1,3 +1,9 @@
+from openhound_aws.collection_execution import (
+    collection_client,
+    collection_unit,
+    resource_identifier,
+)
+
 from ..auth import AWSAuth
 from ..main import app
 from ..models import Account, Resource
@@ -12,7 +18,7 @@ def resources(account: Account, auth: AWSAuth):
         (Resource): Resource Explorer records.
     """
     ctx = auth[_account_id(account)]
-    re = ctx.session.client("resource-explorer-2")
+    re = collection_client(ctx, "resource-explorer-2")
     # View discovery and search are inventory prerequisites, not resource hydration.
     # Neither call supplies unseen identities; the wrapper skips denied inventory.
     views = re.list_views()
@@ -25,4 +31,5 @@ def resources(account: Account, auth: AWSAuth):
             QueryString="arn",
             MaxResults=1000,
         ):
-            yield from page.get("Resources", [])
+            with collection_unit(resource=resource_identifier(page)):
+                yield from page.get("Resources", [])
