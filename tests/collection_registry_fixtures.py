@@ -121,7 +121,27 @@ class BrokenRecord(dict):
         raise RuntimeError("synthetic-secret-item")
 
 
-def fixture(name, account, region, fault=None, failures=None, item_fault=False):
+class BrokenModel:
+    def __init__(self, original):
+        self.original = original
+
+    def __getattr__(self, name):
+        if name in {
+            "arn",
+            "name",
+            "account_id",
+            "region",
+            "region_name",
+            "policy_arn",
+            "policy_name",
+        }:
+            return getattr(self.original, name)
+        raise RuntimeError("synthetic-secret-local-item")
+
+
+def fixture(
+    name, account, region, fault=None, failures=None, item_fault=False, page_fault=None
+):
     """Return arguments, transport events and the real column model for a site."""
     events = []
     failures = failures if failures is not None else CollectionFailures()
@@ -285,6 +305,7 @@ def fixture(name, account, region, fault=None, failures=None, item_fault=False):
     }
 
     item_injected = False
+    page_injected = False
 
     def corrupt(value):
         nonlocal item_injected
@@ -299,6 +320,10 @@ def fixture(name, account, region, fault=None, failures=None, item_fault=False):
                 events.append(("item-fault", {}))
                 if name == "gaad":
                     return {**value, "CreateDate": "synthetic-secret-invalid-date"}
+                if name == "cloudformation_stack_resources":
+                    # This transformer forwards the item without reading it;
+                    # inject at its actual validation site instead.
+                    return {**value, "LogicalResourceId": object()}
                 return BrokenRecord(value)
             return {k: corrupt(v) for k, v in value.items()}
         return value
@@ -419,9 +444,33 @@ def fixture(name, account, region, fault=None, failures=None, item_fault=False):
             return {"Views": [arn("resource-explorer-2", "view", "fixture")]}
         raise AssertionError(f"Missing synthetic operation: {operation}")
 
+    client_count = 0
+
     class Client:
+        def __init__(self, owned):
+            self.owned = owned
+            self.identity = None
+
         def __getattr__(self, operation):
-            return lambda **kwargs: request(operation, **kwargs)
+            def call(**kwargs):
+                if self.owned and self.identity is None:
+                    self.identity = next(
+                        (
+                            str(kwargs[k])
+                            for k in (
+                                "name",
+                                "principalArn",
+                                "nodegroupName",
+                                "associationId",
+                                "Bucket",
+                            )
+                            if k in kwargs
+                        ),
+                        None,
+                    )
+                return request(operation, **kwargs)
+
+            return call
 
         def get_paginator(self, operation):
             events.append(("setup:" + operation, {}))
@@ -429,6 +478,7 @@ def fixture(name, account, region, fault=None, failures=None, item_fault=False):
                 fault("setup:" + operation, {})
 
             def pages(**kwargs):
+                nonlocal page_injected
                 events.append(("page:" + operation, deepcopy(kwargs)))
                 # Two independent pages give the generic probe prior output to retain.
                 if operation == "list_children":
@@ -450,20 +500,48 @@ def fixture(name, account, region, fault=None, failures=None, item_fault=False):
                         else deepcopy(page_data[operation])
                     )
                 yield from data
+                if (
+                    page_fault == operation
+                    and not page_injected
+                    and any(
+                        any(isinstance(v, list) and v for v in page.values())
+                        for page in data
+                    )
+                ):
+                    page_injected = True
+                    events.append(("page-item-fault", {}))
+                    yield BrokenRecord()
+                    yield from deepcopy(data)
                 if fault is not None:
                     fault("page:" + operation, kwargs)
 
             return SimpleNamespace(paginate=pages)
 
         def close(self):
-            events.append(("close", {}))
+            identity = {"resource": self.identity} if self.identity else {}
+            events.append(("close", identity))
             if fault is not None:
-                fault("close", {})
+                fault("close", identity)
+
+    def create_client(service, **kwargs):
+        nonlocal client_count
+        client_count += 1
+        events.append(("client", {"service": service, **kwargs}))
+        if fault is not None:
+            fault("client", {"service": service, **kwargs})
+        owned = client_count > 1 and name in {
+            "eks",
+            "eks_cluster_access_entries",
+            "eks_node_groups",
+            "eks_pod_identity_associations",
+            "s3_buckets",
+        }
+        return Client(owned)
 
     context = SimpleNamespace(
         account_id=account,
         endpoint_url=None,
-        session=SimpleNamespace(region_name=region, client=lambda *a, **kw: Client()),
+        session=SimpleNamespace(region_name=region, client=create_client),
     )
     auth = Auth(context, failures)
     args = {"auth": auth}
@@ -535,4 +613,30 @@ def fixture(name, account, region, fault=None, failures=None, item_fault=False):
                 "rule": [{"match_bucket": ".*", "match_object": ".*", "include": True}],
             }
         )
+    if item_fault and name in {
+        "users",
+        "groups",
+        "roles",
+        "policies",
+        "inline_policies",
+        "permission_boundaries",
+        "policy_attachments",
+    }:
+        field = {
+            "groups": "group_detail_list",
+            "roles": "role_detail_list",
+            "policies": "policies",
+        }.get(name, "user_detail_list")
+        values = list(getattr(upstream, field))
+        values[1] = BrokenModel(values[1])
+        upstream = upstream.model_copy(update={field: values})
+        events.append(("item-fault", {}))
+    elif item_fault and name in {
+        "resource_identity",
+        "kms_resource_policies",
+        "lambda_resource_policies",
+        "s3_resource_policies",
+    }:
+        upstream = BrokenModel(upstream)
+        events.append(("item-fault", {}))
     return upstream, args, events

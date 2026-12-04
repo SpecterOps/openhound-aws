@@ -54,13 +54,21 @@ def model_for(resource):
     raise AssertionError(f"Registration has no column fixture: {function.__name__}")
 
 
-def collect(name, account, region, fault=None, failures=None, item_fault=False):
-    upstream, args, events = fixture(name, account, region, fault, failures, item_fault)
+def collect(
+    name, account, region, fault=None, failures=None, item_fault=False, page_fault=None
+):
+    upstream, args, events = fixture(
+        name, account, region, fault, failures, item_fault, page_fault
+    )
     resource = REGISTRY[name]
     if name in ROOTS:
         stream = resource(**args)
     else:
         stream = dlt.resource([upstream], name="registry_input") | resource(**args)
+    if name == "policies":
+        from openhound_aws.resources.iam import _unique_aws_managed_policies
+
+        stream.add_filter(_unique_aws_managed_policies())
     token = run_failures.set(failures)
     try:
         rows = list(stream)
@@ -100,6 +108,11 @@ def test_registered_collection_boundary_contract(name, monkeypatch, caplog):
         calls, injected = 0, False
         failed_kwargs = {}
         target = 2 if sum(op == operation for op, _ in traces[SCOPES[0]]) >= 3 else 1
+        if (
+            operation == "client"
+            and sum(op == operation for op, _ in traces[SCOPES[0]]) >= 4
+        ):
+            target = 3  # Discovery, before, then the failed child client.
         failures = CollectionFailures()
         results, events = {}, {}
 
@@ -156,9 +169,17 @@ def test_registered_collection_boundary_contract(name, monkeypatch, caplog):
         if (
             target == 2
             and not operation.startswith(("setup:", "page:"))
-            and operation != "close"
+            and operation not in {"close", "client"}
         ):
-            assert events[SCOPES[0]] == traces[SCOPES[0]], (
+            # A failed bucket-location read legitimately changes the next client's
+            # region to unknown. All independent reads and their arguments still
+            # run; client count and lifetime must also remain the same.
+            assert sum(op == "client" for op, _ in events[SCOPES[0]]) == sum(
+                op == "client" for op, _ in traces[SCOPES[0]]
+            )
+            assert [e for e in events[SCOPES[0]] if e[0] != "client"] == [
+                e for e in traces[SCOPES[0]] if e[0] != "client"
+            ], (
                 name,
                 operation,
                 events[SCOPES[0]],
@@ -181,17 +202,62 @@ def test_registered_collection_boundary_contract(name, monkeypatch, caplog):
                 name,
                 operation,
             )
+        if (
+            target == 2
+            and operation not in {"close", "client"}
+            and not operation.startswith(("setup:", "page:"))
+        ):
+            supported = [
+                row for row in results[SCOPES[0]] if hasattr(row, "collection_partial")
+            ]
+            if supported and len(results[SCOPES[0]]) == len(baseline[SCOPES[0]]):
+                assert sum(row.collection_partial for row in supported) == 1, (
+                    name,
+                    operation,
+                )
         assert "synthetic-secret" not in caplog.text
         assert all(r.exc_info is None for r in caplog.records)
+    for operation in [op[5:] for op in operations if op.startswith("page:")]:
+        failures = CollectionFailures()
+        rows, events = collect(
+            name, *SCOPES[0], failures=failures, page_fault=operation
+        )
+        assert any(op == "page-item-fault" for op, _ in events)
+        assert sum(failures.calls.values()) == 1, (name, operation, failures.calls)
+        key = next(iter(failures.calls))
+        assert key[2] == ACCOUNTS[0] and key[3] in {REGIONS[0], "global"}
+        # A malformed page is inserted *between* two copies of the healthy
+        # provider page. Both earlier output and subsequent pages must survive.
+        # Attribute-only pages change their owner's metadata, not row count.
+        optional_pages = {
+            "list_aliases",
+            "list_grants",
+            "list_resource_tags",
+            "list_targets_for_policy",
+            "list_accounts",
+        }
+        expected_count = len(baseline[SCOPES[0]]) * (
+            1 if operation in optional_pages else 2
+        )
+        assert len(rows) == expected_count, (name, operation, len(rows), expected_count)
+        for unit in SCOPES[1:]:
+            later, _ = collect(name, *unit, failures=failures)
+            assert encoded(later) == encoded(baseline[unit])
+        assert len(failures.calls) == 1
+
     model = model_for(REGISTRY[name])
     original = model.model_validate
     injected, failed_identity = False, None
+    validated_count = 0
+    validation_target = 2 if len(baseline[SCOPES[0]]) >= 3 else 1
     failures = CollectionFailures()
 
     def validate(value, *args, **kwargs):
-        nonlocal injected, failed_identity
+        nonlocal injected, failed_identity, validated_count
         scope = collection_scope.get()
         if not injected and scope is not None and scope.account == ACCOUNTS[0]:
+            validated_count += 1
+        if not injected and validated_count == validation_target:
             injected = True
             from openhound_aws.collection_execution import resource_identifier
 
@@ -203,8 +269,10 @@ def test_registered_collection_boundary_contract(name, monkeypatch, caplog):
         patch.setattr(model, "model_validate", validate)
         for unit in SCOPES:
             rows, _ = collect(name, *unit, failures=failures)
-            if unit != SCOPES[0]:
-                assert encoded(rows) == encoded(baseline[unit]), (name, "model", unit)
+            expected = encoded(baseline[unit])
+            if unit == SCOPES[0]:
+                expected.pop(validation_target - 1)
+            assert encoded(rows) == expected, (name, "model", unit)
     assert injected, name
     assert sum(failures.calls.values()) == 1, (name, "model", failures.calls)
     key = next(iter(failures.calls))
@@ -268,6 +336,17 @@ def test_optional_read_scope_is_shared_by_client_cleanup(caplog):
 # projections use their actual model boundary above. Deferred EKS child strings
 # additionally have the maintained reviewer client/validation/cleanup probes.
 ITEM_INVENTORIES = {
+    "users",
+    "groups",
+    "roles",
+    "policies",
+    "inline_policies",
+    "permission_boundaries",
+    "policy_attachments",
+    "resource_identity",
+    "kms_resource_policies",
+    "lambda_resource_policies",
+    "s3_resource_policies",
     "cloudformation_stacks",
     "cloudformation_stack_resources",
     "cloudformation_stack_sets",
@@ -304,6 +383,213 @@ def test_registered_item_failure_retains_siblings(name, caplog):
     assert sum(failures.calls.values()) == 1, (name, failures.calls)
     key = next(iter(failures.calls))
     assert key[2] == ACCOUNTS[0] and key[3] in {REGIONS[0], "global"}, (name, key)
-    assert "broken" in key[4], (name, key)
+    assert (
+        "broken"
+        if name
+        not in {
+            "resource_identity",
+            "kms_resource_policies",
+            "lambda_resource_policies",
+            "s3_resource_policies",
+        }
+        else "parent"
+    ) in key[4], (name, key)
     assert "synthetic-secret" not in caplog.text
     assert all(r.exc_info is None for r in caplog.records)
+
+
+@pytest.mark.parametrize(
+    "field", ["UserDetailList", "GroupDetailList", "RoleDetailList", "Policies"]
+)
+def test_composite_model_validation_retains_independent_children(
+    field, monkeypatch, caplog
+):
+    """Nested model items use the same mechanism as top-level registrations."""
+    import collection_registry_fixtures as fixtures
+
+    original = fixtures.gaad_page
+
+    def page(account):
+        value = original(account)
+        if account == ACCOUNTS[0]:
+            record = value[field][1]
+            if field == "Policies":
+                record["PolicyVersionList"] = [
+                    {"VersionId": "before"},
+                    {
+                        "VersionId": "broken",
+                        "IsDefaultVersion": "synthetic-secret-invalid-bool",
+                    },
+                    {"VersionId": "after"},
+                ]
+            else:
+                title = {
+                    "UserDetailList": "User",
+                    "GroupDetailList": "Group",
+                    "RoleDetailList": "Role",
+                }[field]
+                record[title + "PolicyList"] = [
+                    {"PolicyName": "before", "PolicyDocument": {}},
+                    {
+                        "PolicyName": "broken",
+                        "PolicyDocument": "synthetic-secret-invalid-document",
+                    },
+                    {"PolicyName": "after", "PolicyDocument": {}},
+                ]
+        return value
+
+    monkeypatch.setattr(fixtures, "gaad_page", page)
+    caplog.set_level(logging.INFO)
+    failures = CollectionFailures()
+    for account in ACCOUNTS:
+        rows, _ = collect("gaad", account, REGIONS[0], failures=failures)
+        assert len(rows) == 1
+        data = json.loads(encoded(rows)[0])
+        if field == "Policies" and account == ACCOUNTS[0]:
+            assert [p["PolicyName"] for p in data[field]] == ["before", "after"]
+            continue
+        assert len(data[field]) == 3, "A bad inline policy must not erase its principal"
+        if account == ACCOUNTS[0]:
+            children = data[field][1][
+                "PolicyVersionList"
+                if field == "Policies"
+                else {
+                    "UserDetailList": "UserPolicyList",
+                    "GroupDetailList": "GroupPolicyList",
+                    "RoleDetailList": "RolePolicyList",
+                }[field]
+            ]
+            assert [
+                c["VersionId" if field == "Policies" else "PolicyName"]
+                for c in children
+            ] == ["before", "after"]
+    assert sum(failures.calls.values()) == 1
+    key = next(iter(failures.calls))
+    assert key[2:4] == (ACCOUNTS[0], "global")
+    assert "broken" in key[4]
+    assert "synthetic-secret" not in caplog.text
+
+
+def test_every_collection_site_uses_the_shared_mechanism():
+    """New registrations, reads and iteration sites cannot silently evade fixtures."""
+    import sys
+    from pathlib import Path
+
+    source_root = Path(resources.__file__).parent
+    paths = {str(p) for p in source_root.glob("*.py")}
+    visited = set()
+
+    def local(frame, event, arg):
+        if event == "line":
+            visited.add((frame.f_code.co_filename, frame.f_lineno))
+        return local
+
+    def trace(frame, event, arg):
+        if frame.f_code.co_filename in paths:
+            return local
+        return None
+
+    previous = sys.gettrace()
+    try:
+        sys.settrace(trace)
+        for name in REGISTRY:
+            rows, _ = collect(name, *SCOPES[0], failures=CollectionFailures())
+            assert rows, name
+    finally:
+        sys.settrace(previous)
+    missing = []
+    for path in sorted(source_root.glob("*.py")):
+        if path.name in {"__init__.py", "common.py"}:
+            continue
+        tree = ast.parse(path.read_text())
+        for function in tree.body:
+            if (
+                not isinstance(function, ast.FunctionDef)
+                or function.name == "all_resources"
+            ):
+                continue
+            for node in ast.walk(function):
+                assert not isinstance(node, ast.ExceptHandler), (
+                    f"{path.name}:{node.lineno}: service-specific exception handler"
+                )
+                if (
+                    isinstance(node, ast.For)
+                    and not isinstance(node.iter, (ast.Tuple, ast.List))
+                    and function.name != "_policy_document"
+                ):
+                    assert (
+                        isinstance(node.iter, ast.Call)
+                        and isinstance(node.iter.func, ast.Name)
+                        and node.iter.func.id == "collection_iter"
+                    ), f"{path.name}:{node.lineno}: unguarded iteration"
+                if not isinstance(node, ast.Call):
+                    continue
+                call = node.func
+                guarded = (
+                    isinstance(call, ast.Name)
+                    and call.id
+                    in {
+                        "collection_client",
+                        "collection_iter",
+                        "collection_unit",
+                        "validate_collection_model",
+                    }
+                ) or (
+                    isinstance(call, ast.Attribute)
+                    and call.attr in {"capture", "read", "get_paginator", "paginate"}
+                )
+                if guarded and (str(path), node.lineno) not in visited:
+                    missing.append(
+                        f"{path.name}:{node.lineno}:{function.name}:{ast.unparse(call)}"
+                    )
+    assert not missing, "Collection sites without an executing fixture: " + ", ".join(
+        missing
+    )
+
+
+@pytest.mark.parametrize("name", ["inline_policies", "policy_attachments"])
+def test_nested_items_keep_each_owning_principal(name, monkeypatch, caplog):
+    import collection_registry_fixtures as fixtures
+
+    original = fixtures.fixture
+
+    class BadChild:
+        def __getattr__(self, attribute):
+            if attribute == "policy_name" and name == "inline_policies":
+                return "same"
+            if attribute == "policy_arn" and name == "policy_attachments":
+                return f"arn:aws:iam::{ACCOUNTS[0]}:policy/same"
+            if attribute not in {"policy_document", "policy_name"}:
+                raise AttributeError(attribute)
+            raise RuntimeError("synthetic-secret-nested-child")
+
+    def make(*args, **kwargs):
+        upstream, options, events = original(*args, **kwargs)
+        if args[0] == name and args[1] == ACCOUNTS[0]:
+            for user in upstream.user_detail_list[:2]:
+                field = (
+                    "user_policy_list"
+                    if name == "inline_policies"
+                    else "attached_managed_policies"
+                )
+                good = getattr(user, field)[0]
+                setattr(user, field, [good, BadChild(), good])
+        return upstream, options, events
+
+    monkeypatch.setitem(collect.__globals__, "fixture", make)
+    caplog.set_level(logging.INFO)
+    failures = CollectionFailures()
+    rows, _ = collect(name, *SCOPES[0], failures=failures)
+    assert (
+        len(rows) == 11
+    )  # All healthy inline/attached policies, all three principal types.
+    assert sum(failures.calls.values()) == 2
+    assert len(failures.calls) == 2, (
+        "The same child identity in different parents must not merge"
+    )
+    assert {key[4].split(" -> ", 1)[0] for key in failures.calls} == {
+        f"arn:aws:iam::{ACCOUNTS[0]}:user/before",
+        f"arn:aws:iam::{ACCOUNTS[0]}:user/broken",
+    }
+    assert all(key[4].endswith("same") for key in failures.calls)
+    assert "synthetic-secret" not in caplog.text
