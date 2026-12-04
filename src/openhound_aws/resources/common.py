@@ -18,6 +18,7 @@ from openhound_aws.collection_errors import (
     collection_scope,
     error_category,
     record_failure,
+    run_failures,
 )
 from openhound_aws.collection_execution import preserve_control_flow
 
@@ -121,11 +122,14 @@ def safe_defer(
 
     @wraps(func)
     def schedule(*args, **kwargs):
-        scope = collection_scope.get() or CollectionScope()
+        context = copy_context()
         if resource is not None:
+            scope = collection_scope.get() or CollectionScope(
+                failures=run_failures.get()
+            )
             scope = replace(scope, related_resource=resource(*args, **kwargs))
-        with bind_scope(scope):
-            context = copy_context()
+            with bind_scope(scope):
+                context = copy_context()
         return dlt.defer(lambda: context.run(wrapper, *args, **kwargs))()
 
     return schedule
