@@ -2,6 +2,7 @@ import ast
 import json
 import logging
 import os
+from concurrent.futures import CancelledError
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -192,6 +193,9 @@ def test_second_profile_for_the_same_account_is_skipped(tmp_path, opened, caplog
     assert json.loads(summary.split("AWS collection summary: ", 1)[1]) == {
         "collected": [MANAGEMENT, MEMBER, OTHER],
         "skipped": {},
+        "outcome": "complete",
+        "complete": [MANAGEMENT, MEMBER, OTHER],
+        "partial": [],
     }
 
 
@@ -523,6 +527,9 @@ def test_summary_retains_accounts_and_skip_reasons(config_file, opened, caplog):
     assert json.loads(records[0].split("AWS collection summary: ", 1)[1]) == {
         "collected": [MANAGEMENT, OTHER],
         "skipped": {MEMBER: "AccessDenied"},
+        "outcome": "partial",
+        "complete": [MANAGEMENT, OTHER],
+        "partial": [],
     }
     assert f"openhound-account-{MEMBER}" in caplog.text
 
@@ -546,6 +553,9 @@ def test_summary_does_not_invent_account_ids_for_failed_profiles(
     assert json.loads(summary.split("AWS collection summary: ", 1)[1]) == {
         "collected": [MANAGEMENT, MEMBER, OTHER],
         "skipped": {"unknown": "AccessDenied"},
+        "outcome": "partial",
+        "complete": [MANAGEMENT, MEMBER, OTHER],
+        "partial": [],
     }
 
 
@@ -563,7 +573,19 @@ def test_collect_logs_one_summary_after_pipeline_returns(
     opened.profiles[f"openhound-account-{MEMBER}"] = denied()
     caplog.set_level(logging.INFO)
     events = []
-    load_info = SimpleNamespace(load_packages=[])
+    load_info = SimpleNamespace(
+        load_packages=[
+            SimpleNamespace(
+                jobs={
+                    "completed_jobs": [
+                        SimpleNamespace(
+                            job_file_info=SimpleNamespace(table_name="accounts")
+                        )
+                    ]
+                }
+            )
+        ]
+    )
 
     def run(pipeline, source):
         assert "AWS collection summary" not in caplog.text
@@ -600,20 +622,12 @@ def test_collect_logs_one_summary_after_pipeline_returns(
     assert MEMBER in summaries[0] and "AccessDenied" in summaries[0]
     summary = json.loads(summaries[0].split("AWS collection summary: ", 1)[1])
     assert summary == {
+        "outcome": "unable to collect" if fails else "partial",
         "collected": [] if fails else [MANAGEMENT, OTHER],
-        "skipped": (
-            {
-                MEMBER: "AccessDenied",
-                MANAGEMENT: "collection interrupted",
-                OTHER: "collection interrupted",
-            }
-            if fails
-            else {MEMBER: "AccessDenied"}
-        ),
+        "complete": [] if fails else [MANAGEMENT, OTHER],
+        "partial": [],
+        "skipped": {MEMBER: "AccessDenied"},
     }
-    assert (
-        "AWS collection interrupted" if fails else "AWS collection completed"
-    ) in caplog.text
 
 
 @pytest.mark.parametrize(
@@ -796,3 +810,109 @@ def test_failed_authentication_cli_reports_calls_before_extraction(
     summary = caplog.text.split("AWS failed collection calls:")[-1]
     assert "sts:GetCallerIdentity" in summary
     assert all(account in summary for account in (MANAGEMENT, MEMBER, OTHER))
+
+
+@pytest.mark.parametrize("phase", ["construct", "submit", "shutdown"])
+def test_executor_failure_preserves_independent_profiles(
+    phase, config_file, opened, monkeypatch, caplog
+):
+    from concurrent.futures import ThreadPoolExecutor
+
+    class Executor:
+        def __init__(self, **kwargs):
+            if phase == "construct":
+                raise RuntimeError("synthetic-secret")
+            self.pool = ThreadPoolExecutor(**kwargs)
+            self.submitted = 0
+
+        def submit(self, *args):
+            self.submitted += 1
+            if phase == "submit" and self.submitted == 1:
+                raise RuntimeError("synthetic-secret")
+            return self.pool.submit(*args)
+
+        def shutdown(self, **kwargs):
+            self.pool.shutdown(**kwargs)
+            if phase == "shutdown":
+                raise RuntimeError("synthetic-secret")
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *args):
+            self.shutdown(wait=True)
+
+    monkeypatch.setattr(auth_module, "ThreadPoolExecutor", Executor)
+    auth = AWSAuth(config_file)
+    with caplog.at_level(logging.INFO):
+        contexts = auth.contexts
+        auth.log_summary()
+    assert {c.account_id for c in contexts} == (
+        {MEMBER, OTHER} if phase == "submit" else {MANAGEMENT, MEMBER, OTHER}
+    )
+    assert auth.failures.calls
+    assert "synthetic-secret" not in caplog.text
+
+
+def test_diagnostic_failure_keeps_usable_session(monkeypatch, caplog, tmp_path):
+    from openhound_aws.collection_errors import CollectionFailures
+
+    session = object()
+    monkeypatch.setattr(auth_module, "sdk_session", lambda *a, **kw: session)
+
+    def fail(*args):
+        raise RuntimeError("synthetic-secret")
+
+    monkeypatch.setattr(auth_module, "_log_profile_source", fail)
+    failures = CollectionFailures()
+    with caplog.at_level(logging.INFO):
+        assert (
+            auth_module.profile_session(
+                tmp_path / "config", "profile", failures=failures
+            )
+            is session
+        )
+    assert len(failures.calls) == 1
+    assert "synthetic-secret" not in caplog.text
+
+
+@pytest.mark.parametrize(
+    "signal", [RuntimeError, CancelledError, KeyboardInterrupt, SystemExit]
+)
+def test_identity_failure_survives_sts_cleanup_failure(
+    signal, monkeypatch, tmp_path, caplog
+):
+    primary = signal("synthetic-secret-identity")
+
+    def identity():
+        raise primary
+
+    def close():
+        raise RuntimeError("synthetic-secret-cleanup")
+
+    monkeypatch.setattr(
+        auth_module,
+        "profile_session",
+        lambda *args, **kwargs: SimpleNamespace(
+            client=lambda *a, **kw: SimpleNamespace(
+                get_caller_identity=identity, close=close
+            )
+        ),
+    )
+    auth = AWSAuth(tmp_path / "unused-config")
+    with caplog.at_level(logging.INFO), pytest.raises(signal) as caught:
+        auth._open("fixture-profile")
+    assert caught.value is primary
+    cleanup_calls = {
+        (
+            "sts:CloseClient",
+            "RuntimeError",
+            "unknown",
+            "global",
+            "fixture-profile",
+        ): 1
+    }
+    # A chained cancellation remains control flow, including during cleanup.
+    assert auth.failures.calls == (cleanup_calls if signal is RuntimeError else {})
+    assert "synthetic-secret" not in caplog.text
+    assert all(record.exc_info is None for record in caplog.records)

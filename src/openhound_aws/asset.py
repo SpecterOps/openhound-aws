@@ -3,7 +3,8 @@
 import inspect
 import logging
 from collections.abc import Callable, Iterator
-from concurrent.futures import CancelledError
+from contextlib import ExitStack
+from contextvars import copy_context
 from functools import wraps
 from typing import Any
 
@@ -18,17 +19,22 @@ from openhound.core.asset import (  # type: ignore[import-untyped]
 )
 
 from openhound_aws.collection_errors import (
-    bind_scope,
-    is_permission_error,
-    record_failure,
+    CollectionScope,
+    collection_scope,
     resource_scope,
+    run_failures,
+)
+from openhound_aws.collection_execution import (
+    collection_iter,
+    collection_unit,
+    resource_cleanup,
+    resource_identifier,
+    validate_collection_model,
 )
 from openhound_aws.errors import (
-    OperationalError,
     close_resource,
     command_boundary,
     command_cleanup,
-    failure_message,
 )
 from openhound_aws.graph import Edge
 
@@ -86,35 +92,88 @@ class AWSOpenHound(OpenHound):
         return self._command("convert", super().convert(**kwargs), convert)
 
     def _resource(self, factory: Any, *args: Any, **kwargs: Any) -> Callable:
+        kwargs["parallelized"] = False
+
         # Register directly with DLT: the framework's generic resource wrapper
         # swallows ordinary failures and logs their potentially secret values.
         def decorator(func: Any) -> Any:
             @wraps(func)
             def checked(*values: Any, **options: Any) -> Iterator[Any]:
-                scope = resource_scope(func, values, options)
+                scope = CollectionScope(
+                    failures=run_failures.get(), operation=func.__name__
+                )
+                # Every generator owns a Context, retained across next()/yield.
+                # A suspended item must neither lose its identity on resume nor
+                # leak it to another DLT resource in the caller's context.
+                context = copy_context()
+                context.run(collection_scope.set, scope)
+
+                def resolve_scope() -> bool:
+                    with collection_unit(
+                        operation="ResolveContext", item=False
+                    ) as outcome:
+                        context_scope = resource_scope(func, values, options)
+                    if outcome.failed:
+                        return False
+                    collection_scope.set(context_scope)
+                    return True
+
+                if not context.run(resolve_scope):
+                    return
+                cleanup = ExitStack()
+                context.run(resource_cleanup.set, cleanup)
+                sentinel = object()
+
+                def start() -> Any:
+                    with collection_unit(operation=func.__name__, item=False):
+                        return func(*values, **options)
+                    return None
+
+                def validate(item: Any) -> Any:
+                    identity = resource_identifier(item)
+                    with collection_unit(
+                        identity, operation=func.__name__, item=False
+                    ) as outcome:
+                        if callable(item):
+                            item = item()
+                        if item is None:
+                            return sentinel
+                        identity = resource_identifier(item) or identity
+                        with collection_unit(
+                            identity, operation=func.__name__, item=False
+                        ) as validation:
+                            model = kwargs.get("columns")
+                            if model is not None and hasattr(model, "model_validate"):
+                                validated, item = validate_collection_model(model, item)
+                                dumped = validated.model_dump(
+                                    by_alias=True, mode="json"
+                                )
+                                if not isinstance(item, dict):
+                                    item = dumped
+                        if validation.failed:
+                            return sentinel
+                    return sentinel if outcome.failed else item
+
+                result = context.run(start)
+                iterator = collection_iter(
+                    lambda: result if inspect.isgenerator(result) else (result,),
+                    operation=func.__name__,
+                )
                 try:
-                    with bind_scope(scope):
-                        result = func(*values, **options)
-                    if inspect.isgenerator(result):
-                        while True:
-                            with bind_scope(scope):
-                                try:
-                                    item = next(result)
-                                except StopIteration:
-                                    return
+                    while True:
+                        item = context.run(next, iterator, sentinel)
+                        if item is sentinel:
+                            break
+                        item = context.run(validate, item)
+                        if item is not sentinel:
                             yield item
-                    else:
-                        yield result
-                except Exception as error:
-                    if isinstance(error, CancelledError):
-                        raise
-                    if is_permission_error(error):
-                        with bind_scope(scope):
-                            record_failure(error)
-                        return
-                    raise OperationalError(
-                        f"Resource {func.__name__} failed: {failure_message(error)}"
-                    ) from error
+                finally:
+                    # Also handles consumer cancellation/early generator close.
+                    # Per-client callbacks retain their creating item context.
+                    try:
+                        context.run(iterator.close)
+                    finally:
+                        context.run(cleanup.close)
 
             resource = factory(checked, *args, **kwargs)
             self.dlt_resources.append(resource)

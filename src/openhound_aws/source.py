@@ -1,6 +1,6 @@
 from collections.abc import Callable
 from pathlib import Path
-from typing import cast
+from typing import Any, cast
 
 import dlt
 
@@ -11,6 +11,8 @@ from .auth import (
     ConfigurationError,
     validate_collection_settings,
 )
+from .collection_errors import CollectionScope, bind_scope, record_failure
+from .collection_execution import preserve_control_flow
 from .configure import MemberRoleSource, generated_config_file
 from .main import app
 from .resources.account import all_resources as account_resources
@@ -107,24 +109,45 @@ def source(
             on_authenticated(auth)
         auth.load()
 
-    account_resource_group = account_resources(auth)
+    def group(service: str, factory: Callable[..., Any], *args: Any) -> tuple[Any, ...]:
+        try:
+            return tuple(factory(*args))
+        except ConfigurationError:
+            raise
+        except Exception as error:  # noqa: BLE001 - another service graph can still collect
+            preserve_control_flow(error)
+            with bind_scope(
+                CollectionScope(
+                    failures=auth.failures,
+                    service="source",
+                    region="global",
+                    resource=service,
+                )
+            ):
+                record_failure(error, operation="BuildResources")
+            return ()
+
+    account_resource_group = group("account", account_resources, auth)
     # bucket_policy = bucket_policy(auth)
-    accounts_resource, regions_resource = account_resource_group
-    organization_resource_group = organization_resources(auth)
+    if account_resource_group:
+        accounts_resource, regions_resource = account_resource_group
+    else:
+        # No identities are invented when the seed graph cannot be built.
+        # Organizations can still collect independently. The recorded failure
+        # makes this unknown inventory, and the runner rejects an unusable run.
+        accounts_resource = dlt.resource([], name="accounts")
+        regions_resource = dlt.resource([], name="regions")
+    organization_resource_group = group("organizations", organization_resources, auth)
 
     return (
         *account_resource_group,
-        *ec2_resources(regions_resource, auth),
-        *kms_resources(regions_resource, auth),
-        *lambda_resources(regions_resource, auth),
-        *ssm_resources(regions_resource, auth),
-        *s3_resources(
-            accounts_resource,
-            auth,
-            bucket_policy,
-        ),
-        *iam_resources(accounts_resource, auth),
-        *eks_resources(accounts_resource, auth),
-        *cloudformation_resources(regions_resource, auth),
+        *group("ec2", ec2_resources, regions_resource, auth),
+        *group("kms", kms_resources, regions_resource, auth),
+        *group("lambda", lambda_resources, regions_resource, auth),
+        *group("ssm", ssm_resources, regions_resource, auth),
+        *group("s3", s3_resources, accounts_resource, auth, bucket_policy),
+        *group("iam", iam_resources, accounts_resource, auth),
+        *group("eks", eks_resources, accounts_resource, auth),
+        *group("cloudformation", cloudformation_resources, regions_resource, auth),
         *organization_resource_group,
     )

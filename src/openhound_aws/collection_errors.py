@@ -2,6 +2,7 @@
 
 import inspect
 import logging
+import re
 from collections import Counter
 from collections.abc import Iterator
 from contextlib import contextmanager
@@ -39,6 +40,19 @@ def is_permission_error(error: BaseException) -> bool:
     )
 
 
+def error_category(error: BaseException) -> str:
+    code = (
+        error.response.get("Error", {}).get("Code", "Unknown")
+        if isinstance(error, ClientError)
+        else type(error).__name__
+    )
+    return (
+        code
+        if isinstance(code, str) and re.fullmatch(r"[A-Za-z0-9_.]{1,80}", code)
+        else type(error).__name__
+    )
+
+
 class CollectionFailures:
     """Aggregate distinct safe call contexts without retaining provider payloads."""
 
@@ -51,6 +65,15 @@ class CollectionFailures:
     ) -> None:
         with self._lock:
             self._calls[operation, code, account, region, resource] += 1
+
+    @property
+    def calls(self) -> dict[tuple[str, str, str, str, str], int]:
+        with self._lock:
+            return dict(self._calls)
+
+    @property
+    def accounts(self) -> set[str]:
+        return {key[2] for key in self.calls}
 
     def log_summary(self) -> None:
         with self._lock:
@@ -74,10 +97,17 @@ class CollectionFailures:
 class CollectionScope:
     failures: CollectionFailures | None = None
     service: str = "unknown"
+    operation: str = "unknown"
     account: str = "unknown"
     region: str = "unknown"
     resource: str = "unknown"
+    related_resource: str | None = None
+    item_resource: str | None = None
 
+
+run_failures: ContextVar[CollectionFailures | None] = ContextVar(
+    "aws_run_failures", default=None
+)
 
 collection_scope: ContextVar[CollectionScope | None] = ContextVar(
     "aws_collection_scope", default=None
@@ -112,7 +142,8 @@ def resource_scope(
             context = None
         region = getattr(getattr(context, "session", None), "region_name", None)
     return CollectionScope(
-        failures=getattr(auth, "failures", None),
+        failures=getattr(auth, "failures", None) or run_failures.get(),
+        operation=func.__name__,
         service=service,
         account=account,
         region=str(region or "global"),
@@ -140,15 +171,36 @@ def record_failure(
     resource: str | None = None,
 ) -> None:
     """Log allowlisted diagnostic fields, never the exception message/body."""
-    scope = collection_scope.get() or CollectionScope()
+    # Import locally: execution utilities also depend on this reporter.
+    from openhound_aws.collection_execution import preserve_control_flow
+
+    preserve_control_flow(error)
+    if not isinstance(error, Exception):
+        raise error
+    scope = collection_scope.get() or CollectionScope(failures=run_failures.get())
     code = type(error).__name__
     if isinstance(error, ClientError):
         code = error.response.get("Error", {}).get("Code", "Unknown")
-        operation = error.operation_name
+        if isinstance(error.operation_name, str) and error.operation_name:
+            operation = error.operation_name
     if operation in {"AssumeRole", "AssumeRoleWithWebIdentity", "GetCallerIdentity"}:
         service = "sts"
-    operation = f"{service or scope.service}:{operation}"
-    resource = resource or scope.resource
+    qualified = getattr(error, "aws_collection_operation", None)
+    if operation == "unknown":
+        operation = scope.operation
+    operation = (
+        f"{service or scope.service}:{operation}"
+        if isinstance(error, ClientError)
+        and isinstance(error.operation_name, str)
+        and error.operation_name
+        else qualified or f"{service or scope.service}:{operation}"
+    )
+    # Provider error codes and operation names are not trusted diagnostic text.
+    if not re.fullmatch(r"[A-Za-z0-9_.:-]{1,160}", str(operation)):
+        operation = f"{scope.service}:unknown"
+    if not re.fullmatch(r"[A-Za-z0-9_.]{1,80}", str(code)):
+        code = type(error).__name__
+    resource = resource or scope.related_resource or scope.resource
     account, region = scope.account, scope.region
     parts = resource.split(":", 5)
     if len(parts) == 6 and parts[0] == "arn":
@@ -158,15 +210,30 @@ def record_failure(
             region = parts[3] or region
         if account == "unknown":
             account = parts[4] or account
-    if scope.resource != "unknown" and resource != scope.resource:
-        resource = f"{scope.resource} -> {resource}"
+
+    def safe_identifier(value: str) -> str:
+        return (
+            value
+            if re.fullmatch(r"[A-Za-z0-9_:/.*@+=, -]{1,512}", value)
+            else "unknown"
+        )
+
+    account, region, resource = map(safe_identifier, (account, region, resource))
+    parent_resource = safe_identifier(scope.resource)
+    if parent_resource != "unknown" and resource != parent_resource:
+        # Sanitize provider identifiers independently. The separator is trusted
+        # diagnostic text, and must not erase distinct parent call contexts.
+        resource = f"{parent_resource} -> {resource}"
+    from openhound_aws.errors import failure_message
+
     logger.info(
-        "AWS collection is partial: operation=%s error_code=%s account=%s region=%s resource=%s",
+        "AWS collection is partial: operation=%s error_code=%s account=%s region=%s resource=%s; %s",
         operation,
         code,
         account,
         region,
         resource,
+        failure_message(error),
     )
     if scope.failures is not None:
         scope.failures.record(operation, code, account, region, resource)

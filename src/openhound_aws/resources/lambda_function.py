@@ -1,5 +1,11 @@
-from botocore.exceptions import ClientError, ConnectionError, HTTPClientError
 from dlt.extract import DltResource
+
+from openhound_aws.collection_execution import (
+    collection_client,
+    collection_iter,
+    collection_unit,
+    resource_identifier,
+)
 
 from ..auth import AWSAuth
 from ..main import app
@@ -16,43 +22,38 @@ def lambda_functions(region: AWSRegion, auth: AWSAuth):
     """
     ctx = auth[region.account_id]
     region_name = region.region_name
-    lambda_client = ctx.session.client(
-        "lambda", region_name=region_name, endpoint_url=ctx.endpoint_url
+    lambda_client = collection_client(
+        ctx, "lambda", region_name=region_name, endpoint_url=ctx.endpoint_url
     )
     # ListFunctions discovers identities; failed pages cannot yield unseen functions.
     paginator = lambda_client.get_paginator("list_functions")
 
     def _get_function_url(function_arn: str, errors: ReadErrors):
-        try:
+        with errors.capture(
+            "function_url_config",
+            operation="GetFunctionUrlConfig",
+            absence_codes=("ResourceNotFoundException",),
+        ) as _outcome:
             return lambda_client.get_function_url_config(FunctionName=function_arn)
-        except (ClientError, ConnectionError, HTTPClientError) as error:
-            errors.handle(
-                error,
-                "function_url_config",
-                ("ResourceNotFoundException",),
-                operation="GetFunctionUrlConfig",
-            )
+        if _outcome.failed:
             return None
 
     def _get_policy(function_arn: str, errors: ReadErrors):
-        try:
+        with errors.capture(
+            "resource_policy",
+            operation="GetPolicy",
+            absence_codes=("ResourceNotFoundException",),
+        ) as _outcome:
             policy = lambda_client.get_policy(FunctionName=function_arn)
             return policy.get("Policy")
-        except (ClientError, ConnectionError, HTTPClientError) as error:
-            errors.handle(
-                error,
-                "resource_policy",
-                ("ResourceNotFoundException",),
-                operation="GetPolicy",
-            )
+        if _outcome.failed:
             return None
 
     def _get_tags(function_arn: str, errors: ReadErrors):
-        try:
+        with errors.capture("tags", operation="ListTags") as _outcome:
             response = lambda_client.list_tags(Resource=function_arn)
             return response.get("Tags", {})
-        except (ClientError, ConnectionError, HTTPClientError) as error:
-            errors.handle(error, "tags", (), operation="ListTags")
+        if _outcome.failed:
             return {}
 
     @safe_defer
@@ -67,21 +68,25 @@ def lambda_functions(region: AWSRegion, auth: AWSAuth):
         }
         return {**details, **errors.fields}
 
-    for page in paginator.paginate():
-        for function in page.get("Functions", []):
-            function = dict(function)
-            function_arn = function.get("FunctionArn")
-            if not function_arn:
-                continue
+    for page in collection_iter(lambda paginator=paginator: paginator.paginate()):
+        with collection_unit(resource=resource_identifier(page)):
+            for function in collection_iter(
+                lambda page=page: page.get("Functions", [])
+            ):
+                with collection_unit(resource=resource_identifier(function)):
+                    function = dict(function)
+                    function_arn = function.get("FunctionArn")
+                    if not function_arn:
+                        continue
 
-            yield _get_details(
-                {
-                    "AccountId": ctx.account_id,
-                    "Region": region_name,
-                    "FunctionArn": function_arn,
-                    "Function": function,
-                }
-            )
+                    yield _get_details(
+                        {
+                            "AccountId": ctx.account_id,
+                            "Region": region_name,
+                            "FunctionArn": function_arn,
+                            "Function": function,
+                        }
+                    )
 
 
 @app.transformer(

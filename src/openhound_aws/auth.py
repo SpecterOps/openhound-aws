@@ -10,7 +10,7 @@ import json
 import logging
 import re
 from collections.abc import Iterator
-from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import Future, ThreadPoolExecutor
 from dataclasses import dataclass
 from pathlib import Path
 from threading import RLock
@@ -19,11 +19,17 @@ import botocore.session
 from boto3.session import Session
 from botocore.config import Config
 from botocore.credentials import CanonicalNameCredentialSourcer, Credentials
-from botocore.exceptions import BotoCoreError, ClientError
 from dlt.common.configuration import configspec
 from dlt.common.configuration.specs import BaseConfiguration, CredentialsConfiguration
 
-from openhound_aws.collection_errors import CollectionFailures
+from openhound_aws.collection_errors import (
+    CollectionFailures,
+    CollectionScope,
+    bind_scope,
+    error_category,
+    record_failure,
+)
+from openhound_aws.collection_execution import preserve_control_flow
 from openhound_aws.configure import (
     COLLECT_KEY,
     DEFAULT_REGION,
@@ -258,6 +264,7 @@ def profile_session(
     *,
     credentials_file: str | None = None,
     client_config: Config | None = None,
+    failures: CollectionFailures | None = None,
 ) -> Session:
     """Open a session for one profile of ``config_file``; boto3 resolves its chain."""
     session = sdk_session(
@@ -269,13 +276,18 @@ def profile_session(
     if logger.isEnabledFor(logging.INFO):
         try:
             _log_profile_source(session, config_file, profile_name, credentials_file)
-        except (BotoCoreError, ClientError) as error:
-            # Diagnostics must not turn a working collection into an auth failure.
-            logger.warning(
-                "Cannot resolve root provider for AWS profile %s (%s)",
-                profile_name,
-                error_reason(error),
-            )
+        except Exception as error:  # noqa: BLE001 - diagnostics must not discard a usable session
+            preserve_control_flow(error)
+            with bind_scope(
+                CollectionScope(
+                    failures=failures,
+                    service="sts",
+                    region="global",
+                    resource=profile_name,
+                )
+            ):
+                record_failure(error, operation="ResolveCredentialSource")
+
     return session
 
 
@@ -428,34 +440,66 @@ class AWSAuth:
                 "Collecting %s AWS profiles from %s", len(collected), self.config_file
             )
 
-            with ThreadPoolExecutor(
-                max_workers=min(MAX_SESSION_WORKERS, len(collected))
-            ) as executor:
-                futures = {
-                    name: executor.submit(self._open, name) for name in collected
-                }
+            def executor_failure(error: Exception, operation: str) -> None:
+                preserve_control_flow(error)
+                with bind_scope(
+                    CollectionScope(
+                        failures=self.failures, service="collector", region="global"
+                    )
+                ):
+                    record_failure(error, operation=operation)
+
+            executor = None
+            futures: dict[str, Future[SourceContext]] = {}
+            try:
+                try:
+                    executor = ThreadPoolExecutor(
+                        max_workers=min(MAX_SESSION_WORKERS, len(collected))
+                    )
+                except Exception as error:  # noqa: BLE001 - synchronous authentication remains independent
+                    executor_failure(error, "CreateExecutor")
+                for name in collected:
+                    future: Future[SourceContext] = Future()
+                    try:
+                        if executor is None:
+                            future.set_result(self._open(name))
+                        else:
+                            future = executor.submit(self._open, name)
+                    except Exception as error:  # noqa: BLE001 - skip only the failed profile
+                        preserve_control_flow(error)
+                        future.set_exception(error)
+                    futures[name] = future
+            finally:
+                if executor is not None:
+                    try:
+                        executor.shutdown(wait=True)
+                    except Exception as error:  # noqa: BLE001 - resolve every submitted future below
+                        executor_failure(error, "ShutdownExecutor")
 
             for profile_name, future in futures.items():
-                error = future.exception()
-                if error is not None:
-                    if not isinstance(error, (BotoCoreError, ClientError, KeyError)):
-                        raise error
+                profile_error = future.exception()
+                if profile_error is not None:
+                    preserve_control_flow(profile_error)
                     role_arn = profiles[profile_name].get("role_arn", "")
                     parts = role_arn.split(":", 5)
                     account = parts[4] if len(parts) == 6 else ""
-                    if isinstance(error, ClientError):
-                        self.failures.record(
-                            f"sts:{error.operation_name}",
-                            error.response.get("Error", {}).get("Code", "Unknown"),
-                            account or "unknown",
-                            "global",
-                            role_arn or "unknown",
+                    with bind_scope(
+                        CollectionScope(
+                            failures=self.failures,
+                            service="sts",
+                            account=account or "unknown",
+                            region="global",
+                            resource=role_arn or "unknown",
                         )
-                    self._skipped[account or profile_name] = error_reason(error)
+                    ):
+                        record_failure(profile_error, operation="AuthenticateProfile")
+                    self._skipped[account or profile_name] = error_category(
+                        profile_error
+                    )
                     logger.error(
                         "Skipping AWS profile %s: failed to authenticate (%s)%s",
                         profile_name,
-                        error_reason(error),
+                        error_category(profile_error),
                         "; AWS Organizations data is not collected"
                         if profile_name in management
                         else "",
@@ -492,14 +536,32 @@ class AWSAuth:
             for account, reason in self._skipped.items()
             if account not in self._contexts
         }
-        if not completed:
-            skipped.update(dict.fromkeys(self._contexts, "collection interrupted"))
-        logger.info("AWS collection %s", "completed" if completed else "interrupted")
+        affected = self.failures.accounts
+        if any(key[0] == "source:BuildResources" for key in self.failures.calls):
+            affected.update(self._contexts)
+        outcome = (
+            "unable to collect"
+            if not completed
+            else "partial"
+            if self.failures.calls or skipped
+            else "complete"
+        )
+        logger.info(
+            "AWS collection %s",
+            "unable to collect" if not completed else f"completed ({outcome})",
+        )
         logger.info(
             "AWS collection summary: %s",
             json.dumps(
                 {
+                    "outcome": outcome,
                     "collected": list(self._contexts) if completed else [],
+                    "complete": [a for a in self._contexts if a not in affected]
+                    if completed
+                    else [],
+                    "partial": [a for a in self._contexts if a in affected]
+                    if completed
+                    else [],
                     "skipped": skipped,
                 }
             ),
@@ -513,10 +575,27 @@ class AWSAuth:
             profile_name,
             credentials_file=self.credentials_file,
             client_config=self._client_config,
+            failures=self.failures,
         )
         sts = session.client("sts", endpoint_url=self.endpoint_url)
+        account_id = "unknown"
+        try:
+            account_id = sts.get_caller_identity()["Account"]
+        finally:
+            from openhound_aws.collection_execution import close_collection_resource
+
+            with bind_scope(
+                CollectionScope(
+                    failures=self.failures,
+                    service="sts",
+                    account=account_id,
+                    region="global",
+                    resource=profile_name,
+                )
+            ):
+                close_collection_resource(sts, "sts", method="close")
         return SourceContext(
-            account_id=sts.get_caller_identity()["Account"],
+            account_id=account_id,
             endpoint_url=self.endpoint_url,
             session=session,
             profile_name=profile_name,

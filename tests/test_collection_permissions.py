@@ -219,8 +219,8 @@ def test_inventory_denial_is_scoped_to_input(module, name, phase, caplog):
     "code",
     ["ThrottlingException", "InternalError", "Unknown403", "OperationNotPermitted"],
 )
-def test_non_permission_inventory_errors_remain_fatal(code):
-    from dlt.extract.exceptions import ResourceExtractionError
+def test_non_permission_inventory_errors_continue(code, caplog):
+    caplog.set_level(logging.INFO)
 
     ctx = SimpleNamespace(
         account_id=ACCOUNT,
@@ -231,14 +231,18 @@ def test_non_permission_inventory_errors_remain_fatal(code):
             )
         ),
     )
-    with pytest.raises(ResourceExtractionError):
+    assert (
         list(
             dlt.resource(
                 [AWSRegion(AccountId=ACCOUNT, RegionName="us-east-1")],
-                name="fatal_input",
+                name="ordinary_error_input",
             )
             | ec2_instances({ACCOUNT: ctx})
         )
+        == []
+    )
+    assert code in caplog.text
+    assert "provider-secret" not in caplog.text
 
 
 def test_organization_denied_subtree_keeps_other_children(caplog):
