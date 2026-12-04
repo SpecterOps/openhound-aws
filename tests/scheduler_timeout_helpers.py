@@ -23,13 +23,33 @@ import hashlib
 import importlib.metadata
 import json
 import os
-import signal
 import subprocess
 import sys
 from pathlib import Path
 from typing import Any
 
+import psutil
 import pytest
+
+
+def stop_process_group(group_id: int) -> None:
+    """Reap fixture descendants without requiring process-group signal permission."""
+    members = []
+    for process in psutil.process_iter():
+        try:
+            if os.getpgid(process.pid) == group_id:
+                members.append(process)
+        except (ProcessLookupError, psutil.NoSuchProcess):
+            continue
+    for process in members:
+        try:
+            process.kill()
+        except psutil.NoSuchProcess:
+            pass
+    _, alive = psutil.wait_procs(members, timeout=5)
+    assert not [p.pid for p in alive if p.status() != psutil.STATUS_ZOMBIE], (
+        "Fixture processes survived cleanup"
+    )
 
 
 def run_scheduler_case(
@@ -73,12 +93,12 @@ def run_scheduler_case(
         try:
             code = process.wait(timeout=100)
         except subprocess.TimeoutExpired:
-            os.killpg(process.pid, signal.SIGKILL)
+            stop_process_group(process.pid)
             process.wait()
             pytest.fail(f"Outer watchdog expired; evidence: {root}")
         finally:
             try:
-                os.killpg(process.pid, signal.SIGKILL)
+                stop_process_group(process.pid)
             except ProcessLookupError:
                 pass
     events = sorted((json.loads(line) for path in root.glob("events-*.jsonl")
