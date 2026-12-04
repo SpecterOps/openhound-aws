@@ -101,6 +101,7 @@ class CollectionScope:
     account: str = "unknown"
     region: str = "unknown"
     resource: str = "unknown"
+    related_resource: str | None = None
 
 
 run_failures: ContextVar[CollectionFailures | None] = ContextVar(
@@ -198,7 +199,7 @@ def record_failure(
         operation = f"{scope.service}:unknown"
     if not re.fullmatch(r"[A-Za-z0-9_.]{1,80}", str(code)):
         code = type(error).__name__
-    resource = resource or scope.resource
+    resource = resource or scope.related_resource or scope.resource
     account, region = scope.account, scope.region
     parts = resource.split(":", 5)
     if len(parts) == 6 and parts[0] == "arn":

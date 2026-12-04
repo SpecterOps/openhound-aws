@@ -4,14 +4,21 @@ import re
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from contextvars import copy_context
-from functools import wraps
+from dataclasses import replace
+from functools import partial, wraps
 
 import dlt
 from botocore.exceptions import (
     ClientError,
 )
 
-from openhound_aws.collection_errors import error_category, record_failure
+from openhound_aws.collection_errors import (
+    CollectionScope,
+    bind_scope,
+    collection_scope,
+    error_category,
+    record_failure,
+)
 from openhound_aws.collection_execution import preserve_control_flow
 
 from ..main import app
@@ -86,7 +93,13 @@ class ReadErrors:
         }
 
 
-def safe_defer(func: Callable) -> Callable:
+def safe_defer(
+    func: Callable | None = None, *, resource: Callable | None = None
+) -> Callable:
+    """Capture explicitly known child context before deferred work starts."""
+    if func is None:
+        return partial(safe_defer, resource=resource)
+
     @wraps(func)
     def wrapper(*args, **kwargs):
         try:
@@ -94,8 +107,10 @@ def safe_defer(func: Callable) -> Callable:
         except Exception as error:  # noqa: BLE001 - isolate ordinary collection failures
             preserve_control_flow(error)
             record = args[0] if args and isinstance(args[0], dict) else {}
+            scope = collection_scope.get()
             arn = (
-                record.get("Arn")
+                (scope.related_resource if scope else None)
+                or record.get("Arn")
                 or record.get("arn")
                 or record.get("FunctionArn")
                 or record.get("KeyMetadata", {}).get("Arn")
@@ -106,7 +121,11 @@ def safe_defer(func: Callable) -> Callable:
 
     @wraps(func)
     def schedule(*args, **kwargs):
-        context = copy_context()
+        scope = collection_scope.get() or CollectionScope()
+        if resource is not None:
+            scope = replace(scope, related_resource=resource(*args, **kwargs))
+        with bind_scope(scope):
+            context = copy_context()
         return dlt.defer(lambda: context.run(wrapper, *args, **kwargs))()
 
     return schedule

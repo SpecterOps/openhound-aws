@@ -74,7 +74,7 @@ def eks_cluster_access_entries(cluster: EKSCluster, auth: AWSAuth):
         raise KeyError(account_id)
     ctx = auth[account_id]
 
-    @safe_defer
+    @safe_defer(resource=lambda cluster_data, principal: principal)
     def _describe_access_entry(cluster_data, principal):
         eks_client = collection_client(ctx, "eks", region_name=cluster_data["region"])
         errors = ReadErrors(principal, "eks")
@@ -130,7 +130,7 @@ def eks_node_groups(cluster: EKSCluster, auth: AWSAuth):
         raise KeyError(account_id)
     ctx = auth[account_id]
 
-    @safe_defer
+    @safe_defer(resource=lambda cluster_data, name: f"{cluster_data['name']}/{name}")
     def _describe_node_group(cluster_data, node_group_name):
         eks_client = collection_client(ctx, "eks", region_name=cluster_data["region"])
         # ListNodegroups has no ARN suffix; use the parent/name for diagnostics.
@@ -180,7 +180,11 @@ def eks_pod_identity_associations(cluster: EKSCluster, auth: AWSAuth):
         raise KeyError(account_id)
     ctx = auth[account_id]
 
-    @safe_defer
+    @safe_defer(
+        resource=lambda cluster_data, assoc: (
+            assoc.get("associationArn") or assoc["associationId"]
+        )
+    )
     def _describe_pod_assoc(cluster_data, assoc):
         eks_client = collection_client(ctx, "eks", region_name=cluster_data["region"])
         errors = ReadErrors(

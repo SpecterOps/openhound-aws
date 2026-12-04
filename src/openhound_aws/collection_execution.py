@@ -136,6 +136,13 @@ def _resource_identifier(item: Any) -> str | None:
             value = item.get(key)
             if isinstance(value, str):
                 return value
+        # S3 objects carry their identity separately from their bucket parent.
+        bucket_arn = item.get("BucketArn")
+        obj = item.get("Object")
+        if isinstance(bucket_arn, str) and isinstance(obj, dict):
+            object_key = obj.get("Key")
+            if isinstance(object_key, str):
+                return f"{bucket_arn}/{object_key}"
         # Explicit envelopes emitted by SSM and CloudFormation transformers.
         # Do not search arbitrary nested provider data for diagnostic strings.
         for envelope, keys in (
