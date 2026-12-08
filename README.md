@@ -4,14 +4,6 @@
   </a>
 </p>
 
-<p align="center">
-  <picture>
-    <source media="(prefers-color-scheme: dark)" srcset=".github/OpenHoundLight.svg">
-    <source media="(prefers-color-scheme: light)" srcset=".github/OpenHoundDark.svg">
-    <img alt="Project logo" src=".github/OpenHoundDark.svg" width="25%" style="max-width: 100%;">
-  </picture>
-</p>
-
 <h4 align="center">
   A BloodHound OpenHound extension for AWS
 </h4>
@@ -33,17 +25,21 @@
 ---
 
 ## About
-OpenHound is a standardized framework for building OpenGraph collectors and converters. Built on [DLT](https://dlthub.com/docs/intro) (Data Load Tool) and [Typer](https://typer.tiangolo.com/), it provides a consistent workflow for collecting, processing, and converting data from any source into BloodHound-compatible graphs. The OpenHound-aws extension collects AWS IAM resources and transforms these into usable nodes and edges for BloodHound.
+OpenHound is a standardized framework for building OpenGraph collectors and converters. Built on [DLT](https://dlthub.com/docs/intro) (Data Load Tool) and [Typer](https://typer.tiangolo.com/), it provides a consistent workflow for collecting, processing, and converting data from any source into BloodHound-compatible graphs.
+
+The OpenHound-aws extension collects AWS organization, identity, resource, and permission data and transforms these into usable nodes and edges for BloodHound.
 
 [![Python Version](https://img.shields.io/badge/Python-3.13-brightgreen.svg)](#about)
 
 ## Getting Started
 
-- [Collected AWS resources](https://didactic-adventure-wrzl3gr.pages.github.io/sources/aws/resources/)
-- [Getting started](https://didactic-adventure-wrzl3gr.pages.github.io/getting-started/)
-- [CLI reference](https://didactic-adventure-wrzl3gr.pages.github.io/cli)
 - [AWS authentication](docs/authentication.md)
+- [AWS permissions](docs/permissions.md)
 - [AWS runtime credentials](docs/runtime-credentials.md)
+
+Follow the OpenHound docs to get started:
+
+- [OpenHound Documentation](https://bloodhound.specterops.io/openhound/overview)
 
 ## Python packages
 
@@ -67,23 +63,15 @@ Prereleases publish versioned tags without moving those aliases.
 
 ## Extension assets
 
-`extension/bundle/pz_rules.json` and `extension/bundle/saved_queries.json` are the
-canonical Privilege Zone rules and saved queries, in the OpenGraph
-extension-bundle format. Everything else is generated from them; edit only these
-two files, commit, then regenerate:
+The AWS extension assets are maintained under [`extension/`](extension/). The
+directory contains the AWS OpenGraph schema, saved queries, and Privilege Zone
+rules in the formats consumed by OpenHound and BloodHound. The committed
+community bundle inputs are:
 
-- `extension/saved_searches/` and `extension/privilege_zone_rules/`: the legacy
-  files OpenHound's `searches` and `rules` commands upload.
-- `bhe-extensions/bundles/aws/`: the copies, with provenance, that the BloodHound
-  Enterprise bundle `SOAWS-v<version>.zip` is built from.
+- [`extension/schema.json`](extension/schema.json)
+- [`extension/bundle/saved_queries.json`](extension/bundle/saved_queries.json)
+- [`extension/bundle/pz_rules.json`](extension/bundle/pz_rules.json)
 
-```bash
-/workspace/scripts/check-extension-assets --fix
-```
-
-CI fails when a generated copy differs from these files.
-
-## Acknowledgments
-TODO
-See CHANGELOG.md for release history.
-See COMPATIBILITY.md for the supported BloodHound and OpenHound versions.
+The community extension bundle is built and validated by
+[`extension-bundle.yml`](.github/workflows/extension-bundle.yml), using
+[`build_extension_bundle.py`](.github/scripts/build_extension_bundle.py).
