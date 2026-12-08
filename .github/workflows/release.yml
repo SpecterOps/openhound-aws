@@ -1,0 +1,205 @@
+name: Publish release
+
+on:
+  release:
+    types: [ published ]
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    uses: ./.github/workflows/test.yml
+
+  build-wheels:
+    needs: test
+    strategy:
+      matrix:
+        include:
+          - target: x86_64-unknown-linux-gnu
+            artifact: x86_64
+          - target: aarch64-unknown-linux-gnu
+            artifact: aarch64
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: refs/tags/${{ github.event.release.tag_name }}
+          fetch-depth: 0
+          persist-credentials: false
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+
+      - uses: astral-sh/setup-uv@v7
+
+      # Stage the manifest inside the package where OpenHound expects to load it.
+      - name: Stage extension metadata in the Python package
+        run: cp extension.yaml src/openhound_aws/extension.yaml
+
+      - name: Build ${{ matrix.target }} wheel
+        uses: PyO3/maturin-action@v1
+        with:
+          command: build
+          target: ${{ matrix.target }}
+          manylinux: "2014"
+          args: >-
+            --release
+            --locked
+            --compatibility pypi
+            -i python3.13
+            --out dist
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: python-wheel-${{ matrix.artifact }}
+          path: dist/*.whl
+          if-no-files-found: error
+          overwrite: true
+
+  build-sdist:
+    needs: test
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: refs/tags/${{ github.event.release.tag_name }}
+          fetch-depth: 0
+          persist-credentials: false
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+
+      - uses: astral-sh/setup-uv@v7
+
+      # Stage the manifest inside the package where OpenHound expects to load it.
+      - name: Stage extension metadata in the Python package
+        run: cp extension.yaml src/openhound_aws/extension.yaml
+
+      - name: Build sdist
+        run: uv build --sdist --out-dir dist
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: python-sdist
+          path: dist/*.tar.gz
+          if-no-files-found: error
+          overwrite: true
+
+  verify-distributions:
+    needs: [build-wheels, build-sdist]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: python-*
+          path: dist/
+          merge-multiple: true
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+
+      - uses: astral-sh/setup-uv@v7
+
+      - name: Verify wheels and source distribution
+        env:
+          RELEASE_TAG: ${{ github.event.release.tag_name }}
+        run: |
+          uv run --no-project --with packaging python - <<'PY'
+          import email
+          import os
+          import re
+          import tarfile
+          import zipfile
+          from pathlib import Path
+          from packaging.utils import parse_wheel_filename
+          from packaging.version import Version
+
+          tag = os.environ['RELEASE_TAG']
+          assert re.fullmatch(
+              r'v?(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)'
+              r'((a|b|rc)[0-9]+|-(alpha|beta|rc)\.[0-9]+)?', tag
+          ), f'Unsupported release tag: {tag}'
+          expected_version = Version(tag)
+          assert not expected_version.is_devrelease and expected_version.local is None, 'Not a release version'
+
+          wheels = sorted(Path('dist').glob('*.whl'))
+          sdists = sorted(Path('dist').glob('*.tar.gz'))
+          assert len(wheels) == 2 and len(sdists) == 1, (
+              f'Expected two wheels and one sdist, found {len(wheels)} wheels and {len(sdists)} sdists'
+          )
+
+          with tarfile.open(sdists[0]) as archive:
+              names = [n for n in archive.getnames() if n.count('/') == 1 and n.endswith('/PKG-INFO')]
+              assert len(names) == 1, f'{sdists[0]}: expected one PKG-INFO'
+              sdist = email.message_from_bytes(archive.extractfile(names[0]).read())
+
+          package_name = sdist['Name']
+          assert package_name == 'openhound-aws', f'{sdists[0]}: unexpected package name {package_name}'
+          assert Version(sdist['Version']) == expected_version, f"{sdists[0]}: expected {expected_version}, got {sdist['Version']}"
+
+          remaining_architectures = {'x86_64', 'aarch64'}
+          for wheel_path in wheels:
+              name, version, _, tags = parse_wheel_filename(wheel_path.name)
+              assert name == 'openhound-aws', f'{wheel_path}: unexpected package name {name}'
+              assert version == expected_version, f'{wheel_path}: expected {expected_version}, got {version}'
+              assert any(
+                  wheel_tag.interpreter == 'cp313' and wheel_tag.abi == 'cp313'
+                  for wheel_tag in tags
+              ), f'{wheel_path}: expected CPython 3.13 tags'
+
+              platforms = {
+                  wheel_tag.platform
+                  for wheel_tag in tags
+                  if wheel_tag.platform.startswith('manylinux')
+              }
+              architectures = {
+                  architecture
+                  for architecture in remaining_architectures
+                  if any(platform.endswith(architecture) for platform in platforms)
+              }
+              assert len(architectures) == 1, f'{wheel_path}: expected one manylinux x86_64 or aarch64 platform'
+              architecture = architectures.pop()
+              remaining_architectures.remove(architecture)
+
+              with zipfile.ZipFile(wheel_path) as archive:
+                  assert 'openhound_aws/extension.yaml' in archive.namelist(), f'{wheel_path}: missing package manifest'
+                  names = [name for name in archive.namelist() if name.endswith('.dist-info/METADATA')]
+                  assert len(names) == 1, f'{wheel_path}: expected one .dist-info/METADATA'
+                  wheel = email.message_from_bytes(archive.read(names[0]))
+
+              assert wheel['Name'] == package_name, f"{wheel_path}: expected {package_name}, got {wheel['Name']}"
+              assert Version(wheel['Version']) == expected_version, f"{wheel_path}: expected {expected_version}, got {wheel['Version']}"
+
+          assert not remaining_architectures, f'Missing wheel architectures: {remaining_architectures}'
+          print(f'Verified {package_name} {expected_version} in both wheels and the sdist')
+          PY
+
+  publish-pypi:
+    needs: verify-distributions
+    runs-on: ubuntu-latest
+    environment: pypi
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: python-*
+          path: dist/
+          merge-multiple: true
+      - uses: astral-sh/setup-uv@v7
+      - run: uv publish --trusted-publishing always dist/*
+
+  publish-container:
+    needs: publish-pypi
+    permissions:
+      contents: read
+      packages: write
+    uses: SpecterOps/openhound-workflows/.github/workflows/publish-container.yml@bd6b59e0018dc3b3326858e4a8baa5b7ebf6efe5
+    with:
+      tag: ${{ github.event.release.tag_name }}
+      prerelease: ${{ github.event.release.prerelease }}

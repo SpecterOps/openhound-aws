@@ -5,13 +5,13 @@ description = "OpenGraph collector for AWS using OpenHound"
 readme = "README.md"
 requires-python = ">=3.13"
 dependencies = [
-    "boto3==1.43.68",
-    "boto3-stubs==1.43.68",
-    "httpx2==2.12.0",
+    "boto3>=1.43.68,<1.44",
+    "boto3-stubs>=1.43.68,<1.44",
+    "httpx2>=2.16.2,<2.17",
     "ijson==3.5.1",
     "mkdocstrings-python==2.0.5",
     "mypy==2.3.0",
-    "openhound>=0.4.1,<0.5",
+    "openhound>=0.4.1",
     "pre-commit==4.6.2",
     "pyarrow==25.0.1",
     "pyroaring==1.1.0",
@@ -30,12 +30,15 @@ build-backend = "maturin"
 [tool.maturin]
 module-name = "openhound_aws.native_policy_evaluator"
 python-source = "src"
-include = ["extension.yaml"]
+include = [
+    { path = "extension.yaml", format = "sdist" },
+    { path = "openhound_aws/extension.yaml", format = ["sdist", "wheel"] },
+]
 
 
 [dependency-groups]
 dev = [
-    "openhound>=0.4.1,<0.5",
+    "openhound>=0.4.1",
     "pre-commit>=4.6.0",
     "pytest>=9.0.3",
     "ruff>=0.15.5",

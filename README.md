@@ -44,7 +44,26 @@ OpenHound is a standardized framework for building OpenGraph collectors and conv
 - [CLI reference](https://didactic-adventure-wrzl3gr.pages.github.io/cli)
 - [AWS authentication](docs/authentication.md)
 - [AWS runtime credentials](docs/runtime-credentials.md)
-- [Releasing and image tags](docs/releasing.md)
+
+## Python packages
+
+Publishing a GitHub Release publishes `openhound-aws` to PyPI with:
+
+- a CPython 3.13 manylinux AMD64 (`x86_64`) wheel
+- a CPython 3.13 manylinux ARM64 (`aarch64`) wheel
+- a source distribution
+
+## Container images
+
+Publishing a GitHub Release also publishes Linux AMD64 and ARM64 images to
+GitHub Container Registry:
+
+- `ghcr.io/specterops/openhound-aws:<version>` starts the OpenHound scheduler.
+- `ghcr.io/specterops/openhound-aws:<version>-cli` runs the OpenHound CLI.
+
+For example, release tag `v0.5.0` produces image tags `0.5.0` and
+`0.5.0-cli`. The newest stable release also updates `latest` and `latest-cli`.
+Prereleases publish versioned tags without moving those aliases.
 
 ## Extension assets
 
