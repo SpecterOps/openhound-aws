@@ -188,8 +188,9 @@ def test_no_usable_data_fails_honestly_and_scheduler_recovers(tmp_path):
     ends = [e for e in events if e["kind"] == "job_end"]
     assert not ends[0]["output_files"]
     assert any('"outcome": "unable to collect"' in r["message"] for r in records)
+    assert any("Collection subprocess failed." == r["message"] for r in records)
     assert any(
-        "Collection subprocess failed." == r["message"] and r.get("exception")
+        "Collection worker failed" == r["message"] and r.get("exception")
         for r in records
     )
     assert all(
