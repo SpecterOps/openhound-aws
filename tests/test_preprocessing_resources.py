@@ -26,7 +26,9 @@ def test_preprocessing_scales_to_container_and_preserves_caller_limits(
         return values[str(path)]
 
     monkeypatch.setattr(Path, "read_text", read_text)
-    monkeypatch.setattr(os, "sched_getaffinity", lambda _: set(range(64)))
+    monkeypatch.setattr(
+        os, "sched_getaffinity", lambda _: set(range(64)), raising=False
+    )
     with duckdb.connect(config={"memory_limit": "100GB", "threads": 8}) as con:
         configure_preprocessing_memory(con)
         assert (
@@ -59,7 +61,9 @@ def test_enclosing_container_limits_and_legacy_cgroups(monkeypatch):
         return values[str(path)]
 
     monkeypatch.setattr(Path, "read_text", read_text)
-    monkeypatch.setattr(os, "sched_getaffinity", lambda _: set(range(64)))
+    monkeypatch.setattr(
+        os, "sched_getaffinity", lambda _: set(range(64)), raising=False
+    )
     with duckdb.connect(config={"memory_limit": "8GB", "threads": 8}) as con:
         configure_preprocessing_memory(con)
         assert con.execute(
@@ -178,3 +182,27 @@ def test_convert_configures_the_shared_pool_before_graph_queries(tmp_path, monke
         )
         is sentinel
     )
+
+
+@pytest.mark.skipif(not hasattr(os, "sysconf"), reason="POSIX sysconf fallback")
+def test_host_memory_falls_back_when_available_pages_are_unsupported(monkeypatch):
+    # macOS has SC_PHYS_PAGES but not the Linux-only SC_AVPHYS_PAGES.
+    from openhound_aws import preproc_compat
+
+    values = {"SC_PHYS_PAGES": 4 * 1024**2, "SC_PAGE_SIZE": 4096}
+
+    def sysconf(name):
+        if name not in values:
+            raise ValueError("unrecognized configuration name")
+        return values[name]
+
+    monkeypatch.setattr(preproc_compat.sys, "platform", "darwin")
+    monkeypatch.setattr(preproc_compat.os, "sysconf", sysconf)
+    assert preproc_compat._host_available_memory() == 8 * 1024**3
+
+
+def test_available_resources_reports_positive_memory_on_this_host():
+    from openhound_aws.preproc_compat import _available_resources
+
+    available, cores = _available_resources()
+    assert available > 0 and cores > 0

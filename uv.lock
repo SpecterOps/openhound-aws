@@ -981,55 +981,47 @@ name = "openhound-aws"
 source = { editable = "." }
 dependencies = [
     { name = "boto3" },
-    { name = "boto3-stubs" },
     { name = "httpx2" },
     { name = "ijson" },
+    { name = "openhound" },
+    { name = "pyarrow" },
+    { name = "pyroaring" },
+]
+
+[package.dev-dependencies]
+dev = [
+    { name = "boto3-stubs" },
+    { name = "httpx2" },
     { name = "mkdocstrings-python" },
     { name = "mypy" },
     { name = "openhound" },
     { name = "pre-commit" },
-    { name = "pyarrow" },
-    { name = "pyroaring" },
     { name = "pytest" },
     { name = "ruff" },
     { name = "zensical" },
 ]
 
-[package.dev-dependencies]
-dev = [
-    { name = "httpx2" },
-    { name = "mypy" },
-    { name = "openhound" },
-    { name = "pre-commit" },
-    { name = "pytest" },
-    { name = "ruff" },
-]
-
 [package.metadata]
 requires-dist = [
     { name = "boto3", specifier = ">=1.43.68,<1.44" },
-    { name = "boto3-stubs", specifier = ">=1.43.68,<1.44" },
     { name = "httpx2", specifier = ">=2.16.2,<2.17" },
     { name = "ijson", specifier = "==3.5.1" },
-    { name = "mkdocstrings-python", specifier = "==2.0.5" },
-    { name = "mypy", specifier = "==2.3.0" },
     { name = "openhound", specifier = ">=0.4.1" },
-    { name = "pre-commit", specifier = "==4.6.2" },
     { name = "pyarrow", specifier = "==25.0.1" },
     { name = "pyroaring", specifier = "==1.1.0" },
-    { name = "pytest", specifier = "==9.1.1" },
-    { name = "ruff", specifier = "==0.16.2" },
-    { name = "zensical", specifier = "==0.0.53" },
 ]
 
 [package.metadata.requires-dev]
 dev = [
+    { name = "boto3-stubs", specifier = ">=1.43.68,<1.44" },
     { name = "httpx2", specifier = ">=2.7.0" },
-    { name = "mypy", specifier = ">=1.19.1" },
+    { name = "mkdocstrings-python", specifier = "==2.0.5" },
+    { name = "mypy", specifier = "==2.3.0" },
     { name = "openhound", specifier = ">=0.4.1" },
-    { name = "pre-commit", specifier = ">=4.6.0" },
-    { name = "pytest", specifier = ">=9.0.3" },
-    { name = "ruff", specifier = ">=0.15.5" },
+    { name = "pre-commit", specifier = "==4.6.2" },
+    { name = "pytest", specifier = "==9.1.1" },
+    { name = "ruff", specifier = "==0.16.2" },
+    { name = "zensical", specifier = "==0.0.53" },
 ]
 
 [[package]]
