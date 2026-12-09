@@ -7,6 +7,8 @@ source and `COMPATIBILITY.md` records the schema each release emits.
 
 ## [Unreleased]
 
+## [0.5.4] - 2026-12-09
+
 ### Changed
 
 - Releases now publish one abi3 wheel per platform that supports CPython 3.13
