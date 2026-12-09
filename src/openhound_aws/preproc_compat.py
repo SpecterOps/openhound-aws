@@ -1,5 +1,4 @@
 import os
-import sys
 from collections.abc import Iterable, Iterator
 from functools import partial
 from pathlib import Path
@@ -10,6 +9,7 @@ import duckdb
 
 # OpenHound ships without py.typed; exempt only these imports.
 import openhound.core.preproc as core_preproc  # type: ignore[import-untyped]
+import psutil
 from dlt.extract import DltResource
 from dlt.sources.filesystem import filesystem, read_jsonl
 from openhound.core.preproc import PreProcessor  # type: ignore[import-untyped]
@@ -76,49 +76,11 @@ def _read_resource_file(path: Path) -> str:
         return ""
 
 
-def _host_available_memory() -> int:
-    """Return the host's available physical memory in bytes.
-
-    ``SC_AVPHYS_PAGES`` exists only on Linux, where ``/proc/meminfo`` refines it
-    below. macOS reports only total memory through ``sysconf``, so half of it is
-    used to leave headroom for other processes. Windows has no ``sysconf``.
-    """
-    if sys.platform == "win32":
-        import ctypes
-
-        class _MemoryStatus(ctypes.Structure):
-            _fields_ = [
-                ("dwLength", ctypes.c_ulong),
-                ("dwMemoryLoad", ctypes.c_ulong),
-                ("ullTotalPhys", ctypes.c_ulonglong),
-                ("ullAvailPhys", ctypes.c_ulonglong),
-                ("ullTotalPageFile", ctypes.c_ulonglong),
-                ("ullAvailPageFile", ctypes.c_ulonglong),
-                ("ullTotalVirtual", ctypes.c_ulonglong),
-                ("ullAvailVirtual", ctypes.c_ulonglong),
-                ("ullAvailExtendedVirtual", ctypes.c_ulonglong),
-            ]
-
-        status = _MemoryStatus()
-        status.dwLength = ctypes.sizeof(_MemoryStatus)
-        if ctypes.windll.kernel32.GlobalMemoryStatusEx(ctypes.byref(status)):
-            return int(status.ullAvailPhys)
-    else:
-        try:
-            return os.sysconf("SC_AVPHYS_PAGES") * os.sysconf("SC_PAGE_SIZE")
-        except (ValueError, OSError):
-            pass
-        try:
-            return os.sysconf("SC_PHYS_PAGES") * os.sysconf("SC_PAGE_SIZE") // 2
-        except (ValueError, OSError):
-            pass
-    # Unknown platform: assume a conservative 1 GiB budget rather than fail.
-    return 1 << 30
-
-
 def _available_resources() -> tuple[int, int]:
     """Use host headroom constrained by Linux cgroup ancestors and CPU affinity."""
-    available = _host_available_memory()
+    # psutil reports memory available now on Linux, macOS and Windows; Linux
+    # refines it below with /proc/meminfo and cgroup limits.
+    available = psutil.virtual_memory().available
     for line in _read_resource_file(Path("/proc/meminfo")).splitlines():
         if line.startswith("MemAvailable:"):
             available = int(line.split()[1]) * 1024

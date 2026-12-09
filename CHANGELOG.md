@@ -24,7 +24,9 @@ source and `COMPATIBILITY.md` records the schema each release emits.
 ### Fixed
 
 - Preprocessing and conversion no longer fail on macOS and Windows while sizing
-  memory budgets. Linux-only `SC_AVPHYS_PAGES` is no longer required.
+  memory budgets. Host available memory now comes from `psutil` (already an
+  OpenHound dependency) instead of the Linux-only `SC_AVPHYS_PAGES`; Linux
+  `/proc/meminfo` and cgroup limits still apply.
 
 ## [0.5.3] - 2026-12-09
 

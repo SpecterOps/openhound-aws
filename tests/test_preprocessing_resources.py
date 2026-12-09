@@ -184,21 +184,21 @@ def test_convert_configures_the_shared_pool_before_graph_queries(tmp_path, monke
     )
 
 
-@pytest.mark.skipif(not hasattr(os, "sysconf"), reason="POSIX sysconf fallback")
-def test_host_memory_falls_back_when_available_pages_are_unsupported(monkeypatch):
-    # macOS has SC_PHYS_PAGES but not the Linux-only SC_AVPHYS_PAGES.
+def test_host_memory_uses_psutil_when_linux_sources_are_absent(monkeypatch):
+    # macOS and Windows have no /proc or cgroup files, so psutil's figure stands.
+    from types import SimpleNamespace
+
     from openhound_aws import preproc_compat
 
-    values = {"SC_PHYS_PAGES": 4 * 1024**2, "SC_PAGE_SIZE": 4096}
-
-    def sysconf(name):
-        if name not in values:
-            raise ValueError("unrecognized configuration name")
-        return values[name]
-
-    monkeypatch.setattr(preproc_compat.sys, "platform", "darwin")
-    monkeypatch.setattr(preproc_compat.os, "sysconf", sysconf)
-    assert preproc_compat._host_available_memory() == 8 * 1024**3
+    monkeypatch.setattr(
+        preproc_compat.psutil,
+        "virtual_memory",
+        lambda: SimpleNamespace(available=6 * 1024**3),
+    )
+    monkeypatch.setattr(preproc_compat, "_read_resource_file", lambda _path: "")
+    available, cores = preproc_compat._available_resources()
+    assert available == 6 * 1024**3
+    assert cores > 0
 
 
 def test_available_resources_reports_positive_memory_on_this_host():
