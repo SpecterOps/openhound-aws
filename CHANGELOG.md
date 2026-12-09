@@ -5,7 +5,15 @@ All notable changes to the OpenHound AWS collector. The format follows
 [Semantic Versioning](https://semver.org/); `extension.yaml` is the version
 source and `COMPATIBILITY.md` records the schema each release emits.
 
-## [0.5.1] - 2026-12-03
+## [0.5.3] - 2026-12-09
+
+### Changed
+
+- Publishing a GitHub Release now uploads CPython 3.13 Linux wheels for AMD64
+  and ARM64 plus a source distribution to [PyPI](https://pypi.org/project/openhound-aws/),
+  then publishes multi-architecture images to [GHCR](https://github.com/specterops/openhound-aws/pkgs/container/openhound-aws)
+  using the shared OpenHound workflow.
+- Removed the OpenHound dependency's `<0.5` cap, relaxed the `boto3`, `boto3-stubs`, and `httpx2` pins.
 
 ## [0.5.2] - 2026-12-04
 
