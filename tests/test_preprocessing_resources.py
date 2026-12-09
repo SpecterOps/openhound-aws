@@ -26,7 +26,9 @@ def test_preprocessing_scales_to_container_and_preserves_caller_limits(
         return values[str(path)]
 
     monkeypatch.setattr(Path, "read_text", read_text)
-    monkeypatch.setattr(os, "sched_getaffinity", lambda _: set(range(64)))
+    monkeypatch.setattr(
+        os, "sched_getaffinity", lambda _: set(range(64)), raising=False
+    )
     with duckdb.connect(config={"memory_limit": "100GB", "threads": 8}) as con:
         configure_preprocessing_memory(con)
         assert (
@@ -59,7 +61,9 @@ def test_enclosing_container_limits_and_legacy_cgroups(monkeypatch):
         return values[str(path)]
 
     monkeypatch.setattr(Path, "read_text", read_text)
-    monkeypatch.setattr(os, "sched_getaffinity", lambda _: set(range(64)))
+    monkeypatch.setattr(
+        os, "sched_getaffinity", lambda _: set(range(64)), raising=False
+    )
     with duckdb.connect(config={"memory_limit": "8GB", "threads": 8}) as con:
         configure_preprocessing_memory(con)
         assert con.execute(
@@ -178,3 +182,27 @@ def test_convert_configures_the_shared_pool_before_graph_queries(tmp_path, monke
         )
         is sentinel
     )
+
+
+def test_host_memory_uses_psutil_when_linux_sources_are_absent(monkeypatch):
+    # macOS and Windows have no /proc or cgroup files, so psutil's figure stands.
+    from types import SimpleNamespace
+
+    from openhound_aws import preproc_compat
+
+    monkeypatch.setattr(
+        preproc_compat.psutil,
+        "virtual_memory",
+        lambda: SimpleNamespace(available=6 * 1024**3),
+    )
+    monkeypatch.setattr(preproc_compat, "_read_resource_file", lambda _path: "")
+    available, cores = preproc_compat._available_resources()
+    assert available == 6 * 1024**3
+    assert cores > 0
+
+
+def test_available_resources_reports_positive_memory_on_this_host():
+    from openhound_aws.preproc_compat import _available_resources
+
+    available, cores = _available_resources()
+    assert available > 0 and cores > 0

@@ -5,6 +5,31 @@ All notable changes to the OpenHound AWS collector. The format follows
 [Semantic Versioning](https://semver.org/); `extension.yaml` is the version
 source and `COMPATIBILITY.md` records the schema each release emits.
 
+## [Unreleased]
+
+## [0.5.4] - 2026-12-09
+
+### Changed
+
+- Releases now publish one abi3 wheel per platform that supports CPython 3.13
+  and later: Linux AMD64 and ARM64, macOS ARM64 and x86_64, and Windows x86_64.
+  Installing on these platforms, or on Python 3.14, no longer builds the Rust
+  extension from source.
+- Development, test, type-check and docs tools (`mypy`, `pytest`, `ruff`,
+  `pre-commit`, `zensical`, `mkdocstrings-python` and `boto3-stubs`) moved from
+  the package's runtime dependencies to the `dev` dependency group, so they are
+  no longer installed with the extension.
+- Wheel builds, smoke tests and distribution checks moved to a reusable
+  `Build distributions` workflow that releases call and maintainers can run
+  manually on a branch.
+
+### Fixed
+
+- Preprocessing and conversion no longer fail on macOS and Windows while sizing
+  memory budgets. Host available memory now comes from `psutil` (already an
+  OpenHound dependency) instead of the Linux-only `SC_AVPHYS_PAGES`; Linux
+  `/proc/meminfo` and cgroup limits still apply.
+
 ## [0.5.3] - 2026-12-09
 
 ### Changed

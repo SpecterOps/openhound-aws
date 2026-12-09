@@ -9,6 +9,7 @@ import duckdb
 
 # OpenHound ships without py.typed; exempt only these imports.
 import openhound.core.preproc as core_preproc  # type: ignore[import-untyped]
+import psutil
 from dlt.extract import DltResource
 from dlt.sources.filesystem import filesystem, read_jsonl
 from openhound.core.preproc import PreProcessor  # type: ignore[import-untyped]
@@ -77,7 +78,9 @@ def _read_resource_file(path: Path) -> str:
 
 def _available_resources() -> tuple[int, int]:
     """Use host headroom constrained by Linux cgroup ancestors and CPU affinity."""
-    available = os.sysconf("SC_AVPHYS_PAGES") * os.sysconf("SC_PAGE_SIZE")
+    # psutil reports memory available now on Linux, macOS and Windows; Linux
+    # refines it below with /proc/meminfo and cgroup limits.
+    available = psutil.virtual_memory().available
     for line in _read_resource_file(Path("/proc/meminfo")).splitlines():
         if line.startswith("MemAvailable:"):
             available = int(line.split()[1]) * 1024

@@ -43,11 +43,16 @@ Follow the OpenHound docs to get started:
 
 ## Python packages
 
-Publishing a GitHub Release publishes `openhound-aws` to PyPI with:
+Publishing a GitHub Release publishes `openhound-aws` to PyPI with one abi3
+wheel per platform, each supporting CPython 3.13 and later:
 
-- a CPython 3.13 manylinux AMD64 (`x86_64`) wheel
-- a CPython 3.13 manylinux ARM64 (`aarch64`) wheel
-- a source distribution
+- Linux (manylinux 2.17) AMD64 (`x86_64`) and ARM64 (`aarch64`)
+- macOS ARM64 (Apple silicon) and x86_64 (Intel)
+- Windows AMD64 (`x86_64`)
+
+It also publishes a source distribution. Installing from it compiles the Rust
+policy evaluator: it needs a C linker, and maturin downloads a Rust toolchain
+if none is installed.
 
 ## Container images
 
