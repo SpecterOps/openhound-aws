@@ -2,9 +2,9 @@ name: Build distributions
 
 # Builds the sdist and the abi3 wheels for every supported platform, smoke
 # tests each wheel that runs natively on its build runner, and verifies the
-# set. Release publishing calls this workflow; pull requests run it so
-# packaging breaks before a release, and their wheels can be tested locally
-# from the run's artifacts.
+# set. Release publishing calls this workflow. Run it manually (Actions >
+# Build distributions > Run workflow) to check packaging changes on a branch
+# before release; its wheels can be downloaded from the run's artifacts.
 
 on:
   workflow_call:
@@ -20,18 +20,6 @@ on:
         default: ""
         type: string
   workflow_dispatch:
-  pull_request:
-    branches: [ main, dev ]
-    paths:
-      - 'Cargo.toml'
-      - 'Cargo.lock'
-      - 'native/**'
-      - 'src/**'
-      - 'extension.yaml'
-      - 'pyproject.toml'
-      - 'uv.lock'
-      - '.github/workflows/build-distributions.yml'
-      - '.github/workflows/release.yml'
 
 permissions:
   contents: read

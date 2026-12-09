@@ -17,8 +17,9 @@ source and `COMPATIBILITY.md` records the schema each release emits.
   `pre-commit`, `zensical`, `mkdocstrings-python` and `boto3-stubs`) moved from
   the package's runtime dependencies to the `dev` dependency group, so they are
   no longer installed with the extension.
-- Pull requests that change packaging or source now build, smoke test and
-  verify every wheel before release.
+- Wheel builds, smoke tests and distribution checks moved to a reusable
+  `Build distributions` workflow that releases call and maintainers can run
+  manually on a branch.
 
 ### Fixed
 
