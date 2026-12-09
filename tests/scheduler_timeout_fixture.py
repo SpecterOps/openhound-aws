@@ -432,11 +432,11 @@ def install() -> None:
         for dist in importlib.metadata.distributions()
     }
     expected = {
-        "openhound": "0.4.2",
+        "openhound": "0.5.1",
         "openhound-aws": os.environ["OHAWS_REPRO_COLLECTOR_VERSION"],
         "dlt": "1.26.0",
-        "botocore": "1.43.68",
-        "boto3": "1.43.68",
+        "botocore": "1.43.127",
+        "boto3": "1.43.127",
         "click": "8.3.3",
         "typer": "0.25.1",
     }
