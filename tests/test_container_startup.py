@@ -38,11 +38,25 @@ def test_container_entrypoints_start_offline(tmp_path):
     )
     assert cli.returncode == 0, cli.stderr
     assert 'aws' in cli.stdout.lower()
+    scheduler_script = prelude + '''
+import dlt
+from openhound.scheduler.service import Service
+def offline_start(self):
+    assert orjson is meteorjson
+    assert not list(m.distributions(name="orjson"))
+    print("Service.start reached", flush=True)
+Service.start = offline_start
+dlt.config["destination.bloodhoundenterprise.url"] = "https://example.invalid"
+dlt.config["destination.bloodhoundenterprise.collector_name"] = "aws"
+dlt.secrets["destination.bloodhoundenterprise.token_key"] = "offline-placeholder"
+dlt.secrets["destination.bloodhoundenterprise.token_id"] = "offline-placeholder"
+sys.argv = ["src/scheduler.py"]
+runpy.run_path("src/scheduler.py", run_name="__main__")
+'''
     scheduler = subprocess.run(
-        [sys._base_executable, '-c', prelude +
-         'print("shim ready", flush=True); sys.argv = ["src/scheduler.py"]; runpy.run_path("src/scheduler.py", run_name="__main__")'],
+        [sys._base_executable, '-c', scheduler_script],
         env={**env, 'HOME': str(tmp_path)}, cwd=ROOT,
         capture_output=True, text=True, timeout=30, check=False,
     )
-    assert scheduler.returncode != 0
-    assert scheduler.stdout == 'shim ready\n'
+    assert scheduler.returncode == 0, scheduler.stderr
+    assert 'Service.start reached' in scheduler.stdout
