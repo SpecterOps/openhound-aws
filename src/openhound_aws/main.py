@@ -34,6 +34,7 @@ PREPROC_RESOURCES = {
     "users": "users",
     "groups": "groups",
     "roles": "roles",
+    "saml_providers": "saml_providers",
     "policies": "policies",
     "ec2_instances": "ec2_instances",
     "eks_clusters": "eks",

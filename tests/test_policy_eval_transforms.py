@@ -249,6 +249,15 @@ def _setup_connection(database: str = ":memory:") -> duckdb.DuckDBPyConnection:
     )
     con.execute(
         """
+        CREATE TABLE aws.saml_providers (
+            arn VARCHAR,
+            normalization_status VARCHAR,
+            issuer_entity_id VARCHAR
+        )
+        """
+    )
+    con.execute(
+        """
         CREATE TABLE aws.policies (
             arn VARCHAR,
             account_id VARCHAR,

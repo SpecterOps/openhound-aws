@@ -83,7 +83,7 @@ def test_sql_transform_stages_preserve_the_complete_phase_order() -> None:
         for _, stage_files in SQL_TRANSFORM_STAGES
         for filename in stage_files
     )
-    assert len(SQL_TRANSFORMS_FILES) == 21
+    assert len(SQL_TRANSFORMS_FILES) == 22
 
 
 @pytest.mark.parametrize("with_objects", [False, True])

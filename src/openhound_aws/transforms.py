@@ -39,6 +39,7 @@ PERMISSION_REQUEST_TRANSFORMS = (
 )
 
 SERVICE_INPUT_TRANSFORMS = (
+    "97_saml_role_targets.sql",
     "98_service_relationships.sql",
     "99_lookup_tables.sql",
     "99_conversion_resource_contexts.sql",

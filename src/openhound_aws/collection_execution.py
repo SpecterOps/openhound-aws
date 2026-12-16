@@ -371,6 +371,7 @@ def _resource_identifier(item: Any) -> str | None:
             return f"{entity}/{policy}"
         for key in (
             "resource_arn",
+            "role_arn",
             "Arn",
             "arn",
             "ARN",

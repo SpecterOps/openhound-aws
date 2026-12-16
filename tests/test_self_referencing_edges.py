@@ -122,6 +122,20 @@ def test_self_permission_conversion_preserves_valid_edges(action):
 # alias references to their owner, as can happen in untrusted collection input.
 ROOT = account_node_id(ACCOUNT)
 DATE = "2024-01-01T00:00:00Z"
+SAML_TARGET = {
+    "account_id": ACCOUNT,
+    "role_arn": ROLE,
+    "provider_arn": f"arn:aws:iam::{ACCOUNT}:saml-provider/idp",
+    "acs_url": "https://signin.aws.amazon.com/saml",
+}
+SAML_EDGES = [
+    "SAML_Implements",
+    "SAML_TrustsIssuer",
+    "SAML_HasAssertionConsumerService",
+    *["SAML_HasAccountResolutionRule", "SAML_UsesAccountResolutionField"] * 3,
+    "SAML_HasAccount",
+    "SAML_HasAccountResolutionValue",
+]
 ASSET_ROWS = {
     "Account": ({"AccountId": ACCOUNT}, [ek.HAS_EXTERNAL_ROLE_TRUST]),
     "CloudFormationStack": (
@@ -336,6 +350,11 @@ ASSET_ROWS = {
         [ek.CONTAINS],
     ),
     "SAMLProvider": ({"Arn": ROOT, "AccountId": ACCOUNT}, []),
+    "SAMLServiceProvider": (SAML_TARGET, SAML_EDGES),
+    "SAMLIssuer": (SAML_TARGET, []),
+    "SAMLAssertionConsumerService": (SAML_TARGET, []),
+    "SAMLAccountResolutionRule": ({**SAML_TARGET, "name_format": "unused"}, []),
+    "SAMLAccountResolutionField": (SAML_TARGET, []),
     "SSMParameter": (
         {
             "AccountId": ACCOUNT,
@@ -389,6 +408,9 @@ class InventoryLookup(Lookup):
 
     def instance_profile_role(self, account, arn):
         return ROLE
+
+    def saml_role_target(self, role_arn, provider_arn, acs_url):
+        return ("https://idp.example.test", None)
 
     def eks_irsa_roles(self, arn):
         return [(ROLE, "https://oidc.example.com", "")]
