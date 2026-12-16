@@ -8,15 +8,15 @@
 
 FROM ghcr.io/astral-sh/uv:0.13.15 AS uv
 
-# Base of the runtime. It has no shell and no compiler, so each RUN in a stage
-# of this image uses the exec form.
+# Base of the runtime. It has no shell and no compiler.
 FROM gcr.io/distroless/cc-debian13:nonroot AS runtime-base
 USER 65532:65532
 
 # The build stage. The native policy evaluator is a Rust module that maturin
 # builds during `uv sync`, so this stage needs a Rust toolchain and a C linker,
 # which the distroless image does not have. The Rust image is also Debian 13, as
-# the runtime base is, so the module links to the same glibc that runs it.
+# the runtime base is, so the module links to the same glibc that runs it. Each
+# RUN uses the exec form, as in the OpenHound core Dockerfile.
 FROM rust:1.100-trixie AS builder
 
 COPY --from=uv /uv /usr/local/bin/uv
