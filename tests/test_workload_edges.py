@@ -249,6 +249,7 @@ def test_edge_conversion_omits_guidance_and_preserves_evidence(kind: str) -> Non
     assert actual["services"] == "lambda"
     assert actual["allow_sources"] == properties.allow_sources
     assert actual["is_traversable"] == traversable
+    assert "traversable" not in actual
     assert actual["required_edges"] == (
         TRAVERSABLE_EDGE_METADATA[kind]["required_edges"] if traversable else []
     )
