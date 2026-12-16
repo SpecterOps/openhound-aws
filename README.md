@@ -80,3 +80,9 @@ community bundle inputs are:
 The community extension bundle is built and validated by
 [`extension-bundle.yml`](.github/workflows/extension-bundle.yml), using
 [`build_extension_bundle.py`](.github/scripts/build_extension_bundle.py).
+
+The frozen container build excludes the upstream `orjson` distribution and uses
+OpenHound's `meteorjson` compatibility shim. This uv project exclusion is not
+part of the published wheel's dependency metadata: ordinary wheel consumers
+may still install upstream `orjson` through dlt. Normal Python site startup
+processes the shim and directs `import orjson` to `meteorjson` even then.
