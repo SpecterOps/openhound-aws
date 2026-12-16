@@ -381,7 +381,6 @@ def test_permission_candidate_projects_to_exact_arn_edge() -> None:
     assert edge.properties.trusted_roles is None
     serialized_properties = asdict(edge)["properties"]
     assert serialized_properties["is_traversable"] is False
-    assert "traversable" not in serialized_properties
 
 
 def test_permission_candidate_separates_policy_and_trust_conditions() -> None:

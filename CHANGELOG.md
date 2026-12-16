@@ -21,7 +21,19 @@ source and `COMPATIBILITY.md` records the schema each release emits.
 - The `AWS` source kind is added by each `AWSNode` instead of by the app, so
   the shared SAML nodes keep exactly their own kind and the `SAML` source kind.
   The kinds of every AWS node are the same as before.
-- `openhound>=0.5.1` is the minimum OpenHound version.
+- `openhound>=0.6.1` is the minimum OpenHound version. OpenHound 0.6.1 does not
+  write the `traversable` edge property. The collector and its tests do not
+  depend on that property. The `is_traversable` edge property of this collector
+  is not changed.
+- OpenHound 0.6.1 replaces `orjson` with `meteorjson`. `pyproject.toml` keeps
+  `orjson` out of the lock file with `exclude-dependencies = ["orjson"]`. To
+  confirm that the `orjson` package is not installed, run
+  `uv pip show orjson` in the locked environment. The command must report that
+  the package is not found. `import orjson` loads `meteorjson`.
+- The container image runs the Python of its virtual environment, as the
+  OpenHound core image does. It uses a Python that uv installs, in a
+  distroless `cc` image. A Rust build stage compiles the native policy
+  evaluator.
 
 ## [0.5.4] - 2026-12-09
 
