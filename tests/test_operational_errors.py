@@ -2,6 +2,7 @@
 
 import logging
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 from openhound.main import app
@@ -110,7 +111,8 @@ def test_collection_summary_failure_does_not_mask_primary(
 
     def source(**kwargs):
         kwargs["on_authenticated"](Auth())
-        return object()
+        # OpenHound 0.6 reads the section and name of the source it receives.
+        return SimpleNamespace(section="aws", name="aws")
 
     def fail(*args, **kwargs):
         raise OSError("primary-secret")
