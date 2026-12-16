@@ -10,6 +10,7 @@ from botocore.exceptions import ClientError
 from openhound.core.collect import Collector
 from openhound.core.progress import Progress
 
+from openhound_aws.graph import AWS_SOURCE_KIND
 from openhound_aws.kinds import edges as ek
 from openhound_aws.kinds import nodes as nk
 from openhound_aws.models.account import Account
@@ -117,7 +118,7 @@ def test_saml_provider_emits_saml_node_and_contains_edge() -> None:
     node = provider.as_node
     edges = list(provider.edges)
 
-    assert node.kinds == [nk.SAML_PROVIDER]
+    assert node.kinds == [nk.SAML_PROVIDER, AWS_SOURCE_KIND]
     assert node.properties.arn == SAML_ARN
     assert node.properties.provider_name == "CorpSSO"
     assert node.properties.create_date == "2024-01-01T00:00:00+00:00"
@@ -142,7 +143,7 @@ def test_oidc_provider_emits_oidc_node_and_contains_edge() -> None:
     node = provider.as_node
     edges = list(provider.edges)
 
-    assert node.kinds == [nk.OIDC_PROVIDER]
+    assert node.kinds == [nk.OIDC_PROVIDER, AWS_SOURCE_KIND]
     assert node.properties.arn == OIDC_ARN
     assert node.properties.create_date == "2024-01-01T00:00:00+00:00"
     assert node.properties.url == "token.actions.githubusercontent.com"
