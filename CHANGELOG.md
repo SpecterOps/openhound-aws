@@ -7,6 +7,22 @@ source and `COMPATIBILITY.md` records the schema each release emits.
 
 ## [Unreleased]
 
+### Added
+
+- SAML data for every collected account (see `docs/saml.md`). The collector
+  checks the metadata of each IAM SAML provider during collection, adds six
+  properties to the `AWS_SAMLProvider` node, and writes `SAML_*` nodes and edges
+  for each role trust that grants `sts:AssumeRoleWithSAML` exactly. The shared
+  `openhound-saml-producer` library builds them. The new runtime dependencies
+  are `cryptography`, `defusedxml` and `openhound-saml-producer==0.5.0rc9`.
+
+### Changed
+
+- The `AWS` source kind is added by each `AWSNode` instead of by the app, so
+  the shared SAML nodes keep exactly their own kind and the `SAML` source kind.
+  The kinds of every AWS node are the same as before.
+- `openhound>=0.5.1` is the minimum OpenHound version.
+
 ## [0.5.4] - 2026-12-09
 
 ### Changed
