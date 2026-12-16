@@ -35,6 +35,7 @@ The OpenHound-aws extension collects AWS organization, identity, resource, and p
 
 - [AWS authentication](docs/authentication.md)
 - [AWS permissions](docs/permissions.md)
+- [SAML data](docs/saml.md)
 - [AWS runtime credentials](docs/runtime-credentials.md)
 
 Follow the OpenHound docs to get started:

@@ -27,13 +27,14 @@ from openhound_aws.runtime import (
 )
 from openhound_aws.transforms import transforms
 
-app = AWSOpenHound("aws", source_kind="AWS", help="OpenGraph collector for AWS")
+app = AWSOpenHound("aws", help="OpenGraph collector for AWS")
 
 PREPROC_RESOURCES = {
     "accounts": "accounts",
     "users": "users",
     "groups": "groups",
     "roles": "roles",
+    "saml_providers": "saml_providers",
     "policies": "policies",
     "ec2_instances": "ec2_instances",
     "eks_clusters": "eks",

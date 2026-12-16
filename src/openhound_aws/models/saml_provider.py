@@ -40,12 +40,28 @@ class SAMLProviderProperties(NodeProperties):
         create_date: Timestamp when the provider was created.
         valid_until: The optional SAML provider expiration timestamp.
         tags: Optional IAM tags attached to the provider.
+        normalization_status: `complete` when the metadata gives a supported SAML
+            route, otherwise a `withheld_` status. A withheld provider starts no
+            SAML service provider.
+        issuer_entity_id: Source-exact entityID of the IdP metadata document.
+        signing_certificate_fingerprints: SHA256 fingerprints of the signing
+            certificates in the metadata.
+        metadata_sha256: Fingerprint of the collected public metadata document.
+        metadata_valid_until: The metadata `validUntil` text. Recorded, not enforced.
+        signing_certificate_not_after: Latest signing certificate end date.
+            Recorded, not enforced.
     """
 
     provider_name: str
     create_date: str | None = None
     valid_until: str | None = None
     tags: list[str] | None = None
+    normalization_status: str | None = None
+    issuer_entity_id: str | None = None
+    signing_certificate_fingerprints: list[str] | None = None
+    metadata_sha256: str | None = None
+    metadata_valid_until: str | None = None
+    signing_certificate_not_after: str | None = None
 
 
 @app.asset(
@@ -83,6 +99,16 @@ class SAMLProvider(ReadStatus, BaseAsset):
         alias="AssertionEncryptionMode", default=None
     )
     tags: list[SAMLProviderTags] | None = Field(alias="Tags", default=None)
+    normalization_status: str | None = Field(alias="NormalizationStatus", default=None)
+    issuer_entity_id: str | None = Field(alias="IssuerEntityId", default=None)
+    signing_certificate_fingerprints: list[str] | None = Field(
+        alias="SigningCertificateFingerprints", default=None
+    )
+    metadata_sha256: str | None = Field(alias="MetadataSha256", default=None)
+    metadata_valid_until: str | None = Field(alias="MetadataValidUntil", default=None)
+    signing_certificate_not_after: str | None = Field(
+        alias="SigningCertificateNotAfter", default=None
+    )
 
     @property
     def tags_flat(self) -> list[str] | None:
@@ -108,6 +134,12 @@ class SAMLProvider(ReadStatus, BaseAsset):
             valid_until=(self.valid_until.isoformat() if self.valid_until else None),
             tags=self.tags_flat,
             environmentid=account_node_id(self.account_id),
+            normalization_status=self.normalization_status,
+            issuer_entity_id=self.issuer_entity_id,
+            signing_certificate_fingerprints=self.signing_certificate_fingerprints,
+            metadata_sha256=self.metadata_sha256,
+            metadata_valid_until=self.metadata_valid_until,
+            signing_certificate_not_after=self.signing_certificate_not_after,
         )
         return AWSNode(kinds=[nk.SAML_PROVIDER], properties=properties)
 

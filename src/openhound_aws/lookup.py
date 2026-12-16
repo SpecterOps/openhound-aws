@@ -82,6 +82,7 @@ class AWSLookup(LookupManager):
             self._load_instance_profile_role
         )
         self.account_exists = lru_cache(maxsize=128)(self._load_account_exists)
+        self.saml_role_target = lru_cache(maxsize=16384)(self._load_saml_role_target)
         self.permission_boundary = lru_cache(maxsize=16384)(
             self._load_permission_boundary
         )
@@ -165,6 +166,23 @@ class AWSLookup(LookupManager):
             [account_id],
         )
         return row
+
+    def _load_saml_role_target(
+        self, role_arn: str, provider_arn: str, acs_url: str
+    ) -> tuple[str, str | None] | None:
+        """Return the issuer and management account of one accepted SAML target.
+
+        Preprocessing accepts a role/provider/ACS tuple only when the trust
+        grants it exactly and the provider metadata is complete. A tuple that it
+        rejected has no row.
+        """
+        return self._find_single_row(
+            f"""SELECT issuer_entity_id, management_account_id
+            FROM {self.schema}.saml_role_targets
+            WHERE role_arn = ? AND provider_arn = ? AND acs_url = ?;
+            """,
+            [role_arn, provider_arn, acs_url],
+        )
 
     def organization_account_name(self, account_id: str) -> str | None:
         """Return the Organizations account name when it was collected."""

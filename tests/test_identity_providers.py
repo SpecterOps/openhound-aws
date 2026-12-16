@@ -6,10 +6,12 @@ from datetime import UTC, datetime
 
 import dlt
 import pytest
+import saml_fixtures
 from botocore.exceptions import ClientError
 from openhound.core.collect import Collector
 from openhound.core.progress import Progress
 
+from openhound_aws.graph import AWS_SOURCE_KIND
 from openhound_aws.kinds import edges as ek
 from openhound_aws.kinds import nodes as nk
 from openhound_aws.models.account import Account
@@ -19,9 +21,7 @@ from openhound_aws.resources.iam import oidc_providers, saml_providers
 
 ACCOUNT_ID = "123456789012"
 SAML_ARN = f"arn:aws:iam::{ACCOUNT_ID}:saml-provider/CorpSSO"
-SAML_METADATA = """<EntityDescriptor entityID="https://idp.example.test/Σ">
-  <IDPSSODescriptor><X509Certificate>PUBLIC CERTIFICATE</X509Certificate></IDPSSODescriptor>
-</EntityDescriptor>"""
+SAML_METADATA = saml_fixtures.metadata("https://idp.example.test/Σ")
 OIDC_ARN = (
     f"arn:aws:iam::{ACCOUNT_ID}:oidc-provider/token.actions.githubusercontent.com"
 )
@@ -117,7 +117,7 @@ def test_saml_provider_emits_saml_node_and_contains_edge() -> None:
     node = provider.as_node
     edges = list(provider.edges)
 
-    assert node.kinds == [nk.SAML_PROVIDER]
+    assert node.kinds == [nk.SAML_PROVIDER, AWS_SOURCE_KIND]
     assert node.properties.arn == SAML_ARN
     assert node.properties.provider_name == "CorpSSO"
     assert node.properties.create_date == "2024-01-01T00:00:00+00:00"
@@ -142,7 +142,7 @@ def test_oidc_provider_emits_oidc_node_and_contains_edge() -> None:
     node = provider.as_node
     edges = list(provider.edges)
 
-    assert node.kinds == [nk.OIDC_PROVIDER]
+    assert node.kinds == [nk.OIDC_PROVIDER, AWS_SOURCE_KIND]
     assert node.properties.arn == OIDC_ARN
     assert node.properties.create_date == "2024-01-01T00:00:00+00:00"
     assert node.properties.url == "token.actions.githubusercontent.com"
@@ -353,6 +353,27 @@ def test_saml_provider_collection_preserves_unavailable_metadata(details) -> Non
     assert provider.assertion_encryption_mode == details.get("AssertionEncryptionMode")
 
 
+def test_unreadable_saml_metadata_withholds_one_provider_and_collection_continues(
+    caplog,
+) -> None:
+    other = f"arn:aws:iam::{ACCOUNT_ID}:saml-provider/Other"
+    iam = FakeIAM()
+    iam.saml_list_response = {"SAMLProviderList": [{"Arn": SAML_ARN}, {"Arn": other}]}
+    iam.saml_details = {
+        SAML_ARN: {"SAMLMetadataDocument": "<broken>"},
+        other: {"SAMLMetadataDocument": SAML_METADATA},
+    }
+
+    with caplog.at_level(logging.INFO):
+        broken, healthy = _rows(saml_providers, iam)
+
+    assert broken.normalization_status.startswith("withheld")
+    assert broken.issuer_entity_id is None and not broken.collection_partial
+    assert healthy.normalization_status == "complete"
+    assert "NormalizeSAMLMetadata" in caplog.text
+    assert "<broken>" not in caplog.text
+
+
 @pytest.mark.parametrize("after_conversion", [False, True])
 def test_saml_provider_metadata_survives_collection_to_jsonl(
     tmp_path, monkeypatch, after_conversion
@@ -393,6 +414,8 @@ def test_saml_provider_metadata_survives_collection_to_jsonl(
                 records.extend(json.loads(line) for line in stream)
     assert len(records) == 1
     assert records[0]["saml_metadata_document"] == SAML_METADATA
+    assert records[0]["normalization_status"] == "complete"
+    assert records[0]["issuer_entity_id"] == "https://idp.example.test/Σ"
     assert records[0]["assertion_encryption_mode"] == "Allowed"
     restored = SAMLProvider.model_validate(records[0])
     assert restored.saml_metadata_document == SAML_METADATA

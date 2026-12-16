@@ -7,6 +7,8 @@ returning an empty response. Labels distinguish earlier, failed and later work.
 from copy import deepcopy
 from types import SimpleNamespace
 
+from saml_fixtures import metadata
+
 from openhound_aws import models
 from openhound_aws.auth import BucketPolicyConfiguration
 from openhound_aws.collection_errors import CollectionFailures
@@ -15,6 +17,15 @@ ACCOUNTS = ("111111111111", "222222222222")
 REGIONS = ("us-east-1", "eu-west-1")
 LABELS = ("before", "broken", "after")
 DATE = "2026-01-01T00:00:00Z"
+SAML_METADATA = metadata()
+
+# SAML trust candidates are local projections of the collected roles.
+SAML_CANDIDATE_RESOURCES = (
+    "saml_issuers",
+    "saml_assertion_consumer_services",
+    "saml_account_resolution_rules",
+    "saml_account_resolution_fields",
+)
 
 # This is deliberately explicit. Registry discovery must reject missing fixtures.
 FIXTURES = {
@@ -39,6 +50,8 @@ FIXTURES = {
     "permission_boundaries",
     "policy_attachments",
     "saml_providers",
+    "saml_service_providers",
+    *SAML_CANDIDATE_RESOURCES,
     "oidc_providers",
     "kms_keys",
     "kms_resource_policies",
@@ -416,8 +429,9 @@ def fixture(
                     ]
                 }
             )
+        if operation == "get_saml_provider":
+            return {"SAMLMetadataDocument": SAML_METADATA}
         if operation in {
-            "get_saml_provider",
             "get_open_id_connect_provider",
             "get_function_url_config",
             "get_bucket_acl",
@@ -629,6 +643,40 @@ def fixture(
     elif name == "resource_identity":
         upstream = models.EKSCluster(**cluster)
         args = {"resource_type": "eks:cluster"}
+    elif name == "saml_service_providers":
+        role = f"arn:aws:iam::{account}:role/{LABELS[0]}"
+        upstream = models.Role(
+            Arn=role,
+            AccountId=account,
+            RoleName=LABELS[0],
+            RoleId=LABELS[0],
+            Path="/",
+            AssumeRolePolicyDocument={
+                "Statement": [
+                    {
+                        "Effect": "Allow",
+                        "Principal": {
+                            "Federated": f"arn:aws:iam::{account}:saml-provider/p"
+                        },
+                        "Action": "sts:AssumeRoleWithSAML",
+                        "Condition": {
+                            "StringEquals": {
+                                "saml:aud": "https://signin.aws.amazon.com/saml"
+                            }
+                        },
+                    }
+                ]
+            },
+        )
+        args = {}
+    elif name in SAML_CANDIDATE_RESOURCES:
+        upstream = models.SAMLServiceProvider(
+            account_id=account,
+            role_arn=f"arn:aws:iam::{account}:role/{LABELS[0]}",
+            provider_arn=f"arn:aws:iam::{account}:saml-provider/p",
+            acs_url="https://signin.aws.amazon.com/saml",
+        )
+        args = {}
     if name in {"s3_buckets", "s3_objects"}:
         args["bucket_policy"] = BucketPolicyConfiguration.from_init_value(
             {
@@ -700,6 +748,10 @@ def expected_model_identity(name, account, region, index):
         "eks_node_groups": label,
         "eks_pod_identity_associations": regional("eks", "podidentityassociation"),
         "resource_identity": regional("eks", "cluster", "parent"),
+        **dict.fromkeys(
+            ("saml_service_providers", *SAML_CANDIDATE_RESOURCES),
+            f"arn:aws:iam::{account}:role/{LABELS[0]}",
+        ),
         "kms_keys": regional("kms", "key"),
         "kms_resource_policies": regional("kms", "key", "parent"),
         "lambda_functions": regional("lambda", "function"),

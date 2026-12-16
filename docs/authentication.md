@@ -4,7 +4,8 @@ Collection reads only an AWS config file. Every profile with
 `bloodhound_collect = true` is collected. At most one collected profile may set
 `bloodhound_organization_management = true`; it also supplies Organizations data.
 Boto3 honors the profile settings, including SSO, `credential_process`, region,
-role duration and role chains.
+role duration and role chains. The same configuration covers the SAML data of
+every collected account (see [SAML data](saml.md)).
 
 Choose one configuration strategy:
 

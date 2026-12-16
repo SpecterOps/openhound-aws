@@ -30,6 +30,13 @@ from .resource import AWSResource, Resource
 from .role import Role
 from .s3_bucket import S3AccountPublicAccessBlock, S3Bucket
 from .s3_objects import S3Object
+from .saml import (
+    SAMLAccountResolutionField,
+    SAMLAccountResolutionRule,
+    SAMLAssertionConsumerService,
+    SAMLIssuer,
+    SAMLServiceProvider,
+)
 from .saml_provider import SAMLProvider
 from .ssm import SSMManagedInstance, SSMParameter
 from .user import User
@@ -66,7 +73,12 @@ __all__ = [
     "S3AccountPublicAccessBlock",
     "S3Bucket",
     "S3Object",
+    "SAMLAccountResolutionField",
+    "SAMLAccountResolutionRule",
+    "SAMLAssertionConsumerService",
+    "SAMLIssuer",
     "SAMLProvider",
+    "SAMLServiceProvider",
     "SSMManagedInstance",
     "SSMParameter",
     "ServiceControlPolicy",

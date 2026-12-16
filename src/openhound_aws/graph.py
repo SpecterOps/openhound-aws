@@ -2,6 +2,7 @@ import json
 from collections.abc import Iterator
 from dataclasses import dataclass, field
 from importlib.resources import files
+from typing import Final
 
 # OpenHound ships without py.typed; exempt only these imports.
 from openhound.core.models.entries_dataclass import (  # type: ignore[import-untyped]
@@ -16,6 +17,8 @@ from openhound.core.models.entries_dataclass import (  # type: ignore[import-unt
 )
 
 from openhound_aws.kinds import edges as ek
+
+AWS_SOURCE_KIND: Final = "AWS"
 
 TRAVERSABLE_EDGE_METADATA = json.loads(
     files("openhound_aws")
@@ -161,3 +164,8 @@ class AWSNode(BaseNode):
                 scope=self.properties.region,
             )
         )
+        # The app does not add a source kind to every node, because the shared
+        # SAML nodes of openhound-saml-producer must carry exactly their own kind
+        # and the SAML source kind (assert_conformant). Each AWS node adds its own.
+        if AWS_SOURCE_KIND not in self.kinds:
+            self.kinds = [*self.kinds, AWS_SOURCE_KIND]

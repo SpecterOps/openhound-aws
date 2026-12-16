@@ -12,6 +12,10 @@ Users, groups, roles, policies, inline policies, boundaries and attachments
 project GAAD records locally without making further AWS reads.
 """
 
+import logging
+from datetime import UTC, datetime
+from typing import Any
+
 from dlt.extract import DltResource
 
 from ..auth import AWSAuth, SourceContext
@@ -31,7 +35,11 @@ from ..models import (
     User,
 )
 from ..models.gaad import AADGroup, AADRole, AADUser
+from ..saml_metadata import STATUS_WITHHELD, normalize_provider_metadata
 from .common import ReadErrors, _account_id, resource_identity, safe_defer
+from .saml import all_resources as saml_resources
+
+logger = logging.getLogger(__name__)
 
 
 def _policy_document(policy: AADPolicy):
@@ -57,6 +65,43 @@ def _policy_account_id(policy_arn: str, ctx: SourceContext) -> str:
 def _with_account(record: dict, ctx: SourceContext) -> dict:
     record["AccountId"] = ctx.account_id
     return record
+
+
+def _saml_normalization(provider: dict[str, Any]) -> dict[str, Any]:
+    """Return the derived SAML columns for one provider row, without an AWS read.
+
+    A missing, unreadable or unsupported metadata document withholds the provider
+    and never stops collection: the failure is logged and skipped for this
+    provider alone.
+    """
+    columns: dict[str, Any] = {"NormalizationStatus": STATUS_WITHHELD}
+    document = provider.get("SAMLMetadataDocument")
+    if not document:
+        return columns
+    arn = provider["Arn"]
+    with collection_unit(resource=arn, item=False, operation="NormalizeSAMLMetadata"):
+        result = normalize_provider_metadata(
+            document,
+            valid_until=provider.get("ValidUntil"),
+            encryption_mode=provider.get("AssertionEncryptionMode"),
+            now=datetime.now(UTC),
+        )
+        columns = {
+            "NormalizationStatus": result.status,
+            "MetadataSha256": result.metadata_sha256,
+        }
+        if result.withheld_reason:
+            logger.warning(
+                "Withholding normalized provider %s: %s", arn, result.withheld_reason
+            )
+        if result.identity:
+            columns.update(
+                IssuerEntityId=result.identity.entity_id,
+                SigningCertificateFingerprints=result.identity.fingerprints,
+                MetadataValidUntil=result.identity.valid_until,
+                SigningCertificateNotAfter=result.identity.certificate_not_after,
+            )
+    return columns
 
 
 def _oidc_url_from_arn(arn: str) -> str | None:
@@ -308,16 +353,18 @@ def saml_providers(account: Account, auth: AWSAuth):
     @safe_defer
     def _get_provider_details(provider_content: dict):
         errors = ReadErrors(provider_content["Arn"], "iam")
+        record = dict(provider_content)
         with errors.capture("provider_details", operation="GetSAMLProvider"):
             detail = iam.get_saml_provider(SAMLProviderArn=provider_content["Arn"])
-            return {
-                **provider_content,
-                "SAMLProviderUUID": detail.get("SAMLProviderUUID"),
-                "SAMLMetadataDocument": detail.get("SAMLMetadataDocument"),
-                "AssertionEncryptionMode": detail.get("AssertionEncryptionMode"),
-                "Tags": detail.get("Tags"),
-            }
-        return {**provider_content, **errors.fields}
+            record.update(
+                SAMLProviderUUID=detail.get("SAMLProviderUUID"),
+                SAMLMetadataDocument=detail.get("SAMLMetadataDocument"),
+                AssertionEncryptionMode=detail.get("AssertionEncryptionMode"),
+                Tags=detail.get("Tags"),
+            )
+        # Normalize outside the read boundary: a bad document must not be
+        # reported as a failed read of the provider details.
+        return {**record, **_saml_normalization(record), **errors.fields}
 
     for entry in collection_iter(lambda providers=providers: providers):
         with collection_unit(resource=resource_identifier(entry)):
@@ -384,6 +431,7 @@ def all_resources(accounts_resource: DltResource, auth: AWSAuth):
     oidc_providers_resource = accounts_resource | oidc_providers(auth)
 
     return (
+        *saml_resources(roles_resource),
         saml_providers_resource,
         oidc_providers_resource,
         users_resource,

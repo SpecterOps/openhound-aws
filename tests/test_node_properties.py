@@ -601,7 +601,7 @@ def test_inline_policy_documents_remain_on_all_iam_principal_kinds() -> None:
         )
         asset._lookup = PropertyLookup()
         node = asset.as_node
-        assert node.kinds == [f"AWS_{kind}"]
+        assert node.kinds == [f"AWS_{kind}", "AWS"]
         policies = [json.loads(policy) for policy in node.properties.inline_policies]
         assert len(policies) == 1
         assert policies[0]["policy_name"] == "Read"
