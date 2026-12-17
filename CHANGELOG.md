@@ -7,6 +7,18 @@ source and `COMPATIBILITY.md` records the schema each release emits.
 
 ## [Unreleased]
 
+## [0.5.5] - 2026-12-17
+
+### Changed
+
+- Upgrade OpenHound core to 0.6.2 and update compatible AWS SDK dependencies.
+- Run both container entrypoints with the uv-managed Python environment and
+  exclude upstream orjson while retaining the meteorjson compatibility shim.
+
+### Fixed
+
+- Preserve traversable values in converted AWS edges with OpenHound core 0.6.2.
+
 ## [0.5.4] - 2026-12-09
 
 ### Changed
