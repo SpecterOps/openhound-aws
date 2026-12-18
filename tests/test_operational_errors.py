@@ -109,8 +109,10 @@ def test_collection_summary_failure_does_not_mask_primary(
             raise RuntimeError("summary-secret")
 
     def source(**kwargs):
+        from types import SimpleNamespace
+
         kwargs["on_authenticated"](Auth())
-        return object()
+        return SimpleNamespace(section="sources", name="aws")
 
     def fail(*args, **kwargs):
         raise OSError("primary-secret")
