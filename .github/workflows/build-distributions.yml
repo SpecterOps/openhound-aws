@@ -93,10 +93,30 @@ jobs:
         if: ${{ matrix.smoke }}
         run: |
           wheel="$(ls dist/*.whl)"
-          uv run --isolated --no-project --python 3.13 --with "$wheel" python - <<'PY'
-          from importlib.metadata import version
+          venv=.wheel-smoke-venv
+          python="$venv/bin/python"
+          if [ "$RUNNER_OS" = Windows ]; then
+            python="$venv/Scripts/python.exe"
+          fi
+          uv venv --python 3.13 "$venv"
+          # Wheel metadata cannot carry the project's uv exclusion.
+          printf 'orjson\n' > wheel-smoke-excludes.txt
+          uv pip install --python "$python" --excludes wheel-smoke-excludes.txt "$wheel" "openhound==0.6.2"
+          "$python" - <<'PY'
+          from importlib.metadata import PackageNotFoundError, version
+
+          import meteorjson
+          import orjson
           from openhound.core.manager import CollectorManager
           from openhound_aws import native_policy_evaluator
+
+          try:
+              installed = version("orjson")
+          except PackageNotFoundError:
+              pass
+          else:
+              raise AssertionError(f"upstream orjson {installed} is installed")
+          assert orjson is meteorjson
 
           manager = CollectorManager.from_entrypoint()
           names = [getattr(collector, "name", None) for collector in manager.collectors]
