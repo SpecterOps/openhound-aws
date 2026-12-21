@@ -54,6 +54,19 @@ It also publishes a source distribution. Installing from it compiles the Rust
 policy evaluator: it needs a C linker, and maturin downloads a Rust toolchain
 if none is installed.
 
+For a standalone wheel install, use a fresh directory and give uv an explicit
+exclusion file. This keeps DLT's upstream `orjson` dependency out of the
+environment and retains OpenHound's `meteorjson` compatibility shim.
+
+```bash
+uv venv --python 3.13
+printf 'orjson\n' > orjson-excludes.txt
+uv pip install --python .venv --excludes orjson-excludes.txt "openhound==0.6.2" openhound-aws
+```
+
+Wheel metadata cannot express the uv exclusion. Installers that resolve the
+wheel without it can install upstream `orjson` through DLT.
+
 ## Container images
 
 Publishing a GitHub Release also publishes Linux AMD64 and ARM64 images to
@@ -82,7 +95,4 @@ The community extension bundle is built and validated by
 [`build_extension_bundle.py`](.github/scripts/build_extension_bundle.py).
 
 The frozen container build excludes the upstream `orjson` distribution and uses
-OpenHound's `meteorjson` compatibility shim. This uv project exclusion is not
-part of the published wheel's dependency metadata: ordinary wheel consumers
-may still install upstream `orjson` through dlt. Normal Python site startup
-processes the shim and directs `import orjson` to `meteorjson` even then.
+OpenHound's `meteorjson` compatibility shim.
